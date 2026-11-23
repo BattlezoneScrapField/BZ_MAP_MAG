@@ -812,6 +812,14 @@ func _wire_workspace_signals() -> void:
 			layers_panel.refresh()
 			report("Sculpt preview composed from %d layer(s). Native TER untouched until Bake." % document.sculpt_layers.size()))
 	layers_panel.color_layers_mutated.connect(func(msg: String): report(msg); sync_actions())
+	layers_panel.mask_actions_applied.connect(func(_domain: String, msg: String):
+		report(msg)
+		sync_actions()
+		scene_tree.request_rebuild())
+	layers_panel.mask_grayscale_toggled.connect(func(on: bool):
+		workspace_state.set_preview_owner("mask_grayscale" if on else "")
+		layers_panel.refresh()
+		report("Grayscale Mask View %s." % ("on" if on else "off")))
 	layers_panel.sculpt_bake_requested.connect(func():
 		if document != null and document.bake_sculpt_layers():
 			workspace_state.active_preview_owner = ""
@@ -2041,6 +2049,7 @@ func on_document_profile_changed() -> void:
 func on_document_layers_changed(select_idx: int = -1) -> void:
 	if document == null:
 		return
+	_sync_mask_grayscale_owner()
 	layers_panel.refresh(select_idx)
 	if studio.document == document:
 		var res := studio.sync_from_document(select_idx)
@@ -2050,8 +2059,17 @@ func on_document_layers_changed(select_idx: int = -1) -> void:
 	sync_actions()
 
 
+func _sync_mask_grayscale_owner() -> void:
+	if workspace_state.active_preview_owner != "mask_grayscale":
+		return
+	if document == null or document.preview_owner != "mask_grayscale":
+		workspace_state.set_preview_owner("")
+		layers_panel.set_mask_grayscale_active(false)
+
+
 func _on_document_sculpt_changed(_uid: int) -> void:
 	if document != null:
+		_sync_mask_grayscale_owner()
 		layers_panel.refresh()
 		sync_actions()
 		if document.sculpt_stroke_active and document.has_preview():
@@ -2062,6 +2080,7 @@ func _on_document_sculpt_changed(_uid: int) -> void:
 
 func _on_document_color_changed(_uid: int) -> void:
 	if document != null:
+		_sync_mask_grayscale_owner()
 		layers_panel.refresh()
 		sync_actions()
 

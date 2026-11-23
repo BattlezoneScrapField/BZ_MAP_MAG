@@ -117,6 +117,7 @@ var preview_after := {}
 var preview_owner := ""
 var preview_source_revision := ""
 var preview_sculpt_revision := -1
+var _grayscale_mask_active := false
 var edit_revision := 0
 var error := ""
 
@@ -133,6 +134,12 @@ var external_transaction := false
 
 func has_active_edit_transaction() -> bool:
 	return stroke_active or water_stroke_active or sculpt_stroke_active or sculpt_mask_stroke_active or color_stroke_active or color_mask_stroke_active or external_transaction
+
+
+## Staged numeric gestures own the document until their explicit commit/cancel.
+## Structural layer mutations must not serialize against a partly edited value.
+func has_active_edit_gesture() -> bool:
+	return has_active_edit_transaction() or _color_opacity_preview_uid >= 0 or _sculpt_opacity_preview_uid >= 0
 
 
 func open(path: String) -> bool:
@@ -198,6 +205,7 @@ func open(path: String) -> bool:
 	preview_owner = ""
 	preview_source_revision = ""
 	preview_sculpt_revision = -1
+	_grayscale_mask_active = false
 	sculpt_stroke_active = false
 	sculpt_mask_stroke_active = false
 	_sculpt_mask_before = []
@@ -828,8 +836,8 @@ func _apply_color_layers(state: Array, active_uid: int) -> void:
 
 
 func _commit_color_layers(state: Array, active_uid: int) -> bool:
-	if package == null or has_active_edit_transaction():
-		return fail("Finish the current stroke before editing color layers.")
+	if package == null or has_active_edit_gesture():
+		return fail("Finish the current edit gesture before editing color layers.")
 	if not ColorLayers.validate_stack(state, package.terrain.heights.size()):
 		return fail("Invalid color layer stack.")
 	var before := _color_snapshot()
@@ -838,7 +846,7 @@ func _commit_color_layers(state: Array, active_uid: int) -> bool:
 		after.append(ColorLayers.normalize(item as Dictionary))
 	if before == after and active_color_uid == active_uid:
 		return true
-	var color_preview_active := _color_live_preview or _color_composition_active
+	var color_preview_active := _color_live_preview or _color_composition_active or _grayscale_mask_active
 	if color_preview_active:
 		_clear_color_live_preview()
 		if _color_composition_active:
@@ -942,8 +950,8 @@ func _mask_op_guard_color(index: int) -> Array:
 	if package == null or index < 0 or index >= color_layers.size():
 		fail("Invalid color layer index.")
 		return []
-	if has_active_edit_transaction():
-		fail("Finish the current stroke before editing a color mask.")
+	if has_active_edit_gesture():
+		fail("Finish the current edit gesture before editing a color mask.")
 		return []
 	var state := _color_snapshot()
 	var mask_data: Variant = (state[index] as Dictionary).get("mask", null)
@@ -1032,11 +1040,17 @@ func color_mask_dab(point: Vector2, radius_m: float, strength: float, shape := B
 			var sample_index := z * terrain.dimensions.x + x
 			if sample_index < 0 or sample_index >= terrain.heights.size():
 				continue
-			if not journal.has(sample_index):
-				journal[sample_index] = float(samples.get(sample_index, default_value))
-				journal_present[sample_index] = samples.has(sample_index)
-			var previous := float(journal[sample_index])
+			var previous := float(samples.get(sample_index, default_value))
+			var was_present := samples.has(sample_index)
 			var next := clampf(lerpf(previous, strength, clampf(weight * flow, 0.0, 1.0)), 0.0, 1.0)
+			if is_equal_approx(next, default_value):
+				if not was_present:
+					continue
+			elif is_equal_approx(next, previous):
+				continue
+			if not journal.has(sample_index):
+				journal[sample_index] = previous
+				journal_present[sample_index] = was_present
 			if is_equal_approx(next, default_value):
 				samples.erase(sample_index)
 			else:
@@ -1453,8 +1467,8 @@ func _apply_sculpt_layers(state: Array, active_uid: int) -> void:
 
 
 func _commit_sculpt_layers(state: Array, active_uid: int) -> bool:
-	if package == null or has_active_edit_transaction():
-		return fail("Finish the current stroke before editing sculpt layers.")
+	if package == null or has_active_edit_gesture():
+		return fail("Finish the current edit gesture before editing sculpt layers.")
 	if not Sculpt.validate_stack(state, package.terrain.heights.size()):
 		return fail("Invalid sculpt layer stack.")
 	var before := _sculpt_snapshot()
@@ -1885,8 +1899,8 @@ func _mask_op_guard_sculpt(index: int) -> Array:
 	if package == null or index < 0 or index >= sculpt_layers.size():
 		fail("Invalid sculpt layer index.")
 		return []
-	if has_active_edit_transaction():
-		fail("Finish the current stroke before editing a sculpt mask.")
+	if has_active_edit_gesture():
+		fail("Finish the current edit gesture before editing a sculpt mask.")
 		return []
 	var state := _sculpt_snapshot()
 	var mask_data: Variant = (state[index] as Dictionary).get("mask", null)
@@ -1990,11 +2004,17 @@ func sculpt_mask_dab(point: Vector2, radius_m: float, target_strength: float, sh
 			var sample_index := z * terrain.dimensions.x + x
 			if sample_index < 0 or sample_index >= terrain.heights.size():
 				continue
-			if not journal.has(sample_index):
-				journal[sample_index] = float(samples.get(sample_index, default_value))
-				journal_present[sample_index] = samples.has(sample_index)
-			var previous := float(journal[sample_index])
+			var previous := float(samples.get(sample_index, default_value))
+			var was_present := samples.has(sample_index)
 			var next := clampf(lerpf(previous, target_strength, clampf(weight * flow, 0.0, 1.0)), 0.0, 1.0)
+			if is_equal_approx(next, default_value):
+				if not was_present:
+					continue
+			elif is_equal_approx(next, previous):
+				continue
+			if not journal.has(sample_index):
+				journal[sample_index] = previous
+				journal_present[sample_index] = was_present
 			if is_equal_approx(next, default_value):
 				samples.erase(sample_index)
 			else:
@@ -2415,7 +2435,7 @@ func end_stroke() -> void:
 ## preview is cleared for the mutation and recomposed from the restored stack,
 ## so the visible surface keeps matching export after undo/redo.
 func _prepare_history_preview() -> bool:
-	if not has_preview() and not _color_composition_active and not _sculpt_composition_active and not _sculpt_live_preview:
+	if not has_preview() and not _color_composition_active and not _sculpt_composition_active and not _sculpt_live_preview and not _grayscale_mask_active:
 		return true
 	if _color_composition_active or preview_owner == "color" or _color_live_preview:
 		if _color_live_preview:
@@ -4125,7 +4145,7 @@ func has_preview() -> bool:
 func has_active_preview_context() -> bool:
 	if package == null:
 		return false
-	return has_preview() or _sculpt_composition_active or _color_composition_active
+	return has_preview() or _sculpt_composition_active or _color_composition_active or _grayscale_mask_active
 
 
 func valid_preview(values: Dictionary, materials: Dictionary) -> bool:
@@ -4148,6 +4168,50 @@ func valid_preview(values: Dictionary, materials: Dictionary) -> bool:
 	return true
 
 
+## Editor-only mask visualization. Every sample's effective mask strength is
+## encoded as an RGB gray in a preview buffer; layer data, Undo history and
+## Native Export staging still read only the committed layer stack.
+func show_mask_grayscale(domain: String) -> bool:
+	if package == null or has_active_edit_transaction():
+		return fail("Finish the current stroke before showing mask grayscale.")
+	if has_active_preview_context() and preview_owner != "mask_grayscale":
+		return fail("Cancel the active preview before showing mask grayscale.")
+	var terrain := package.terrain
+	var colors: Dictionary = {}
+	if domain == "color":
+		var index := color_index_by_uid(active_color_uid)
+		if index < 0:
+			return fail("Select a color layer with a mask.")
+		var mask_data: Variant = (color_layers[index] as Dictionary).get("mask", null)
+		if not mask_data is Dictionary:
+			return fail("Select a color layer with a mask.")
+		var mask: Dictionary = mask_data
+		var samples: Dictionary = mask["samples"]
+		var default_value := clampf(float(mask["default"]), 0.0, 1.0)
+		var enabled := bool(mask["enabled"])
+		for i in terrain.heights.size():
+			var strength := default_value if enabled else 1.0
+			if enabled and samples.has(i):
+				strength = clampf(float(samples[i]), 0.0, 1.0)
+			var gray := clampi(int(roundf(strength * 255.0)), 0, 255)
+			colors[i] = (gray << 16) | (gray << 8) | gray
+	elif domain == "sculpt":
+		var index_sculpt := sculpt_index_by_uid(active_sculpt_uid)
+		if index_sculpt < 0:
+			return fail("Select a sculpt layer with a mask.")
+		var layer_data: Dictionary = sculpt_layers[index_sculpt]
+		var mask_data_sculpt: Variant = layer_data.get("mask", null)
+		if not mask_data_sculpt is Dictionary:
+			return fail("Select a sculpt layer with a mask.")
+		for i in terrain.heights.size():
+			var strength := Sculpt.mask_strength(layer_data, i)
+			var gray := clampi(int(roundf(strength * 255.0)), 0, 255)
+			colors[i] = (gray << 16) | (gray << 8) | gray
+	else:
+		return fail("Unknown mask grayscale domain.")
+	return show_preview({}, {Terrain.Layer.COLOR: colors}, "mask_grayscale")
+
+
 func document_id_source_revision() -> String:
 	if package == null:
 		return ""
@@ -4161,11 +4225,15 @@ func document_id_source_revision() -> String:
 func show_preview(values: Dictionary, materials := {}, owner := "") -> bool:
 	if has_active_edit_transaction() or not valid_preview(values, materials):
 		return fail("Finish the active stroke before showing a terrain preview.")
+	if _grayscale_mask_active and owner != "mask_grayscale":
+		return fail("Exit Grayscale Mask View before posting another preview.")
+		return fail("Finish the active stroke before showing a terrain preview.")
 	clear_preview()
 	error = ""
 	preview_owner = owner
 	preview_source_revision = document_id_source_revision()
 	preview_sculpt_revision = sculpt_revision if owner == "sculpt" else -1
+	_grayscale_mask_active = owner == "mask_grayscale"
 	_sculpt_composition_active = owner == "sculpt"
 	var terrain := package.terrain
 	var native_sample := PackedFloat32Array([0.0])
@@ -4194,6 +4262,7 @@ func clear_preview() -> void:
 	preview_owner = ""
 	_color_composition_active = false
 	_sculpt_composition_active = false
+	_grayscale_mask_active = false
 	preview_source_revision = ""
 	preview_sculpt_revision = -1
 	var materials := package.terrain.material_previews
@@ -4206,6 +4275,8 @@ func clear_preview() -> void:
 func bake_preview(staged_layers: Array = [], staged_uids: Array[int] = []) -> bool:
 	if not has_preview():
 		return fail("Create a terrain preview before baking.")
+	if _grayscale_mask_active:
+		return fail("Exit Grayscale Mask View before baking.")
 	var terrain := package.terrain
 	var materials := terrain.material_previews
 	if not valid_preview(preview_after, materials):

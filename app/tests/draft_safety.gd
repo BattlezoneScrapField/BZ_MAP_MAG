@@ -39,6 +39,10 @@ func _sculpt_snapshot_for_test(doc: Document) -> Array:
 	return state
 
 
+func preview_color_word(terrain: Terrain, colors: Dictionary, index: int) -> int:
+	return int(colors.get(index, terrain.committed_material_value(Terrain.Layer.COLOR, index)))
+
+
 func delta_at(doc: Document, index: int) -> float:
 	for layer_v in doc.sculpt_layers:
 		var layer: Dictionary = layer_v
@@ -154,6 +158,12 @@ func run() -> void:
 	test_empty_sculpt_color_opacity_refusal(args[0])
 	test_color_mask_flow_oracles(args[0])
 	test_mask_operations(args[0])
+	test_mask_op_staged_gesture_admission(args[0])
+	test_mask_dab_noop_revision(args[0])
+	test_mask_ops_undo_matrix(args[0])
+	test_mask_grayscale_visualization(args[0])
+	test_mask_ops_persistence_export(args[0])
+	test_mask_actions_ui_dispatch(args[0])
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -2409,3 +2419,279 @@ func test_mask_operations(fixture: String) -> void:
 	smask = (doc.sculpt_layers[0] as Dictionary)["mask"]
 	check(is_equal_approx(float(smask["default"]), 1.0), "ops: double invert restores sculpt default")
 	unwatch_material_refresh(doc)
+
+
+## T-60 P0: structural mask mutations must not serialize with a staged opacity
+## gesture. Refusal is silent: no history, no preview owner change, no mutation.
+func test_mask_op_staged_gesture_admission(fixture: String) -> void:
+	var doc := fresh_document(fixture, "mask-op-staged-admission")
+	check(doc.add_color_layer() == 0, "staged: add color layer")
+	check(doc.add_color_mask(0, 0.25), "staged: add color mask")
+	check(doc.add_sculpt_layer() == 0, "staged: add sculpt layer")
+	check(doc.add_sculpt_mask(0, 0.25), "staged: add sculpt mask")
+	var color_uid := int((doc.color_layers[0] as Dictionary)["uid"])
+	var sculpt_uid := int((doc.sculpt_layers[0] as Dictionary)["uid"])
+	var history := doc.undo_stack.size()
+	check(doc.begin_color_opacity_preview(0), "staged: begin color opacity")
+	check(doc.preview_color_layer_opacity(color_uid, 0.5), "staged: stage color opacity")
+	var owner := doc.preview_owner
+	var color_before: Variant = (doc.color_layers[0] as Dictionary).duplicate(true)
+	var sculpt_before: Variant = (doc.sculpt_layers[0] as Dictionary).duplicate(true)
+	check(not doc.fill_color_mask(0, 1.0), "staged: color fill refused")
+	check(not doc.clear_color_mask_overrides(0), "staged: color clear refused")
+	check(not doc.invert_color_mask(0), "staged: color invert refused")
+	check(not doc.fill_sculpt_mask(0, 0.0), "staged: cross-domain sculpt fill refused")
+	check(not doc.clear_sculpt_mask_overrides(0), "staged: cross-domain sculpt clear refused")
+	check(not doc.invert_sculpt_mask(0), "staged: cross-domain sculpt invert refused")
+	check((doc.color_layers[0] as Dictionary) == color_before, "staged: color layer unchanged on refusal")
+	check((doc.sculpt_layers[0] as Dictionary) == sculpt_before, "staged: sculpt layer unchanged on refusal")
+	check(doc.undo_stack.size() == history, "staged: no history on refusal")
+	check(doc.preview_owner == owner, "staged: preview ownership unchanged on refusal")
+	doc.cancel_color_opacity_preview(color_uid)
+	check(doc._color_opacity_preview_uid == -1, "staged: cancel releases staged gesture")
+	check(doc.fill_color_mask(0, 1.0), "staged: fill admitted after cancel")
+	check(doc.commit_color_opacity_preview(color_uid, 0.5) == false, "staged: stale commit refused")
+	var new_history := doc.undo_stack.size()
+	check(doc.begin_color_opacity_preview(0), "staged: begin second color gesture")
+	check(doc.commit_color_opacity_preview(color_uid, 0.75), "staged: commit opacity")
+	check(doc.undo_stack.size() == new_history + 1, "staged: legal commit->setter keeps one Undo")
+	check(doc._color_opacity_preview_uid == -1, "staged: commit releases staged gesture")
+	check(doc.fill_color_mask(0, 0.0), "staged: mask op admitted after commit")
+	doc.clear_preview()
+	check(doc.begin_sculpt_opacity_preview(0), "staged: begin sculpt opacity")
+	check(doc.preview_sculpt_layer_opacity(sculpt_uid, 0.6), "staged: stage sculpt opacity")
+	check(not doc.fill_sculpt_mask(0, 1.0), "staged: sculpt fill refused")
+	check(not doc.invert_color_mask(0), "staged: cross-domain color invert refused")
+	doc.cancel_sculpt_opacity_preview(sculpt_uid)
+	check(doc.invert_sculpt_mask(0), "staged: sculpt invert admitted after cancel")
+
+
+## T-60 P1: a dab that cannot change mask data must not bump revision or
+## trigger preview work. History stays empty for the whole no-op stroke.
+func test_mask_dab_noop_revision(fixture: String) -> void:
+	var doc := fresh_document(fixture, "mask-dab-noop")
+	var terrain: Terrain = doc.package.terrain
+	var index := 200 * terrain.dimensions.x + 200
+	var point := Vector2(200.0, 200.0)
+	check(doc.add_color_layer() == 0, "noop: add color layer")
+	check(doc.add_color_mask(0, 0.5), "noop: add color mask 0.5")
+	check(doc.add_sculpt_layer() == 0, "noop: add sculpt layer")
+	check(doc.add_sculpt_mask(0, 0.5), "noop: add sculpt mask 0.5")
+	var color_history := doc.undo_stack.size()
+	var color_revision := doc.color_revision
+	check(doc.begin_color_mask_stroke(), "noop: begin color mask stroke")
+	check(doc.color_mask_dab(point, 4.0, 1.0, Document.BrushShape.CIRCLE, 0.0), "noop: zero-flow color dab")
+	check(doc.color_mask_dab(point, 4.0, 0.5, Document.BrushShape.CIRCLE), "noop: target equals default")
+	check(doc.color_revision == color_revision, "noop: color revision unchanged")
+	var color_mask: Dictionary = (doc.color_layers[0] as Dictionary)["mask"]
+	check((color_mask["samples"] as Dictionary).is_empty(), "noop: color sparse samples unchanged")
+	check(doc.end_color_mask_stroke(), "noop: end color mask stroke")
+	check(doc.undo_stack.size() == color_history, "noop: no color history entry")
+	var sculpt_revision := doc.sculpt_revision
+	check(doc.begin_sculpt_mask_stroke(), "noop: begin sculpt mask stroke")
+	check(doc.sculpt_mask_dab(point, 4.0, 1.0, Document.BrushShape.CIRCLE, 0.0), "noop: zero-flow sculpt dab")
+	check(doc.sculpt_mask_dab(point, 4.0, 0.5, Document.BrushShape.CIRCLE), "noop: sculpt target equals default")
+	check(doc.sculpt_revision == sculpt_revision, "noop: sculpt revision unchanged")
+	var sculpt_mask: Dictionary = (doc.sculpt_layers[0] as Dictionary)["mask"]
+	check((sculpt_mask["samples"] as Dictionary).is_empty(), "noop: sculpt sparse samples unchanged")
+	check(doc.end_sculpt_mask_stroke(), "noop: end sculpt mask stroke")
+	check(doc.undo_stack.size() == color_history, "noop: no sculpt history entry")
+	var history_after_noop := doc.undo_stack.size()
+	check(doc.begin_color_mask_stroke(), "noop: begin real color stroke")
+	check(doc.color_mask_dab(point, 4.0, 1.0, Document.BrushShape.CIRCLE), "noop: real color dab")
+	check(doc.color_revision > color_revision, "noop: real dab bumps revision")
+	check(doc.end_color_mask_stroke(), "noop: end real color stroke")
+	check(doc.undo_stack.size() == history_after_noop + 1, "noop: real dab records one Undo")
+	check(((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["samples"].has(index),
+		"noop: real dab writes sparse override")
+
+
+## T-60 P1: every Fill/Clear/Invert operation has a complete one-Undo/Redo
+## lifecycle in both domains, without disturbing layer identity or siblings.
+func test_mask_ops_undo_matrix(fixture: String) -> void:
+	var doc := fresh_document(fixture, "mask-ops-undo-matrix")
+	var terrain: Terrain = doc.package.terrain
+	var a := 200 * terrain.dimensions.x + 200
+	check(doc.add_color_layer() == 0, "matrix: add color layer")
+	check(doc.add_sculpt_layer() == 0, "matrix: add sculpt layer")
+	check(doc.add_color_mask(0, 0.2), "matrix: add color mask")
+	check(doc.add_sculpt_mask(0, 0.3), "matrix: add sculpt mask")
+	var color_mask: Dictionary = (doc.color_layers[0] as Dictionary)["mask"]
+	(color_mask["samples"] as Dictionary)[a] = 0.7
+	var sculpt_mask: Dictionary = (doc.sculpt_layers[0] as Dictionary)["mask"]
+	(sculpt_mask["samples"] as Dictionary)[a] = 0.6
+	var color_uid := int((doc.color_layers[0] as Dictionary)["uid"])
+	var sculpt_uid := int((doc.sculpt_layers[0] as Dictionary)["uid"])
+	var actions := [
+		[doc.fill_color_mask.bind(0, 1.0), doc.fill_sculpt_mask.bind(0, 1.0), "fill white"],
+		[doc.fill_color_mask.bind(0, 0.0), doc.fill_sculpt_mask.bind(0, 0.0), "fill black"],
+		[doc.clear_color_mask_overrides.bind(0), doc.clear_sculpt_mask_overrides.bind(0), "clear"],
+		[doc.invert_color_mask.bind(0), doc.invert_sculpt_mask.bind(0), "invert"],
+	]
+	for action in actions:
+		var color_callable: Callable = action[0]
+		var sculpt_callable: Callable = action[1]
+		var label := String(action[2])
+		var before_color: Variant = (doc.color_layers[0] as Dictionary).duplicate(true)
+		var before_sculpt: Variant = (doc.sculpt_layers[0] as Dictionary).duplicate(true)
+		var history := doc.undo_stack.size()
+		check(color_callable.call(), "matrix: color " + label)
+		check(doc.undo_stack.size() == history + 1, "matrix: color " + label + " one Undo")
+		var after_color: Variant = (doc.color_layers[0] as Dictionary).duplicate(true)
+		check((doc.sculpt_layers[0] as Dictionary) == before_sculpt, "matrix: color " + label + " isolates sculpt")
+		doc.undo()
+		check((doc.color_layers[0] as Dictionary) == before_color, "matrix: color " + label + " undo restores")
+		doc.redo()
+		check((doc.color_layers[0] as Dictionary) == after_color, "matrix: color " + label + " redo restores")
+		check(int((doc.color_layers[0] as Dictionary)["uid"]) == color_uid, "matrix: color " + label + " UID stable")
+		doc.undo()
+		check(sculpt_callable.call(), "matrix: sculpt " + label)
+		check(doc.undo_stack.size() == history + 1, "matrix: sculpt " + label + " one Undo")
+		var after_sculpt: Variant = (doc.sculpt_layers[0] as Dictionary).duplicate(true)
+		check((doc.color_layers[0] as Dictionary) == before_color, "matrix: sculpt " + label + " isolates color")
+		doc.undo()
+		check((doc.sculpt_layers[0] as Dictionary) == before_sculpt, "matrix: sculpt " + label + " undo restores")
+		doc.redo()
+		check((doc.sculpt_layers[0] as Dictionary) == after_sculpt, "matrix: sculpt " + label + " redo restores")
+		check(int((doc.sculpt_layers[0] as Dictionary)["uid"]) == sculpt_uid, "matrix: sculpt " + label + " UID stable")
+		doc.undo()
+	check(doc.color_layers.size() == 1 and doc.sculpt_layers.size() == 1, "matrix: layer counts preserved")
+
+
+## T-60 P1: grayscale mask view is editor-only visualization. It owns a
+## separate preview context, never mutates layer data, and restores composition.
+func test_mask_grayscale_visualization(fixture: String) -> void:
+	var doc := fresh_document(fixture, "mask-grayscale")
+	var terrain: Terrain = doc.package.terrain
+	var sample := 200 * terrain.dimensions.x + 200
+	check(doc.add_color_layer() == 0, "gray: add color layer")
+	check(doc.add_color_mask(0, 0.5), "gray: add color mask")
+	var color_mask: Dictionary = (doc.color_layers[0] as Dictionary)["mask"]
+	(color_mask["samples"] as Dictionary)[sample] = 1.0
+	var color_snapshot: Variant = (doc.color_layers[0] as Dictionary).duplicate(true)
+	var history := doc.undo_stack.size()
+	check(doc.show_mask_grayscale("color"), "gray: color grayscale shown")
+	check(doc.preview_owner == "mask_grayscale", "gray: grayscale preview owner")
+	check(doc.has_active_preview_context(), "gray: empty grayscale still owns context")
+	check((doc.color_layers[0] as Dictionary) == color_snapshot, "gray: layer data unchanged")
+	check(doc.undo_stack.size() == history, "gray: no Undo")
+	check(not doc.bake_preview(), "gray: bake refused while grayscale active")
+	var colors: Dictionary = (terrain.material_previews.get(Terrain.Layer.COLOR, {}) as Dictionary)
+	var white := (255 << 16) | (255 << 8) | 255
+	var mid_gray := 128 * 0x10101
+	check(preview_color_word(terrain, colors, sample) == white, "gray: sparse white sample decoded")
+	check(preview_color_word(terrain, colors, sample + 1) == mid_gray, "gray: default 0.5 decoded")
+	check(not doc.show_preview({}, {}, "sculpt"), "gray: foreign preview refused")
+	check(doc.preview_owner == "mask_grayscale", "gray: refusal keeps grayscale ownership")
+	doc.clear_preview()
+	check(not doc.has_active_preview_context(), "gray: exit restores composition")
+	check(doc.show_mask_grayscale("sculpt") == false, "gray: no sculpt mask refused")
+	check(doc.add_sculpt_layer() == 0, "gray: add sculpt layer")
+	check(doc.add_sculpt_mask(0, 0.0), "gray: add sculpt mask")
+	var sculpt_mask: Dictionary = (doc.sculpt_layers[0] as Dictionary)["mask"]
+	(sculpt_mask["samples"] as Dictionary)[sample] = 1.0
+	check(doc.show_mask_grayscale("sculpt"), "gray: sculpt grayscale shown")
+	colors = terrain.material_previews.get(Terrain.Layer.COLOR, {})
+	check(preview_color_word(terrain, colors, sample) == white, "gray: sculpt sparse white decoded")
+	check(preview_color_word(terrain, colors, sample + 1) == 0, "gray: sculpt default black decoded")
+	doc.clear_preview()
+	((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["enabled"] = false
+	check(doc.show_mask_grayscale("color"), "gray: disabled mask shown")
+	colors = terrain.material_previews.get(Terrain.Layer.COLOR, {})
+	check(preview_color_word(terrain, colors, sample + 1) == white, "gray: disabled mask reads full strength")
+	doc.clear_preview()
+
+
+## T-60 P1: mask operations survive Save/Reopen and produce the same Native TER
+## as the viewport composition. Sculpt and color domains are checked together.
+func test_mask_ops_persistence_export(fixture: String) -> void:
+	var doc := fresh_document(fixture, "mask-ops-persistence")
+	var terrain: Terrain = doc.package.terrain
+	var sample := 210 * terrain.dimensions.x + 210
+	check(doc.add_color_layer() == 0, "persist: add color layer")
+	check(doc.add_sculpt_layer() == 0, "persist: add sculpt layer")
+	check(doc.color_dab(Vector2(210.0, 210.0), 4.0, 0xff0000, Document.BrushShape.CIRCLE), "persist: paint RGB")
+	doc.clear_preview()
+	check(doc.sculpt_dab(Vector2(210.0, 210.0), 4.0, 20.0, Document.BrushShape.CIRCLE), "persist: sculpt delta")
+	check(doc.add_color_mask(0, 0.0), "persist: add color mask")
+	check(doc.add_sculpt_mask(0, 0.0), "persist: add sculpt mask")
+	var color_mask: Dictionary = (doc.color_layers[0] as Dictionary)["mask"]
+	(color_mask["samples"] as Dictionary)[sample] = 1.0
+	var sculpt_mask: Dictionary = (doc.sculpt_layers[0] as Dictionary)["mask"]
+	(sculpt_mask["samples"] as Dictionary)[sample] = 1.0
+	check(doc.invert_color_mask(0), "persist: invert color mask")
+	check(doc.fill_sculpt_mask(0, 0.5), "persist: fill sculpt mask gray")
+	check(doc.clear_color_mask_overrides(0), "persist: clear color overrides")
+	var expected_color: Variant = (doc.color_layers[0] as Dictionary)["mask"].duplicate(true)
+	var expected_sculpt: Variant = (doc.sculpt_layers[0] as Dictionary)["mask"].duplicate(true)
+	var expected_heights := doc.export_heights()
+	var expected_colors := doc.export_colors()
+	var writer := Snapshots.new()
+	var target := scratch.path_join("mask-ops-persistence.bzmag")
+	check(writer.save_project(doc, target), "persist: save BZMAG after mask ops")
+	var reopened := Document.new()
+	check(reopened.open(target), "persist: reopen BZMAG after mask ops")
+	check((reopened.color_layers[0] as Dictionary)["mask"] == expected_color, "persist: exact color mask")
+	check((reopened.sculpt_layers[0] as Dictionary)["mask"] == expected_sculpt, "persist: exact sculpt mask")
+	check(reopened.export_heights() == expected_heights, "persist: exact sculpt composition after reopen")
+	check(reopened.export_colors() == expected_colors, "persist: exact color composition after reopen")
+	doc.clear_preview()
+	var export_target := scratch.path_join("mask-ops-persistence-export")
+	check(writer.export_native(doc, export_target), "persist: native export: " + writer.error)
+	var reimport := Package.new()
+	check(reimport.open(export_target.path_join(doc.package.source_path.get_file())), "persist: reimport native TER")
+	var terrain_after = reimport.terrain
+	if terrain_after != null:
+		var expected_h := float(expected_heights.get(sample, doc.base_heights[sample]))
+		check(absf(terrain_after.heights[sample] - expected_h) < 0.01, "persist: native height matches mask op composition")
+		var expected_color_word := int(expected_colors.get(sample, terrain.source_material_value(Terrain.Layer.COLOR, sample)))
+		check(terrain_after.material_value(Terrain.Layer.COLOR, sample) == expected_color_word,
+			"persist: native RGB matches mask op composition")
+
+
+## T-60 P0: real UI actions must dispatch to the domain-specific API with
+## selected-layer identity and refresh the viewport through the panel signal.
+func test_mask_actions_ui_dispatch(fixture: String) -> void:
+	var doc := fresh_document(fixture, "mask-actions-ui")
+	check(doc.add_color_layer() == 0, "ui: add color layer")
+	check(doc.add_color_mask(0, 0.25), "ui: add color mask")
+	check(doc.add_sculpt_layer() == 0, "ui: add sculpt layer")
+	check(doc.add_sculpt_mask(0, 0.25), "ui: add sculpt mask")
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	var messages: Array[String] = []
+	panel.mask_actions_applied.connect(func(_domain: String, msg: String): messages.append(msg))
+	var popup: PopupMenu = panel.color_mask_actions.get_popup()
+	check(popup.item_count == 4, "ui: four mask actions wired")
+	check(popup.get_item_text(0) == "Fill White" and popup.get_item_text(1) == "Fill Black" \
+		and popup.get_item_text(2) == "Clear Overrides" and popup.get_item_text(3) == "Invert",
+		"ui: mask action labels match commands")
+	check(not panel.color_mask_actions.disabled and not panel.sculpt_mask_actions.disabled,
+		"ui: mask actions enabled for masked layers")
+	check(not panel.color_mask_gray.disabled and not panel.sculpt_mask_gray.disabled,
+		"ui: Gray View enabled for masked layers")
+	panel._on_mask_action("color", 0)
+	check(is_equal_approx(float(((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["default"]), 1.0),
+		"ui: Fill White reaches color mask")
+	panel._on_mask_action("color", 1)
+	check(is_equal_approx(float(((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["default"]), 0.0),
+		"ui: Fill Black reaches color mask")
+	panel._on_mask_action("color", 3)
+	check(is_equal_approx(float(((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["default"]), 1.0),
+		"ui: Invert reaches color mask")
+	panel._on_mask_action("sculpt", 1)
+	check(is_equal_approx(float(((doc.sculpt_layers[0] as Dictionary)["mask"] as Dictionary)["default"]), 0.0),
+		"ui: Fill Black reaches sculpt mask")
+	panel._on_mask_action("sculpt", 3)
+	check(is_equal_approx(float(((doc.sculpt_layers[0] as Dictionary)["mask"] as Dictionary)["default"]), 1.0),
+		"ui: Invert reaches sculpt mask")
+	check(messages.size() == 5, "ui: one notification per applied mask action")
+	doc.clear_preview()
+	panel.refresh()
+	panel._on_mask_gray_toggled("color", true)
+	check(doc.preview_owner == "mask_grayscale", "ui: Gray View posts grayscale preview")
+	check(panel.is_mask_grayscale_active(), "ui: Gray View checkbox state")
+	panel._on_mask_gray_toggled("color", false)
+	check(doc.preview_owner == "", "ui: Gray View exit clears preview")
+	panel.queue_free()

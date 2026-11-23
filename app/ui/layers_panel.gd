@@ -15,6 +15,8 @@ signal layers_mutated(message: String)
 signal sculpt_preview_requested
 signal sculpt_bake_requested
 signal color_layers_mutated(message: String)
+signal mask_actions_applied(domain: String, message: String)
+signal mask_grayscale_toggled(on: bool)
 
 var document: Document
 var selected_index := 0
@@ -44,6 +46,8 @@ var sculpt_opacity := SliderField.new()
 var sculpt_visible := CheckBox.new()
 var sculpt_mask_btn := Button.new()
 var sculpt_mask_enabled := CheckBox.new()
+var sculpt_mask_actions := MenuButton.new()
+var sculpt_mask_gray := CheckBox.new()
 var color_section: CollapsibleSection
 var color_list := ItemList.new()
 var color_add_btn := Button.new()
@@ -54,6 +58,8 @@ var color_visible := CheckBox.new()
 var color_opacity := SliderField.new()
 var color_mask_btn := Button.new()
 var color_mask_enabled := CheckBox.new()
+var color_mask_actions := MenuButton.new()
+var color_mask_gray := CheckBox.new()
 var color_rename := LineEdit.new()
 var color_status := Label.new()
 var status_label := Label.new()
@@ -157,6 +163,12 @@ func _ready() -> void:
 	sculpt_mask_enabled.text = "Mask On"
 	sculpt_mask_enabled.toggled.connect(_on_sculpt_mask_enabled_toggled)
 	sculpt_mask_row.add_child(sculpt_mask_enabled)
+	_make_mask_actions(sculpt_mask_actions, "sculpt")
+	sculpt_mask_row.add_child(sculpt_mask_actions)
+	sculpt_mask_gray.text = "Gray View"
+	sculpt_mask_gray.tooltip_text = "Show mask strength as grayscale without changing native terrain or layer data."
+	sculpt_mask_gray.toggled.connect(func(on): _on_mask_gray_toggled("sculpt", on))
+	sculpt_mask_row.add_child(sculpt_mask_gray)
 	add_child(sculpt_mask_row)
 
 	color_section = CollapsibleSection.new("Color Layers (non-destructive RGB)", "color-layers", true)
@@ -213,6 +225,12 @@ func _ready() -> void:
 	color_mask_enabled.text = "Mask On"
 	color_mask_enabled.toggled.connect(_on_color_mask_enabled_toggled)
 	color_mask_row.add_child(color_mask_enabled)
+	_make_mask_actions(color_mask_actions, "color")
+	color_mask_row.add_child(color_mask_actions)
+	color_mask_gray.text = "Gray View"
+	color_mask_gray.tooltip_text = "Show mask strength as grayscale without changing native terrain or layer data."
+	color_mask_gray.toggled.connect(func(on): _on_mask_gray_toggled("color", on))
+	color_mask_row.add_child(color_mask_gray)
 	color_section.add_content(color_mask_row)
 	color_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	color_section.add_content(color_status)
@@ -307,8 +325,83 @@ func bind_document(doc: Document, active_index: int = 0) -> void:
 		color_opacity.cancel_gesture()
 	document = doc
 	selected_index = active_index
+	set_mask_grayscale_active(false)
 	set_draft_status(false, false, "")
 	refresh()
+
+
+func _make_mask_actions(menu: MenuButton, domain: String) -> void:
+	menu.text = "Mask Actions"
+	menu.tooltip_text = "Fill, clear or invert the selected layer's mask (one Undo step)."
+	var popup := menu.get_popup()
+	for spec in [["Fill White", 0], ["Fill Black", 1], ["Clear Overrides", 2], ["Invert", 3]]:
+		popup.add_item(String(spec[0]), int(spec[1]))
+	popup.id_pressed.connect(func(id: int): _on_mask_action(domain, id))
+
+
+func is_mask_grayscale_active() -> bool:
+	return sculpt_mask_gray.button_pressed or color_mask_gray.button_pressed
+
+
+func set_mask_grayscale_active(on: bool) -> void:
+	if sculpt_mask_gray.button_pressed == on and color_mask_gray.button_pressed == on:
+		return
+	_rebuilding = true
+	sculpt_mask_gray.set_pressed_no_signal(on)
+	color_mask_gray.set_pressed_no_signal(on)
+	_rebuilding = false
+
+
+func _on_mask_action(domain: String, action: int) -> void:
+	if document == null:
+		return
+	var sculpt := domain == "sculpt"
+	var uid := document.active_sculpt_uid if sculpt else document.active_color_uid
+	var index := document.sculpt_index_by_uid(uid) if sculpt else document.color_index_by_uid(uid)
+	if index < 0:
+		return
+	var layer_data: Dictionary = document.sculpt_layers[index] if sculpt else document.color_layers[index]
+	if uid != int(layer_data["uid"]) or not (layer_data.get("mask", null) is Dictionary):
+		return
+	var ok := false
+	var label := ""
+	match action:
+		0:
+			ok = document.fill_sculpt_mask(index, 1.0) if sculpt else document.fill_color_mask(index, 1.0)
+			label = "Fill White"
+		1:
+			ok = document.fill_sculpt_mask(index, 0.0) if sculpt else document.fill_color_mask(index, 0.0)
+			label = "Fill Black"
+		2:
+			ok = document.clear_sculpt_mask_overrides(index) if sculpt else document.clear_color_mask_overrides(index)
+			label = "Clear Overrides"
+		3:
+			ok = document.invert_sculpt_mask(index) if sculpt else document.invert_color_mask(index)
+			label = "Invert"
+	if not ok:
+		var target_status := sculpt_status if sculpt else color_status
+		target_status.text = "[ERR] " + document.error
+		return
+	refresh()
+	var message := "%s mask %s: %s." % ["Sculpt" if sculpt else "Color", label, String(layer_data.get("name", "layer"))]
+	mask_actions_applied.emit(domain, message)
+
+
+func _on_mask_gray_toggled(domain: String, on: bool) -> void:
+	if _rebuilding or document == null:
+		return
+	if on:
+		set_mask_grayscale_active(domain == "color")
+		if not document.show_mask_grayscale(domain):
+			set_mask_grayscale_active(false)
+			var target_status := sculpt_status if domain == "sculpt" else color_status
+			target_status.text = "[ERR] " + document.error
+			return
+	else:
+		if document.preview_owner == "mask_grayscale":
+			document.clear_preview()
+		set_mask_grayscale_active(false)
+	mask_grayscale_toggled.emit(on)
 
 
 func set_draft_status(has_draft: bool, has_conflict: bool, detail: String = "") -> void:
@@ -348,6 +441,8 @@ func refresh(select_idx: int = -1) -> void:
 		return
 
 	document.ensure_layer_uids()
+	if is_mask_grayscale_active() and document.preview_owner != "mask_grayscale":
+		set_mask_grayscale_active(false)
 	if select_idx >= 0:
 		selected_index = select_idx
 	selected_index = clampi(selected_index, 0, document.layers.size() - 1)
@@ -595,10 +690,13 @@ func _refresh_sculpt_list() -> void:
 		sculpt_visible.set_pressed_no_signal(bool(cur["enabled"]))
 		if not _sculpt_opacity_gesture_active:
 			sculpt_opacity.set_value_no_signal(float(cur["opacity"]))
-		var mask_data: Variant = cur.get("mask", null)
-		sculpt_mask_btn.text = "− Mask" if mask_data != null else "+ Mask"
-		sculpt_mask_enabled.disabled = mask_data == null
-		sculpt_mask_enabled.set_pressed_no_signal(mask_data != null and bool((mask_data as Dictionary)["enabled"]))
+	var mask_data: Variant = null if active < 0 else (document.sculpt_layers[active] as Dictionary).get("mask", null)
+	sculpt_mask_btn.text = "− Mask" if mask_data != null else "+ Mask"
+	sculpt_mask_enabled.disabled = mask_data == null
+	sculpt_mask_actions.disabled = mask_data == null
+	sculpt_mask_gray.disabled = mask_data == null and not sculpt_mask_gray.button_pressed
+	sculpt_mask_enabled.set_pressed_no_signal(mask_data != null and bool((mask_data as Dictionary)["enabled"]))
+
 
 
 func _on_sculpt_selected(index: int) -> void:
@@ -787,11 +885,15 @@ func _refresh_color_list() -> void:
 	color_opacity.editable = active >= 0
 	color_mask_btn.disabled = active < 0
 	color_mask_enabled.disabled = active < 0
+	color_mask_actions.disabled = active < 0
+	color_mask_gray.disabled = active < 0 and not color_mask_gray.button_pressed
 	if active >= 0:
 		var cur: Dictionary = document.color_layers[active]
 		var mask_data: Variant = cur.get("mask", null)
 		color_mask_btn.text = "− Mask" if mask_data != null else "+ Mask"
 		color_mask_enabled.disabled = mask_data == null
+		color_mask_actions.disabled = mask_data == null
+		color_mask_gray.disabled = mask_data == null and not color_mask_gray.button_pressed
 		color_mask_enabled.set_pressed_no_signal(mask_data != null and bool((mask_data as Dictionary)["enabled"]))
 		color_visible.set_pressed_no_signal(bool(cur["enabled"]))
 		if not _color_opacity_gesture_active:
