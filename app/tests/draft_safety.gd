@@ -173,6 +173,11 @@ func run() -> void:
 	test_grayscale_cancel_releases_context(args[0])
 	test_grayscale_history_removes_displayed_mask(args[0])
 	test_top_view_grayscale_parity(args[0])
+	test_grayscale_restore_snapshot_integrity(args[0])
+	test_grayscale_domain_switch_keeps_restore(args[0])
+	test_native_stroke_logical_preview_admission(args[0])
+	test_cross_domain_gesture_admission(args[0])
+	test_sculpt_opacity_reentrant_begin(args[0])
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -3101,3 +3106,252 @@ func test_top_view_grayscale_parity(fixture: String) -> void:
 	check(_top_pixel(top, Vector2i.ZERO, 0, 0).is_equal_approx(tiles_pixel),
 		"top gray: Tile shading restored after Gray")
 	top.queue_free()
+
+
+## T-63 P0: entering Gray View from a composed visualization must snapshot that
+## visualization for the whole session. show_mask_grayscale() -> show_preview()
+## -> clear_preview() -> _reset_grayscale_state() used to wipe the freshly
+## captured restore fields before the visualization was even visible, so exit
+## fell back to the Gray domain instead of the owner the user came from.
+func test_grayscale_restore_snapshot_integrity(fixture: String) -> void:
+	var doc := fresh_document(fixture, "gray-restore-integrity")
+	var terrain: Terrain = doc.package.terrain
+	var sample := 200 * terrain.dimensions.x + 200
+	check(doc.add_sculpt_layer() == 0, "gray restore: sculpt layer")
+	check(doc.sculpt_dab(Vector2(200.0, 200.0), 4.0, 20.0, Document.BrushShape.CIRCLE),
+		"gray restore: sculpt delta")
+	check(doc.add_sculpt_mask(0, 1.0), "gray restore: sculpt mask")
+	check(doc.sculpt_preview(), "gray restore: sculpt composition")
+	check(doc.preview_owner == "sculpt" and doc.has_preview(), "gray restore: sculpt owns the document")
+	var sculpt_height := terrain.heights[sample]
+	check(doc.add_color_layer() == 0, "gray restore: color layer")
+	check(doc.add_color_mask(0, 0.5), "gray restore: color mask")
+	var history := doc.undo_stack.size()
+	check(doc.show_mask_grayscale("color"), "gray restore: color gray shown from a sculpt composition")
+	check(String(doc._grayscale_restore_owner) == "sculpt",
+		"gray restore: incoming owner survives the gray entry (got '%s')" % String(doc._grayscale_restore_owner))
+	check(doc._grayscale_restore_sculpt, "gray restore: sculpt composition flag survives the gray entry")
+	check(not (doc._grayscale_restore_values as Dictionary).is_empty(),
+		"gray restore: incoming heights survive the gray entry")
+	var exited := doc.exit_mask_grayscale()
+	check(exited == "sculpt", "gray restore: exit reports the original owner (got '%s')" % exited)
+	check(doc.preview_owner == "sculpt",
+		"gray restore: original sculpt owner restored (got '%s')" % doc.preview_owner)
+	check(absf(terrain.heights[sample] - sculpt_height) < 0.01,
+		"gray restore: original heights restored (%.3f vs %.3f)" % [terrain.heights[sample], sculpt_height])
+	check(not terrain.grayscale_active and doc.mask_grayscale_uid() == -1,
+		"gray restore: gray visualization released after exit")
+	check(String(doc._grayscale_restore_owner) == "" and (doc._grayscale_restore_values as Dictionary).is_empty()
+			and (doc._grayscale_restore_materials as Dictionary).is_empty(),
+		"gray restore: restore snapshots released after exit")
+	check(doc.undo_stack.size() == history, "gray restore: visualization switching records no Undo")
+
+	# Mirror direction: a Color composition entered through Sculpt Gray must come
+	# back as the same Color composition, RGB samples included.
+	var mirror := fresh_document(fixture, "gray-restore-mirror")
+	var mirror_terrain: Terrain = mirror.package.terrain
+	check(mirror.add_color_layer() == 0, "gray mirror: color layer")
+	check(mirror.add_color_mask(0, 1.0), "gray mirror: color mask")
+	check(mirror.color_dab(Vector2(200.0, 200.0), 4.0, 0xff0000, Document.BrushShape.CIRCLE),
+		"gray mirror: RGB dab")
+	check(mirror.color_preview(), "gray mirror: color composition")
+	var composed_rgb := mirror_terrain.material_value(Terrain.Layer.COLOR, sample)
+	check(mirror.add_sculpt_layer() == 0, "gray mirror: sculpt layer")
+	check(mirror.add_sculpt_mask(0, 0.0), "gray mirror: sculpt mask")
+	var mirror_history := mirror.undo_stack.size()
+	check(mirror.show_mask_grayscale("sculpt"), "gray mirror: sculpt gray shown from a color composition")
+	check(String(mirror._grayscale_restore_owner) == "color",
+		"gray mirror: incoming color owner survives the gray entry (got '%s')" % String(mirror._grayscale_restore_owner))
+	check(mirror._grayscale_restore_color, "gray mirror: color composition flag survives the gray entry")
+	var mirror_exit := mirror.exit_mask_grayscale()
+	check(mirror_exit == "color", "gray mirror: exit reports the original owner (got '%s')" % mirror_exit)
+	check(mirror.preview_owner == "color",
+		"gray mirror: original color owner restored (got '%s')" % mirror.preview_owner)
+	check(mirror_terrain.material_value(Terrain.Layer.COLOR, sample) == composed_rgb,
+		"gray mirror: original RGB restored")
+	check(mirror.undo_stack.size() == mirror_history, "gray mirror: visualization switching records no Undo")
+
+
+## T-63 P0: one Gray session may switch domains. The snapshot of the
+## visualization the user entered from must survive that switch, so leaving the
+## session still returns to the original owner.
+func test_grayscale_domain_switch_keeps_restore(fixture: String) -> void:
+	var doc := fresh_document(fixture, "gray-domain-switch")
+	var terrain: Terrain = doc.package.terrain
+	var sample := 200 * terrain.dimensions.x + 200
+	check(doc.add_sculpt_layer() == 0, "gray switch: sculpt layer")
+	check(doc.sculpt_dab(Vector2(200.0, 200.0), 4.0, 20.0, Document.BrushShape.CIRCLE),
+		"gray switch: sculpt delta")
+	check(doc.add_sculpt_mask(0, 1.0), "gray switch: sculpt mask")
+	check(doc.sculpt_preview(), "gray switch: sculpt composition")
+	var sculpt_height := terrain.heights[sample]
+	check(doc.add_color_layer() == 0, "gray switch: color layer")
+	check(doc.add_color_mask(0, 0.5), "gray switch: color mask")
+	check(doc.show_mask_grayscale("color"), "gray switch: color gray")
+	check(doc.show_mask_grayscale("sculpt"), "gray switch: sculpt gray in the same session")
+	check(doc.mask_grayscale_domain() == "sculpt", "gray switch: document follows the new domain")
+	check(String(doc._grayscale_restore_owner) == "sculpt",
+		"gray switch: incoming owner survives a domain switch (got '%s')" % String(doc._grayscale_restore_owner))
+	check(doc._grayscale_restore_sculpt, "gray switch: incoming composition flag survives a domain switch")
+	var exited := doc.exit_mask_grayscale()
+	check(exited == "sculpt", "gray switch: exit reports the original owner (got '%s')" % exited)
+	check(doc.preview_owner == "sculpt",
+		"gray switch: original sculpt owner restored (got '%s')" % doc.preview_owner)
+	check(absf(terrain.heights[sample] - sculpt_height) < 0.01, "gray switch: original heights restored")
+	check(String(doc._grayscale_restore_owner) == "", "gray switch: snapshots released after exit")
+
+
+## T-63 P0: native terrain and water strokes must refuse an active logical
+## preview context, not only a populated preview buffer. Gray View and an empty
+## non-destructive composition own the surface with has_preview() == false.
+func test_native_stroke_logical_preview_admission(fixture: String) -> void:
+	var doc := fresh_document(fixture, "native-logical-admission")
+	var terrain: Terrain = doc.package.terrain
+	check(doc.add_color_layer() == 0, "native admit: color layer")
+	check(doc.add_color_mask(0, 1.0), "native admit: full color mask")
+	check(doc.show_mask_grayscale("color"), "native admit: color gray shown")
+	check(not doc.has_preview() and doc.has_active_preview_context(),
+		"native admit: gray context is logically active with empty buffers")
+	var revision := doc.edit_revision
+	var history := doc.undo_stack.size()
+	check(not doc.begin_stroke(Terrain.Layer.HEIGHT), "native admit: height stroke refused under Gray View")
+	check(not doc.stroke_active, "native admit: refusal starts no terrain transaction")
+	check(not doc.begin_water_stroke(), "native admit: water stroke refused under Gray View")
+	check(not doc.water_stroke_active, "native admit: refusal starts no water transaction")
+	check(doc.preview_owner == "mask_grayscale" and terrain.grayscale_active,
+		"native admit: gray ownership and overlay kept")
+	check(doc.edit_revision == revision and doc.undo_stack.size() == history,
+		"native admit: refusals mutate nothing")
+
+	# Empty Color composition: ownership without a single changed sample.
+	var color_doc := fresh_document(fixture, "native-empty-color")
+	check(color_doc.add_color_layer() == 0, "native admit: empty color layer")
+	check(color_doc.add_color_mask(0, 1.0), "native admit: empty color mask")
+	check(color_doc.color_preview(), "native admit: empty color composition")
+	check(color_doc.preview_owner == "color" and color_doc.has_active_preview_context()
+			and not color_doc.has_preview(),
+		"native admit: empty color composition owns the document")
+	check(not color_doc.begin_stroke(Terrain.Layer.HEIGHT),
+		"native admit: height stroke refused under an empty color composition")
+	check(not color_doc.begin_water_stroke(),
+		"native admit: water stroke refused under an empty color composition")
+	check(color_doc.preview_owner == "color", "native admit: color ownership kept")
+
+	# Empty Sculpt composition: nothing is posted, the composition still owns.
+	var sculpt_doc := fresh_document(fixture, "native-empty-sculpt")
+	check(sculpt_doc.add_sculpt_layer() == 0, "native admit: sculpt layer")
+	check(sculpt_doc.sculpt_dab(Vector2(220.0, 220.0), 8.0, 20.0, Document.BrushShape.CIRCLE),
+		"native admit: sculpt delta")
+	check(sculpt_doc.add_sculpt_mask(0, 0.0), "native admit: default-zero sculpt mask")
+	check(sculpt_doc.sculpt_preview(), "native admit: empty sculpt composition")
+	check(sculpt_doc.has_active_preview_context() and not sculpt_doc.has_preview(),
+		"native admit: empty sculpt composition owns the document")
+	check(not sculpt_doc.begin_water_stroke(), "native admit: water stroke refused under an empty sculpt composition")
+	check(not sculpt_doc.begin_stroke(Terrain.Layer.HEIGHT),
+		"native admit: height stroke refused under an empty sculpt composition")
+	check(sculpt_doc.preview_owner == "sculpt", "native admit: sculpt ownership kept")
+
+	# Positive control: with no preview context the native strokes still start.
+	var plain := fresh_document(fixture, "native-plain-admission")
+	check(plain.begin_stroke(Terrain.Layer.HEIGHT), "native admit: stroke admitted without a preview context")
+	plain.end_stroke()
+	check(plain.begin_water_stroke(), "native admit: water stroke admitted without a preview context")
+	plain.end_water_stroke(Terrain.Layer.COLOR)
+
+
+## T-63 P0: staged opacity gestures are document-level transactions. A gesture
+## started in one domain must refuse a stroke admitted by the other domain, and
+## native/water strokes must refuse both.
+func test_cross_domain_gesture_admission(fixture: String) -> void:
+	var doc := fresh_document(fixture, "cross-domain-gesture")
+	check(doc.add_sculpt_layer() == 0, "gesture: sculpt layer")
+	check(doc.add_sculpt_mask(0, 0.2), "gesture: sculpt mask")
+	check(doc.add_color_layer() == 0, "gesture: color layer")
+	check(doc.add_color_mask(0, 0.2), "gesture: color mask")
+	var sculpt_uid := int((doc.sculpt_layers[0] as Dictionary)["uid"])
+	var color_uid := int((doc.color_layers[0] as Dictionary)["uid"])
+	var history := doc.undo_stack.size()
+	var color_before: Variant = (doc.color_layers[0] as Dictionary).duplicate(true)
+	var sculpt_before: Variant = (doc.sculpt_layers[0] as Dictionary).duplicate(true)
+	check(doc.begin_sculpt_opacity_preview(0), "gesture: begin sculpt opacity")
+	check(doc._sculpt_opacity_preview_uid == sculpt_uid and not doc.has_preview(),
+		"gesture: staged sculpt gesture posts no preview")
+	check(not doc.begin_color_mask_stroke(), "gesture: sculpt gesture refuses color mask stroke")
+	check(not doc.color_mask_stroke_active, "gesture: refusal starts no color mask transaction")
+	check(not doc.begin_color_stroke(), "gesture: sculpt gesture refuses color stroke")
+	check(not doc.color_stroke_active, "gesture: refusal starts no color stroke transaction")
+	check(not doc.begin_stroke(Terrain.Layer.HEIGHT), "gesture: sculpt gesture refuses native height stroke")
+	check(not doc.stroke_active, "gesture: refusal starts no native transaction")
+	check(not doc.begin_water_stroke(), "gesture: sculpt gesture refuses water stroke")
+	check(not doc.water_stroke_active, "gesture: refusal starts no water transaction")
+	check((doc.color_layers[0] as Dictionary) == color_before and (doc.sculpt_layers[0] as Dictionary) == sculpt_before,
+		"gesture: refusals leave both layers intact")
+	check(doc.undo_stack.size() == history, "gesture: refusals record no history")
+	check(doc.commit_sculpt_opacity_preview(sculpt_uid, 0.6), "gesture: own commit stays legal")
+	check(doc._sculpt_opacity_preview_uid == -1, "gesture: own commit releases the gesture")
+	check(doc.undo_stack.size() == history + 1, "gesture: own commit records exactly one Undo")
+
+	# Mirror direction: a staged Color gesture owns the document too.
+	var mirror := fresh_document(fixture, "cross-domain-gesture-mirror")
+	check(mirror.add_sculpt_layer() == 0, "gesture mirror: sculpt layer")
+	check(mirror.add_sculpt_mask(0, 0.2), "gesture mirror: sculpt mask")
+	check(mirror.add_color_layer() == 0, "gesture mirror: color layer")
+	check(mirror.add_color_mask(0, 0.2), "gesture mirror: color mask")
+	var mirror_color_uid := int((mirror.color_layers[0] as Dictionary)["uid"])
+	var mirror_sculpt_uid := int((mirror.sculpt_layers[0] as Dictionary)["uid"])
+	var mirror_history := mirror.undo_stack.size()
+	var mirror_color_before: Variant = (mirror.color_layers[0] as Dictionary).duplicate(true)
+	var mirror_sculpt_before: Variant = (mirror.sculpt_layers[0] as Dictionary).duplicate(true)
+	check(mirror.begin_color_opacity_preview(0), "gesture mirror: begin color opacity")
+	check(mirror._color_opacity_preview_uid == mirror_color_uid and not mirror.has_preview(),
+		"gesture mirror: staged color gesture posts no preview")
+	check(not mirror.begin_sculpt_mask_stroke(), "gesture mirror: color gesture refuses sculpt mask stroke")
+	check(not mirror.sculpt_mask_stroke_active, "gesture mirror: refusal starts no sculpt mask transaction")
+	check(not mirror.begin_sculpt_stroke(), "gesture mirror: color gesture refuses sculpt stroke")
+	check(not mirror.sculpt_stroke_active, "gesture mirror: refusal starts no sculpt stroke transaction")
+	check(not mirror.begin_stroke(Terrain.Layer.HEIGHT), "gesture mirror: color gesture refuses native height stroke")
+	check(not mirror.stroke_active, "gesture mirror: refusal starts no native transaction")
+	check(not mirror.begin_water_stroke(), "gesture mirror: color gesture refuses water stroke")
+	check(not mirror.water_stroke_active, "gesture mirror: refusal starts no water transaction")
+	check((mirror.color_layers[0] as Dictionary) == mirror_color_before
+			and (mirror.sculpt_layers[0] as Dictionary) == mirror_sculpt_before,
+		"gesture mirror: refusals leave both layers intact")
+	check(mirror.undo_stack.size() == mirror_history, "gesture mirror: refusals record no history")
+	check(mirror.commit_color_opacity_preview(mirror_color_uid, 0.7), "gesture mirror: own color commit stays legal")
+	check(mirror._color_opacity_preview_uid == -1, "gesture mirror: own color commit releases the gesture")
+	check(mirror.undo_stack.size() == mirror_history + 1, "gesture mirror: own color commit records one Undo")
+	check(mirror.begin_sculpt_opacity_preview(0), "gesture mirror: sculpt gesture admitted after the commit")
+	mirror.cancel_sculpt_opacity_preview(mirror_sculpt_uid)
+
+
+## T-63 P1: a second BEGIN during an unfinished Sculpt opacity gesture must be
+## refused outright: the original staged identity, value and commit path stay
+## exactly as they were, mirroring the Color domain contract.
+func test_sculpt_opacity_reentrant_begin(fixture: String) -> void:
+	var doc := fresh_document(fixture, "sculpt-opacity-reentrancy")
+	check(doc.add_sculpt_layer() == 0, "reentrant: first sculpt layer")
+	check(doc.sculpt_dab(Vector2(220.0, 220.0), 8.0, 20.0, Document.BrushShape.CIRCLE),
+		"reentrant: sculpt delta")
+	check(doc.add_sculpt_layer() == 1, "reentrant: second sculpt layer")
+	var first_uid := int((doc.sculpt_layers[0] as Dictionary)["uid"])
+	var second_uid := int((doc.sculpt_layers[1] as Dictionary)["uid"])
+	var second_before: float = float((doc.sculpt_layers[1] as Dictionary)["opacity"])
+	var history := doc.undo_stack.size()
+	check(doc.begin_sculpt_opacity_preview(0), "reentrant: first BEGIN")
+	check(doc._sculpt_opacity_preview_uid == first_uid, "reentrant: gesture identity staged")
+	check(doc.preview_sculpt_layer_opacity(first_uid, 0.4), "reentrant: staged value 0.4")
+	var staged: float = float(doc._sculpt_opacity_preview_value)
+	check(not doc.begin_sculpt_opacity_preview(1), "reentrant: second BEGIN refused")
+	check(doc._sculpt_opacity_preview_uid == first_uid, "reentrant: original gesture identity preserved")
+	check(is_equal_approx(float(doc._sculpt_opacity_preview_value), staged), "reentrant: original staged value preserved")
+	check(not doc.preview_sculpt_layer_opacity(second_uid, 0.9), "reentrant: foreign staged value refused")
+	check(is_equal_approx(float((doc.sculpt_layers[1] as Dictionary)["opacity"]), second_before),
+		"reentrant: refused layer untouched")
+	check(doc.commit_sculpt_opacity_preview(first_uid, 0.5), "reentrant: original commit still legal after refusal")
+	check(is_equal_approx(float((doc.sculpt_layers[0] as Dictionary)["opacity"]), 0.5),
+		"reentrant: original gesture committed")
+	check(is_equal_approx(float((doc.sculpt_layers[1] as Dictionary)["opacity"]), second_before),
+		"reentrant: second layer never edited")
+	check(doc.undo_stack.size() == history + 1, "reentrant: exactly one Undo for the original gesture")
+	check(doc.begin_sculpt_opacity_preview(1), "reentrant: BEGIN admitted after the commit")
+	doc.cancel_sculpt_opacity_preview(second_uid)

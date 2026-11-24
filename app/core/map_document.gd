@@ -150,7 +150,13 @@ func has_active_edit_transaction() -> bool:
 ## Staged numeric gestures own the document until their explicit commit/cancel.
 ## Structural layer mutations must not serialize against a partly edited value.
 func has_active_edit_gesture() -> bool:
-	return has_active_edit_transaction() or _color_opacity_preview_uid >= 0 or _sculpt_opacity_preview_uid >= 0
+	return has_active_edit_transaction() or has_staged_opacity_gesture()
+
+
+## A staged opacity gesture belongs to the document, not to its domain: the
+## other domain's strokes and any second gesture must refuse while one is open.
+func has_staged_opacity_gesture() -> bool:
+	return _color_opacity_preview_uid >= 0 or _sculpt_opacity_preview_uid >= 0
 
 
 func open(path: String) -> bool:
@@ -1011,7 +1017,7 @@ func invert_color_mask(index: int) -> bool:
 
 
 func begin_color_mask_stroke() -> bool:
-	if package == null or has_active_edit_transaction() or _color_opacity_preview_uid >= 0:
+	if package == null or has_active_edit_transaction() or has_staged_opacity_gesture():
 		return fail("Finish the current edit before painting a color mask.")
 	if has_active_preview_context() and preview_owner != "color" and not _color_composition_active:
 		return fail("Cancel the foreign preview before painting a color mask.")
@@ -1122,8 +1128,8 @@ func begin_color_opacity_preview(index: int) -> bool:
 		return fail("Invalid color layer opacity gesture.")
 	if has_active_edit_transaction() or _color_live_preview:
 		return fail("Finish the current stroke before editing color opacity.")
-	if _color_opacity_preview_uid >= 0:
-		return fail("Finish the current color opacity gesture first.")
+	if has_staged_opacity_gesture():
+		return fail("Finish the current opacity gesture first.")
 	if has_active_preview_context() and preview_owner != "color":
 		return fail("Cancel the foreign preview before editing color opacity.")
 	_color_opacity_preview_uid = int((color_layers[index] as Dictionary)["uid"])
@@ -1235,7 +1241,7 @@ func color_index_by_uid(uid: int) -> int:
 ## RGB words and coverage into the active layer's sparse dictionary; rollback
 ## restores only touched samples. Native color_edits are never written.
 func begin_color_stroke() -> bool:
-	if package == null or has_active_edit_transaction() or _color_opacity_preview_uid >= 0:
+	if package == null or has_active_edit_transaction() or has_staged_opacity_gesture():
 		return fail("Finish the current stroke or opacity gesture before color layer painting.")
 	if has_active_preview_context() and preview_owner != "color":
 		return fail("Cancel the foreign preview before color layer painting.")
@@ -1553,6 +1559,10 @@ func begin_sculpt_opacity_preview(index: int) -> bool:
 		return fail("Invalid sculpt layer opacity gesture.")
 	if has_active_edit_transaction():
 		return fail("Finish the current stroke before editing sculpt opacity.")
+	# Reentrant BEGIN would replace the staged identity and value of the gesture
+	# the slider already owns; the Color domain enforces the same contract.
+	if has_staged_opacity_gesture():
+		return fail("Finish the current opacity gesture first.")
 	if has_active_preview_context() and preview_owner != "sculpt":
 		return fail("Cancel the foreign preview before editing sculpt opacity.")
 	_sculpt_opacity_preview_uid = int((sculpt_layers[index] as Dictionary)["uid"])
@@ -1678,9 +1688,8 @@ func sculpt_index_by_uid(uid: int) -> int:
 ## layer state; only end_sculpt_stroke() records history. Cancel restores the
 ## snapshot taken at BEGIN and records nothing.
 func begin_sculpt_stroke() -> bool:
-	if package == null or stroke_active or water_stroke_active or sculpt_stroke_active \
-		or sculpt_mask_stroke_active or color_stroke_active or color_mask_stroke_active \
-		or external_transaction or (has_active_preview_context() and preview_owner != "sculpt"):
+	if package == null or has_active_edit_transaction() or has_staged_opacity_gesture() \
+			or (has_active_preview_context() and preview_owner != "sculpt"):
 		return fail("Finish the current stroke and cancel previews before sculpting.")
 	if sculpt_index_by_uid(active_sculpt_uid) < 0:
 		return fail("Create or activate a sculpt layer first.")
@@ -1970,7 +1979,7 @@ func _mask_stroke_live_base(index: int) -> float:
 ## foreign preview, another stroke or a staged opacity gesture all refuse, but
 ## an existing sculpt-owned preview is compatible and may stay visible.
 func begin_sculpt_mask_stroke() -> bool:
-	if package == null or has_active_edit_transaction() or _sculpt_opacity_preview_uid >= 0:
+	if package == null or has_active_edit_transaction() or has_staged_opacity_gesture():
 		return fail("Finish the current edit before painting a sculpt mask.")
 	if has_active_preview_context() and preview_owner != "sculpt" and not _sculpt_live_preview:
 		return fail("Cancel the foreign preview before painting a sculpt mask.")
@@ -2178,9 +2187,11 @@ func bake_sculpt_layers() -> bool:
 
 
 func begin_stroke(layer := Terrain.Layer.HEIGHT) -> bool:
-	if has_active_edit_transaction():
+	if has_active_edit_gesture():
 		return fail("Finish the current edit before painting terrain.")
-	if has_preview():
+	# Gray View and empty non-destructive compositions own the surface while
+	# has_preview() is false, so native admission reads the logical context.
+	if has_active_preview_context():
 		return fail("Clear the terrain preview before painting terrain.")
 	stroke_active = true
 	stroke_layer = layer
@@ -3221,9 +3232,9 @@ func set_water_cover(layer: int, block: int, value: bool) -> void:
 
 
 func begin_water_stroke() -> bool:
-	if has_active_edit_transaction():
+	if has_active_edit_gesture():
 		return fail("Finish the current edit before painting water.")
-	if has_preview():
+	if has_active_preview_context():
 		return fail("Clear the terrain preview before painting water.")
 	water_stroke = {}
 	water_stroke_active = true
@@ -4212,15 +4223,26 @@ func mask_grayscale_uid() -> int:
 	return _grayscale_uid if _grayscale_mask_active else -1
 
 
-func _reset_grayscale_state() -> void:
+## Gray View identity (which mask is displayed) and the visualization snapshot
+## captured on entry have different lifetimes: switching the Gray domain
+## replaces the former and must keep the latter until the session ends.
+func _reset_grayscale_view_state() -> void:
 	_grayscale_mask_active = false
 	_grayscale_domain = ""
 	_grayscale_uid = -1
+
+
+func _reset_grayscale_restore_state() -> void:
 	_grayscale_restore_owner = ""
 	_grayscale_restore_values = {}
 	_grayscale_restore_materials = {}
 	_grayscale_restore_color = false
 	_grayscale_restore_sculpt = false
+
+
+func _reset_grayscale_state() -> void:
+	_reset_grayscale_view_state()
+	_reset_grayscale_restore_state()
 
 
 func _grayscale_layer_index(domain: String) -> int:
@@ -4246,7 +4268,8 @@ func show_mask_grayscale(domain: String) -> bool:
 	var index := _grayscale_layer_index(domain)
 	if index < 0:
 		return fail("Select a layer with a mask for this grayscale domain.")
-	var refreshing := _grayscale_mask_active and _grayscale_domain == domain
+	var continuing := _grayscale_mask_active
+	var refreshing := continuing and _grayscale_domain == domain
 	if not refreshing and has_active_preview_context() and preview_owner != "mask_grayscale":
 		if preview_owner != "color" and preview_owner != "sculpt":
 			return fail("Cancel the foreign preview before showing mask grayscale.")
@@ -4266,7 +4289,10 @@ func show_mask_grayscale(domain: String) -> bool:
 		_grayscale_restore_materials = restore_materials
 		_grayscale_restore_color = restore_color
 		_grayscale_restore_sculpt = restore_sculpt
-	elif not refreshing:
+	elif not refreshing and not continuing:
+		# A fresh session from no composition at all has nothing to restore. A
+		# running session only switches which mask it displays, so the snapshot of
+		# the visualization the user entered from must survive the switch.
 		_reset_grayscale_state()
 	var terrain := package.terrain
 	var overlay := PackedByteArray()
@@ -4357,8 +4383,22 @@ func show_preview(values: Dictionary, materials := {}, owner := "") -> bool:
 		return fail("Finish the active stroke before showing a terrain preview.")
 	if _grayscale_mask_active and owner != "mask_grayscale":
 		return fail("Exit Grayscale Mask View before posting another preview.")
-		return fail("Finish the active stroke before showing a terrain preview.")
+	# Gray View refreshes its own buffers through this path. The internal buffer
+	# swap must not destroy the session snapshot it is rendering from, so the
+	# restore context is carried across the clear and republished afterwards.
+	var keep_grayscale_restore := owner == "mask_grayscale"
+	var restore_owner := _grayscale_restore_owner
+	var restore_values := _grayscale_restore_values
+	var restore_materials := _grayscale_restore_materials
+	var restore_color := _grayscale_restore_color
+	var restore_sculpt := _grayscale_restore_sculpt
 	clear_preview()
+	if keep_grayscale_restore:
+		_grayscale_restore_owner = restore_owner
+		_grayscale_restore_values = restore_values
+		_grayscale_restore_materials = restore_materials
+		_grayscale_restore_color = restore_color
+		_grayscale_restore_sculpt = restore_sculpt
 	error = ""
 	preview_owner = owner
 	preview_source_revision = document_id_source_revision()
