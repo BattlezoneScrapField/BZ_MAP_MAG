@@ -8,7 +8,11 @@ param(
     [switch] $WithGpu,
     [switch] $IncludeGame,
     [switch] $RequireGame,
-    [string] $ReportPath
+    [string] $ReportPath,
+    # Per-stage wall-clock cap. The FAST asset stage runs a headless Godot asset
+    # scan whose duration follows disk temperature, so a slower host needs room
+    # beyond the historical 240 s without weakening any check.
+    [int] $StageTimeoutMs = 240000
 )
 
 $ErrorActionPreference = 'Stop'
@@ -164,8 +168,9 @@ function Invoke-PsScriptStage(
     [string] $StageLevel,
     [string] $ScriptPath,
     [string[]] $ArgsList = @(),
-    [int] $StageTimeoutMs = 240000
+    [int] $StageTimeoutMs = 0
 ) {
+    if ($StageTimeoutMs -le 0) { $StageTimeoutMs = $script:StageTimeoutMs }
     $stageDir = (New-Item -ItemType Directory -Path (Join-Path $runRoot $Name) -Force).FullName
     $logFile = Join-Path $stageDir 'stage.log'
     $psExe = (Get-Command powershell.exe).Source
