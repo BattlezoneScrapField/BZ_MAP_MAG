@@ -10,6 +10,7 @@ const Water := preload("res://formats/water_v5.gd")
 const SkyEnv := preload("res://formats/sky_env.gd")
 const Sculpt := preload("res://core/sculpt_layers.gd")
 const ColorLayers := preload("res://core/color_layers.gd")
+const MaskClipboard := preload("res://core/mask_clipboard.gd")
 const SlopeShapes := preload("res://core/slope_shapes.gd")
 const VrvShapes := preload("res://core/vrv_shapes.gd")
 const ModRegistry := preload("res://core/mod_registry.gd")
@@ -1869,6 +1870,106 @@ func sculpt_dab(point: Vector2, radius_m: float, amount: float, shape := BrushSh
 		cancel_sculpt_stroke()
 		return false
 	return end_sculpt_stroke()
+
+
+# --- Selected mask clipboard: copy / paste / duplicate ------------------------
+
+static func mask_domain_valid(domain: String) -> bool:
+	return domain == "color" or domain == "sculpt"
+
+
+func _mask_layer_index(domain: String, index: int) -> int:
+	if domain == "color":
+		return index if index >= 0 and index < color_layers.size() else -1
+	if domain == "sculpt":
+		return index if index >= 0 and index < sculpt_layers.size() else -1
+	return -1
+
+
+## Read-only Copy: no mutation, no history, no reference kept into the live
+## layer stack. The payload carries the domain and terrain shape it came from.
+func copy_mask(domain: String, index: int) -> Dictionary:
+	if package == null or not mask_domain_valid(domain):
+		fail("Open a map before copying a mask.")
+		return {}
+	if _mask_layer_index(domain, index) < 0:
+		fail("Invalid mask layer index.")
+		return {}
+	var layer_data: Dictionary = (color_layers[index] if domain == "color" else sculpt_layers[index]) as Dictionary
+	var mask_data: Variant = layer_data.get("mask", null)
+	if not mask_data is Dictionary:
+		fail("The selected layer has no mask.")
+		return {}
+	return MaskClipboard.capture(domain, mask_data as Dictionary, package.terrain.dimensions)
+
+
+## Paste is one Undo step, or none at all for a no-op. A payload from another
+## domain, another terrain shape or with malformed data is refused before any
+## layer state is touched. Cross-domain paste stays refused: both domains use
+## the same sample addressing, but the semantics are proven separately per
+## domain and silent contamination is the worse failure.
+func paste_mask(domain: String, index: int, payload: Dictionary) -> bool:
+	if package == null or not mask_domain_valid(domain):
+		return fail("Open a map before pasting a mask.")
+	if has_active_edit_gesture():
+		return fail("Finish the current edit gesture before pasting a mask.")
+	if has_active_preview_context() and preview_owner != "mask_grayscale" and preview_owner != domain:
+		return fail("Cancel the foreign preview before pasting a mask.")
+	if _mask_layer_index(domain, index) < 0:
+		return fail("Invalid mask layer index.")
+	var terrain := package.terrain
+	if not MaskClipboard.validate(payload, domain, terrain.dimensions, terrain.heights.size()):
+		return fail("The copied mask does not match this layer's domain or terrain.")
+	var state: Array = _color_snapshot() if domain == "color" else _sculpt_snapshot()
+	var target: Dictionary = state[index]
+	if not target.get("mask", null) is Dictionary:
+		return fail("The selected layer has no mask.")
+	var replacement := MaskClipboard.to_mask(payload)
+	if (target["mask"] as Dictionary) == replacement:
+		return true
+	target["mask"] = replacement
+	if domain == "color":
+		return _commit_color_layers(state, active_color_uid)
+	return _commit_sculpt_layers(state, active_sculpt_uid)
+
+
+## Duplicate Mask creates an independent layer in the same domain carrying a
+## deep copy of the selected mask, so two layers never share one mutable mask
+## dictionary. The new layer becomes the active one and the whole operation is
+## a single Undo step.
+func duplicate_mask_layer(domain: String, index: int) -> int:
+	if package == null or not mask_domain_valid(domain):
+		fail("Open a map before duplicating a mask.")
+		return -1
+	if has_active_edit_gesture():
+		fail("Finish the current edit gesture before duplicating a mask.")
+		return -1
+	if _mask_layer_index(domain, index) < 0:
+		fail("Invalid mask layer index.")
+		return -1
+	var payload := copy_mask(domain, index)
+	if payload.is_empty():
+		return -1
+	var color := domain == "color"
+	var limit := ColorLayers.MAX_LAYERS if color else Sculpt.MAX_LAYERS
+	var state: Array = _color_snapshot() if color else _sculpt_snapshot()
+	if state.size() >= limit:
+		fail("The layer stack is full.")
+		return -1
+	var uid := next_color_uid if color else next_sculpt_uid
+	var fresh: Dictionary = ColorLayers.layer(uid) if color else Sculpt.layer(uid)
+	var source_name := String((state[index] as Dictionary).get("name", "layer"))
+	fresh["name"] = (source_name + " mask copy").substr(0, 64)
+	fresh["mask"] = MaskClipboard.to_mask(payload)
+	state.append(fresh)
+	var ok := _commit_color_layers(state, uid) if color else _commit_sculpt_layers(state, uid)
+	if not ok:
+		return -1
+	if color:
+		next_color_uid += 1
+	else:
+		next_sculpt_uid += 1
+	return state.size() - 1
 
 
 # --- Non-destructive sculpt layer masks --------------------------------------

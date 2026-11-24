@@ -15,6 +15,8 @@ const Terrain := preload("res://formats/terrain_v5.gd")
 const LayersPanel := preload("res://ui/layers_panel.gd")
 const TopView := preload("res://render/top_view.gd")
 const BrushPanel := preload("res://tools/brush_panel.gd")
+const MaskClipboard := preload("res://core/mask_clipboard.gd")
+const MaskThumbnail := preload("res://ui/mask_thumbnail.gd")
 
 var failures := 0
 var scratch := ""
@@ -178,6 +180,7 @@ func run() -> void:
 	test_native_stroke_logical_preview_admission(args[0])
 	test_cross_domain_gesture_admission(args[0])
 	test_sculpt_opacity_reentrant_begin(args[0])
+	test_selected_mask_workflow(args[0])
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -2677,10 +2680,14 @@ func test_mask_actions_ui_dispatch(fixture: String) -> void:
 	var messages: Array[String] = []
 	panel.mask_actions_applied.connect(func(_domain: String, msg: String): messages.append(msg))
 	var popup: PopupMenu = panel.color_mask_actions.get_popup()
-	check(popup.item_count == 4, "ui: four mask actions wired")
+	check(popup.item_count == 8, "ui: four mask utilities plus three clipboard actions and a separator wired")
 	check(popup.get_item_text(0) == "Fill White" and popup.get_item_text(1) == "Fill Black" \
 		and popup.get_item_text(2) == "Clear Overrides" and popup.get_item_text(3) == "Invert",
 		"ui: mask action labels match commands")
+	check(popup.is_item_separator(4), "ui: clipboard actions are separated from the utilities")
+	check(popup.get_item_text(5) == "Copy Mask" and popup.get_item_text(6) == "Paste Mask" \
+		and popup.get_item_text(7) == "Duplicate Mask",
+		"ui: selected mask clipboard actions wired")
 	check(not panel.color_mask_actions.disabled and not panel.sculpt_mask_actions.disabled,
 		"ui: mask actions enabled for masked layers")
 	check(not panel.color_mask_gray.disabled and not panel.sculpt_mask_gray.disabled,
@@ -3355,3 +3362,170 @@ func test_sculpt_opacity_reentrant_begin(fixture: String) -> void:
 	check(doc.undo_stack.size() == history + 1, "reentrant: exactly one Undo for the original gesture")
 	check(doc.begin_sculpt_opacity_preview(1), "reentrant: BEGIN admitted after the commit")
 	doc.cancel_sculpt_opacity_preview(second_uid)
+
+
+## T-63 Stage B: the Selected Mask workflow. Copy is read-only and detached from
+## the live layer, Paste is one Undo (or none for a no-op) and validates the
+## payload against the target document first, and Duplicate creates a layer that
+## owns an independent mask copy instead of sharing one mutable dictionary.
+func test_selected_mask_workflow(fixture: String) -> void:
+	var doc := fresh_document(fixture, "selected-mask-workflow")
+	var terrain: Terrain = doc.package.terrain
+	var dims := terrain.dimensions
+	var sample := 200 * dims.x + 200
+	check(doc.add_color_layer() == 0, "mask workflow: color layer")
+	check(doc.add_color_mask(0, 0.25), "mask workflow: color mask")
+	var mask: Dictionary = (doc.color_layers[0] as Dictionary)["mask"]
+	(mask["samples"] as Dictionary)[sample] = 0.8
+	var history := doc.undo_stack.size()
+	var payload := doc.copy_mask("color", 0)
+	check(not payload.is_empty(), "mask workflow: copy produces a payload: " + doc.error)
+	check(int(payload.get("schema", -1)) == 1, "mask workflow: payload is schema 1")
+	check(String(payload.get("domain", "")) == "color", "mask workflow: payload carries the domain")
+	check(int(payload.get("width", 0)) == dims.x and int(payload.get("height", 0)) == dims.y,
+		"mask workflow: payload carries the terrain shape")
+	check(is_equal_approx(float(payload.get("default", -1.0)), 0.25), "mask workflow: payload default copied")
+	check((payload["samples"] as Dictionary).size() == 1, "mask workflow: payload sparse overrides copied")
+	check(doc.undo_stack.size() == history, "mask workflow: Copy records no Undo")
+
+	# The payload is detached: mutating the layer afterwards cannot reach it.
+	check(doc.fill_color_mask(0, 0.0), "mask workflow: mutate the source mask after Copy")
+	check(is_equal_approx(float(payload.get("default", -1.0)), 0.25), "mask workflow: payload is a deep copy")
+	check(not is_same(payload["samples"], ((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["samples"]),
+		"mask workflow: payload samples are not shared with the layer")
+
+	# Paste restores the copied mask as exactly one Undo step.
+	var paste_history := doc.undo_stack.size()
+	check(doc.paste_mask("color", 0, payload), "mask workflow: paste admitted: " + doc.error)
+	check(doc.undo_stack.size() == paste_history + 1, "mask workflow: Paste is one Undo")
+	var restored: Dictionary = (doc.color_layers[0] as Dictionary)["mask"]
+	check(is_equal_approx(float(restored["default"]), 0.25), "mask workflow: paste restores the default")
+	check((restored["samples"] as Dictionary).has(sample), "mask workflow: paste restores sparse overrides")
+	check(not is_same(restored["samples"], payload["samples"]),
+		"mask workflow: pasted mask does not alias the clipboard")
+	doc.undo()
+	check(is_equal_approx(float(((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["default"]), 0.0),
+		"mask workflow: Undo restores the pre-paste mask")
+	doc.redo()
+	check(is_equal_approx(float(((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["default"]), 0.25),
+		"mask workflow: Redo re-applies the paste")
+	var noop_history := doc.undo_stack.size()
+	check(doc.paste_mask("color", 0, payload), "mask workflow: identical paste admitted")
+	check(doc.undo_stack.size() == noop_history, "mask workflow: no-op paste records no Undo")
+
+	# Admission: wrong domain, wrong shape and malformed payloads are refused
+	# before any mutation.
+	check(doc.add_sculpt_layer() == 0, "mask workflow: sculpt layer for the domain check")
+	check(doc.add_sculpt_mask(0, 0.4), "mask workflow: sculpt mask for the domain check")
+	var before_refusal: Variant = (doc.color_layers[0] as Dictionary).duplicate(true)
+	var before_sculpt: Variant = (doc.sculpt_layers[0] as Dictionary).duplicate(true)
+	var refusal_history := doc.undo_stack.size()
+	check(not doc.paste_mask("sculpt", 0, payload), "mask workflow: cross-domain paste refused")
+	check((doc.sculpt_layers[0] as Dictionary) == before_sculpt,
+		"mask workflow: cross-domain refusal leaves the sculpt mask intact")
+	var wrong_shape := payload.duplicate(true)
+	wrong_shape["width"] = dims.x + 1
+	check(not doc.paste_mask("color", 0, wrong_shape), "mask workflow: wrong terrain shape refused")
+	var bad_index := payload.duplicate(true)
+	(bad_index["samples"] as Dictionary)[terrain.heights.size() + 3] = 0.5
+	check(not doc.paste_mask("color", 0, bad_index), "mask workflow: out-of-range sample refused")
+	var bad_strength := payload.duplicate(true)
+	(bad_strength["samples"] as Dictionary)[sample] = 2.5
+	check(not doc.paste_mask("color", 0, bad_strength), "mask workflow: out-of-range strength refused")
+	var bad_schema := payload.duplicate(true)
+	bad_schema["schema"] = 99
+	check(not doc.paste_mask("color", 0, bad_schema), "mask workflow: unknown schema refused")
+	check(not doc.paste_mask("color", 0, {}), "mask workflow: empty payload refused")
+	check((doc.color_layers[0] as Dictionary) == before_refusal, "mask workflow: refusals leave the layer intact")
+	check(doc.undo_stack.size() == refusal_history, "mask workflow: refusals record no history")
+	var color_uid := int((doc.color_layers[0] as Dictionary)["uid"])
+	check(doc.begin_color_opacity_preview(0), "mask workflow: stage an opacity gesture")
+	check(not doc.paste_mask("color", 0, payload), "mask workflow: paste refused during a staged gesture")
+	doc.cancel_color_opacity_preview(color_uid)
+
+	# Duplicate: independent layer, independent mask dictionary, one Undo.
+	var duplicate_history := doc.undo_stack.size()
+	var created := doc.duplicate_mask_layer("color", 0)
+	check(created == 1, "mask workflow: duplicate creates a second color layer (got %d)" % created)
+	check(doc.undo_stack.size() == duplicate_history + 1, "mask workflow: Duplicate is one Undo")
+	var source_mask: Dictionary = (doc.color_layers[0] as Dictionary)["mask"]
+	var copied_mask: Dictionary = (doc.color_layers[created] as Dictionary)["mask"]
+	check(is_equal_approx(float(copied_mask["default"]), float(source_mask["default"])),
+		"mask workflow: duplicate copies the default")
+	check(not is_same(source_mask["samples"], copied_mask["samples"]),
+		"mask workflow: duplicated mask is an independent dictionary")
+	check(String((doc.color_layers[created] as Dictionary)["name"]).ends_with("mask copy"),
+		"mask workflow: duplicate layer is named after the source")
+	check(doc.fill_color_mask(created, 0.0), "mask workflow: edit the duplicated mask")
+	check(is_equal_approx(float(source_mask["default"]), 0.25)
+			and (source_mask["samples"] as Dictionary).has(sample),
+		"mask workflow: editing the duplicate never touches the source")
+	doc.undo()
+	check(is_equal_approx(float(((doc.color_layers[created] as Dictionary)["mask"] as Dictionary)["default"]), 0.25),
+		"mask workflow: Undo reverts the duplicate's own edit")
+	doc.undo()
+	check(doc.color_layers.size() == 1, "mask workflow: Undo removes the duplicated layer")
+	doc.redo()
+	check(doc.color_layers.size() == 2, "mask workflow: Redo restores the duplicated layer")
+
+	# Bounded thumbnails: fixed raster, effective strength, disabled = full.
+	var thumb_mask := {"enabled": true, "default": 0.0, "samples": {0: 1.0, dims.x + 1: 0.5}}
+	var thumb := MaskThumbnail.build(thumb_mask, dims)
+	check(thumb != null, "mask workflow: thumbnail built")
+	var image: Image = thumb.get_image()
+	check(image.get_width() == 64 and image.get_height() == 64, "mask workflow: thumbnail is 64x64")
+	check(image.get_pixel(0, 0).is_equal_approx(Color8(255, 255, 255)),
+		"mask workflow: thumbnail shows a full-strength override")
+	check(image.get_pixel(2, 2).is_equal_approx(Color8(0, 0, 0)),
+		"mask workflow: thumbnail shows the mask default")
+	var bounded := MaskThumbnail.build(thumb_mask, dims, 4096)
+	check(bounded.get_image().get_width() == 128, "mask workflow: thumbnail size is bounded")
+	var disabled: Dictionary = thumb_mask.duplicate(true)
+	disabled["enabled"] = false
+	var disabled_image: Image = MaskThumbnail.build(disabled, dims).get_image()
+	check(disabled_image.get_pixel(2, 2).is_equal_approx(Color8(255, 255, 255)),
+		"mask workflow: disabled mask reads full strength")
+	check(MaskThumbnail.build(null, dims) == null, "mask workflow: no mask means no thumbnail")
+
+	# Dock dispatch: the same three actions through the real Layers panel.
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	check(panel.color_mask_thumb.texture != null, "mask workflow: dock shows the selected mask thumbnail")
+	check(panel.mask_clipboard.is_empty(), "mask workflow: dock clipboard starts empty")
+	panel._on_mask_action("color", 4)
+	check(not panel.mask_clipboard.is_empty(), "mask workflow: dock Copy fills the clipboard")
+	check(String(panel.mask_clipboard.get("domain", "")) == "color", "mask workflow: dock payload keeps the domain")
+	var dock_active := doc.color_index_by_uid(doc.active_color_uid)
+	check(doc.fill_color_mask(dock_active, 1.0), "mask workflow: dock layer mutated after Copy")
+	var dock_history := doc.undo_stack.size()
+	panel._on_mask_action("color", 5)
+	check(doc.undo_stack.size() == dock_history + 1, "mask workflow: dock Paste is one Undo")
+	check(is_equal_approx(float(((doc.color_layers[dock_active] as Dictionary)["mask"] as Dictionary)["default"]), 0.25),
+		"mask workflow: dock Paste restores the copied mask")
+	panel._on_mask_action("color", 6)
+	check(doc.color_layers.size() == 3, "mask workflow: dock Duplicate adds an independent layer")
+	panel.queue_free()
+
+	# The workflow must not change native output: export is the composition.
+	var expected_heights := doc.export_heights()
+	var expected_colors := doc.export_colors()
+	var writer := Snapshots.new()
+	var project := scratch.path_join("selected-mask-workflow.bzmag")
+	check(writer.save_project(doc, project), "mask workflow: save BZMAG")
+	var reopened := Document.new()
+	check(reopened.open(project), "mask workflow: reopen BZMAG")
+	check(reopened.color_layers.size() == 3, "mask workflow: duplicated layers persist")
+	check((reopened.color_layers[1] as Dictionary).get("mask", null) is Dictionary,
+		"mask workflow: duplicated mask persists")
+	doc.clear_preview()
+	var target := scratch.path_join("selected-mask-workflow-native")
+	check(writer.export_native(doc, target), "mask workflow: native export: " + writer.error)
+	var reimport := Package.new()
+	check(reimport.open(target.path_join(doc.package.source_path.get_file())), "mask workflow: reimport native TER")
+	var reimported = reimport.terrain
+	if reimported != null:
+		check(reimported.material_value(Terrain.Layer.COLOR, sample) == int(expected_colors.get(sample, 0xffffff)),
+			"mask workflow: native RGB matches the composed layer stack")
+		check(absf(reimported.heights[sample] - float(expected_heights.get(sample, doc.base_heights[sample]))) < 0.01,
+			"mask workflow: native height matches the composed layer stack")

@@ -1051,6 +1051,63 @@ func run() -> void:
 		var undo_img := root.get_texture().get_image()
 		undo_img.save_png(shots_dir.path_join("grayscale-after-undo-mask-removal-1280x720.png"))
 		print("SHOT=grayscale-after-undo-mask-removal-1280x720.png (%dx%d)" % [undo_img.get_width(), undo_img.get_height()])
+	# T-63 Stage B: the Selected Mask workflow driven through the real dock menu.
+	check(editor.open_map(plgr_bzn), "T-63 GUI: reopen Stock BZN for the mask workflow")
+	check(editor.document.add_color_layer() == 0, "T-63 GUI: color layer")
+	check(editor.document.add_color_mask(0, 0.25), "T-63 GUI: color mask")
+	var mask_dims: Vector2i = editor.document.package.terrain.dimensions
+	check(mask_dims.x >= 64 and mask_dims.y >= 64, "T-63 GUI: terrain supports the bounded thumbnail mapping")
+	check(editor.document.begin_color_mask_stroke(), "T-63 GUI: begin a real mask stroke")
+	check(editor.document.color_mask_dab(Vector2(0.0, 0.0), 1.0, 1.0, Document.BrushShape.CIRCLE),
+		"T-63 GUI: paint a full-strength override")
+	check(editor.document.end_color_mask_stroke(), "T-63 GUI: end the mask stroke")
+	editor.layers_panel.refresh()
+	editor.set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
+	editor.left_tabs.current_tab = 1
+	editor.layers_panel.color_section.set_collapsed(false)
+	for _i in 5:
+		await process_frame
+	check(editor.layers_panel.color_mask_thumb.texture != null,
+		"T-63 GUI: dock shows the selected mask thumbnail")
+	var thumb_image: Image = editor.layers_panel.color_mask_thumb.texture.get_image()
+	check(thumb_image.get_width() == 64 and thumb_image.get_height() == 64,
+		"T-63 GUI: thumbnail is bounded to 64x64")
+	check(thumb_image.get_pixel(63, 0).is_equal_approx(Color8(64, 64, 64)),
+		"T-63 GUI: thumbnail shows the mask default strength")
+	check(thumb_image.get_pixel(0, 0).is_equal_approx(Color8(255, 255, 255)),
+		"T-63 GUI: thumbnail shows the sparse full-strength override")
+	var clipboard_popup: PopupMenu = editor.layers_panel.color_mask_actions.get_popup()
+	var copy_history: int = editor.document.undo_stack.size()
+	clipboard_popup.id_pressed.emit(4)
+	for _i in 3:
+		await process_frame
+	check(not editor.layers_panel.mask_clipboard.is_empty(),
+		"T-63 GUI: Mask Actions Copy fills the clipboard")
+	check(editor.document.undo_stack.size() == copy_history, "T-63 GUI: Copy records no Undo")
+	var workflow_index: int = editor.document.color_index_by_uid(editor.document.active_color_uid)
+	check(editor.document.fill_color_mask(workflow_index, 1.0), "T-63 GUI: mutate the mask after Copy")
+	var paste_history: int = editor.document.undo_stack.size()
+	clipboard_popup.id_pressed.emit(5)
+	for _i in 3:
+		await process_frame
+	check(editor.document.undo_stack.size() == paste_history + 1, "T-63 GUI: Paste is one Undo")
+	check(absf(float(((editor.document.color_layers[workflow_index] as Dictionary)["mask"] as Dictionary)["default"]) - 0.25) < 0.001,
+		"T-63 GUI: Paste restores the copied mask")
+	var before_duplicate: int = editor.document.color_layers.size()
+	clipboard_popup.id_pressed.emit(6)
+	for _i in 3:
+		await process_frame
+	check(editor.document.color_layers.size() == before_duplicate + 1,
+		"T-63 GUI: Duplicate adds an independent mask layer")
+	check(editor.layers_panel.color_mask_thumb.texture != null,
+		"T-63 GUI: the duplicated layer keeps a thumbnail")
+	if is_gpu:
+		DisplayServer.window_set_size(Vector2i(1280, 720))
+		for _i in 5:
+			await process_frame
+		var workflow_img := root.get_texture().get_image()
+		workflow_img.save_png(shots_dir.path_join("selected-mask-workflow-1280x720.png"))
+		print("SHOT=selected-mask-workflow-1280x720.png (%dx%d)" % [workflow_img.get_width(), workflow_img.get_height()])
 	print("Unified DCC Workspace & Docked Inspector Acceptance complete.")
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

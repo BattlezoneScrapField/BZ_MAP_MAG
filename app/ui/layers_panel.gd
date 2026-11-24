@@ -6,6 +6,7 @@ const Document := preload("res://core/map_document.gd")
 const Graph := preload("res://nodes/height_graph.gd")
 const SliderField := preload("res://themes/slider_field.gd")
 const CollapsibleSection := preload("res://ui/collapsible_section.gd")
+const MaskThumbnail := preload("res://ui/mask_thumbnail.gd")
 
 signal layer_selected(index: int)
 signal edit_graph_requested(index: int)
@@ -48,6 +49,7 @@ var sculpt_mask_btn := Button.new()
 var sculpt_mask_enabled := CheckBox.new()
 var sculpt_mask_actions := MenuButton.new()
 var sculpt_mask_gray := CheckBox.new()
+var sculpt_mask_thumb := TextureRect.new()
 var color_section: CollapsibleSection
 var color_list := ItemList.new()
 var color_add_btn := Button.new()
@@ -60,10 +62,15 @@ var color_mask_btn := Button.new()
 var color_mask_enabled := CheckBox.new()
 var color_mask_actions := MenuButton.new()
 var color_mask_gray := CheckBox.new()
+var color_mask_thumb := TextureRect.new()
 var color_rename := LineEdit.new()
 var color_status := Label.new()
 var status_label := Label.new()
 var active_grayscale_domain := ""
+## Selected-mask clipboard payload. Copy is read-only; Paste validates it
+## against the target layer before mutating anything.
+var mask_clipboard: Dictionary = {}
+var _mask_thumb_cache: Dictionary = {}
 var _rebuilding := false
 var _opacity_gesture_active := false
 var _opacity_gesture_index := -1
@@ -158,6 +165,8 @@ func _ready() -> void:
 	sculpt_op_row.add_child(sculpt_opacity)
 	var sculpt_mask_row := HBoxContainer.new()
 	sculpt_mask_row.add_theme_constant_override("separation", 4)
+	_setup_mask_thumbnail(sculpt_mask_thumb, "sculpt")
+	sculpt_mask_row.add_child(sculpt_mask_thumb)
 	sculpt_mask_btn.text = "+ Mask"
 	sculpt_mask_btn.pressed.connect(_on_sculpt_mask_toggled)
 	sculpt_mask_row.add_child(sculpt_mask_btn)
@@ -220,6 +229,8 @@ func _ready() -> void:
 	color_section.add_content(color_op_row)
 	var color_mask_row := HBoxContainer.new()
 	color_mask_row.add_theme_constant_override("separation", 4)
+	_setup_mask_thumbnail(color_mask_thumb, "color")
+	color_mask_row.add_child(color_mask_thumb)
 	color_mask_btn.text = "+ Mask"
 	color_mask_btn.pressed.connect(_on_color_mask_toggled)
 	color_mask_row.add_child(color_mask_btn)
@@ -328,6 +339,7 @@ func bind_document(doc: Document, active_index: int = 0) -> void:
 		document.exit_mask_grayscale()
 	document = doc
 	selected_index = active_index
+	_mask_thumb_cache.clear()
 	set_mask_grayscale_active("")
 	set_draft_status(false, false, "")
 	refresh()
@@ -335,11 +347,45 @@ func bind_document(doc: Document, active_index: int = 0) -> void:
 
 func _make_mask_actions(menu: MenuButton, domain: String) -> void:
 	menu.text = "Mask Actions"
-	menu.tooltip_text = "Fill, clear or invert the selected layer's mask (one Undo step)."
+	menu.tooltip_text = "Fill, clear, invert, copy, paste or duplicate the selected layer's mask (one Undo step per mutation)."
 	var popup := menu.get_popup()
 	for spec in [["Fill White", 0], ["Fill Black", 1], ["Clear Overrides", 2], ["Invert", 3]]:
 		popup.add_item(String(spec[0]), int(spec[1]))
+	popup.add_separator()
+	for spec in [["Copy Mask", 4], ["Paste Mask", 5], ["Duplicate Mask", 6]]:
+		popup.add_item(String(spec[0]), int(spec[1]))
 	popup.id_pressed.connect(func(id: int): _on_mask_action(domain, id))
+
+
+func _setup_mask_thumbnail(target: TextureRect, domain: String) -> void:
+	target.custom_minimum_size = Vector2(48, 48)
+	target.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	target.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	target.tooltip_text = "Selected %s mask: 64x64 preview of the effective strength (default plus overrides)." % domain
+
+
+## Thumbnails regenerate only when the domain's layer revision moved, and each
+## one is a bounded 64x64 raster, so a tiny dab never repaints the whole map.
+func _update_mask_thumbnail(domain: String, index: int, target: TextureRect) -> void:
+	if document == null or index < 0:
+		target.texture = null
+		return
+	var layer: Dictionary = document.sculpt_layers[index] if domain == "sculpt" else document.color_layers[index]
+	var uid := int(layer["uid"])
+	var revision := document.sculpt_revision if domain == "sculpt" else document.color_revision
+	var key := "%s:%d" % [domain, uid]
+	var cached: Variant = _mask_thumb_cache.get(key, null)
+	if cached is Dictionary and int((cached as Dictionary).get("revision", -1)) == revision:
+		var reuse: Texture2D = (cached as Dictionary).get("texture", null) as Texture2D
+		target.texture = reuse
+		return
+	var texture: Texture2D = MaskThumbnail.build(layer.get("mask", null), document.package.terrain.dimensions)
+	_mask_thumb_cache[key] = {"revision": revision, "texture": texture}
+	target.texture = texture
+
+
+func _mask_status(domain: String) -> Label:
+	return sculpt_status if domain == "sculpt" else color_status
 
 
 func is_mask_grayscale_active() -> bool:
@@ -381,6 +427,15 @@ func _on_mask_action(domain: String, action: int) -> void:
 	var index := document.sculpt_index_by_uid(uid) if sculpt else document.color_index_by_uid(uid)
 	if index < 0:
 		return
+	if action == 4:
+		_copy_mask(domain, index)
+		return
+	if action == 5:
+		_paste_mask(domain, index)
+		return
+	if action == 6:
+		_duplicate_mask(domain, index)
+		return
 	var layer_data: Dictionary = document.sculpt_layers[index] if sculpt else document.color_layers[index]
 	if uid != int(layer_data["uid"]) or not (layer_data.get("mask", null) is Dictionary):
 		return
@@ -406,6 +461,48 @@ func _on_mask_action(domain: String, action: int) -> void:
 	refresh()
 	var message := "%s mask %s: %s." % ["Sculpt" if sculpt else "Color", label, String(layer_data.get("name", "layer"))]
 	mask_actions_applied.emit(domain, message)
+
+
+## Copy is read-only: it never mutates the document, never records history and
+## never keeps a reference into the live layer stack.
+func _copy_mask(domain: String, index: int) -> void:
+	var payload := document.copy_mask(domain, index)
+	if payload.is_empty():
+		_mask_status(domain).text = "[ERR] " + document.error
+		return
+	mask_clipboard = payload
+	refresh()
+	mask_actions_applied.emit(domain, "%s mask copied (default %d%%, %d overrides, no Undo)." % [
+		"Sculpt" if domain == "sculpt" else "Color",
+		int(round(float(payload["default"]) * 100.0)), (payload["samples"] as Dictionary).size()])
+
+
+## Paste is one Undo step, or none at all when the target already matches the
+## clipboard. Refusal leaves the layer, history and preview untouched.
+func _paste_mask(domain: String, index: int) -> void:
+	if mask_clipboard.is_empty():
+		_mask_status(domain).text = "[ERR] Copy a mask before pasting."
+		return
+	var history := document.undo_stack.size()
+	if not document.paste_mask(domain, index, mask_clipboard):
+		_mask_status(domain).text = "[ERR] " + document.error
+		return
+	refresh()
+	var changed := document.undo_stack.size() > history
+	mask_actions_applied.emit(domain, "%s mask pasted (%s)." % [
+		"Sculpt" if domain == "sculpt" else "Color", "one Undo" if changed else "no change"])
+
+
+## Duplicate Mask creates an independent layer carrying a deep copy of the
+## selected mask, so two layers never share one mutable mask dictionary.
+func _duplicate_mask(domain: String, index: int) -> void:
+	var created := document.duplicate_mask_layer(domain, index)
+	if created < 0:
+		_mask_status(domain).text = "[ERR] " + document.error
+		return
+	refresh()
+	mask_actions_applied.emit(domain, "%s mask duplicated into independent layer %d." % [
+		"Sculpt" if domain == "sculpt" else "Color", created + 1])
 
 
 func _on_mask_gray_toggled(domain: String, on: bool) -> void:
@@ -685,6 +782,7 @@ func _refresh_sculpt_list() -> void:
 	if document == null:
 		sculpt_visible.disabled = true
 		sculpt_opacity.editable = false
+		sculpt_mask_thumb.texture = null
 		return
 	for i in document.sculpt_layers.size():
 		var sc: Dictionary = document.sculpt_layers[i]
@@ -712,6 +810,7 @@ func _refresh_sculpt_list() -> void:
 		if not _sculpt_opacity_gesture_active:
 			sculpt_opacity.set_value_no_signal(float(cur["opacity"]))
 	var mask_data: Variant = null if active < 0 else (document.sculpt_layers[active] as Dictionary).get("mask", null)
+	_update_mask_thumbnail("sculpt", active, sculpt_mask_thumb)
 	sculpt_mask_btn.text = "− Mask" if mask_data != null else "+ Mask"
 	sculpt_mask_enabled.disabled = mask_data == null
 	sculpt_mask_actions.disabled = mask_data == null
@@ -881,6 +980,7 @@ func _refresh_color_list() -> void:
 	if document == null:
 		color_visible.disabled = true
 		color_opacity.editable = false
+		color_mask_thumb.texture = null
 		return
 	for i in document.color_layers.size():
 		var layer: Dictionary = document.color_layers[i]
@@ -912,6 +1012,7 @@ func _refresh_color_list() -> void:
 	if active >= 0:
 		var cur: Dictionary = document.color_layers[active]
 		var mask_data: Variant = cur.get("mask", null)
+		_update_mask_thumbnail("color", active, color_mask_thumb)
 		color_mask_btn.text = "− Mask" if mask_data != null else "+ Mask"
 		color_mask_enabled.disabled = mask_data == null
 		color_mask_actions.disabled = mask_data == null
