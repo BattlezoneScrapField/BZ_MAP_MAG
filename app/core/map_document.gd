@@ -112,6 +112,10 @@ var _color_composition_active := false
 var _color_opacity_preview_uid := -1
 var _color_opacity_preview_value := NAN
 signal color_layers_changed(selected_uid: int)
+## Emitted when the editor-only visualization context ends without a layer stack
+## change (Gray View exit, history step that removed the displayed mask), so the
+## workspace owner mirror and the Gray checkboxes can follow the document.
+signal preview_state_changed
 var preview_before := {}
 var preview_after := {}
 var preview_owner := ""
@@ -2504,7 +2508,11 @@ func undo() -> void:
 	apply_history(change, "before")
 	redo_stack.append(change)
 	if not gray_domain.is_empty():
-		show_mask_grayscale(gray_domain)
+		if show_mask_grayscale(gray_domain):
+			return
+		# The step removed the mask Gray View was displaying. Releasing the stale
+		# overlay recomposes the committed visualization from current layer data.
+		exit_mask_grayscale()
 		return
 	if was_visible:
 		_restore_history_preview(was_sculpt, was_color)
@@ -2525,7 +2533,11 @@ func redo() -> void:
 	apply_history(change, "after")
 	undo_stack.append(change)
 	if not gray_domain.is_empty():
-		show_mask_grayscale(gray_domain)
+		if show_mask_grayscale(gray_domain):
+			return
+		# Same fallback as undo(): never leave a ghost overlay for a mask the
+		# restored stack no longer contains.
+		exit_mask_grayscale()
 		return
 	if was_visible:
 		_restore_history_preview(was_sculpt, was_color)
@@ -4238,14 +4250,22 @@ func show_mask_grayscale(domain: String) -> bool:
 	if not refreshing and has_active_preview_context() and preview_owner != "mask_grayscale":
 		if preview_owner != "color" and preview_owner != "sculpt":
 			return fail("Cancel the foreign preview before showing mask grayscale.")
-		_grayscale_restore_owner = preview_owner
-		_grayscale_restore_values = preview_after.duplicate(true)
-		_grayscale_restore_materials = {}
+		# clear_preview() releases the whole grayscale state, so the snapshot of
+		# the compatible composition is captured in locals first and published
+		# back once the previous buffers are gone.
+		var restore_owner := preview_owner
+		var restore_values: Dictionary = preview_after.duplicate(true)
+		var restore_materials := {}
 		for layer: int in package.terrain.material_previews:
-			_grayscale_restore_materials[layer] = (package.terrain.material_previews[layer] as Dictionary).duplicate(true)
-		_grayscale_restore_color = _color_composition_active or _color_live_preview
-		_grayscale_restore_sculpt = _sculpt_composition_active or _sculpt_live_preview
+			restore_materials[layer] = (package.terrain.material_previews[layer] as Dictionary).duplicate(true)
+		var restore_color := _color_composition_active or _color_live_preview
+		var restore_sculpt := _sculpt_composition_active or _sculpt_live_preview
 		clear_preview()
+		_grayscale_restore_owner = restore_owner
+		_grayscale_restore_values = restore_values
+		_grayscale_restore_materials = restore_materials
+		_grayscale_restore_color = restore_color
+		_grayscale_restore_sculpt = restore_sculpt
 	elif not refreshing:
 		_reset_grayscale_state()
 	var terrain := package.terrain
@@ -4310,6 +4330,7 @@ func exit_mask_grayscale() -> String:
 			_mark_empty_sculpt_composition()
 		else:
 			show_preview(values, {}, "sculpt")
+	preview_state_changed.emit()
 	return preview_owner if has_active_preview_context() else ""
 
 
@@ -4374,7 +4395,10 @@ func clear_preview() -> void:
 	preview_owner = ""
 	_color_composition_active = false
 	_sculpt_composition_active = false
-	_grayscale_mask_active = false
+	# Full grayscale reset: the packed overlay is gone, so the domain, UID and
+	# every restore snapshot kept for the COMPOSED -> GRAY -> COMPOSED round trip
+	# must be released together.
+	_reset_grayscale_state()
 	preview_source_revision = ""
 	preview_sculpt_revision = -1
 	var materials := package.terrain.material_previews

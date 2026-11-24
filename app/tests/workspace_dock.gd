@@ -907,7 +907,9 @@ func run() -> void:
 	editor.set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
 	editor.left_tabs.current_tab = 1
 	editor.layers_panel.color_section.set_collapsed(false)
-	editor.top.show_material(Terrain.Layer.COLOR, 0)
+	# T-62: Gray View must be reachable from the ordinary Height View. The T-61
+	# capture switched the 2D viewport to Color first, which hid the parity gap.
+	editor.top.show_material(Terrain.Layer.HEIGHT, 0)
 	editor.color_button.set_pressed(true)
 	editor.show_vertex_colors()
 	for _i in 5:
@@ -953,6 +955,102 @@ func run() -> void:
 	editor.layers_panel.sculpt_mask_gray.set_pressed(false)
 	for _i in 4:
 		await process_frame
+	# T-62: Cancel Active Preview and a mask-removing Undo under a live Gray View,
+	# driven through the real Edit menu and the real Layers dock.
+	check(editor.open_map(plgr_bzn), "T-62 GUI: reopen Stock BZN for lifecycle checks")
+	check(editor.document.add_color_layer() == 0, "T-62 GUI: color layer")
+	check(editor.document.add_color_mask(0, 0.25), "T-62 GUI: color mask")
+	check(editor.document.add_sculpt_layer() == 0, "T-62 GUI: sculpt layer")
+	check(editor.document.add_sculpt_mask(0, 0.5), "T-62 GUI: sculpt mask")
+	editor.layers_panel.refresh()
+	editor.set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
+	editor.top.show_material(Terrain.Layer.HEIGHT, 0)
+	for _i in 5:
+		await process_frame
+	var height_pixel: Color = editor.top._tile_images[Vector2i.ZERO].get_pixel(0, 0)
+	editor.layers_panel.color_mask_gray.set_pressed(true)
+	for _i in 5:
+		await process_frame
+	check(editor.top.preview_layer == Terrain.Layer.HEIGHT, "T-62 GUI: 2D stays in Height View while Gray is active")
+	check(editor.top._tile_images[Vector2i.ZERO].get_pixel(0, 0).is_equal_approx(Color8(64, 64, 64)),
+		"T-62 GUI: 2D Height View renders the color mask strength")
+	if is_gpu:
+		DisplayServer.window_set_size(Vector2i(1280, 720))
+		for _i in 5:
+			await process_frame
+		var height_gray_img := root.get_texture().get_image()
+		height_gray_img.save_png(shots_dir.path_join("grayscale-height-2d-1280x720.png"))
+		print("SHOT=grayscale-height-2d-1280x720.png (%dx%d)" % [height_gray_img.get_width(), height_gray_img.get_height()])
+	var cancel_popup: PopupMenu = null
+	var cancel_id := -1
+	for node in editor.find_children("*", "MenuButton", true, false):
+		var popup := (node as MenuButton).get_popup()
+		for i in popup.item_count:
+			if popup.get_item_text(i) == "Cancel Active Preview":
+				cancel_popup = popup
+				cancel_id = popup.get_item_id(i)
+	check(cancel_popup != null and cancel_id >= 0, "T-62 GUI: Edit menu exposes Cancel Active Preview")
+	var cancel_history: int = editor.document.undo_stack.size()
+	if cancel_popup != null and cancel_id >= 0:
+		cancel_popup.id_pressed.emit(cancel_id)
+	for _i in 5:
+		await process_frame
+	check(editor.document.preview_owner == "" and not editor.document.has_active_preview_context(),
+		"T-62 GUI: Cancel Active Preview ends the Gray context")
+	check(editor.document.mask_grayscale_domain() == "" and editor.document.mask_grayscale_uid() == -1,
+		"T-62 GUI: Cancel Active Preview clears the gray identity")
+	check(not editor.document.package.terrain.grayscale_active and editor.document.package.terrain.grayscale_overlay.is_empty(),
+		"T-62 GUI: Cancel Active Preview releases the packed overlay")
+	check(editor.workspace_state.active_preview_owner == "", "T-62 GUI: Cancel clears the workspace preview owner")
+	check(not editor.layers_panel.color_mask_gray.button_pressed and not editor.layers_panel.sculpt_mask_gray.button_pressed,
+		"T-62 GUI: Cancel unchecks both Gray boxes")
+	check(editor.document.undo_stack.size() == cancel_history, "T-62 GUI: Cancel adds zero Undo")
+	check(editor.top.preview_layer == Terrain.Layer.HEIGHT, "T-62 GUI: Height View survives Cancel")
+	check(editor.top._tile_images[Vector2i.ZERO].get_pixel(0, 0).is_equal_approx(height_pixel),
+		"T-62 GUI: Height shading restored after Cancel")
+	if is_gpu:
+		var cancel_img := root.get_texture().get_image()
+		cancel_img.save_png(shots_dir.path_join("grayscale-after-cancel-1280x720.png"))
+		print("SHOT=grayscale-after-cancel-1280x720.png (%dx%d)" % [cancel_img.get_width(), cancel_img.get_height()])
+	# A history step that removes the displayed mask must not leave a ghost view.
+	check(editor.open_map(plgr_bzn), "T-62 GUI: reopen Stock BZN for the Undo test")
+	check(editor.document.add_color_layer() == 0, "T-62 GUI: color layer for Undo")
+	check(editor.document.add_color_mask(0, 0.0), "T-62 GUI: color mask for Undo")
+	editor.layers_panel.refresh()
+	editor.top.show_material(Terrain.Layer.HEIGHT, 0)
+	editor.layers_panel.color_mask_gray.set_pressed(true)
+	for _i in 5:
+		await process_frame
+	check(editor.document.mask_grayscale_domain() == "color", "T-62 GUI: Gray live before the Undo")
+	var undo_popup: PopupMenu = null
+	var undo_id := -1
+	for node in editor.find_children("*", "MenuButton", true, false):
+		var popup := (node as MenuButton).get_popup()
+		for i in popup.item_count:
+			if popup.get_item_text(i) == "Undo (Ctrl+Z)":
+				undo_popup = popup
+				undo_id = popup.get_item_id(i)
+	check(undo_popup != null and undo_id >= 0, "T-62 GUI: Edit menu exposes Undo")
+	var undo_history: int = editor.document.undo_stack.size()
+	if undo_popup != null and undo_id >= 0:
+		undo_popup.id_pressed.emit(undo_id)
+	for _i in 5:
+		await process_frame
+	check((editor.document.color_layers[0] as Dictionary).get("mask", null) == null,
+		"T-62 GUI: Undo removed the displayed mask")
+	check(editor.document.undo_stack.size() == undo_history - 1, "T-62 GUI: Undo consumed exactly one entry")
+	check(editor.document.mask_grayscale_domain() == "" and editor.document.mask_grayscale_uid() == -1,
+		"T-62 GUI: Undo removing the mask releases the gray identity")
+	check(not editor.document.package.terrain.grayscale_active, "T-62 GUI: Undo removing the mask releases the overlay")
+	check(editor.document.preview_owner != "mask_grayscale", "T-62 GUI: Undo removing the mask retires the gray owner")
+	check(not editor.layers_panel.color_mask_gray.button_pressed and not editor.layers_panel.sculpt_mask_gray.button_pressed,
+		"T-62 GUI: Undo removing the mask unchecks the Gray box")
+	check(editor.workspace_state.active_preview_owner != "mask_grayscale",
+		"T-62 GUI: workspace owner no longer claims gray after Undo")
+	if is_gpu:
+		var undo_img := root.get_texture().get_image()
+		undo_img.save_png(shots_dir.path_join("grayscale-after-undo-mask-removal-1280x720.png"))
+		print("SHOT=grayscale-after-undo-mask-removal-1280x720.png (%dx%d)" % [undo_img.get_width(), undo_img.get_height()])
 	print("Unified DCC Workspace & Docked Inspector Acceptance complete.")
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

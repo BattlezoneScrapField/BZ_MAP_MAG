@@ -13,6 +13,7 @@ const ColorLayers := preload("res://core/color_layers.gd")
 const Package := preload("res://formats/map_package.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
 const LayersPanel := preload("res://ui/layers_panel.gd")
+const TopView := preload("res://render/top_view.gd")
 const BrushPanel := preload("res://tools/brush_panel.gd")
 
 var failures := 0
@@ -169,6 +170,9 @@ func run() -> void:
 	test_grayscale_live_mask_edits(args[0])
 	test_grayscale_identity_and_removal(args[0])
 	test_grayscale_export_after_edits(args[0])
+	test_grayscale_cancel_releases_context(args[0])
+	test_grayscale_history_removes_displayed_mask(args[0])
+	test_top_view_grayscale_parity(args[0])
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -2917,3 +2921,183 @@ func test_grayscale_export_after_edits(fixture: String) -> void:
 		check(reimported.material_value(Terrain.Layer.COLOR, sample) == expected_color,
 			"gray export: native RGB matches viewport")
 	panel.queue_free()
+
+
+## T-62 P0: Cancel Active Preview must end the whole logical preview context,
+## not only the ones with populated preview buffers. Gray View is logically
+## active with an empty preview dictionary, so this is the exact document path
+## Editor.clear_active_preview() takes for a live grayscale visualization.
+func test_grayscale_cancel_releases_context(fixture: String) -> void:
+	var doc := fresh_document(fixture, "gray-cancel")
+	var terrain: Terrain = doc.package.terrain
+	var sample := 200 * terrain.dimensions.x + 200
+	check(doc.add_color_layer() == 0, "gray cancel: color layer")
+	check(doc.add_color_mask(0, 1.0), "gray cancel: color mask")
+	check(doc.color_dab(Vector2(200.0, 200.0), 4.0, 0xff0000, Document.BrushShape.CIRCLE),
+		"gray cancel: RGB dab")
+	check(doc.color_preview(), "gray cancel: composed color")
+	check(terrain.material_value(Terrain.Layer.COLOR, sample) == 0xff0000, "gray cancel: composed RGB visible")
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	panel.color_mask_gray.set_pressed(true)
+	check(doc.preview_owner == "mask_grayscale", "gray cancel: gray context live")
+	check(terrain.grayscale_active and terrain.grayscale_overlay.size() == terrain.heights.size(),
+		"gray cancel: packed overlay live")
+	check(not doc.has_preview() and doc.has_active_preview_context(),
+		"gray cancel: empty buffers but logical context")
+	var history := doc.undo_stack.size()
+	doc.clear_preview()
+	check(doc.mask_grayscale_domain() == "" and doc.mask_grayscale_uid() == -1,
+		"gray cancel: gray identity released")
+	check(doc.preview_owner == "" and not doc.has_active_preview_context(),
+		"gray cancel: preview context ended")
+	check(not terrain.grayscale_active and terrain.grayscale_overlay.is_empty(),
+		"gray cancel: packed overlay released")
+	check(String(doc._grayscale_restore_owner) == "" and (doc._grayscale_restore_materials as Dictionary).is_empty() \
+			and (doc._grayscale_restore_values as Dictionary).is_empty(),
+		"gray cancel: restore snapshots released")
+	check(terrain.material_value(Terrain.Layer.COLOR, sample) == terrain.committed_material_value(Terrain.Layer.COLOR, sample),
+		"gray cancel: display matches committed terrain")
+	check(doc.undo_stack.size() == history, "gray cancel: zero Undo")
+	check((doc.color_layers[0] as Dictionary).get("mask", null) is Dictionary,
+		"gray cancel: committed mask intact")
+	# Empty sculpt mask: no composed samples at all, still a live gray context.
+	check(doc.add_sculpt_layer() == 0, "gray cancel: sculpt layer")
+	check(doc.add_sculpt_mask(0, 0.0), "gray cancel: empty sculpt mask")
+	panel.sculpt_mask_gray.set_pressed(true)
+	check(doc.preview_owner == "mask_grayscale" and doc.mask_grayscale_domain() == "sculpt",
+		"gray cancel: empty sculpt gray live")
+	doc.clear_preview()
+	check(not terrain.grayscale_active and doc.preview_owner == "" and doc.mask_grayscale_uid() == -1,
+		"gray cancel: empty mask context ended")
+	panel.queue_free()
+
+
+## T-62 P0: a history step that removes the mask Gray View displays must never
+## leave a ghost visualization, a dangling UID or an extra Undo entry.
+func test_grayscale_history_removes_displayed_mask(fixture: String) -> void:
+	var doc := fresh_document(fixture, "gray-history-removal")
+	var terrain: Terrain = doc.package.terrain
+	var sample := 200 * terrain.dimensions.x + 200
+	check(doc.add_color_layer() == 0, "gray history: color layer")
+	check(doc.color_dab(Vector2(200.0, 200.0), 4.0, 0xff0000, Document.BrushShape.CIRCLE),
+		"gray history: RGB dab")
+	doc.clear_preview()
+	check(doc.add_color_mask(0, 0.0), "gray history: color mask")
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	panel.color_mask_gray.set_pressed(true)
+	check(doc.preview_owner == "mask_grayscale", "gray history: gray live")
+	check(terrain.material_value(Terrain.Layer.COLOR, sample) == 0, "gray history: black mask displayed")
+	var history := doc.undo_stack.size()
+	doc.undo()
+	check(doc.undo_stack.size() == history - 1, "gray history: Undo consumed exactly one entry")
+	check((doc.color_layers[0] as Dictionary).get("mask", null) == null, "gray history: mask removed by Undo")
+	check(doc.mask_grayscale_domain() == "" and doc.mask_grayscale_uid() == -1,
+		"gray history: gray identity released")
+	check(not terrain.grayscale_active and terrain.grayscale_overlay.is_empty(),
+		"gray history: no stale overlay")
+	check(doc.preview_owner != "mask_grayscale", "gray history: owner no longer claims gray")
+	check(terrain.material_value(Terrain.Layer.COLOR, sample) == 0xff0000,
+		"gray history: committed RGB visible after Undo")
+	doc.redo()
+	check((doc.color_layers[0] as Dictionary).get("mask", null) is Dictionary, "gray history: Redo restores mask")
+	check(doc.preview_owner != "mask_grayscale" and not terrain.grayscale_active,
+		"gray history: Redo does not resurrect gray")
+	check(terrain.material_value(Terrain.Layer.COLOR, sample) == 0xffffff,
+		"gray history: Redo recomposes the masked layer out again")
+	# Sculpt domain: heights must return to the committed composition.
+	doc.clear_preview()
+	check(doc.add_sculpt_layer() == 0, "gray history: sculpt layer")
+	check(doc.sculpt_dab(Vector2(210.0, 210.0), 4.0, 20.0, Document.BrushShape.CIRCLE),
+		"gray history: sculpt delta")
+	doc.clear_preview()
+	check(doc.add_sculpt_mask(0, 0.0), "gray history: sculpt mask")
+	panel.sculpt_mask_gray.set_pressed(true)
+	var sculpt_sample := 210 * terrain.dimensions.x + 210
+	var sculpt_composed := float(doc.base_heights[sculpt_sample]) + 20.0
+	doc.undo()
+	check(doc.mask_grayscale_domain() == "" and not terrain.grayscale_active,
+		"gray history: sculpt gray released")
+	check(absf(terrain.heights[sculpt_sample] - sculpt_composed) < 0.01,
+		"gray history: sculpt composition visible after Undo")
+	# T-62: the ghost-free state must also be the state that saves and exports.
+	var writer := Snapshots.new()
+	var project := scratch.path_join("gray-history-removal.bzmag")
+	check(writer.save_project(doc, project), "gray history: save BZMAG after the mask-removing Undo")
+	var reopened := Document.new()
+	check(reopened.open(project), "gray history: reopen BZMAG after the mask-removing Undo")
+	check((reopened.sculpt_layers[0] as Dictionary).get("mask", null) == null,
+		"gray history: the removed sculpt mask stays removed")
+	check(reopened.package.terrain == null or not reopened.package.terrain.grayscale_active,
+		"gray history: the gray overlay is never serialized")
+	var expected_heights := doc.export_heights()
+	var expected_colors := doc.export_colors()
+	doc.clear_preview()
+	var target := scratch.path_join("gray-history-removal-native")
+	check(writer.export_native(doc, target), "gray history: native export after the mask-removing Undo: " + writer.error)
+	var reimport := Package.new()
+	check(reimport.open(target.path_join(doc.package.source_path.get_file())), "gray history: reimport native TER")
+	var reimported = reimport.terrain
+	if reimported != null:
+		check(absf(reimported.heights[sculpt_sample] - float(expected_heights.get(sculpt_sample, doc.base_heights[sculpt_sample]))) < 0.01,
+			"gray history: native height matches the committed composition")
+		check(reimported.material_value(Terrain.Layer.COLOR, sample) == int(expected_colors.get(sample, terrain.source_material_value(Terrain.Layer.COLOR, sample))),
+			"gray history: native RGB matches the committed composition")
+	panel.queue_free()
+
+
+func _top_pixel(top: TopView, start: Vector2i, x: int, y: int) -> Color:
+	var image: Image = top._tile_images.get(start, null)
+	if image == null:
+		return Color(-1.0, -1.0, -1.0, 1.0)
+	return image.get_pixel(x, y)
+
+
+## T-62 P1: Gray View must show the mask in the 2D viewport from the user's
+## current material mode, and that mode must survive the entry/exit round trip.
+func test_top_view_grayscale_parity(fixture: String) -> void:
+	var doc := fresh_document(fixture, "top-gray")
+	var terrain: Terrain = doc.package.terrain
+	check(doc.add_sculpt_layer() == 0, "top gray: sculpt layer")
+	check(doc.add_sculpt_mask(0, 0.0), "top gray: sculpt mask")
+	var mask: Dictionary = (doc.sculpt_layers[0] as Dictionary)["mask"]
+	(mask["samples"] as Dictionary)[2] = 1.0
+	var top := TopView.new()
+	top.palette = {"background": Color(0.0, 0.0, 0.0), "surface": Color(0.2, 0.2, 0.2),
+		"textPrimary": Color(1.0, 1.0, 1.0), "compareBack": Color(0.0, 0.0, 0.0),
+		"bevelLight": Color(0.6, 0.6, 0.6), "accentTeal": Color(0.0, 0.6, 0.6),
+		"borderHighlight": Color(1.0, 1.0, 0.0)}
+	root.add_child(top)
+	top.size = Vector2(400, 400)
+	top.bind(doc)
+	var height_pixel := _top_pixel(top, Vector2i.ZERO, 0, 0)
+	check(top.preview_layer == Terrain.Layer.HEIGHT, "top gray: starts in Height View")
+	check(doc.show_mask_grayscale("sculpt"), "top gray: gray overlay posted")
+	top.refresh(Rect2i(Vector2i.ZERO, terrain.dimensions))
+	check(top.preview_layer == Terrain.Layer.HEIGHT, "top gray: Height View preserved during Gray")
+	check(_top_pixel(top, Vector2i.ZERO, 0, 0).is_equal_approx(Color8(0, 0, 0)),
+		"top gray: Height View shows mask default")
+	check(_top_pixel(top, Vector2i.ZERO, 1, 0).is_equal_approx(Color8(255, 255, 255)),
+		"top gray: Height View shows sparse full strength")
+	doc.exit_mask_grayscale()
+	check(not terrain.grayscale_active, "top gray: exit clears the overlay")
+	top.refresh(Rect2i(Vector2i.ZERO, terrain.dimensions))
+	check(top.preview_layer == Terrain.Layer.HEIGHT, "top gray: Height View restored after Gray")
+	check(_top_pixel(top, Vector2i.ZERO, 0, 0).is_equal_approx(height_pixel),
+		"top gray: Height shading restored after Gray")
+	top.show_material(Terrain.Layer.TILES, 0)
+	var tiles_pixel := _top_pixel(top, Vector2i.ZERO, 0, 0)
+	check(doc.show_mask_grayscale("sculpt"), "top gray: gray overlay posted in Tile View")
+	top.refresh(Rect2i(Vector2i.ZERO, terrain.dimensions))
+	check(_top_pixel(top, Vector2i.ZERO, 1, 0).is_equal_approx(Color8(255, 255, 255)),
+		"top gray: Tile View shows mask")
+	doc.exit_mask_grayscale()
+	top.refresh(Rect2i(Vector2i.ZERO, terrain.dimensions))
+	check(top.preview_layer == Terrain.Layer.TILES and top.preview_tile_lane == 0,
+		"top gray: Tile View restored")
+	check(_top_pixel(top, Vector2i.ZERO, 0, 0).is_equal_approx(tiles_pixel),
+		"top gray: Tile shading restored after Gray")
+	top.queue_free()

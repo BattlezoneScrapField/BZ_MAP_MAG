@@ -64,6 +64,9 @@ func update_tile(start: Vector2i) -> void:
 	if image == null or image.get_width() != size.x or image.get_height() != size.y:
 		image = Image.create_empty(size.x, size.y, false, Image.FORMAT_RGB8)
 		_tile_images[start] = image
+	# Gray View is a temporary visualization override: it must reach the 2D viewport
+	# whatever material mode the user selected, and must not modify that mode.
+	var gray_active := terrain.grayscale_active and terrain.grayscale_overlay.size() == heights.size()
 	var amplitude := maxf(0.1, terrain.max_height - terrain.min_height)
 	var inv_amp_4 := 0.25 / amplitude
 	var min_h := terrain.min_height
@@ -82,6 +85,10 @@ func update_tile(start: Vector2i) -> void:
 		var z1 := (z + 1) * row
 		for i in size.x:
 			var x := start.x + i * STRIDE
+			if gray_active:
+				var value := int(terrain.grayscale_overlay[z0 + x])
+				image.set_pixel(i, j, Color8(value, value, value))
+				continue
 			if preview_layer == Terrain.Layer.COLOR:
 				image.set_pixel(i, j, terrain.color_at(x, z))
 				continue

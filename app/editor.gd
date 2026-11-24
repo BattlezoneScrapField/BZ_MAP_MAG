@@ -214,6 +214,9 @@ var paint_view: Control
 var paint_hold_elapsed := 0.0
 var pending_refresh := Rect2i()
 var pending_materials := {}
+# Last gray state the 2D raster was drawn with: leaving Gray View repaints the
+# viewport even though no material channel changed.
+var _top_grayscale_state := false
 
 
 func _ready() -> void:
@@ -1294,8 +1297,13 @@ func clear_active_preview(announce_msg: String = "") -> void:
 		terrain_tools.clear_preview()
 	if studio.document == document and (workspace_state.active_preview_owner == "node" or studio.draft_state == NodeStudio.DraftState.PREVIEW or studio.worker.is_started()):
 		studio.clear_preview_only()
-	if document.has_preview():
+	# Cancel applies to the logical preview context, not only to populated
+	# preview buffers: Gray View owns the visualization with empty dictionaries.
+	var gray_active := document.mask_grayscale_domain() != ""
+	if document.has_active_preview_context():
 		document.clear_preview()
+	if gray_active:
+		layers_panel.set_mask_grayscale_active("")
 	show_graph_preview(-1)
 	workspace_state.set_preview_owner("")
 	if not announce_msg.is_empty():
@@ -1810,6 +1818,8 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 			document.sculpt_layers_changed.disconnect(_on_document_sculpt_changed)
 		if document.color_layers_changed.is_connected(_on_document_color_changed):
 			document.color_layers_changed.disconnect(_on_document_color_changed)
+		if document.preview_state_changed.is_connected(_on_document_preview_state_changed):
+			document.preview_state_changed.disconnect(_on_document_preview_state_changed)
 
 	leave_water_paint()
 	cancel_place_object(false)
@@ -1844,6 +1854,7 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	document.layers_changed.connect(on_document_layers_changed)
 	document.sculpt_layers_changed.connect(_on_document_sculpt_changed)
 	document.color_layers_changed.connect(_on_document_color_changed)
+	document.preview_state_changed.connect(_on_document_preview_state_changed)
 	workspace_state.select_objects()
 	top.bind(document)
 	scene_view.bind(document)
@@ -2072,6 +2083,15 @@ func _sync_mask_grayscale_owner() -> void:
 
 func _sync_workspace_preview_owner() -> void:
 	_sync_mask_grayscale_owner()
+
+
+## A visualization can end without any layer mutation (Gray View exit, or a
+## history step that removed the displayed mask): follow the document instead of
+## leaving a stale preview owner or a checked Gray box behind.
+func _on_document_preview_state_changed() -> void:
+	_sync_workspace_preview_owner()
+	layers_panel.refresh()
+	sync_actions()
 
 
 func _on_document_sculpt_changed(_uid: int) -> void:
@@ -2996,9 +3016,16 @@ func _process(time: float) -> void:
 		top.refresh(pending_refresh)
 		scene_view.refresh(pending_refresh)
 		pending_refresh = Rect2i()
+	var gray_visual := document != null and document.package != null and document.package.terrain.grayscale_active
+	if gray_visual != _top_grayscale_state:
+		_top_grayscale_state = gray_visual
+		if document != null:
+			top.refresh(Rect2i(Vector2i.ZERO, document.package.terrain.dimensions))
 	for layer: int in pending_materials:
 		var region: Rect2i = pending_materials[layer]
-		if top.preview_layer == layer:
+		# Gray View overrides the 2D material mode, so the reduced viewport must
+		# refresh even while the user is looking at a Height or Tile palette.
+		if top.preview_layer == layer or gray_visual:
 			top.refresh(region)
 		scene_view.refresh_material(region, layer)
 	pending_materials.clear()
