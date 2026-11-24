@@ -164,6 +164,11 @@ func run() -> void:
 	test_mask_grayscale_visualization(args[0])
 	test_mask_ops_persistence_export(args[0])
 	test_mask_actions_ui_dispatch(args[0])
+	test_grayscale_domain_ui_state(args[0])
+	test_grayscale_composed_transitions(args[0])
+	test_grayscale_live_mask_edits(args[0])
+	test_grayscale_identity_and_removal(args[0])
+	test_grayscale_export_after_edits(args[0])
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -2579,8 +2584,8 @@ func test_mask_grayscale_visualization(fixture: String) -> void:
 	var colors: Dictionary = (terrain.material_previews.get(Terrain.Layer.COLOR, {}) as Dictionary)
 	var white := (255 << 16) | (255 << 8) | 255
 	var mid_gray := 128 * 0x10101
-	check(preview_color_word(terrain, colors, sample) == white, "gray: sparse white sample decoded")
-	check(preview_color_word(terrain, colors, sample + 1) == mid_gray, "gray: default 0.5 decoded")
+	check(terrain.material_value(Terrain.Layer.COLOR, sample) == white, "gray: sparse white sample decoded")
+	check(terrain.material_value(Terrain.Layer.COLOR, sample + 1) == mid_gray, "gray: default 0.5 decoded")
 	check(not doc.show_preview({}, {}, "sculpt"), "gray: foreign preview refused")
 	check(doc.preview_owner == "mask_grayscale", "gray: refusal keeps grayscale ownership")
 	doc.clear_preview()
@@ -2592,13 +2597,13 @@ func test_mask_grayscale_visualization(fixture: String) -> void:
 	(sculpt_mask["samples"] as Dictionary)[sample] = 1.0
 	check(doc.show_mask_grayscale("sculpt"), "gray: sculpt grayscale shown")
 	colors = terrain.material_previews.get(Terrain.Layer.COLOR, {})
-	check(preview_color_word(terrain, colors, sample) == white, "gray: sculpt sparse white decoded")
-	check(preview_color_word(terrain, colors, sample + 1) == 0, "gray: sculpt default black decoded")
+	check(terrain.material_value(Terrain.Layer.COLOR, sample) == white, "gray: sculpt sparse white decoded")
+	check(terrain.material_value(Terrain.Layer.COLOR, sample + 1) == 0, "gray: sculpt default black decoded")
 	doc.clear_preview()
 	((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["enabled"] = false
 	check(doc.show_mask_grayscale("color"), "gray: disabled mask shown")
 	colors = terrain.material_previews.get(Terrain.Layer.COLOR, {})
-	check(preview_color_word(terrain, colors, sample + 1) == white, "gray: disabled mask reads full strength")
+	check(terrain.material_value(Terrain.Layer.COLOR, sample + 1) == white, "gray: disabled mask reads full strength")
 	doc.clear_preview()
 
 
@@ -2693,5 +2698,222 @@ func test_mask_actions_ui_dispatch(fixture: String) -> void:
 	check(doc.preview_owner == "mask_grayscale", "ui: Gray View posts grayscale preview")
 	check(panel.is_mask_grayscale_active(), "ui: Gray View checkbox state")
 	panel._on_mask_gray_toggled("color", false)
-	check(doc.preview_owner == "", "ui: Gray View exit clears preview")
+	check(doc.preview_owner == "color" and not doc.package.terrain.grayscale_active,
+		"ui: Gray View exit recomposes color")
+	panel.queue_free()
+
+
+## T-61: grayscale mode has exactly one domain identity, mirrored by the two
+## checkboxes. Drives real checkbox signals instead of calling the callback.
+func test_grayscale_domain_ui_state(fixture: String) -> void:
+	var doc := fresh_document(fixture, "gray-domain-ui")
+	check(doc.add_sculpt_layer() == 0, "gray ui: sculpt layer")
+	check(doc.add_sculpt_mask(0, 0.0), "gray ui: sculpt mask")
+	check(doc.add_color_layer() == 0, "gray ui: color layer")
+	check(doc.add_color_mask(0, 0.0), "gray ui: color mask")
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	panel.sculpt_mask_gray.set_pressed(true)
+	check(panel.active_grayscale_domain == "sculpt", "gray ui: sculpt domain active")
+	check(panel.sculpt_mask_gray.button_pressed and not panel.color_mask_gray.button_pressed,
+		"gray ui: only sculpt checkbox checked")
+	check(doc.mask_grayscale_domain() == "sculpt", "gray ui: document domain is sculpt")
+	panel.color_mask_gray.set_pressed(true)
+	check(panel.active_grayscale_domain == "color", "gray ui: color domain active")
+	check(panel.color_mask_gray.button_pressed and not panel.sculpt_mask_gray.button_pressed,
+		"gray ui: only color checkbox checked")
+	check(doc.mask_grayscale_domain() == "color", "gray ui: document domain is color")
+	panel.color_mask_gray.set_pressed(false)
+	check(not panel.is_mask_grayscale_active(), "gray ui: exit clears domain")
+	check(not panel.sculpt_mask_gray.button_pressed and not panel.color_mask_gray.button_pressed,
+		"gray ui: exit clears both checkboxes")
+	panel.sculpt_mask_gray.set_pressed(true)
+	panel.refresh()
+	check(panel.sculpt_mask_gray.button_pressed and not panel.color_mask_gray.button_pressed,
+		"gray ui: refresh preserves sculpt identity")
+	var other := fresh_document(fixture, "gray-domain-ui-other")
+	panel.bind_document(other)
+	check(not panel.is_mask_grayscale_active(), "gray ui: document switch exits gray")
+	check(doc.preview_owner != "mask_grayscale", "gray ui: old document gray released")
+	panel.queue_free()
+
+
+func nonwhite_color_index(doc: Document, from: int) -> int:
+	var terrain: Terrain = doc.package.terrain
+	var white := 0xffffff
+	for i in range(from, mini(from + 16384, terrain.heights.size())):
+		if terrain.material_value(Terrain.Layer.COLOR, i) != white:
+			return i
+	return from
+
+
+## T-61: entering Gray from an active non-destructive composition must be a
+## one-click transition, and exit must recompose current layer data.
+func test_grayscale_composed_transitions(fixture: String) -> void:
+	var doc := fresh_document(fixture, "gray-composed-transitions")
+	var terrain: Terrain = doc.package.terrain
+	var sample := 200 * terrain.dimensions.x + 200
+	check(doc.add_color_layer() == 0, "gray transition: color layer")
+	check(doc.add_color_mask(0, 0.0), "gray transition: color mask")
+	check(doc.color_dab(Vector2(200.0, 200.0), 4.0, 0xff0000, Document.BrushShape.CIRCLE), "gray transition: RGB")
+	check(doc.color_preview(), "gray transition: compose color")
+	var probe := nonwhite_color_index(doc, sample)
+	var composed_rgb := terrain.material_value(Terrain.Layer.COLOR, probe)
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	panel.color_mask_gray.set_pressed(true)
+	check(doc.preview_owner == "mask_grayscale", "gray transition: entry from color composition")
+	check(terrain.material_value(Terrain.Layer.COLOR, probe) == 0, "gray transition: color mask default black visible")
+	panel.color_mask_gray.set_pressed(false)
+	check(doc.preview_owner == "color", "gray transition: color owner restored")
+	check(terrain.material_value(Terrain.Layer.COLOR, probe) == composed_rgb, "gray transition: color RGB restored")
+	doc.clear_preview()
+	check(doc.add_sculpt_layer() == 0, "gray transition: sculpt layer")
+	check(doc.add_sculpt_mask(0, 0.0), "gray transition: sculpt mask")
+	check(doc.sculpt_dab(Vector2(210.0, 210.0), 4.0, 20.0, Document.BrushShape.CIRCLE), "gray transition: sculpt delta")
+	check(doc.sculpt_preview(), "gray transition: compose sculpt")
+	var composed_height := terrain.heights[sample]
+	panel.sculpt_mask_gray.set_pressed(true)
+	check(doc.preview_owner == "mask_grayscale", "gray transition: entry from sculpt composition")
+	check(absf(terrain.heights[sample] - doc.base_heights[sample]) < 0.01,
+		"gray transition: sculpt mask default black visible")
+	panel.sculpt_mask_gray.set_pressed(false)
+	check(doc.preview_owner == "sculpt", "gray transition: sculpt owner restored")
+	check(absf(terrain.heights[sample] - composed_height) < 0.01, "gray transition: sculpt height restored")
+	panel.queue_free()
+
+
+## T-61: mutations inside Gray View must refresh the visualization immediately,
+## preserve the owner and produce exactly one Undo/Redo per operation.
+func test_grayscale_live_mask_edits(fixture: String) -> void:
+	var doc := fresh_document(fixture, "gray-live-edits")
+	var terrain: Terrain = doc.package.terrain
+	var sample := 200 * terrain.dimensions.x + 200
+	var sculpt_sample := 210 * terrain.dimensions.x + 210
+	check(doc.add_color_layer() == 0, "gray live: color layer")
+	check(doc.add_color_mask(0, 0.0), "gray live: color mask")
+	var probe := nonwhite_color_index(doc, sample)
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	panel.color_mask_gray.set_pressed(true)
+	check(doc.preview_owner == "mask_grayscale", "gray live: color gray active")
+	var history := doc.undo_stack.size()
+	panel._on_mask_action("color", 0)
+	check(doc.undo_stack.size() == history + 1, "gray live: Fill White one Undo")
+	check(doc.preview_owner == "mask_grayscale", "gray live: Fill White keeps owner")
+	check(terrain.material_value(Terrain.Layer.COLOR, probe) == 0xffffff, "gray live: Fill White refreshes gray")
+	check(panel.color_mask_gray.button_pressed and not panel.sculpt_mask_gray.button_pressed,
+		"gray live: Fill White keeps checkbox identity")
+	doc.undo()
+	check(doc.preview_owner == "mask_grayscale", "gray live: Undo keeps gray")
+	check(terrain.material_value(Terrain.Layer.COLOR, probe) == 0, "gray live: Undo refreshes gray to black")
+	doc.redo()
+	check(terrain.material_value(Terrain.Layer.COLOR, probe) == 0xffffff, "gray live: Redo refreshes gray to white")
+	check(doc.invert_color_mask(0), "gray live: invert API")
+	check(terrain.material_value(Terrain.Layer.COLOR, probe) == 0, "gray live: invert refreshes gray")
+	panel.color_mask_gray.set_pressed(false)
+	check(doc.preview_owner == "color" and not doc.package.terrain.grayscale_active,
+		"gray live: exit recomposes color")
+
+	doc.clear_preview()
+	check(doc.add_sculpt_layer() == 0, "gray live: sculpt layer")
+	check(doc.add_sculpt_mask(0, 0.0), "gray live: sculpt mask")
+	check(doc.sculpt_dab(Vector2(210.0, 210.0), 4.0, 20.0, Document.BrushShape.CIRCLE), "gray live: sculpt delta")
+	panel.sculpt_mask_gray.set_pressed(true)
+	check(doc.preview_owner == "mask_grayscale", "gray live: sculpt gray active")
+	var sculpt_history := doc.undo_stack.size()
+	panel._on_mask_action("sculpt", 0)
+	check(doc.undo_stack.size() == sculpt_history + 1, "gray live: sculpt Fill White one Undo")
+	check(terrain.material_value(Terrain.Layer.COLOR, sample) == 0xffffff,
+		"gray live: sculpt Fill White refreshes gray")
+	doc.undo()
+	check(terrain.material_value(Terrain.Layer.COLOR, sample) == 0,
+		"gray live: sculpt Undo restores black mask")
+	doc.redo()
+	check(terrain.material_value(Terrain.Layer.COLOR, sample) == 0xffffff,
+		"gray live: sculpt Redo restores white mask")
+	panel.sculpt_mask_gray.set_pressed(false)
+	panel.queue_free()
+
+
+## T-61: selected UID and mask identity stay synchronized with the grayscale
+## visualization. Domain switches and mask removal must never show stale data.
+func test_grayscale_identity_and_removal(fixture: String) -> void:
+	var doc := fresh_document(fixture, "gray-identity")
+	check(doc.add_color_layer() == 0, "gray identity: color A")
+	check(doc.add_color_mask(0, 0.0), "gray identity: color A mask")
+	check(doc.add_color_layer() == 1, "gray identity: color B")
+	check(doc.add_color_mask(1, 1.0), "gray identity: color B mask")
+	var uid_a := int((doc.color_layers[0] as Dictionary)["uid"])
+	var uid_b := int((doc.color_layers[1] as Dictionary)["uid"])
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	panel.color_mask_gray.set_pressed(true)
+	check(doc.mask_grayscale_uid() == uid_b, "gray identity: starts on active layer")
+	panel._on_color_selected(0)
+	check(doc.mask_grayscale_uid() == uid_a, "gray identity: layer switch recomputes selected mask")
+	check(panel.color_mask_gray.button_pressed, "gray identity: layer switch keeps domain")
+	panel._on_color_mask_toggled()
+	check(doc.preview_owner != "mask_grayscale", "gray identity: mask removal exits gray")
+	check(not panel.is_mask_grayscale_active(), "gray identity: mask removal clears UI")
+	check(not panel.color_mask_gray.button_pressed and not panel.sculpt_mask_gray.button_pressed,
+		"gray identity: mask removal clears checkboxes")
+	doc.undo()
+	panel.bind_document(doc)
+	check(doc.preview_owner != "mask_grayscale", "gray identity: undo removal does not resurrect gray")
+	panel.queue_free()
+
+
+## T-61: Grayscale View is editor-only. Mask edits performed in Gray must reach
+## the recomposed viewport, BZMAG and independently reimported Native TER.
+func test_grayscale_export_after_edits(fixture: String) -> void:
+	var doc := fresh_document(fixture, "gray-export")
+	var terrain: Terrain = doc.package.terrain
+	var sample := 210 * terrain.dimensions.x + 210
+	check(doc.add_sculpt_layer() == 0, "gray export: sculpt layer")
+	check(doc.sculpt_dab(Vector2(210.0, 210.0), 4.0, 20.0, Document.BrushShape.CIRCLE), "gray export: delta")
+	check(doc.add_sculpt_mask(0, 0.0), "gray export: sculpt mask")
+	check(doc.add_color_layer() == 0, "gray export: color layer")
+	check(doc.color_dab(Vector2(210.0, 210.0), 4.0, 0xff0000, Document.BrushShape.CIRCLE), "gray export: RGB")
+	check(doc.add_color_mask(0, 0.0), "gray export: color mask")
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	var expected_h := float(doc.base_heights[sample]) + 20.0
+	panel.color_mask_gray.set_pressed(true)
+	panel._on_mask_action("color", 0)
+	check(doc.preview_owner == "mask_grayscale", "gray export: color gray stays active after edit")
+	panel.color_mask_gray.set_pressed(false)
+	var expected_color := 0xff0000
+	check(terrain.material_value(Terrain.Layer.COLOR, sample) == expected_color,
+		"gray export: viewport shows revealed RGB")
+	panel.sculpt_mask_gray.set_pressed(true)
+	panel._on_mask_action("sculpt", 0)
+	check(doc.preview_owner == "mask_grayscale", "gray export: sculpt gray stays active after edit")
+	panel.sculpt_mask_gray.set_pressed(false)
+	check(absf(float(doc.export_heights().get(sample, doc.base_heights[sample])) - expected_h) < 0.01,
+		"gray export: sculpt composition revealed after gray")
+	doc.clear_preview()
+	var writer := Snapshots.new()
+	var project := scratch.path_join("gray-export.bzmag")
+	check(writer.save_project(doc, project), "gray export: save BZMAG")
+	var reopened := Document.new()
+	check(reopened.open(project), "gray export: reopen BZMAG")
+	check(is_equal_approx(float(((reopened.sculpt_layers[0] as Dictionary)["mask"] as Dictionary)["default"]), 1.0),
+		"gray export: sculpt mask default persisted")
+	check(is_equal_approx(float(((reopened.color_layers[0] as Dictionary)["mask"] as Dictionary)["default"]), 1.0),
+		"gray export: color mask default persisted")
+	var target := scratch.path_join("gray-export-native")
+	check(writer.export_native(doc, target), "gray export: native export: " + writer.error)
+	var reimport := Package.new()
+	check(reimport.open(target.path_join(doc.package.source_path.get_file())), "gray export: reimport TER")
+	var reimported := reimport.terrain
+	if reimported != null:
+		check(absf(reimported.heights[sample] - expected_h) < 0.01, "gray export: native height matches viewport")
+		check(reimported.material_value(Terrain.Layer.COLOR, sample) == expected_color,
+			"gray export: native RGB matches viewport")
 	panel.queue_free()

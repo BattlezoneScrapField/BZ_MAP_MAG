@@ -816,10 +816,10 @@ func _wire_workspace_signals() -> void:
 		report(msg)
 		sync_actions()
 		scene_tree.request_rebuild())
-	layers_panel.mask_grayscale_toggled.connect(func(on: bool):
-		workspace_state.set_preview_owner("mask_grayscale" if on else "")
+	layers_panel.mask_grayscale_toggled.connect(func(domain: String):
+		_sync_workspace_preview_owner()
 		layers_panel.refresh()
-		report("Grayscale Mask View %s." % ("on" if on else "off")))
+		report("Grayscale Mask View %s." % (domain if not domain.is_empty() else "off")))
 	layers_panel.sculpt_bake_requested.connect(func():
 		if document != null and document.bake_sculpt_layers():
 			workspace_state.active_preview_owner = ""
@@ -2060,11 +2060,18 @@ func on_document_layers_changed(select_idx: int = -1) -> void:
 
 
 func _sync_mask_grayscale_owner() -> void:
-	if workspace_state.active_preview_owner != "mask_grayscale":
+	if document == null:
 		return
-	if document == null or document.preview_owner != "mask_grayscale":
-		workspace_state.set_preview_owner("")
-		layers_panel.set_mask_grayscale_active(false)
+	if document.preview_owner == "mask_grayscale":
+		workspace_state.set_preview_owner("mask_grayscale")
+		layers_panel.set_mask_grayscale_active(document.mask_grayscale_domain())
+	elif workspace_state.active_preview_owner == "mask_grayscale":
+		workspace_state.set_preview_owner(document.preview_owner)
+		layers_panel.set_mask_grayscale_active("")
+
+
+func _sync_workspace_preview_owner() -> void:
+	_sync_mask_grayscale_owner()
 
 
 func _on_document_sculpt_changed(_uid: int) -> void:

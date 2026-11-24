@@ -118,6 +118,13 @@ var preview_owner := ""
 var preview_source_revision := ""
 var preview_sculpt_revision := -1
 var _grayscale_mask_active := false
+var _grayscale_domain := ""
+var _grayscale_uid := -1
+var _grayscale_restore_owner := ""
+var _grayscale_restore_values: Dictionary = {}
+var _grayscale_restore_materials: Dictionary = {}
+var _grayscale_restore_color := false
+var _grayscale_restore_sculpt := false
 var edit_revision := 0
 var error := ""
 
@@ -205,7 +212,7 @@ func open(path: String) -> bool:
 	preview_owner = ""
 	preview_source_revision = ""
 	preview_sculpt_revision = -1
-	_grayscale_mask_active = false
+	_reset_grayscale_state()
 	sculpt_stroke_active = false
 	sculpt_mask_stroke_active = false
 	_sculpt_mask_before = []
@@ -846,7 +853,8 @@ func _commit_color_layers(state: Array, active_uid: int) -> bool:
 		after.append(ColorLayers.normalize(item as Dictionary))
 	if before == after and active_color_uid == active_uid:
 		return true
-	var color_preview_active := _color_live_preview or _color_composition_active or _grayscale_mask_active
+	var gray_active := _grayscale_mask_active
+	var color_preview_active := _color_live_preview or _color_composition_active
 	if color_preview_active:
 		_clear_color_live_preview()
 		if _color_composition_active:
@@ -854,7 +862,9 @@ func _commit_color_layers(state: Array, active_uid: int) -> bool:
 	push_history({"color": true, "before": before, "after": after,
 		"active_before": active_color_uid, "active_after": active_uid})
 	_apply_color_layers(after, active_uid)
-	if color_preview_active:
+	if gray_active:
+		_refresh_grayscale_after_mutation()
+	elif color_preview_active:
 		color_preview()
 	return true
 
@@ -1480,13 +1490,16 @@ func _commit_sculpt_layers(state: Array, active_uid: int) -> bool:
 	# A validated layer mutation invalidates the old composite. Clear only a
 	# sculpt-owned preview, then recompose from the new stack; a foreign tool's
 	# preview must stay untouched and must not be silently replaced.
+	var gray_active := _grayscale_mask_active
 	var sculpt_preview_active := (has_preview() and preview_owner == "sculpt") or _sculpt_composition_active
 	if sculpt_preview_active:
 		clear_preview()
 	push_history({"sculpt": true, "before": before, "after": after,
 		"active_before": active_sculpt_uid, "active_after": active_uid})
 	_apply_sculpt_layers(after, active_uid)
-	if sculpt_preview_active:
+	if gray_active:
+		_refresh_grayscale_after_mutation()
+	elif sculpt_preview_active:
 		# An empty recompose is still an active sculpt composition (e.g. a
 		# zero default mask). Keep ownership so the next mutation recomposes.
 		_sculpt_composition_active = true
@@ -2437,6 +2450,9 @@ func end_stroke() -> void:
 func _prepare_history_preview() -> bool:
 	if not has_preview() and not _color_composition_active and not _sculpt_composition_active and not _sculpt_live_preview and not _grayscale_mask_active:
 		return true
+	if _grayscale_mask_active and preview_owner == "mask_grayscale":
+		terrain_color_preview_suspend()
+		return true
 	if _color_composition_active or preview_owner == "color" or _color_live_preview:
 		if _color_live_preview:
 			_clear_color_live_preview()
@@ -2478,6 +2494,7 @@ func _restore_history_preview(was_sculpt: bool, was_color: bool = false) -> bool
 func undo() -> void:
 	if has_active_edit_transaction() or undo_stack.is_empty():
 		return
+	var gray_domain := mask_grayscale_domain()
 	var was_sculpt := _sculpt_composition_active or _sculpt_live_preview or (has_preview() and preview_owner == "sculpt")
 	var was_color := _color_composition_active or _color_live_preview
 	var was_visible := was_sculpt and (has_preview() or _sculpt_composition_active)
@@ -2486,6 +2503,9 @@ func undo() -> void:
 	var change: Dictionary = undo_stack.pop_back()
 	apply_history(change, "before")
 	redo_stack.append(change)
+	if not gray_domain.is_empty():
+		show_mask_grayscale(gray_domain)
+		return
 	if was_visible:
 		_restore_history_preview(was_sculpt, was_color)
 	else:
@@ -2495,6 +2515,7 @@ func undo() -> void:
 func redo() -> void:
 	if has_active_edit_transaction() or redo_stack.is_empty():
 		return
+	var gray_domain := mask_grayscale_domain()
 	var was_sculpt := _sculpt_composition_active or _sculpt_live_preview or (has_preview() and preview_owner == "sculpt")
 	var was_color := _color_composition_active or _color_live_preview
 	var was_visible := was_sculpt and (has_preview() or _sculpt_composition_active)
@@ -2503,6 +2524,9 @@ func redo() -> void:
 	var change: Dictionary = redo_stack.pop_back()
 	apply_history(change, "after")
 	undo_stack.append(change)
+	if not gray_domain.is_empty():
+		show_mask_grayscale(gray_domain)
+		return
 	if was_visible:
 		_restore_history_preview(was_sculpt, was_color)
 	else:
@@ -4168,24 +4192,67 @@ func valid_preview(values: Dictionary, materials: Dictionary) -> bool:
 	return true
 
 
-## Editor-only mask visualization. Every sample's effective mask strength is
-## encoded as an RGB gray in a preview buffer; layer data, Undo history and
-## Native Export staging still read only the committed layer stack.
-func show_mask_grayscale(domain: String) -> bool:
-	if package == null or has_active_edit_transaction():
-		return fail("Finish the current stroke before showing mask grayscale.")
-	if has_active_preview_context() and preview_owner != "mask_grayscale":
-		return fail("Cancel the active preview before showing mask grayscale.")
-	var terrain := package.terrain
-	var colors: Dictionary = {}
+func mask_grayscale_domain() -> String:
+	return _grayscale_domain if _grayscale_mask_active else ""
+
+
+func mask_grayscale_uid() -> int:
+	return _grayscale_uid if _grayscale_mask_active else -1
+
+
+func _reset_grayscale_state() -> void:
+	_grayscale_mask_active = false
+	_grayscale_domain = ""
+	_grayscale_uid = -1
+	_grayscale_restore_owner = ""
+	_grayscale_restore_values = {}
+	_grayscale_restore_materials = {}
+	_grayscale_restore_color = false
+	_grayscale_restore_sculpt = false
+
+
+func _grayscale_layer_index(domain: String) -> int:
 	if domain == "color":
 		var index := color_index_by_uid(active_color_uid)
-		if index < 0:
-			return fail("Select a color layer with a mask.")
-		var mask_data: Variant = (color_layers[index] as Dictionary).get("mask", null)
-		if not mask_data is Dictionary:
-			return fail("Select a color layer with a mask.")
-		var mask: Dictionary = mask_data
+		if index < 0 or not ((color_layers[index] as Dictionary).get("mask", null) is Dictionary):
+			return -1
+		return index
+	if domain == "sculpt":
+		var index_sculpt := sculpt_index_by_uid(active_sculpt_uid)
+		if index_sculpt < 0 or not ((sculpt_layers[index_sculpt] as Dictionary).get("mask", null) is Dictionary):
+			return -1
+		return index_sculpt
+	return -1
+
+
+## Editor-only mask visualization. Entering from a compatible layer composition
+## snapshots that visualization for the symmetric COMPOSED -> GRAY -> COMPOSED
+## transition; foreign tool previews are never captured.
+func show_mask_grayscale(domain: String) -> bool:
+	if package == null or has_active_edit_gesture():
+		return fail("Finish the current edit gesture before showing mask grayscale.")
+	var index := _grayscale_layer_index(domain)
+	if index < 0:
+		return fail("Select a layer with a mask for this grayscale domain.")
+	var refreshing := _grayscale_mask_active and _grayscale_domain == domain
+	if not refreshing and has_active_preview_context() and preview_owner != "mask_grayscale":
+		if preview_owner != "color" and preview_owner != "sculpt":
+			return fail("Cancel the foreign preview before showing mask grayscale.")
+		_grayscale_restore_owner = preview_owner
+		_grayscale_restore_values = preview_after.duplicate(true)
+		_grayscale_restore_materials = {}
+		for layer: int in package.terrain.material_previews:
+			_grayscale_restore_materials[layer] = (package.terrain.material_previews[layer] as Dictionary).duplicate(true)
+		_grayscale_restore_color = _color_composition_active or _color_live_preview
+		_grayscale_restore_sculpt = _sculpt_composition_active or _sculpt_live_preview
+		clear_preview()
+	elif not refreshing:
+		_reset_grayscale_state()
+	var terrain := package.terrain
+	var overlay := PackedByteArray()
+	overlay.resize(terrain.heights.size())
+	if domain == "color":
+		var mask: Dictionary = (color_layers[index] as Dictionary)["mask"]
 		var samples: Dictionary = mask["samples"]
 		var default_value := clampf(float(mask["default"]), 0.0, 1.0)
 		var enabled := bool(mask["enabled"])
@@ -4193,23 +4260,65 @@ func show_mask_grayscale(domain: String) -> bool:
 			var strength := default_value if enabled else 1.0
 			if enabled and samples.has(i):
 				strength = clampf(float(samples[i]), 0.0, 1.0)
-			var gray := clampi(int(roundf(strength * 255.0)), 0, 255)
-			colors[i] = (gray << 16) | (gray << 8) | gray
-	elif domain == "sculpt":
-		var index_sculpt := sculpt_index_by_uid(active_sculpt_uid)
-		if index_sculpt < 0:
-			return fail("Select a sculpt layer with a mask.")
-		var layer_data: Dictionary = sculpt_layers[index_sculpt]
-		var mask_data_sculpt: Variant = layer_data.get("mask", null)
-		if not mask_data_sculpt is Dictionary:
-			return fail("Select a sculpt layer with a mask.")
+			overlay[i] = clampi(int(roundf(strength * 255.0)), 0, 255)
+	else:
+		var layer_data: Dictionary = sculpt_layers[index]
 		for i in terrain.heights.size():
 			var strength := Sculpt.mask_strength(layer_data, i)
-			var gray := clampi(int(roundf(strength * 255.0)), 0, 255)
-			colors[i] = (gray << 16) | (gray << 8) | gray
-	else:
-		return fail("Unknown mask grayscale domain.")
-	return show_preview({}, {Terrain.Layer.COLOR: colors}, "mask_grayscale")
+			overlay[i] = clampi(int(roundf(strength * 255.0)), 0, 255)
+	if not show_preview({}, {}, "mask_grayscale"):
+		return false
+	terrain.set_grayscale_overlay(overlay)
+	materials_changed.emit(Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.y), Terrain.Layer.COLOR)
+	_grayscale_domain = domain
+	_grayscale_uid = int((color_layers[index] if domain == "color" else sculpt_layers[index])["uid"])
+	return true
+
+
+## Restore the visualization active before Gray View. Composed layer views are
+## recomposed from current layer data, so mask edits made in Gray View show up.
+func exit_mask_grayscale() -> String:
+	if not _grayscale_mask_active:
+		return preview_owner
+	var restore_owner := _grayscale_restore_owner
+	var gray_domain := _grayscale_domain
+	var restore_color := _grayscale_restore_color
+	var restore_sculpt := _grayscale_restore_sculpt
+	var restore_values := _grayscale_restore_values.duplicate(true)
+	var restore_materials := _grayscale_restore_materials.duplicate(true)
+	clear_preview()
+	_reset_grayscale_state()
+	if restore_owner == "color" and restore_color and not color_layers.is_empty():
+		color_preview()
+	elif restore_owner == "sculpt" and restore_sculpt and not sculpt_layers.is_empty():
+		var limit := minf(MAX_EDITOR_ABS_HEIGHT, package.granularity * 32000.0)
+		var values := Sculpt.compose(base_heights, sculpt_layers, limit, edits)
+		if values.is_empty():
+			_mark_empty_sculpt_composition()
+		else:
+			show_preview(values, {}, "sculpt")
+	elif not restore_owner.is_empty() and not restore_values.is_empty():
+		show_preview(restore_values, restore_materials, restore_owner)
+	elif not restore_materials.is_empty():
+		show_preview({}, restore_materials, restore_owner)
+	elif gray_domain == "color" and not color_layers.is_empty():
+		color_preview()
+	elif gray_domain == "sculpt" and not sculpt_layers.is_empty():
+		var limit := minf(MAX_EDITOR_ABS_HEIGHT, package.granularity * 32000.0)
+		var values := Sculpt.compose(base_heights, sculpt_layers, limit, edits)
+		if values.is_empty():
+			_mark_empty_sculpt_composition()
+		else:
+			show_preview(values, {}, "sculpt")
+	return preview_owner if has_active_preview_context() else ""
+
+
+func _refresh_grayscale_after_mutation() -> void:
+	if not _grayscale_mask_active:
+		return
+	var domain := _grayscale_domain
+	if not show_mask_grayscale(domain):
+		exit_mask_grayscale()
 
 
 func document_id_source_revision() -> String:
@@ -4256,6 +4365,9 @@ func show_preview(values: Dictionary, materials := {}, owner := "") -> bool:
 
 
 func clear_preview() -> void:
+	var had_overlay := package != null and package.terrain.grayscale_active
+	if had_overlay:
+		package.terrain.clear_grayscale_overlay()
 	var heights := preview_before
 	preview_before = {}
 	preview_after = {}
@@ -4270,6 +4382,9 @@ func clear_preview() -> void:
 	apply(heights, false)
 	for layer: int in materials:
 		refresh_materials(layer, materials[layer])
+	if had_overlay and package != null:
+		var terrain := package.terrain
+		materials_changed.emit(Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.y), Terrain.Layer.COLOR)
 
 
 func bake_preview(staged_layers: Array = [], staged_uids: Array[int] = []) -> bool:

@@ -12,6 +12,7 @@ extends SceneTree
 const EditorScene := preload("res://editor.tscn")
 const WorkspaceState := preload("res://ui/workspace_state.gd")
 const Document := preload("res://core/map_document.gd")
+const Terrain := preload("res://formats/terrain_v5.gd")
 const Graph := preload("res://nodes/height_graph.gd")
 const NodeStudio := preload("res://nodes/node_studio.gd")
 const CollapsibleSection := preload("res://ui/collapsible_section.gd")
@@ -896,6 +897,62 @@ func run() -> void:
 			"Wintage theme '%s' applies cleanly across unified workspace" % slug)
 	editor.set_wintage_theme(Wintage.DEFAULT_THEME, false, false)
 
+	# T-61: real GUI Grayscale Mask View in the docked workspace.
+	check(editor.open_map(plgr_bzn), "Grayscale GUI: reopen Stock BZN")
+	check(editor.document.add_color_layer() == 0, "Grayscale GUI: color layer")
+	check(editor.document.add_color_mask(0, 0.25), "Grayscale GUI: color mask")
+	check(editor.document.add_sculpt_layer() == 0, "Grayscale GUI: sculpt layer")
+	check(editor.document.add_sculpt_mask(0, 0.5), "Grayscale GUI: sculpt mask")
+	editor.layers_panel.refresh()
+	editor.set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
+	editor.left_tabs.current_tab = 1
+	editor.layers_panel.color_section.set_collapsed(false)
+	editor.top.show_material(Terrain.Layer.COLOR, 0)
+	editor.color_button.set_pressed(true)
+	editor.show_vertex_colors()
+	for _i in 5:
+		await process_frame
+	editor.layers_panel.color_mask_gray.set_pressed(true)
+	for _i in 5:
+		await process_frame
+	check(editor.document.preview_owner == "mask_grayscale" and editor.document.mask_grayscale_domain() == "color",
+		"Grayscale GUI: Color Gray View active in real editor")
+	check(editor.workspace_state.active_preview_owner == "mask_grayscale",
+		"Grayscale GUI: workspace owner synchronized")
+	check(editor.layers_panel.color_mask_gray.button_pressed and not editor.layers_panel.sculpt_mask_gray.button_pressed,
+		"Grayscale GUI: exactly one domain checkbox active")
+	check(editor.document.package.terrain.grayscale_active and editor.document.package.terrain.grayscale_overlay.size() > 0,
+		"Grayscale GUI: bounded packed overlay posted")
+	check(editor.document.package.terrain.material_previews.is_empty(),
+		"Grayscale GUI: no per-sample preview dictionary allocated")
+	check(editor.left_dock.get_global_rect().end.x <= editor.scene_view.get_global_rect().position.x + 2.0,
+		"Grayscale GUI: Layers dock never overlaps viewport")
+	if is_gpu:
+		DisplayServer.window_set_size(Vector2i(1280, 720))
+		for _i in 5:
+			await process_frame
+		var color_img := root.get_texture().get_image()
+		color_img.save_png(shots_dir.path_join("grayscale-color-1280x720.png"))
+		print("SHOT=grayscale-color-1280x720.png (%dx%d)" % [color_img.get_width(), color_img.get_height()])
+	editor.layers_panel.color_mask_gray.set_pressed(false)
+	for _i in 5:
+		await process_frame
+	check(editor.document.preview_owner == "color" and not editor.document.package.terrain.grayscale_active,
+		"Grayscale GUI: exit restores color composition and clears overlay")
+	editor.layers_panel.sculpt_mask_gray.set_pressed(true)
+	for _i in 5:
+		await process_frame
+	check(editor.document.mask_grayscale_domain() == "sculpt", "Grayscale GUI: Sculpt Gray View active")
+	if is_gpu:
+		DisplayServer.window_set_size(Vector2i(1920, 1080))
+		for _i in 5:
+			await process_frame
+		var sculpt_img := root.get_texture().get_image()
+		sculpt_img.save_png(shots_dir.path_join("grayscale-sculpt-1920x1080.png"))
+		print("SHOT=grayscale-sculpt-1920x1080.png (%dx%d)" % [sculpt_img.get_width(), sculpt_img.get_height()])
+	editor.layers_panel.sculpt_mask_gray.set_pressed(false)
+	for _i in 4:
+		await process_frame
 	print("Unified DCC Workspace & Docked Inspector Acceptance complete.")
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

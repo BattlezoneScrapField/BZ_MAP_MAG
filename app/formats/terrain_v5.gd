@@ -14,6 +14,9 @@ var original: PackedByteArray
 var color_edits := {}
 var tile_edits := {}
 var material_previews := {}
+var grayscale_overlay := PackedByteArray()
+var grayscale_active := false
+var grayscale_revision := 0
 var min_height: float
 var max_height: float
 var error := ""
@@ -23,6 +26,8 @@ func decode(bytes: PackedByteArray) -> bool:
 	color_edits.clear()
 	tile_edits.clear()
 	material_previews.clear()
+	clear_grayscale_overlay()
+
 	if bytes.size() < 16 or bytes.slice(0, 4).get_string_from_ascii() != "TERR" or bytes.decode_u32(4) != 5:
 		return fail("Expected a TERR version 5 header.")
 	origin = Vector2i(bytes.decode_s16(8), bytes.decode_s16(10))
@@ -182,7 +187,22 @@ func material_changes(layer: int) -> Dictionary:
 	return tile_edits if layer == Layer.TILES else color_edits
 
 
+func set_grayscale_overlay(values: PackedByteArray) -> void:
+	grayscale_overlay = values
+	grayscale_active = values.size() == dimensions.x * dimensions.y
+	grayscale_revision += 1
+
+
+func clear_grayscale_overlay() -> void:
+	grayscale_overlay = PackedByteArray()
+	grayscale_active = false
+	grayscale_revision += 1
+
+
 func material_value(layer: int, index: int) -> int:
+	if grayscale_active and layer == Layer.COLOR and index >= 0 and index < grayscale_overlay.size():
+		var gray := int(grayscale_overlay[index])
+		return (gray << 16) | (gray << 8) | gray
 	var preview: Dictionary = material_previews.get(layer, {})
 	if preview.has(index):
 		return preview[index]

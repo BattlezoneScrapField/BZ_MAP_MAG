@@ -16,7 +16,7 @@ signal sculpt_preview_requested
 signal sculpt_bake_requested
 signal color_layers_mutated(message: String)
 signal mask_actions_applied(domain: String, message: String)
-signal mask_grayscale_toggled(on: bool)
+signal mask_grayscale_toggled(domain: String)
 
 var document: Document
 var selected_index := 0
@@ -63,6 +63,7 @@ var color_mask_gray := CheckBox.new()
 var color_rename := LineEdit.new()
 var color_status := Label.new()
 var status_label := Label.new()
+var active_grayscale_domain := ""
 var _rebuilding := false
 var _opacity_gesture_active := false
 var _opacity_gesture_index := -1
@@ -323,9 +324,11 @@ func bind_document(doc: Document, active_index: int = 0) -> void:
 		if document != null:
 			document.cancel_color_opacity_preview()
 		color_opacity.cancel_gesture()
+	if document != null and document.preview_owner == "mask_grayscale":
+		document.exit_mask_grayscale()
 	document = doc
 	selected_index = active_index
-	set_mask_grayscale_active(false)
+	set_mask_grayscale_active("")
 	set_draft_status(false, false, "")
 	refresh()
 
@@ -340,16 +343,34 @@ func _make_mask_actions(menu: MenuButton, domain: String) -> void:
 
 
 func is_mask_grayscale_active() -> bool:
-	return sculpt_mask_gray.button_pressed or color_mask_gray.button_pressed
+	return not active_grayscale_domain.is_empty()
 
 
-func set_mask_grayscale_active(on: bool) -> void:
-	if sculpt_mask_gray.button_pressed == on and color_mask_gray.button_pressed == on:
+func set_mask_grayscale_active(domain: String) -> void:
+	if active_grayscale_domain == domain and sculpt_mask_gray.button_pressed == (domain == "sculpt") \
+			and color_mask_gray.button_pressed == (domain == "color"):
 		return
 	_rebuilding = true
-	sculpt_mask_gray.set_pressed_no_signal(on)
-	color_mask_gray.set_pressed_no_signal(on)
+	active_grayscale_domain = domain
+	sculpt_mask_gray.set_pressed_no_signal(domain == "sculpt")
+	color_mask_gray.set_pressed_no_signal(domain == "color")
 	_rebuilding = false
+
+
+func _sync_grayscale_state() -> void:
+	if document == null or document.preview_owner != "mask_grayscale":
+		set_mask_grayscale_active("")
+		return
+	set_mask_grayscale_active(document.mask_grayscale_domain())
+
+
+func _update_grayscale_selection(domain: String) -> void:
+	if not is_mask_grayscale_active() or document == null:
+		return
+	if document.show_mask_grayscale(domain):
+		set_mask_grayscale_active(domain)
+	else:
+		_sync_grayscale_state()
 
 
 func _on_mask_action(domain: String, action: int) -> void:
@@ -391,17 +412,18 @@ func _on_mask_gray_toggled(domain: String, on: bool) -> void:
 	if _rebuilding or document == null:
 		return
 	if on:
-		set_mask_grayscale_active(domain == "color")
 		if not document.show_mask_grayscale(domain):
-			set_mask_grayscale_active(false)
+			_sync_grayscale_state()
 			var target_status := sculpt_status if domain == "sculpt" else color_status
 			target_status.text = "[ERR] " + document.error
 			return
+		set_mask_grayscale_active(domain)
 	else:
 		if document.preview_owner == "mask_grayscale":
-			document.clear_preview()
-		set_mask_grayscale_active(false)
-	mask_grayscale_toggled.emit(on)
+			document.exit_mask_grayscale()
+		set_mask_grayscale_active("")
+	_sync_grayscale_state()
+	mask_grayscale_toggled.emit(active_grayscale_domain)
 
 
 func set_draft_status(has_draft: bool, has_conflict: bool, detail: String = "") -> void:
@@ -441,8 +463,7 @@ func refresh(select_idx: int = -1) -> void:
 		return
 
 	document.ensure_layer_uids()
-	if is_mask_grayscale_active() and document.preview_owner != "mask_grayscale":
-		set_mask_grayscale_active(false)
+	_sync_grayscale_state()
 	if select_idx >= 0:
 		selected_index = select_idx
 	selected_index = clampi(selected_index, 0, document.layers.size() - 1)
@@ -703,6 +724,7 @@ func _on_sculpt_selected(index: int) -> void:
 	if _rebuilding or document == null or index < 0 or index >= document.sculpt_layers.size():
 		return
 	if document.set_active_sculpt_layer(index):
+		_update_grayscale_selection("sculpt")
 		refresh()
 		layers_mutated.emit("Active sculpt layer selected.")
 
@@ -925,6 +947,7 @@ func _on_color_selected(index: int) -> void:
 	if _rebuilding or document == null or index < 0 or index >= document.color_layers.size():
 		return
 	if document.set_active_color_layer(index):
+		_update_grayscale_selection("color")
 		refresh()
 		color_layers_mutated.emit("Active color layer selected.")
 
