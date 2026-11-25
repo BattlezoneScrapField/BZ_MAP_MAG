@@ -57,6 +57,10 @@ var distance := 1000.0
 var radius_m := 32.0
 var square_brush := false
 var fly := false
+var mask_selection := Rect2i()
+var _mask_selection_mesh := ImmediateMesh.new()
+var _mask_selection_material := StandardMaterial3D.new()
+var mask_selection_marker := MeshInstance3D.new()
 
 
 func _ready() -> void:
@@ -82,6 +86,11 @@ func _ready() -> void:
 	terrain_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	terrain_material.roughness = 1
 	world.add_child(marker)
+	_mask_selection_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mask_selection_material.albedo_color = palette["borderHighlight"]
+	mask_selection_marker.mesh = _mask_selection_mesh
+	mask_selection_marker.hide()
+	world.add_child(mask_selection_marker)
 	world.add_child(path_mesh)
 	world.add_child(object_models)
 	world.add_child(object_cursor)
@@ -741,6 +750,26 @@ func show_cursor(point: Vector2) -> void:
 		_cursor_mesh.surface_add_vertex(p)
 	_cursor_mesh.surface_end()
 	marker.mesh = _cursor_mesh
+
+
+func set_mask_selection(rect: Rect2i) -> void:
+	mask_selection = rect
+	_mask_selection_mesh.clear_surfaces()
+	mask_selection_marker.hide()
+	if document == null or not rect.has_area():
+		return
+	var low := Vector2(rect.position)
+	var high := Vector2(rect.end) - Vector2.ONE
+	var corners := [Vector2(low.x, low.y), Vector2(high.x, low.y),
+		Vector2(high.x, high.y), Vector2(low.x, high.y), Vector2(low.x, low.y)]
+	_mask_selection_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP, _mask_selection_material)
+	for corner in corners:
+		var world_point := point_world(corner)
+		world_point.y += 2.0
+		_mask_selection_mesh.surface_add_vertex(world_point)
+	_mask_selection_mesh.surface_end()
+	mask_selection_marker.mesh = _mask_selection_mesh
+	mask_selection_marker.show()
 
 
 func show_path(path: Dictionary) -> void:

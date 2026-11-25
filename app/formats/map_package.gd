@@ -114,9 +114,10 @@ func open(path: String) -> bool:
 		var preview := Water.new()
 		var water_path := folder.path_join(roles["wat"])
 		water_bytes = FileAccess.get_file_as_bytes(water_path)
-		if preview.decode(water_bytes, terrain):
-			water = preview
-			water_name = roles["wat"]
+		if not preview.decode(water_bytes, terrain):
+			return fail("Invalid WATR companion: " + preview.error)
+		water = preview
+		water_name = roles["wat"]
 	if roles.has("sky"):
 		var sky_path := folder.path_join(roles["sky"])
 		sky_name = roles["sky"]

@@ -456,7 +456,13 @@ func test_shape_tools(editor: Control, scratch: String) -> void:
 	bytes.encode_s16(14, 8)
 	for block in 8:
 		bytes.encode_float(17 + 16 * block, 20.0 + block * 3.0)
-	if not writer.write_bytes(fixture.path_join(original_package.terrain_name), bytes) or not editor.open_map(fixture.path_join(original_package.bzn_name)):
+	if not writer.write_bytes(fixture.path_join(original_package.terrain_name), bytes):
+		check(false, "write the rectangular shape TER")
+		return
+	if not original_package.water_name.is_empty():
+		check(DirAccess.remove_absolute(fixture.path_join(original_package.water_name)) == OK,
+			"remove the water companion from the synthetic shape fixture")
+	if not editor.open_map(fixture.path_join(original_package.bzn_name)):
 		check(false, "open the rectangular shape fixture")
 		return
 	var doc: Document = editor.document

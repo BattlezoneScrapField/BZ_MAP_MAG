@@ -14,23 +14,25 @@ var depth := 0
 var other_flags := 0
 var layers: Array[Dictionary] = []
 var invalid_layer_flags := 0
+var error := ""
 
 
 func decode(bytes: PackedByteArray, terrain: Terrain) -> bool:
+	error = ""
 	first_tiles.clear()
 	other_flags = 0
 	layers.clear()
 	invalid_layer_flags = 0
 	if bytes.size() < MASK_START or bytes.slice(0, 4).get_string_from_ascii() != "WATR" or bytes.decode_u32(4) != 5:
-		return false
+		return fail("Invalid WATR header or version.")
 	var origin := Vector2i(bytes.decode_s16(8), bytes.decode_s16(10))
 	var end := Vector2i(bytes.decode_s16(12), bytes.decode_s16(14))
 	if origin != terrain.origin or end - origin != terrain.dimensions:
-		return false
+		return fail("WATR extent does not match the TER terrain.")
 	width = terrain.dimensions.x / terrain.BLOCK
 	depth = terrain.dimensions.y / terrain.BLOCK
 	if bytes.size() != MASK_START + width * depth:
-		return false
+		return fail("WATR mask size does not match the terrain blocks.")
 	first_height = bytes.decode_float(16)
 	var tiles: Array[PackedVector2Array] = []
 	for index in 8:
@@ -95,3 +97,8 @@ static func height_layers(heights: Dictionary) -> Array:
 		valid.append(key)
 	valid.sort()
 	return valid
+
+
+func fail(message: String) -> bool:
+	error = message
+	return false

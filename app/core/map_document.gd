@@ -133,6 +133,76 @@ var _grayscale_restore_sculpt := false
 var edit_revision := 0
 var error := ""
 
+## Editor-side editing constraint, never serialized into native TER or BZMAG.
+## Half-open sample bounds. An empty rectangle means "no constraint".
+var mask_selection_rect := Rect2i()
+var mask_selection_enabled := false
+var mask_selection_inverted := false
+
+
+func set_mask_selection(rect: Rect2i, enabled: bool) -> bool:
+	if package == null:
+		return fail("Open a map before constraining mask painting.")
+	if has_active_edit_gesture():
+		return fail("Finish the current gesture before changing the mask selection.")
+	if not enabled:
+		mask_selection_rect = Rect2i()
+		mask_selection_enabled = false
+		mask_selection_inverted = false
+		return true
+	var full := Rect2i(0, 0, package.terrain.dimensions.x, package.terrain.dimensions.y)
+	var clipped := rect.intersection(full)
+	if not clipped.has_area():
+		mask_selection_rect = Rect2i()
+		mask_selection_enabled = false
+		mask_selection_inverted = false
+		return true
+	mask_selection_rect = clipped
+	mask_selection_enabled = true
+	mask_selection_inverted = false
+	return true
+
+
+func invert_mask_selection() -> bool:
+	if package == null or has_active_edit_gesture():
+		return fail("Finish the current gesture before inverting the mask selection.")
+	if not mask_selection_enabled or not mask_selection_rect.has_area():
+		return fail("Draw a mask selection before inverting it.")
+	if mask_selection_inverted:
+		mask_selection_inverted = false
+		return true
+	var full := Rect2i(0, 0, package.terrain.dimensions.x, package.terrain.dimensions.y)
+	if mask_selection_rect == full:
+		mask_selection_inverted = true
+		mask_selection_enabled = true
+		return true
+	var inverted: Array[Rect2i] = []
+	var left := Rect2i(0, 0, mask_selection_rect.position.x, full.size.y)
+	var right := Rect2i(mask_selection_rect.end.x, 0, full.end.x - mask_selection_rect.end.x, full.size.y)
+	var top := Rect2i(mask_selection_rect.position.x, 0, mask_selection_rect.size.x, mask_selection_rect.position.y)
+	var bottom := Rect2i(mask_selection_rect.position.x, mask_selection_rect.end.y,
+		mask_selection_rect.size.x, full.end.y - mask_selection_rect.end.y)
+	for part in [left, right, top, bottom]:
+		if part.has_area():
+			inverted.append(part)
+	if inverted.size() == 1:
+		mask_selection_rect = inverted[0]
+		mask_selection_enabled = true
+		mask_selection_inverted = false
+		return true
+	# A ring cannot be a single rectangle; represent its complement as the
+	# original rect plus a flag so sample filtering stays exact.
+	mask_selection_inverted = true
+	mask_selection_enabled = true
+	return true
+
+
+func sample_in_mask_selection(x: int, z: int) -> bool:
+	if not mask_selection_enabled or not mask_selection_rect.has_area():
+		return true
+	var inside := mask_selection_rect.has_point(Vector2i(x, z))
+	return not inside if mask_selection_inverted else inside
+
 
 func _init() -> void:
 	_next_document_id += 1
@@ -158,6 +228,45 @@ func has_active_edit_gesture() -> bool:
 ## other domain's strokes and any second gesture must refuse while one is open.
 func has_staged_opacity_gesture() -> bool:
 	return _color_opacity_preview_uid >= 0 or _sculpt_opacity_preview_uid >= 0
+
+
+## Structural document mutations (Paths, Objects, Mission, Environment) must
+## refuse a staged gesture even when its preview buffer is still empty. They
+## also inherit the existing preview-context refusal: a live visualization owns
+## the surface until its owner releases it.
+func _admit_document_mutation(action: String) -> bool:
+	if has_active_edit_gesture():
+		return fail("Finish the current edit gesture before %s." % action)
+	if has_active_preview_context():
+		return fail("Clear the current preview before %s." % action)
+	return true
+
+
+## Preview publication is owner-aware. Own gestures may refresh their own
+## visualization; foreign tools, active strokes and Grayscale View may not
+## replace it. Refusal happens before any buffer is cleared.
+func _admit_preview_request(owner: String) -> bool:
+	if package == null or has_active_edit_transaction():
+		return false
+	if _grayscale_mask_active and owner != "mask_grayscale":
+		return false
+	# An opacity gesture belongs to exactly one domain. A sibling domain's
+	# visualization may not capture the document even though it is also an
+	# opacity owner; the active gesture's own publication stays admissible.
+	if _color_opacity_preview_uid >= 0 and owner != "color":
+		return false
+	if _sculpt_opacity_preview_uid >= 0 and owner != "sculpt":
+		return false
+	return true
+
+
+## Tool-owned terrain previews may replace their own earlier preview, but must
+## never silently capture a composition, Grayscale View or another tool's
+## preview. The check runs before the candidate is published or buffers cleared.
+func _admit_tool_preview(owner: String) -> bool:
+	if not _admit_preview_request(owner):
+		return false
+	return not has_active_preview_context() or preview_owner == owner
 
 
 func open(path: String) -> bool:
@@ -323,38 +432,38 @@ func open(path: String) -> bool:
 							return fail("Invalid saved active sculpt selection.")
 						else:
 							active_sculpt_uid = saved_active_uid
-			if saved.has("colorLayers"):
-				var raw_color: Variant = saved["colorLayers"]
-				if not raw_color is Array:
-					return fail("Invalid color layer metadata.")
-				if not ColorLayers.validate_stack_raw(raw_color as Array, terrain.heights.size()):
-					return fail("Malformed color layer payload rejected before normalization.")
-				for item in (raw_color as Array):
-					var clean := ColorLayers.normalize(item as Dictionary)
-					if int(clean["uid"]) <= 0 or next_color_uid <= int(clean["uid"]):
-						next_color_uid = int(clean["uid"]) + 1
-					color_layers.append(clean)
-				if not ColorLayers.validate_stack(color_layers, terrain.heights.size()):
-					return fail("Invalid color layer samples.")
-				if not color_layers.is_empty():
-					active_color_uid = int((color_layers[0] as Dictionary)["uid"])
-				if saved.has("activeColorUid"):
-					var saved_color_active: Variant = saved["activeColorUid"]
-					if saved_color_active == null:
+		if saved.has("colorLayers"):
+			var raw_color: Variant = saved["colorLayers"]
+			if not raw_color is Array:
+				return fail("Invalid color layer metadata.")
+			if not ColorLayers.validate_stack_raw(raw_color as Array, terrain.heights.size()):
+				return fail("Malformed color layer payload rejected before normalization.")
+			for item in (raw_color as Array):
+				var clean := ColorLayers.normalize(item as Dictionary)
+				if int(clean["uid"]) <= 0 or next_color_uid <= int(clean["uid"]):
+					next_color_uid = int(clean["uid"]) + 1
+				color_layers.append(clean)
+			if not ColorLayers.validate_stack(color_layers, terrain.heights.size()):
+				return fail("Invalid color layer samples.")
+			if not color_layers.is_empty():
+				active_color_uid = int((color_layers[0] as Dictionary)["uid"])
+			if saved.has("activeColorUid"):
+				var saved_color_active: Variant = saved["activeColorUid"]
+				if saved_color_active == null:
+					active_color_uid = -1
+				elif not (saved_color_active is int or saved_color_active is float):
+					return fail("Invalid saved active color selection.")
+				else:
+					var color_number := float(saved_color_active)
+					if not is_finite(color_number) or color_number != floorf(color_number) or absf(color_number) > ColorLayers.MAX_UID:
+						return fail("Invalid saved active color selection.")
+					var saved_color_uid := int(color_number)
+					if saved_color_uid == -1:
 						active_color_uid = -1
-					elif not (saved_color_active is int or saved_color_active is float):
+					elif saved_color_uid <= 0 or color_index_by_uid(saved_color_uid) < 0:
 						return fail("Invalid saved active color selection.")
 					else:
-						var color_number := float(saved_color_active)
-						if not is_finite(color_number) or color_number != floorf(color_number) or absf(color_number) > ColorLayers.MAX_UID:
-							return fail("Invalid saved active color selection.")
-						var saved_color_uid := int(color_number)
-						if saved_color_uid == -1:
-							active_color_uid = -1
-						elif saved_color_uid <= 0 or color_index_by_uid(saved_color_uid) < 0:
-							return fail("Invalid saved active color selection.")
-						else:
-							active_color_uid = saved_color_uid
+						active_color_uid = saved_color_uid
 		for key: String in saved["edits"]:
 			var value: Variant = saved["edits"][key]
 			var index := key.to_int()
@@ -514,8 +623,8 @@ func read_target_profile(saved_target: Variant) -> bool:
 
 
 func set_target_profile(next_mod: String, next_mission: String, next_engine: String = "") -> bool:
-	if stroke_active or has_preview():
-		return fail("Finish the current terrain edit before switching target profiles.")
+	if not _admit_document_mutation("switching target profiles"):
+		return false
 	var mod_clean := next_mod.strip_edges().to_lower()
 	var mis_clean := next_mission.strip_edges().to_lower()
 	var eng_clean := next_engine.strip_edges() if not next_engine.strip_edges().is_empty() else engine_profile
@@ -566,8 +675,8 @@ func has_mission_dll_edit() -> bool:
 
 
 func set_mission_dll(next_dll: String) -> bool:
-	if stroke_active or has_preview():
-		return fail("Finish the current terrain edit before changing the mission DLL.")
+	if not _admit_document_mutation("changing the mission DLL"):
+		return false
 	if not valid_mission_dll_name(next_dll):
 		return fail("Invalid mission DLL filename (expected empty or *.dll).")
 	var clean := next_dll.strip_edges()
@@ -609,8 +718,8 @@ func effective_environment() -> Dictionary:
 
 
 func set_environment_edits(next_edits: Dictionary) -> bool:
-	if stroke_active or has_preview():
-		return fail("Finish the current terrain edit before changing environment settings.")
+	if not _admit_document_mutation("changing environment settings"):
+		return false
 	if not can_edit_environment():
 		var reason := String(package.sky_env.get("writeRefusalReason", "")) if package != null else ""
 		if reason.is_empty() and package != null:
@@ -1072,6 +1181,8 @@ func color_mask_dab(point: Vector2, radius_m: float, strength: float, shape := B
 			var sample_index := z * terrain.dimensions.x + x
 			if sample_index < 0 or sample_index >= terrain.heights.size():
 				continue
+			if not sample_in_mask_selection(x, z):
+				continue
 			var previous := float(samples.get(sample_index, default_value))
 			var was_present := samples.has(sample_index)
 			var next := clampf(lerpf(previous, strength, clampf(weight * flow, 0.0, 1.0)), 0.0, 1.0)
@@ -1364,6 +1475,8 @@ func _admit_color_preview() -> bool:
 		return false
 	if color_stroke_active or _color_live_preview:
 		return true
+	if _sculpt_opacity_preview_uid >= 0 and _color_opacity_preview_uid < 0:
+		return false
 	return not has_active_preview_context() or preview_owner == "color"
 
 
@@ -1947,6 +2060,13 @@ func paste_mask(domain: String, index: int, payload: Dictionary) -> bool:
 	return _commit_sculpt_layers(state, active_sculpt_uid)
 
 
+## Applying a preset is a whole-mask operation with exactly the clipboard's
+## admission, no-op and one-Undo semantics. A selection rectangle is an editor
+## constraint and never crops a preset application.
+func apply_mask_preset(domain: String, index: int, payload: Dictionary) -> bool:
+	return paste_mask(domain, index, payload)
+
+
 ## Duplicate Mask creates an independent layer in the same domain carrying a
 ## deep copy of the selected mask, so two layers never share one mutable mask
 ## dictionary. The new layer becomes the active one and the whole operation is
@@ -2145,6 +2265,8 @@ func sculpt_mask_dab(point: Vector2, radius_m: float, target_strength: float, sh
 			var sample_index := z * terrain.dimensions.x + x
 			if sample_index < 0 or sample_index >= terrain.heights.size():
 				continue
+			if not sample_in_mask_selection(x, z):
+				continue
 			var previous := float(samples.get(sample_index, default_value))
 			var was_present := samples.has(sample_index)
 			var next := clampf(lerpf(previous, target_strength, clampf(weight * flow, 0.0, 1.0)), 0.0, 1.0)
@@ -2274,7 +2396,9 @@ func export_heights() -> Dictionary:
 
 
 func bake_sculpt_layers() -> bool:
-	if package == null or not has_preview() or sculpt_layers.is_empty():
+	if package == null or has_active_edit_gesture():
+		return fail("Finish the current edit gesture before baking sculpt layers.")
+	if not has_preview() or sculpt_layers.is_empty():
 		return fail("Preview an active sculpt layer before baking.")
 	if preview_owner != "sculpt":
 		return fail("This preview belongs to another tool. Compose a Sculpt Preview before Sculpt Bake.")
@@ -2804,8 +2928,8 @@ func path_indices() -> Array[int]:
 
 
 func edit_path(index: int, label: String, points: PackedVector2Array, kind: int) -> bool:
-	if stroke_active or has_preview():
-		return fail("Finish the current terrain edit first.")
+	if not _admit_document_mutation("editing paths"):
+		return false
 	var before := path_at(index)
 	if before.is_empty():
 		return fail("Select a supported native path.")
@@ -2821,8 +2945,7 @@ func edit_path(index: int, label: String, points: PackedVector2Array, kind: int)
 
 
 func create_path(label: String, points: PackedVector2Array, kind: int) -> int:
-	if stroke_active or has_preview():
-		fail("Finish the current terrain edit first.")
+	if not _admit_document_mutation("creating paths"):
 		return -1
 	if not package.path_codec.can_resize or path_indices().size() >= PathCodec.MAX_PATHS:
 		fail("This native path table cannot accept another path.")
@@ -2849,8 +2972,8 @@ func create_path(label: String, points: PackedVector2Array, kind: int) -> int:
 
 
 func remove_path(index: int) -> bool:
-	if stroke_active or has_preview():
-		return fail("Finish the current terrain edit first.")
+	if not _admit_document_mutation("removing paths"):
+		return false
 	var before := path_at(index)
 	if before.is_empty() or not package.path_codec.can_resize:
 		return fail("Select a path from a supported native path table.")
@@ -2945,8 +3068,7 @@ func allocate_path_id() -> int:
 
 func create_paths_batch(specs: Array[Dictionary]) -> Array[int]:
 	var created: Array[int] = []
-	if stroke_active or has_preview():
-		fail("Finish the current terrain edit first.")
+	if not _admit_document_mutation("creating paths"):
 		return created
 	if not package.path_codec.can_resize or path_indices().size() + specs.size() > PathCodec.MAX_PATHS:
 		fail("This native path table cannot accept that many paths.")
@@ -3008,8 +3130,8 @@ func path_is_mission_referenced(index: int) -> bool:
 
 
 func edit_paths_batch(changes: Array[Dictionary]) -> bool:
-	if stroke_active or has_preview():
-		return fail("Finish the current terrain edit first.")
+	if not _admit_document_mutation("editing paths"):
+		return false
 	if changes.is_empty():
 		return true
 	var active_indices := path_indices()
@@ -3330,6 +3452,8 @@ func set_water_height(layer: int, height: float, announce := true) -> bool:
 	var before := water_layer_height(layer)
 	if before == height:
 		return true
+	if not _admit_document_mutation("changing water height"):
+		return false
 	set_water_height_internal(layer, height)
 	if announce:
 		push_history({"water_height": layer, "before": before, "after": height})
@@ -3665,8 +3789,7 @@ func set_base_object_odf(base: int, new_odf: String) -> void:
 
 
 func convert_objects_to_profile(target_mod_id: String, target_mission_id: String = "", manual_map: Dictionary = {}, allow_drop_vrv: bool = false) -> Dictionary:
-	if stroke_active or has_preview():
-		fail("Finish the current terrain edit before converting objects.")
+	if not _admit_document_mutation("converting objects"):
 		return {"ok": false, "error": error}
 	var tgt_mod := target_mod_id.strip_edges().to_lower()
 	var tgt_mis := target_mission_id.strip_edges().to_lower() if not target_mission_id.strip_edges().is_empty() else mission_profile
@@ -3791,8 +3914,8 @@ func has_object_file_edits() -> bool:
 
 
 func move_object(view: int, position: Vector3) -> bool:
-	if stroke_active or has_preview():
-		return fail("Finish the current terrain edit first.")
+	if not _admit_document_mutation("moving objects"):
+		return false
 	if not valid_view_object(view) or not valid_object_position(position):
 		return fail("Choose a finite object position on the terrain.")
 	var before := object_transform(view)
@@ -3805,8 +3928,8 @@ func move_object(view: int, position: Vector3) -> bool:
 
 
 func move_objects_batch(views: Array[int], delta: Vector3) -> bool:
-	if stroke_active or has_preview():
-		return fail("Finish the current terrain edit first.")
+	if not _admit_document_mutation("moving objects"):
+		return false
 	if views.is_empty() or not delta.is_finite():
 		return fail("Select one or more objects and a finite offset.")
 	var unique_views: Array[int] = []
@@ -3840,8 +3963,10 @@ func move_objects_batch(views: Array[int], delta: Vector3) -> bool:
 
 
 func rotate_object(view: int, radians: float) -> bool:
-	if stroke_active or has_preview() or not valid_view_object(view) or not is_finite(radians):
-		return fail("Select an object and finish other terrain edits first.")
+	if not _admit_document_mutation("rotating objects"):
+		return false
+	if not valid_view_object(view) or not is_finite(radians):
+		return fail("Select an object and a finite rotation.")
 	var before := object_transform(view)
 	if not before.basis.is_finite():
 		return fail("The object basis is not finite.")
@@ -3916,8 +4041,7 @@ func fresh_sequence_for_new(auto_label: bool = true) -> int:
 
 
 func place_native_object(odf: String, position: Vector3, team: int = -1, label: String = "") -> int:
-	if stroke_active or has_preview():
-		fail("Finish the current terrain edit first.")
+	if not _admit_document_mutation("placing objects"):
 		return -1
 	if not valid_object_position(position):
 		fail("Choose a finite object position on the terrain.")
@@ -3964,8 +4088,7 @@ func place_native_object(odf: String, position: Vector3, team: int = -1, label: 
 
 
 func duplicate_object(view: int, position: Vector3, label_override: Variant = null) -> int:
-	if stroke_active or has_preview():
-		fail("Finish the current terrain edit first.")
+	if not _admit_document_mutation("duplicating objects"):
 		return -1
 	if not valid_view_object(view) or not valid_object_position(position):
 		fail("Choose a finite object position on the terrain.")
@@ -4010,8 +4133,7 @@ func duplicate_object(view: int, position: Vector3, label_override: Variant = nu
 
 
 func duplicate_sound_point(view: int, position: Vector3, sound_label: String) -> int:
-	if stroke_active or has_preview():
-		fail("Finish the current terrain edit first.")
+	if not _admit_document_mutation("duplicating sound points"):
 		return -1
 	if not valid_view_object(view):
 		fail("Select an existing %s sound point first." % SOUND_POINT_ODF)
@@ -4027,8 +4149,10 @@ func duplicate_sound_point(view: int, position: Vector3, sound_label: String) ->
 
 
 func remove_object(view: int) -> bool:
-	if stroke_active or has_preview() or not valid_view_object(view):
-		return fail("Select an object and finish the current terrain edit first.")
+	if not _admit_document_mutation("removing objects"):
+		return false
+	if not valid_view_object(view):
+		return fail("Select an object to remove.")
 	var entry := object_entry(view)
 	if entry.has("added"):
 		var slot: int = int(entry["added"])
@@ -4095,8 +4219,8 @@ func object_export_edits() -> Dictionary:
 
 
 func set_object_label(view: int, new_label: String) -> bool:
-	if stroke_active or has_preview():
-		return fail("Finish the current terrain edit first.")
+	if not _admit_document_mutation("changing object labels"):
+		return false
 	if not valid_view_object(view) or not valid_object_label(new_label):
 		return fail("Select a valid object with an ASCII label of at most 128 characters.")
 	var before := object_label(view)
@@ -4109,8 +4233,8 @@ func set_object_label(view: int, new_label: String) -> bool:
 
 
 func set_sound_point_label(view: int, new_label: String) -> bool:
-	if stroke_active or has_preview():
-		return fail("Finish the current terrain edit first.")
+	if not _admit_document_mutation("changing sound point labels"):
+		return false
 	if not valid_view_object(view):
 		return fail("Select an existing %s sound point first." % SOUND_POINT_ODF)
 	if not object_is_sound_point(view):
@@ -4183,8 +4307,8 @@ func valid_object_position(position: Vector3) -> bool:
 func preview_slope_plane(center: Vector2i, radius_m: float, height: float, grade: Vector2) -> bool:
 	var terrain := package.terrain
 	var bounds := Rect2i(Vector2i.ZERO, terrain.dimensions)
-	if stroke_active or not bounds.has_point(center) or not grade.is_finite() or not is_finite(height):
-		return fail("Finish the stroke and choose a finite slope anchored inside the map.")
+	if not _admit_tool_preview("slope") or not bounds.has_point(center) or not grade.is_finite() or not is_finite(height):
+		return fail("Finish the current gesture or choose a finite slope anchored inside the map.")
 	var region := brush_region(Vector2(center), radius_m)
 	if not region.has_area():
 		return fail("Choose a valid slope radius.")
@@ -4203,17 +4327,15 @@ func preview_slope_plane(center: Vector2i, radius_m: float, height: float, grade
 			native_sample[0] = value
 			if native_sample[0] != preview_before.get(index, terrain.heights[index]):
 				values[index] = native_sample[0]
-	show_preview(values)
-	return true
+	return show_preview(values, {}, "slope")
 
 
 func preview_slope_shape(params: Dictionary, batch := {}) -> bool:
 	## Advanced sculptor preview: every batch instance evaluates deterministically
 	## against the heights before the batch, then the merged result goes through
 	## the shared preview/bake pipeline (one undo step per apply).
-	if stroke_active:
-		return fail("Finish the stroke before shaping terrain.")
-	clear_preview()
+	if not _admit_tool_preview("slope"):
+		return fail("Finish the current gesture or preview before shaping terrain.")
 	var terrain := package.terrain
 	var limit := minf(MAX_EDITOR_ABS_HEIGHT, package.granularity * 32000.0)
 	var checked_params := params.duplicate()
@@ -4222,8 +4344,12 @@ func preview_slope_shape(params: Dictionary, batch := {}) -> bool:
 	if not String(built["error"]).is_empty():
 		return fail(String(built["error"]))
 	var values := {}
+	var baseline := terrain.heights.duplicate()
+	if has_preview():
+		for index: int in preview_before:
+			baseline[index] = float(preview_before[index])
 	for instance: Dictionary in built["instances"]:
-		var shaped: Dictionary = SlopeShapes.evaluate(instance, terrain.dimensions, terrain.origin, terrain.heights)
+		var shaped: Dictionary = SlopeShapes.evaluate(instance, terrain.dimensions, terrain.origin, baseline)
 		if not String(shaped["error"]).is_empty():
 			return fail(shaped["error"])
 		for index in shaped["values"]:
@@ -4237,24 +4363,30 @@ func preview_slope_shape(params: Dictionary, batch := {}) -> bool:
 			return fail("The shape exceeds the terrain height range.")
 		native_sample[0] = value
 		values[index] = native_sample[0]
-	return show_preview(values)
+	return show_preview(values, {}, "slope")
 
 
 func preview_vrv_shape(op: String, params: Dictionary, region: Rect2i = Rect2i()) -> bool:
-	if stroke_active:
-		return fail("Finish the stroke before shaping terrain.")
-	clear_preview()
+	if not _admit_tool_preview("vrv"):
+		return fail("Finish the current gesture or preview before shaping terrain.")
 	var terrain := package.terrain
 	var limit := minf(MAX_EDITOR_ABS_HEIGHT, package.granularity * 32000.0)
 	var strength := clampi(int(params.get("strength", 35)), 0, 100)
 	var grain_m := clampi(int(params.get("grain_m", 16)), 2, 64)
+	# Repeated Preview must evaluate against the committed surface, never
+	# against the currently displayed preview. Otherwise each click compounds
+	# displacement from the previous evaluation.
+	var baseline := terrain.heights.duplicate()
+	if has_preview():
+		for index: int in preview_before:
+			baseline[index] = float(preview_before[index])
 	var values: Dictionary = {}
 	match op:
 		"smooth":
-			values = VrvShapes.smooth(terrain.heights, terrain.dimensions, region, strength, grain_m, package.granularity, limit)
+			values = VrvShapes.smooth(baseline, terrain.dimensions, region, strength, grain_m, package.granularity, limit)
 		"rough_plus", "rough_minus":
 			values = VrvShapes.rough(
-				terrain.heights, terrain.dimensions, terrain.origin, region,
+				baseline, terrain.dimensions, terrain.origin, region,
 				strength, grain_m,
 				clampi(int(params.get("softness", 50)), 0, 100),
 				clampi(int(params.get("contrast", 35)), 0, 100),
@@ -4264,17 +4396,19 @@ func preview_vrv_shape(op: String, params: Dictionary, region: Rect2i = Rect2i()
 				package.granularity, limit
 			)
 		"relief_plus", "relief_minus":
-			values = VrvShapes.relief(terrain.heights, terrain.dimensions, region, strength, 1 if op == "relief_plus" else -1, package.granularity, limit)
+			values = VrvShapes.relief(baseline, terrain.dimensions, region, strength, 1 if op == "relief_plus" else -1, package.granularity, limit)
 		_:
 			return fail("Unsupported VRV terrain shape operation.")
 	if values.is_empty():
 		return fail("The selected VRV shape produced no height changes.")
-	return show_preview(values)
+	return show_preview(values, {}, "vrv")
 
 
 func mirror_heights(direction: int) -> int:
-	if stroke_active or has_preview() or direction not in MirrorDirection.values():
-		fail("Finish the current preview or stroke and choose a mirror direction.")
+	if not _admit_document_mutation("mirroring terrain"):
+		return -1
+	if direction not in MirrorDirection.values():
+		fail("Choose a supported mirror direction.")
 		return -1
 	var terrain := package.terrain
 	var size := terrain.dimensions
@@ -4505,11 +4639,12 @@ func document_id_source_revision() -> String:
 	return context.finish().hex_encode()
 
 
-func show_preview(values: Dictionary, materials := {}, owner := "") -> bool:
-	if has_active_edit_transaction() or not valid_preview(values, materials):
-		return fail("Finish the active stroke before showing a terrain preview.")
-	if _grayscale_mask_active and owner != "mask_grayscale":
-		return fail("Exit Grayscale Mask View before posting another preview.")
+func show_preview(values: Dictionary, materials := {}, owner := "", strict_owner := false) -> bool:
+	if not valid_preview(values, materials):
+		return fail("Invalid terrain preview.")
+	var admitted := _admit_tool_preview(owner) if strict_owner else _admit_preview_request(owner)
+	if not admitted:
+		return fail("The current gesture or preview owner refuses this preview.")
 	# Gray View refreshes its own buffers through this path. The internal buffer
 	# swap must not destroy the session snapshot it is rendering from, so the
 	# restore context is carried across the clear and republished afterwards.
@@ -4578,7 +4713,11 @@ func clear_preview() -> void:
 		materials_changed.emit(Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.y), Terrain.Layer.COLOR)
 
 
-func bake_preview(staged_layers: Array = [], staged_uids: Array[int] = []) -> bool:
+func bake_preview(staged_layers: Array = [], staged_uids: Array[int] = [], required_owner := "") -> bool:
+	if package == null or has_active_edit_gesture():
+		return fail("Finish the current edit gesture before baking.")
+	if not required_owner.is_empty() and preview_owner != required_owner:
+		return fail("This preview belongs to another tool.")
 	if not has_preview():
 		return fail("Create a terrain preview before baking.")
 	if _grayscale_mask_active:
@@ -4592,6 +4731,8 @@ func bake_preview(staged_layers: Array = [], staged_uids: Array[int] = []) -> bo
 	var after_layers: Array = []
 	var before_uids: Array[int] = []
 	var after_uids: Array[int] = []
+	var before_next_uid := next_layer_id
+	var local_next_uid := before_next_uid
 	if not staged_layers.is_empty():
 		var graph := Graph.new()
 		if not graph.validate_stack(staged_layers):
@@ -4599,25 +4740,31 @@ func bake_preview(staged_layers: Array = [], staged_uids: Array[int] = []) -> bo
 		ensure_layer_uids()
 		before_layers = _normalized_layer_stack(layers)
 		before_uids = layer_uids.duplicate()
+		before_next_uid = next_layer_id
+		local_next_uid = before_next_uid
+		for uid in before_uids:
+			local_next_uid = maxi(local_next_uid, uid + 1)
 		after_layers = _normalized_layer_stack(staged_layers)
 		if staged_uids.size() == after_layers.size():
 			var seen := {}
 			for uid in staged_uids:
 				var clean_uid := int(uid)
 				if clean_uid <= 0 or seen.has(clean_uid):
-					clean_uid = next_layer_id
-					next_layer_id += 1
+					clean_uid = local_next_uid
+					local_next_uid += 1
 				seen[clean_uid] = true
 				after_uids.append(clean_uid)
-				next_layer_id = maxi(next_layer_id, clean_uid + 1)
+				local_next_uid = maxi(local_next_uid, clean_uid + 1)
 		else:
 			for i in after_layers.size():
 				if i < before_uids.size():
 					after_uids.append(before_uids[i])
 				else:
-					after_uids.append(next_layer_id)
-					next_layer_id += 1
+					after_uids.append(local_next_uid)
+					local_next_uid += 1
 		commit_layers = (before_layers != after_layers or before_uids != after_uids)
+		if not commit_layers:
+			local_next_uid = before_next_uid
 	var after := preview_after
 	var history := {"before": preview_before, "after": after, "materials": {}}
 	if commit_layers:
@@ -4625,6 +4772,8 @@ func bake_preview(staged_layers: Array = [], staged_uids: Array[int] = []) -> bo
 		history["layers_after"] = after_layers.duplicate(true)
 		history["uids_before"] = before_uids.duplicate()
 		history["uids_after"] = after_uids.duplicate()
+		history["next_uid_before"] = before_next_uid
+		history["next_uid_after"] = local_next_uid
 	terrain.material_previews = {}
 	for layer: int in materials:
 		var previous := {}
@@ -4633,10 +4782,15 @@ func bake_preview(staged_layers: Array = [], staged_uids: Array[int] = []) -> bo
 		history["materials"][layer] = {"before": previous, "after": materials[layer]}
 	preview_before = {}
 	preview_after = {}
+	preview_owner = ""
+	preview_source_revision = ""
+	preview_sculpt_revision = -1
 	push_history(history)
 	apply_channels(after, materials)
 	if commit_layers:
+		next_layer_id = local_next_uid
 		_apply_procedural_layers(after_layers, after_uids, -1)
+	preview_state_changed.emit()
 	return true
 
 

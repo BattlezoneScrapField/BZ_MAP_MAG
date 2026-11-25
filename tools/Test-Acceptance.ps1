@@ -392,7 +392,7 @@ if ($runBuild) {
             $validateMission = Join-Path $stageDir 'plgr.bzn'
         }
         if ($validateMission) {
-            $valOut = & (Join-Path $PSScriptRoot 'Start-Playtest.ps1') -Game $Game -ModProfile stock -Mission $validateMission -ValidateOnly
+            $valOut = & (Join-Path $PSScriptRoot 'Start-Playtest.ps1') -Game $Game -ModProfile stock -Mission $validateMission -WithoutMissionScript -ValidateOnly
             if ($valOut.LaunchRoute -ne 'native' -or $valOut.BznVersion -ne 1192) {
                 throw "Packaged validator returned unexpected route=$($valOut.LaunchRoute) ver=$($valOut.BznVersion)"
             }

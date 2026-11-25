@@ -491,8 +491,9 @@ func run() -> void:
 		await process_frame
 	for _i in 2:
 		await process_frame
-	check(editor.document.has_preview() and editor.workspace_state.active_preview_owner == "node",
-		"Node preview arms with explicit active_preview_owner='node'")
+	check(editor.document.has_preview() and editor.workspace_state.active_preview_owner == "node"
+		and editor.document.preview_owner == "node",
+		"Node preview arms with explicit document and workspace owner 'node'")
 	editor._toggle_move_objects(true)
 	check(not editor.document.has_preview() and editor.workspace_state.active_preview_owner.is_empty(),
 		"Switching Node Preview -> Move Object clears incompatible preview safely")
@@ -860,8 +861,8 @@ func run() -> void:
 	cfg.save(cfg_path)
 	var ws_reload := WorkspaceState.new()
 	ws_reload.load_from_config(cfg, Vector2(1120, 690))
-	check(ws_reload.left_dock_width + ws_reload.right_dock_width <= 800,
-		"Out-of-bounds saved layout clamps cleanly to keep center viewport usable (%d + %d)" % [ws_reload.left_dock_width, ws_reload.right_dock_width])
+	check(ws_reload.left_dock_width == 340 and ws_reload.right_dock_width == 399,
+		"Out-of-bounds saved layout clamps to the 1120px dock budget (%d + %d)" % [ws_reload.left_dock_width, ws_reload.right_dock_width])
 	editor.reset_workspace_layout()
 	check(editor.workspace_state.active_preset == WorkspaceState.LayoutPreset.DEFAULT and editor.left_dock.visible and editor.attributes_inspector.visible,
 		"Reset Workspace Layout restores Default preset cleanly")

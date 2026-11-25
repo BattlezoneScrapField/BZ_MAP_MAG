@@ -197,6 +197,7 @@ var saved_asset_profile := ""
 var saved_engine_profile := "bzcc-2.0.185"
 var saved_mod_profile := "stock"
 var saved_mission_profile := "blank"
+var saved_profile_explicit := false
 var saved_colors := {}
 var saved_tiles := {}
 var saved_water_edits := {}
@@ -212,6 +213,61 @@ var last_cursor := Vector2(-1, -1)
 var anchor := Vector2(-1, -1)
 var paint_view: Control
 var paint_hold_elapsed := 0.0
+var mask_selecting := false
+var mask_select_anchor := Vector2(-1, -1)
+var mask_select_end := Vector2(-1, -1)
+var mask_select_tool := false
+
+
+func _mask_current_rect() -> Rect2i:
+	if mask_select_anchor.x < 0 or mask_select_end.x < 0:
+		return Rect2i()
+	var low := Vector2i(mask_select_anchor).min(Vector2i(mask_select_end))
+	var high := Vector2i(mask_select_anchor).max(Vector2i(mask_select_end))
+	var dims := document.package.terrain.dimensions
+	low = low.clamp(Vector2i.ZERO, dims - Vector2i.ONE)
+	high = high.clamp(Vector2i.ZERO, dims - Vector2i.ONE)
+	return Rect2i(low, high - low + Vector2i.ONE)
+
+
+func set_mask_select_tool(value: bool) -> void:
+	mask_select_tool = value
+	if not value:
+		mask_selecting = false
+		if document == null or not document.mask_selection_enabled:
+			top.mask_selection = Rect2i()
+			scene_view.set_mask_selection(Rect2i())
+			top.queue_redraw()
+
+
+func _sync_mask_selection_overlay() -> void:
+	top.mask_selection = document.mask_selection_rect if document != null else Rect2i()
+	scene_view.set_mask_selection(top.mask_selection)
+	top.queue_redraw()
+	_update_tool_badge()
+
+
+func clear_mask_selection() -> void:
+	mask_selecting = false
+	mask_select_anchor = Vector2(-1, -1)
+	mask_select_end = Vector2(-1, -1)
+	if document == null:
+		return
+	if not document.set_mask_selection(Rect2i(), false):
+		report(document.error)
+		return
+	_sync_mask_selection_overlay()
+	report("Mask selection cleared; mask brush is unconstrained.")
+	sync_actions()
+
+
+func invert_mask_selection() -> void:
+	if document == null or not document.invert_mask_selection():
+		if document != null:
+			report(document.error)
+		return
+	_sync_mask_selection_overlay()
+	sync_actions()
 var pending_refresh := Rect2i()
 var pending_materials := {}
 # Last gray state the 2D raster was drawn with: leaving Gray View repaints the
@@ -819,6 +875,13 @@ func _wire_workspace_signals() -> void:
 		report(msg)
 		sync_actions()
 		scene_tree.request_rebuild())
+	layers_panel.mask_rect_clear_requested.connect(clear_mask_selection)
+	layers_panel.mask_rect_invert_requested.connect(invert_mask_selection)
+	layers_panel.mask_selection_status.connect(func(msg: String): report(msg))
+	layers_panel.mask_rect_select_requested.connect(func():
+		activate_terrain_brush()
+		set_mask_select_tool(true)
+		report("Mask Rect Select: drag a rectangle in either viewport, then paint with a Mask brush."))
 	layers_panel.mask_grayscale_toggled.connect(func(domain: String):
 		_sync_workspace_preview_owner()
 		layers_panel.refresh()
@@ -1170,7 +1233,10 @@ func _on_state_inspector_changed(ctx: int) -> void:
 func _update_tool_badge() -> void:
 	var tname := String(WorkspaceState.TOOL_LABELS.get(workspace_state.active_tool, "Ready"))
 	var prev_str := " · PREVIEW ACTIVE" if document != null and document.has_preview() else ""
-	tool_badge.text = "[%s%s]" % [tname, prev_str]
+	var selection := ""
+	if document != null and document.mask_selection_enabled and document.mask_selection_rect.has_area():
+		selection = " · MASK " + ("EXCLUDE RECT" if document.mask_selection_inverted else "INCLUDE RECT")
+	tool_badge.text = "[%s%s%s]" % [tname, prev_str, selection]
 
 
 func toggle_left_dock() -> void:
@@ -1434,6 +1500,8 @@ func setup_dialog(dialog: FileDialog, mode: FileDialog.FileMode, filters: Packed
 
 
 func activate_terrain_brush() -> void:
+	if mask_select_tool:
+		set_mask_select_tool(false)
 	cancel_all_slider_gestures()
 	if document != null and document.sculpt_stroke_active:
 		document.cancel_sculpt_stroke()
@@ -1513,6 +1581,10 @@ func _shortcut_input(event: InputEvent) -> void:
 		return
 	if event.keycode == KEY_F1:
 		Wintage.popup_fit(keys_dialog, 420)
+		get_viewport().set_input_as_handled()
+		return
+	if event.keycode == KEY_ESCAPE and mask_select_tool:
+		set_mask_select_tool(false)
 		get_viewport().set_input_as_handled()
 		return
 	if document == null or document.stroke_active or document.water_stroke_active:
@@ -1679,6 +1751,7 @@ func has_unsaved_changes() -> bool:
 		or document.path_edits != saved_path_edits or document.asset_profile != saved_asset_profile
 		or document.engine_profile != saved_engine_profile or document.mod_profile != saved_mod_profile
 		or document.mission_profile != saved_mission_profile
+		or document.profile_explicit != saved_profile_explicit
 		or document.object_edits != saved_object_edits or document.object_label_edits != saved_object_label_edits
 		or document.object_odf_edits != saved_object_odf_edits
 		or document.object_additions != saved_object_additions
@@ -1704,6 +1777,7 @@ func remember_saved_changes() -> void:
 	saved_engine_profile = document.engine_profile
 	saved_mod_profile = document.mod_profile
 	saved_mission_profile = document.mission_profile
+	saved_profile_explicit = document.profile_explicit
 	saved_colors = document.package.terrain.color_edits.duplicate()
 	saved_tiles = document.package.terrain.tile_edits.duplicate()
 	saved_water_edits = document.water_edits.duplicate(true)
@@ -1823,7 +1897,12 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 
 	leave_water_paint()
 	cancel_place_object(false)
+	if document != null:
+		document.set_mask_selection(Rect2i(), false)
+	set_mask_select_tool(false)
 	document = next
+	top.mask_selection = Rect2i()
+	scene_view.set_mask_selection(Rect2i())
 	loaded_objects = null
 	objects_button.set_pressed_no_signal(false)
 	top.objects_visible = false
@@ -1835,6 +1914,11 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	selected_extra_paths.clear()
 	top.extra_paths.clear()
 	scene_view.extra_paths.clear()
+	mask_selecting = false
+	mask_select_anchor = Vector2(-1, -1)
+	mask_select_end = Vector2(-1, -1)
+	top.mask_selection = Rect2i()
+	scene_view.set_mask_selection(Rect2i())
 	move_path_button.set_pressed_no_signal(false)
 	move_objects_button.set_pressed_no_signal(false)
 	remember_saved_changes()
@@ -3229,6 +3313,12 @@ func view_input(event: InputEvent, panel: Control) -> void:
 		elif panel == scene_view and event.button_mask & MOUSE_BUTTON_MASK_MIDDLE:
 			scene_view.pan(event.relative)
 		var point: Vector2 = panel.sample_at(event.position)
+		if mask_selecting and point.x >= 0:
+			mask_select_end = point
+			var rect := _mask_current_rect()
+			top.mask_selection = rect
+			scene_view.set_mask_selection(rect)
+			top.queue_redraw()
 		set_cursor(point)
 		if object_tool.drag_view == panel:
 			object_tool.preview(event.position, point, event.shift_pressed)
@@ -3265,6 +3355,31 @@ func view_input(event: InputEvent, panel: Control) -> void:
 							report(document.error)
 				elif not event.pressed and paint_view != null:
 					finish_water_stroke()
+				return
+			if mask_select_tool and (document.color_mask_stroke_active or document.sculpt_mask_stroke_active):
+				report("Finish the active Mask stroke before drawing a new selection.")
+				return
+			if mask_select_tool:
+				if event.pressed and not mask_selecting:
+					var start: Vector2 = panel.sample_at(event.position)
+					if start.x >= 0:
+						mask_selecting = true
+						mask_select_anchor = start
+						mask_select_end = start
+						var rect := _mask_current_rect()
+						top.mask_selection = rect
+						scene_view.set_mask_selection(rect)
+						top.queue_redraw()
+				elif not event.pressed and mask_selecting:
+					var rect := _mask_current_rect()
+					mask_selecting = false
+					if document.set_mask_selection(rect, true):
+						set_mask_select_tool(false)
+						_sync_mask_selection_overlay()
+						report("Mask selection set; mask brush paints inside it only.")
+					else:
+						report(document.error)
+					sync_actions()
 				return
 			if not pending_place_spec.is_empty():
 				if event.pressed:

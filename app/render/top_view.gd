@@ -24,6 +24,7 @@ var selected_objects: Array[int] = []
 var object_preview := Vector3.INF
 var preview_layer := Terrain.Layer.HEIGHT
 var preview_tile_lane := 0
+var mask_selection := Rect2i()
 
 
 func bind(value: Document) -> void:
@@ -140,6 +141,10 @@ func _draw() -> void:
 		var texture: ImageTexture = tiles[start]
 		draw_texture_rect(texture, Rect2(rect.position + Vector2(start) * pixel_scale, texture.get_size() * STRIDE * pixel_scale), false)
 	draw_rect(rect.grow(1), palette["bevelLight"], false, 1.0)
+	if mask_selection.has_area():
+		var sel_origin := rect.position + Vector2(mask_selection.position) * pixel_scale
+		var sel_size := Vector2(mask_selection.size) * pixel_scale
+		draw_rect(Rect2(sel_origin, sel_size), palette["borderHighlight"], false, 2.0)
 	if water_visible and document.package.water:
 		var water := document.package.water
 		var tile_size := rect.size / Vector2(water.width, water.depth)

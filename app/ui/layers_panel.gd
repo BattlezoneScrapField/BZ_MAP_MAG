@@ -8,6 +8,7 @@ const SliderField := preload("res://themes/slider_field.gd")
 const CollapsibleSection := preload("res://ui/collapsible_section.gd")
 const MaskThumbnail := preload("res://ui/mask_thumbnail.gd")
 const MaskClipboard := preload("res://core/mask_clipboard.gd")
+const MaskPresets := preload("res://core/mask_presets.gd")
 
 signal layer_selected(index: int)
 signal edit_graph_requested(index: int)
@@ -19,6 +20,11 @@ signal sculpt_bake_requested
 signal color_layers_mutated(message: String)
 signal mask_actions_applied(domain: String, message: String)
 signal mask_grayscale_toggled(domain: String)
+signal mask_rect_select_requested
+signal mask_rect_clear_requested
+signal mask_rect_invert_requested
+signal mask_selection_status(text: String)
+signal preset_prompt_done(result: Variant)
 
 var document: Document
 var selected_index := 0
@@ -71,8 +77,26 @@ var active_grayscale_domain := ""
 ## Selected-mask clipboard payload. Copy is read-only; Paste validates it
 ## against the target layer before mutating anything.
 var mask_clipboard: Dictionary = {}
+var mask_presets := MaskPresets.new()
+var _mask_preset_names := {"sculpt": [], "color": []}
+var mask_preset_input: Callable = Callable()
+var preset_row: HBoxContainer
+var preset_prompt_label: Label
+var preset_name_edit: LineEdit
+var preset_pick: OptionButton
+var preset_confirm_btn: Button
+var preset_cancel_btn: Button
+var _preset_prompt_kind := ""
+var _preset_prompt_domain := "sculpt"
+var _active_preset_domain := "sculpt"
+## One visible preset prompt may own at most one pending action; a second
+## preset action is refused until the first resolves.
+var _preset_prompt_open := false
+var _preset_action_busy := false
 var _mask_thumb_cache: Dictionary = {}
 var _rebuilding := false
+var _preset_metadata_cache: Dictionary = {}
+var _mask_preset_entries := {"sculpt": [], "color": []}
 var _opacity_gesture_active := false
 var _opacity_gesture_index := -1
 var _opacity_gesture_initial := 1.0
@@ -313,6 +337,32 @@ func _ready() -> void:
 	sculpt_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(sculpt_status)
 
+	preset_row = HBoxContainer.new()
+	preset_row.custom_minimum_size.y = 24
+	preset_prompt_label = Label.new()
+	preset_prompt_label.custom_minimum_size.x = 130
+	preset_prompt_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	preset_row.add_child(preset_prompt_label)
+	preset_name_edit = LineEdit.new()
+	preset_name_edit.placeholder_text = "Preset name"
+	preset_name_edit.custom_minimum_size.x = 120
+	preset_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preset_row.add_child(preset_name_edit)
+	preset_pick = OptionButton.new()
+	preset_pick.custom_minimum_size.x = 120
+	preset_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preset_row.add_child(preset_pick)
+	preset_confirm_btn = Button.new()
+	preset_confirm_btn.text = "Confirm"
+	preset_confirm_btn.pressed.connect(_on_preset_confirm)
+	preset_row.add_child(preset_confirm_btn)
+	preset_cancel_btn = Button.new()
+	preset_cancel_btn.text = "Cancel"
+	preset_cancel_btn.pressed.connect(_on_preset_cancel)
+	preset_row.add_child(preset_cancel_btn)
+	preset_row.visible = false
+	add_child(preset_row)
+
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status_label.text = "Open a map to manage procedural layers."
 	add_child(status_label)
@@ -340,10 +390,15 @@ func bind_document(doc: Document, active_index: int = 0) -> void:
 		document.exit_mask_grayscale()
 	document = doc
 	selected_index = active_index
+	_cancel_preset_prompt()
 	_mask_thumb_cache.clear()
 	set_mask_grayscale_active("")
 	set_draft_status(false, false, "")
 	refresh()
+
+
+## Compact docked preset row. All controls live in the existing Layers panel;
+## no standalone Mask Editor window is created.
 
 
 func _make_mask_actions(menu: MenuButton, domain: String) -> void:
@@ -354,6 +409,12 @@ func _make_mask_actions(menu: MenuButton, domain: String) -> void:
 		popup.add_item(String(spec[0]), int(spec[1]))
 	popup.add_separator()
 	for spec in [["Copy Mask", 4], ["Paste Mask", 5], ["Duplicate Mask to New Layer", 6]]:
+		popup.add_item(String(spec[0]), int(spec[1]))
+	popup.add_separator()
+	for spec in [["Save as Preset…", 7], ["Apply Preset", 8], ["Rename Preset…", 9], ["Delete Preset", 10]]:
+		popup.add_item(String(spec[0]), int(spec[1]))
+	popup.add_separator()
+	for spec in [["Draw Rectangle Selection", 11], ["Clear Rectangle", 12], ["Invert Rectangle", 13]]:
 		popup.add_item(String(spec[0]), int(spec[1]))
 	popup.id_pressed.connect(func(id: int): _on_mask_action(domain, id))
 
@@ -373,7 +434,302 @@ func _sync_mask_action_items(menu: MenuButton, domain: String, has_mask: bool, h
 	popup.set_item_disabled(popup.get_item_index(4), not has_mask)
 	popup.set_item_disabled(popup.get_item_index(5), not compatible)
 	popup.set_item_disabled(popup.get_item_index(6), not has_mask)
+	_refresh_mask_presets(domain)
+	var names: Array = _mask_preset_names[domain]
+	popup.set_item_disabled(popup.get_item_index(7), not has_mask)
+	popup.set_item_disabled(popup.get_item_index(8), names.is_empty())
+	popup.set_item_disabled(popup.get_item_index(9), names.is_empty())
+	popup.set_item_disabled(popup.get_item_index(10), names.is_empty())
 
+
+func _handle_mask_rect_action(action: int, domain: String = "sculpt") -> void:
+	if action >= 11 and action <= 13 and document == null:
+		return
+	var was_disabled := not document.mask_selection_enabled
+	var was_inverted := document.mask_selection_inverted
+	match action:
+		11:
+			mask_rect_select_requested.emit()
+			mask_actions_applied.emit(domain, "Mask Rect Select: drag a rectangle in either viewport.")
+		12:
+			if mask_rect_clear_requested.get_connections().is_empty():
+				if not document.set_mask_selection(Rect2i(), false):
+					_mask_status(domain).text = "[ERR] " + document.error
+					return
+				refresh()
+				mask_actions_applied.emit(domain, "Mask rectangle cleared; brush is unconstrained.")
+			else:
+				mask_rect_clear_requested.emit()
+		13:
+			if mask_rect_invert_requested.get_connections().is_empty():
+				if not document.invert_mask_selection():
+					_mask_status(domain).text = "[ERR] " + document.error
+					return
+				refresh()
+				mask_actions_applied.emit(domain, "Mask rectangle inverted.")
+			else:
+				mask_rect_invert_requested.emit()
+	if action == 12:
+		mask_selection_status.emit("Mask selection cleared; paint unrestricted.")
+	elif action == 13:
+		var label := "Paint inside selection"
+		if not was_disabled:
+			label = "Paint outside selection" if not was_inverted else "Paint inside selection"
+		mask_selection_status.emit(label)
+
+
+## Preset metadata is cached per domain and invalidated only by a real library
+## mutation. `_rebuilding` guards panel signal recursion only and must never
+## decide cache validity, because refresh() keeps it set for the whole rebuild.
+func _refresh_mask_presets(domain: String) -> void:
+	var entries: Array = _preset_metadata_cache.get(domain, [])
+	if not _preset_metadata_cache.has(domain):
+		entries = mask_presets.list(domain)
+		_preset_metadata_cache[domain] = entries
+	var names: Array[String] = []
+	for entry: Dictionary in entries:
+		names.append(String(entry["name"]))
+	_mask_preset_names[domain] = names
+	_mask_preset_entries[domain] = entries
+
+
+func _invalidate_preset_metadata(domain: String) -> void:
+	_preset_metadata_cache.erase(domain)
+	_refresh_mask_presets(domain)
+
+
+## The prompt row is bound to the entries that the caller will later index.
+## It never re-enumerates a library on its own: a picker entry and the item it
+## resolves to must stay the same object even when the store changes later.
+func _show_preset_prompt(kind: String, title: String, entries: Array = [], default_name: String = "", domain: String = "") -> void:
+	_preset_prompt_kind = kind
+	if not domain.is_empty():
+		_preset_prompt_domain = domain
+	preset_prompt_label.text = title
+	preset_name_edit.visible = kind == "name"
+	preset_name_edit.text = default_name
+	preset_pick.visible = kind == "choice"
+	if kind == "choice":
+		preset_pick.clear()
+		for entry: Dictionary in entries:
+			var label := String(entry.get("name", ""))
+			var detail := String(entry.get("description", ""))
+			if not detail.is_empty():
+				label += " — " + detail
+			preset_pick.add_item(label)
+		if preset_pick.item_count > 0:
+			preset_pick.select(0)
+	var verb := "Confirm"
+	if kind == "replace":
+		verb = "Replace"
+	elif kind == "name" and title.contains("Rename"):
+		verb = "Rename"
+	elif kind == "name":
+		verb = "Save"
+	preset_confirm_btn.text = verb
+	preset_row.visible = true
+	_preset_prompt_open = true
+
+
+## Confirm and Cancel are terminal for the visible prompt. A second press after
+## it closed must not resume a waiter, emit a duplicate completion or mutate.
+func _on_preset_confirm() -> void:
+	if not _preset_prompt_open:
+		return
+	var result: Variant = true
+	match _preset_prompt_kind:
+		"name":
+			result = preset_name_edit.text.strip_edges()
+		"choice":
+			result = preset_pick.selected
+	_preset_prompt_open = false
+	preset_row.visible = false
+	_preset_prompt_kind = ""
+	preset_prompt_done.emit(result)
+
+
+func _on_preset_cancel() -> void:
+	if not _preset_prompt_open:
+		return
+	_preset_prompt_open = false
+	preset_row.visible = false
+	_preset_prompt_kind = ""
+	preset_prompt_done.emit(null)
+
+
+## Used when the prompt's context disappears (document rebind, preset root
+## change). The waiting action resumes with null and must abort on its own
+## identity revalidation.
+func _cancel_preset_prompt() -> void:
+	if not _preset_prompt_open:
+		return
+	_preset_prompt_open = false
+	_preset_prompt_kind = ""
+	if preset_row != null:
+		preset_row.visible = false
+	preset_prompt_done.emit(null)
+
+
+func _ask_mask_preset_name(title: String, label: String) -> String:
+	if mask_preset_input.is_valid():
+		return String(mask_preset_input.call(title, label, ""))
+	_show_preset_prompt("name", "%s — %s" % [title, label])
+	var result: Variant = await preset_prompt_done
+	return "" if result == null else String(result)
+
+
+## The domain is always supplied by the action that owns it. It is never
+## inferred from a dialog title, which is localized, edited and can omit the
+## word "Sculpt" entirely.
+func _ask_mask_preset_choice(domain: String, entries: Array, title: String) -> int:
+	_active_preset_domain = domain
+	if mask_preset_input.is_valid():
+		var call_names: Array = []
+		for entry: Dictionary in entries:
+			call_names.append(String(entry["name"]))
+		return int(mask_preset_input.call(title, "Choose preset", call_names))
+	_show_preset_prompt("choice", title, entries, "", domain)
+	var result: Variant = await preset_prompt_done
+	return -1 if result == null else int(result)
+
+
+func _confirm_preset_replace(label: String) -> bool:
+	_show_preset_prompt("replace", label)
+	var result: Variant = await preset_prompt_done
+	return result == true
+
+
+func set_mask_preset_root(path: String) -> void:
+	_cancel_preset_prompt()
+	mask_presets.root = path
+	_preset_metadata_cache.clear()
+	_refresh_mask_presets("sculpt")
+	_refresh_mask_presets("color")
+
+
+## The index argument is only the entry point. The layer is identified by its
+## UID from the moment the action starts, so a reorder, deletion or document
+## rebind during an open prompt can never retarget the mutation.
+func _handle_mask_preset_action(domain: String, index: int, action: int) -> void:
+	if _preset_action_busy:
+		_mask_status(domain).text = "[ERR] Finish the open preset prompt before starting another preset action."
+		return
+	if document == null or not MaskPresets.valid_domain(domain):
+		return
+	var stack: Array = document.sculpt_layers if domain == "sculpt" else document.color_layers
+	if index < 0 or index >= stack.size():
+		return
+	var action_doc := document
+	var action_uid := int((stack[index] as Dictionary)["uid"])
+	_preset_action_busy = true
+	await _run_mask_preset_action(action_doc, domain, action_uid, action)
+	_preset_action_busy = false
+
+
+## Stable context resolution after every await. The originating document must
+## still be bound, no edit gesture may be in flight and the UID must still
+## resolve to a live layer of the same domain.
+func _preset_target_index(action_doc: Document, domain: String, uid: int) -> int:
+	if action_doc == null or document != action_doc:
+		_mask_status(domain).text = "[ERR] Preset action cancelled: the document changed."
+		return -1
+	if action_doc.package == null:
+		_mask_status(domain).text = "[ERR] Preset action cancelled: the map is closed."
+		return -1
+	if action_doc.has_active_edit_gesture():
+		_mask_status(domain).text = "[ERR] Finish the current edit gesture before applying presets."
+		return -1
+	var index := action_doc.sculpt_index_by_uid(uid) if domain == "sculpt" else action_doc.color_index_by_uid(uid)
+	if index < 0:
+		_mask_status(domain).text = "[ERR] Preset action cancelled: the target %s layer no longer exists." % [
+			"Sculpt" if domain == "sculpt" else "Color"]
+		return -1
+	return index
+
+
+func _run_mask_preset_action(action_doc: Document, domain: String, action_uid: int, action: int) -> void:
+	match action:
+		7:
+			var save_name := await _ask_mask_preset_name("Save Mask Preset", "Preset name")
+			if save_name.is_empty():
+				return
+			var save_index := _preset_target_index(action_doc, domain, action_uid)
+			if save_index < 0:
+				return
+			if mask_presets.exists(domain, save_name) and not await _confirm_preset_replace("Replace preset '%s'?" % save_name):
+				return
+			save_index = _preset_target_index(action_doc, domain, action_uid)
+			if save_index < 0:
+				return
+			var save_payload := action_doc.copy_mask(domain, save_index)
+			if save_payload.is_empty():
+				_mask_status(domain).text = "[ERR] " + action_doc.error
+				return
+			if not mask_presets.save(domain, save_name, save_payload):
+				_mask_status(domain).text = "[ERR] " + mask_presets.error
+				return
+			_invalidate_preset_metadata(domain)
+			refresh()
+			mask_actions_applied.emit(domain, "%s mask preset '%s' saved (no Undo)." % [
+				"Sculpt" if domain == "sculpt" else "Color", save_name])
+		8:
+			var apply_entries: Array = _mask_preset_entries[domain]
+			if apply_entries.is_empty():
+				return
+			var apply_chosen := await _ask_mask_preset_choice(domain, apply_entries, "Apply Mask Preset")
+			if apply_chosen < 0 or apply_chosen >= apply_entries.size():
+				return
+			var apply_name := String((apply_entries[apply_chosen] as Dictionary)["name"])
+			var apply_payload := mask_presets.load_preset(domain, apply_name)
+			if apply_payload.is_empty():
+				_mask_status(domain).text = "[ERR] " + mask_presets.error
+				return
+			var apply_index := _preset_target_index(action_doc, domain, action_uid)
+			if apply_index < 0:
+				return
+			var apply_history := action_doc.undo_stack.size()
+			if not action_doc.apply_mask_preset(domain, apply_index, apply_payload):
+				_mask_status(domain).text = "[ERR] " + action_doc.error
+				return
+			refresh()
+			mask_actions_applied.emit(domain, "%s mask preset '%s' applied (%s)." % [
+				"Sculpt" if domain == "sculpt" else "Color", apply_name,
+				"one Undo" if action_doc.undo_stack.size() > apply_history else "no change"])
+		9:
+			var rename_entries: Array = _mask_preset_entries[domain]
+			if rename_entries.is_empty():
+				return
+			var rename_chosen := await _ask_mask_preset_choice(domain, rename_entries, "Rename Mask Preset")
+			if rename_chosen < 0 or rename_chosen >= rename_entries.size():
+				return
+			var old_name := String((rename_entries[rename_chosen] as Dictionary)["name"])
+			var new_name := await _ask_mask_preset_name("Rename Mask Preset", "New name")
+			if new_name.is_empty():
+				return
+			if not mask_presets.rename(domain, old_name, new_name):
+				_mask_status(domain).text = "[ERR] " + mask_presets.error
+				return
+			_invalidate_preset_metadata(domain)
+			refresh()
+			mask_actions_applied.emit(domain, "%s mask preset renamed to '%s' (no Undo)." % [
+				"Sculpt" if domain == "sculpt" else "Color", new_name])
+		10:
+			var delete_entries: Array = _mask_preset_entries[domain]
+			if delete_entries.is_empty():
+				return
+			var delete_chosen := await _ask_mask_preset_choice(domain, delete_entries, "Delete Preset")
+			if delete_chosen < 0 or delete_chosen >= delete_entries.size():
+				return
+			var delete_name := String((delete_entries[delete_chosen] as Dictionary)["name"])
+			if not await _confirm_preset_replace("Delete preset '%s'?" % delete_name):
+				return
+			if not mask_presets.delete(domain, delete_name):
+				_mask_status(domain).text = "[ERR] " + mask_presets.error
+				return
+			_invalidate_preset_metadata(domain)
+			refresh()
+			mask_actions_applied.emit(domain, "%s mask preset '%s' deleted (no Undo)." % [
+				"Sculpt" if domain == "sculpt" else "Color", delete_name])
 
 func _setup_mask_thumbnail(target: TextureRect, domain: String) -> void:
 	target.custom_minimum_size = Vector2(48, 48)
@@ -463,6 +819,10 @@ func _update_grayscale_selection(domain: String) -> void:
 func _on_mask_action(domain: String, action: int) -> void:
 	if document == null:
 		return
+	_active_preset_domain = domain
+	if action >= 11:
+		_handle_mask_rect_action(action, domain)
+		return
 	var sculpt := domain == "sculpt"
 	var uid := document.active_sculpt_uid if sculpt else document.active_color_uid
 	var index := document.sculpt_index_by_uid(uid) if sculpt else document.color_index_by_uid(uid)
@@ -476,6 +836,9 @@ func _on_mask_action(domain: String, action: int) -> void:
 		return
 	if action == 6:
 		_duplicate_mask(domain, index)
+		return
+	if action >= 7:
+		_handle_mask_preset_action(domain, index, action)
 		return
 	var layer_data: Dictionary = document.sculpt_layers[index] if sculpt else document.color_layers[index]
 	if uid != int(layer_data["uid"]) or not (layer_data.get("mask", null) is Dictionary):

@@ -800,7 +800,8 @@ func invalidate() -> void:
 	if preview_channel != null:
 		preview_channel.disabled = true
 	if document:
-		document.clear_preview()
+		if document.preview_owner == "node" or document.preview_owner.is_empty():
+			document.clear_preview()
 		preview_display.emit(-1)
 	if draft_state == DraftState.PREVIEW:
 		draft_state = DraftState.DRAFT if has_uncommitted_draft() else DraftState.COMMITTED
@@ -817,6 +818,11 @@ func clear_preview_only() -> void:
 
 func preview() -> void:
 	if worker.is_started() or document == null or document.stroke_active:
+		return
+	# An owned composition stays visible until the user cancels it; a Node
+	# Preview must not silently take over another tool's surface.
+	if document.has_active_preview_context() and document.preview_owner != "node":
+		set_message("Cancel the current preview before evaluating Node Studio.")
 		return
 	invalidate()
 	var preview_graph := Graph.new()
@@ -857,7 +863,7 @@ func accept_preview(result: Dictionary) -> void:
 		or document.layer_stack_revision != job_layer_revision or draft_revision != job_draft_revision):
 		return
 	var materials: Dictionary = result["materials"]
-	if not document.show_preview(result["heights"], materials):
+	if not document.show_preview(result["heights"], materials, "node", true):
 		set_message(document.error)
 		return
 	preview_generation += 1
@@ -921,7 +927,7 @@ func bake() -> void:
 	var materials := document.package.terrain.material_previews
 	var colors: int = materials.get(Terrain.Layer.COLOR, {}).size()
 	var tiles: int = materials.get(Terrain.Layer.TILES, {}).size()
-	if not document.bake_preview(working, working_uids):
+	if not document.bake_preview(working, working_uids, "node"):
 		set_message(document.error)
 		return
 	document.ensure_layer_uids()

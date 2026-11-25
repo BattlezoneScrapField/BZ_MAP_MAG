@@ -188,6 +188,34 @@ func run() -> void:
 	test_sparse_thumbnail_coverage(args[0])
 	test_procedural_uid_history(args[0])
 	test_mask_thumbnail_cache_lifecycle(args[0])
+	test_staged_gesture_blocks_cross_domain_mutations(args[0])
+	test_failed_preview_preserves_owner(args[0])
+	test_slope_plane_propagates_admission(args[0])
+	test_node_bake_uid_history(args[0])
+	test_t66_bake_admission_under_staged_opacity(args[0])
+	test_t66_sculpt_bake_admission_under_staged_opacity(args[0])
+	test_t66_color_opacity_bake_admission(args[0])
+	test_t66_water_height_admission(args[0])
+	test_t66_preview_owner_exactness(args[0])
+	test_t66_vrv_preview_determinism(args[0])
+	test_t67_node_preview_ownership(args[0])
+	test_t67_node_preview_bake_history(args[0])
+	test_t67_mask_presets(args[0])
+	test_t67_rectangle_mask_painting(args[0])
+	test_t67_selection_preset_interaction(args[0])
+	test_t71_mask_selection_invariants(args[0])
+	test_t71_node_studio_foreign_preview(args[0])
+	test_t71_color_layers_without_sculpt(args[0])
+	test_t71_invalid_watr_companion(args[0])
+	# These two tests suspend on process_frame; without awaiting them the whole
+	# harness would quit before their post-await assertions ran.
+	await test_t72_production_preset_gui(args[0])
+	await test_t72_selection_gui_contract(args[0])
+	await test_t74_preset_domain_integrity(args[0])
+	await test_t74_preset_async_identity(args[0])
+	await test_t74_preset_prompt_concurrency(args[0])
+	await test_t74_preset_metadata_cache(args[0])
+	await test_t74_selection_invert_admission(args[0])
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -2687,7 +2715,6 @@ func test_mask_actions_ui_dispatch(fixture: String) -> void:
 	var messages: Array[String] = []
 	panel.mask_actions_applied.connect(func(_domain: String, msg: String): messages.append(msg))
 	var popup: PopupMenu = panel.color_mask_actions.get_popup()
-	check(popup.item_count == 8, "ui: four mask utilities plus three clipboard actions and a separator wired")
 	check(popup.get_item_text(0) == "Fill White" and popup.get_item_text(1) == "Fill Black" \
 		and popup.get_item_text(2) == "Clear Overrides" and popup.get_item_text(3) == "Invert",
 		"ui: mask action labels match commands")
@@ -2695,6 +2722,12 @@ func test_mask_actions_ui_dispatch(fixture: String) -> void:
 	check(popup.get_item_text(5) == "Copy Mask" and popup.get_item_text(6) == "Paste Mask" \
 		and popup.get_item_text(7) == "Duplicate Mask to New Layer",
 		"ui: selected mask clipboard actions wired")
+	check(popup.item_count == 17 and popup.is_item_separator(8)
+		and popup.get_item_text(9) == "Save as Preset…" and popup.get_item_text(10) == "Apply Preset"
+		and popup.get_item_text(11) == "Rename Preset…" and popup.get_item_text(12) == "Delete Preset"
+		and popup.get_item_text(14) == "Draw Rectangle Selection" and popup.get_item_text(15) == "Clear Rectangle"
+		and popup.get_item_text(16) == "Invert Rectangle",
+		"ui: preset and region actions wired in the existing docked menu")
 	check(not panel.color_mask_actions.disabled and not panel.sculpt_mask_actions.disabled,
 		"ui: mask actions enabled for masked layers")
 	check(not panel.color_mask_gray.disabled and not panel.sculpt_mask_gray.disabled,
@@ -3916,4 +3949,1412 @@ func test_mask_thumbnail_cache_lifecycle(fixture: String) -> void:
 	check(panel._mask_thumb_cache.is_empty(),
 		"thumbnail cache: document replacement releases stale textures")
 	panel.queue_free()
+
+
+## T-65 P0: a staged opacity gesture owns the document even while its preview
+## buffer is empty. Every public Object/Path/Mission/Environment mutation must
+## refuse without history and leave the gesture armed.
+func test_staged_gesture_blocks_cross_domain_mutations(fixture: String) -> void:
+	var doc := fresh_document(fixture, "t65-cross-domain")
+	check(doc.add_color_layer() == 0, "t65 admission: color layer")
+	var uid := doc.active_color_uid
+	check(doc.begin_color_opacity_preview(0), "t65 admission: begin color gesture")
+	check(doc.has_active_edit_gesture() and not doc.has_preview(),
+		"t65 admission: empty staged gesture owns the document")
+	var path_before: Dictionary = doc.path_at(1)
+	var altered_points: PackedVector2Array = (path_before["points"] as PackedVector2Array).duplicate()
+	altered_points.insert(1, (altered_points[0] + altered_points[1]) * 0.5)
+	var object_before: Transform3D = doc.object_transform(0)
+	var object_pos := object_before.origin + Vector3(1.0, 0.0, 1.0)
+	if not doc.valid_object_position(object_pos):
+		object_pos = object_before.origin + Vector3(-1.0, 0.0, -1.0)
+	var dll_before := doc.effective_mission_dll()
+	var env_before: Dictionary = doc.environment_edits.duplicate(true)
+	var target_before := {"mod": doc.mod_profile, "mission": doc.mission_profile, "engine": doc.engine_profile}
+	var history_before := doc.undo_stack.size()
+	var uid_before := doc.next_layer_id
+
+	check(not doc.edit_path(1, String(path_before["name"]), altered_points, int(path_before["type"])),
+		"t65 admission: edit_path refused")
+	check(doc.create_path("GesturePath", PackedVector2Array([Vector2(10.0, 10.0), Vector2(30.0, 10.0)]), 0) < 0,
+		"t65 admission: create_path refused")
+	check(not doc.remove_path(1), "t65 admission: remove_path refused")
+	check(doc.create_paths_batch([{"name": "GestureBatch", "points": PackedVector2Array([Vector2(10.0, 30.0), Vector2(30.0, 30.0)]), "type": 0}]).is_empty(),
+		"t65 admission: create_paths_batch refused")
+	check(not doc.edit_paths_batch([{"index": 1, "name": String(path_before["name"]), "points": altered_points, "type": int(path_before["type"])}]),
+		"t65 admission: edit_paths_batch refused")
+	check(not doc.move_object(0, object_pos), "t65 admission: move_object refused")
+	check(not doc.move_objects_batch([0], Vector3(1.0, 0.0, 1.0)), "t65 admission: move_objects_batch refused")
+	check(not doc.rotate_object(0, 0.5), "t65 admission: rotate_object refused")
+	check(doc.duplicate_object(0, object_pos) < 0, "t65 admission: duplicate_object refused")
+	check(not doc.remove_object(0), "t65 admission: remove_object refused")
+	check(not doc.set_object_label(0, "GestureLabel"), "t65 admission: set_object_label refused")
+	check(not bool(doc.convert_objects_to_profile("stock", "blank")["ok"]),
+		"t65 admission: convert_objects_to_profile refused")
+	check(not doc.set_target_profile("stock", "duel"), "t65 admission: set_target_profile refused")
+	check(not doc.set_mission_dll("AuditGesture.dll"), "t65 admission: set_mission_dll refused")
+	check(not doc.set_environment_edits({"fogStart": 200.0}), "t65 admission: set_environment_edits refused")
+
+	check(doc.path_at(1) == path_before and doc.object_transform(0) == object_before,
+		"t65 admission: Path and Object survive refusals")
+	check(doc.effective_mission_dll() == dll_before and doc.environment_edits == env_before,
+		"t65 admission: Mission DLL and SKY edits survive refusals")
+	check(doc.mod_profile == target_before["mod"] and doc.mission_profile == target_before["mission"]
+		and doc.engine_profile == target_before["engine"], "t65 admission: target profile survives refusals")
+	check(doc.undo_stack.size() == history_before and doc.next_layer_id == uid_before,
+		"t65 admission: refusals create no history and consume no identity")
+	check(doc._color_opacity_preview_uid == uid and doc.has_active_edit_gesture(),
+		"t65 admission: gesture survives refusals")
+	check(doc.commit_color_opacity_preview(uid, 1.0), "t65 admission: own commit still legal")
+	check(doc.edit_path(1, String(path_before["name"]), altered_points, int(path_before["type"])),
+		"t65 admission: Path edit admitted after commit")
+
+	# Mirror: a staged Sculpt gesture must also refuse Object mutation.
+	var sculpt := fresh_document(fixture, "t65-cross-domain-sculpt")
+	check(sculpt.add_sculpt_layer() == 0, "t65 admission: sculpt layer")
+	var sculpt_uid := sculpt.active_sculpt_uid
+	check(sculpt.begin_sculpt_opacity_preview(0), "t65 admission: begin sculpt gesture")
+	var sculpt_object: Transform3D = sculpt.object_transform(0)
+	check(not sculpt.move_object(0, sculpt_object.origin + Vector3(0.5, 0.0, 0.5)),
+		"t65 admission: sculpt gesture refuses move_object")
+	check(sculpt.object_transform(0) == sculpt_object and sculpt._sculpt_opacity_preview_uid == sculpt_uid,
+		"t65 admission: sculpt gesture and Object state intact")
+	sculpt.cancel_sculpt_opacity_preview(sculpt_uid)
+
+
+## T-65 P0: an invalid or foreign preview operation must not clear the preview
+## already on screen. Sculpt, Color, Grayscale, owned Slope and staged gestures
+## all keep their buffer, owner and restore snapshot.
+func test_failed_preview_preserves_owner(fixture: String) -> void:
+	var bad_shape := {
+		"start": Vector2(10.0, 10.0), "end": Vector2(10.0, 10.0),
+		"start_height": 100.0, "target_height": 110.0,
+		"mode": "elevation", "width_m": 16.0, "falloff_m": 4.0,
+	}
+	var valid_shape := {
+		"start": Vector2(0.0, 0.0), "end": Vector2(64.0, 0.0),
+		"start_height": 100.0, "target_height": 110.0,
+		"mode": "elevation", "width_m": 16.0, "falloff_m": 4.0,
+	}
+	var sculpt := fresh_document(fixture, "t65-preview-sculpt")
+	check(sculpt.add_sculpt_layer() == 0, "t65 preview: sculpt layer")
+	check(sculpt.sculpt_dab(Vector2(200.0, 200.0), 12.0, 20.0), "t65 preview: sculpt delta")
+	check(sculpt.sculpt_preview(), "t65 preview: sculpt preview created")
+	var sculpt_values: Dictionary = sculpt.preview_after.duplicate(true)
+	var sculpt_heights: PackedFloat32Array = sculpt.package.terrain.heights.duplicate()
+	check(not sculpt.preview_slope_shape(bad_shape), "t65 preview: invalid slope refused")
+	check(sculpt.preview_owner == "sculpt" and sculpt.preview_after == sculpt_values
+		and sculpt.package.terrain.heights == sculpt_heights,
+		"t65 preview: invalid slope preserves sculpt preview and surface")
+	check(not sculpt.preview_slope_shape(valid_shape), "t65 preview: foreign valid slope refused")
+	check(sculpt.preview_owner == "sculpt" and sculpt.preview_after == sculpt_values,
+		"t65 preview: foreign slope does not capture sculpt preview")
+
+	var color := fresh_document(fixture, "t65-preview-color")
+	check(color.add_color_layer() == 0 and color.color_dab(Vector2(200.0, 200.0), 8.0, 0xff0000),
+		"t65 preview: color sample")
+	check(color.color_preview(), "t65 preview: color preview created")
+	var color_materials: Dictionary = color.package.terrain.material_previews.duplicate(true)
+	var color_owner := color.preview_owner
+	check(not color.preview_vrv_shape("unsupported_op", {}), "t65 preview: invalid VRV refused")
+	check(color.preview_owner == color_owner and color.package.terrain.material_previews == color_materials,
+		"t65 preview: invalid VRV preserves color preview")
+
+	var gray := fresh_document(fixture, "t65-preview-gray")
+	check(gray.add_color_layer() == 0 and gray.add_color_mask(0, 0.5), "t65 preview: gray mask layer")
+	check(gray.show_mask_grayscale("color"), "t65 preview: grayscale active")
+	var overlay_before: PackedByteArray = gray.package.terrain.grayscale_overlay.duplicate()
+	var gray_owner := gray.preview_owner
+	check(not gray.preview_slope_shape(bad_shape), "t65 preview: invalid slope under grayscale refused")
+	check(gray.preview_owner == gray_owner and gray.package.terrain.grayscale_active
+		and gray.package.terrain.grayscale_overlay == overlay_before,
+		"t65 preview: invalid slope preserves grayscale overlay")
+
+	var staged := fresh_document(fixture, "t65-preview-staged")
+	check(staged.add_sculpt_layer() == 0, "t65 preview: staged sculpt layer")
+	var staged_uid := staged.active_sculpt_uid
+	check(staged.begin_sculpt_opacity_preview(0), "t65 preview: staged gesture")
+	check(not staged.preview_vrv_shape("smooth", {"strength": 30, "grain_m": 16},
+		Rect2i(190, 190, 20, 20)), "t65 preview: VRV refuses staged sculpt gesture")
+	check(staged._sculpt_opacity_preview_uid == staged_uid and not staged.has_preview(),
+		"t65 preview: staged gesture survives VRV refusal")
+	staged.cancel_sculpt_opacity_preview(staged_uid)
+
+	var stroke := fresh_document(fixture, "t65-preview-stroke")
+	check(stroke.add_color_layer() == 0 and stroke.add_color_mask(0, 0.5), "t65 preview: masked color layer")
+	check(stroke.begin_color_mask_stroke(), "t65 preview: mask stroke begins")
+	check(not stroke.preview_slope_shape(valid_shape), "t65 preview: slope refuses active mask stroke")
+	check(stroke.color_mask_stroke_active and not stroke.has_preview(),
+		"t65 preview: mask stroke survives slope refusal")
+	stroke.cancel_color_mask_stroke()
+
+	var owned := fresh_document(fixture, "t65-preview-owned")
+	check(owned.preview_slope_shape(valid_shape), "t65 preview: owned slope preview created")
+	var first_values: Dictionary = owned.preview_after.duplicate(true)
+	var first_owner := owned.preview_owner
+	var first_display: PackedFloat32Array = owned.package.terrain.heights.duplicate()
+	check(not owned.preview_slope_shape(bad_shape), "t65 preview: invalid owned replacement refused")
+	check(owned.preview_after == first_values and owned.preview_owner == first_owner,
+		"t65 preview: invalid replacement preserves owned preview")
+	var replacement := valid_shape.duplicate()
+	replacement["target_height"] = 130.0
+	check(owned.preview_slope_shape(replacement), "t65 preview: valid owned replacement admitted")
+	check(owned.preview_owner == first_owner and owned.preview_after != first_values
+		and owned.package.terrain.heights != first_display,
+		"t65 preview: valid replacement updates owned preview and displayed surface")
+
+
+## T-65 P0: preview_slope_plane must report the real show_preview result. A
+## downstream admission refusal returns false and keeps the existing surface.
+func test_slope_plane_propagates_admission(fixture: String) -> void:
+	var doc := fresh_document(fixture, "t65-slope-return")
+	var heights_before: PackedFloat32Array = doc.package.terrain.heights.duplicate()
+	check(not doc.preview_slope_plane(Vector2i(-1, 3), 8.0, 100.0, Vector2.ZERO),
+		"t65 slope: invalid anchor refused")
+	check(not doc.preview_slope_plane(Vector2i(200, 200), 32.0, 100.0, Vector2(NAN, 0.0)),
+		"t65 slope: non-finite grade refused")
+	check(doc.package.terrain.heights == heights_before and not doc.has_preview(),
+		"t65 slope: invalid geometry commits nothing")
+
+	check(doc.preview_slope_plane(Vector2i(200, 200), 32.0, 300.0, Vector2(0.02, 0.0)),
+		"t65 slope: valid preview succeeds")
+	var values: Dictionary = doc.preview_after.duplicate(true)
+	var owner := doc.preview_owner
+	doc.clear_preview()
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.5), "t65 slope: mask layer for gray view")
+	check(doc.show_mask_grayscale("color"), "t65 slope: grayscale owns the surface")
+	var gray_values: Dictionary = doc.preview_after.duplicate(true)
+	var overlay: PackedByteArray = doc.package.terrain.grayscale_overlay.duplicate()
+	check(not doc.preview_slope_plane(Vector2i(200, 200), 32.0, 320.0, Vector2(0.02, 0.0)),
+		"t65 slope: downstream refusal returns false")
+	check(doc.preview_owner == "mask_grayscale" and doc.preview_after == gray_values
+		and doc.package.terrain.grayscale_overlay == overlay,
+		"t65 slope: refusal preserves grayscale preview")
+	check(values.size() > 0 and owner == "slope", "t65 slope: earlier preview was a real slope preview")
+	doc.clear_preview()
+	check(doc.preview_slope_plane(Vector2i(200, 200), 32.0, 300.0, Vector2(0.02, 0.0)),
+		"t65 slope: valid preview after grayscale refusal succeeds")
+
+	var staged := fresh_document(fixture, "t65-slope-staged")
+	check(staged.add_sculpt_layer() == 0, "t65 slope: staged sculpt layer")
+	var uid := staged.active_sculpt_uid
+	check(staged.begin_sculpt_opacity_preview(0), "t65 slope: staged gesture")
+	check(not staged.preview_slope_plane(Vector2i(200, 200), 32.0, 300.0, Vector2(0.02, 0.0)),
+		"t65 slope: staged gesture refuses slope preview")
+	check(staged._sculpt_opacity_preview_uid == uid and not staged.has_preview(),
+		"t65 slope: staged gesture survives refusal")
+	staged.cancel_sculpt_opacity_preview(uid)
+
+
+## T-65 P1: Node Studio Bake must stage provisional UIDs and restore the global
+## allocator through Undo/Redo exactly like an ordinary procedural commit.
+func test_node_bake_uid_history(fixture: String) -> void:
+	var doc := fresh_document(fixture, "t65-node-bake-uid")
+	var initial_next := doc.next_layer_id
+	var initial_count := doc.layers.size()
+	var sample := 200 * doc.package.terrain.dimensions.x + 200
+	check(doc.show_preview({sample: doc.package.terrain.heights[sample] + 5.0}),
+		"t65 bake: preview posted")
+	var staged: Array = doc.layers.duplicate(true)
+	staged.append(Graph.layer())
+	var staged_uids: Array[int] = doc.layer_uids.duplicate()
+	staged_uids.append(-1)
+	check(doc.bake_preview(staged, staged_uids), "t65 bake: staged preview baked: " + doc.error)
+	check(doc.layers.size() == initial_count + 1, "t65 bake: new layer committed")
+	var allocated := doc.layer_uid(doc.layers.size() - 1)
+	check(allocated > 0 and doc.next_layer_id == allocated + 1,
+		"t65 bake: provisional UID becomes positive and advances once")
+	var entry: Dictionary = doc.undo_stack[doc.undo_stack.size() - 1]
+	check(entry.has("next_uid_before") and entry.has("next_uid_after")
+		and int(entry["next_uid_before"]) == initial_next
+		and int(entry["next_uid_after"]) == allocated + 1,
+		"t65 bake: history records allocator before and after")
+	doc.undo()
+	check(doc.next_layer_id == initial_next and doc.layer_index_by_uid(allocated) < 0,
+		"t65 bake: Undo releases the allocated identity")
+	check(doc.add_procedural_layer() == initial_count and doc.layer_uid(initial_count) == allocated,
+		"t65 bake: next Add reuses the released identity")
+	doc.undo()
+	doc.redo()
+	check(doc.next_layer_id == allocated + 1 and doc.layer_uid(initial_count) == allocated,
+		"t65 bake: Redo restores the allocation state")
+	var uid_list: Array[int] = doc.layer_uids.duplicate()
+	for i in uid_list.size():
+		check(uid_list[i] > 0, "t65 bake: no provisional identity survives Bake")
+		for j in range(i + 1, uid_list.size()):
+			check(uid_list[i] != uid_list[j], "t65 bake: no duplicate live identity")
+
+	var multiple := fresh_document(fixture, "t65-node-bake-multi")
+	var multi_index := 200 * multiple.package.terrain.dimensions.x + 200
+	check(multiple.show_preview({multi_index: multiple.package.terrain.heights[multi_index] + 5.0}),
+		"t65 bake multi: preview posted")
+	var multi_staged: Array = multiple.layers.duplicate(true)
+	multi_staged.append(Graph.layer())
+	multi_staged.append(Graph.layer())
+	var multi_uids: Array[int] = multiple.layer_uids.duplicate()
+	multi_uids.append(-1)
+	multi_uids.append(-1)
+	check(multiple.bake_preview(multi_staged, multi_uids), "t65 bake multi: duplicate provisionals bake")
+	var multi_allocated: Array[int] = [multiple.layer_uid(multiple.layers.size() - 2), multiple.layer_uid(multiple.layers.size() - 1)]
+	check(multi_allocated[0] > 0 and multi_allocated[1] > 0 and multi_allocated[0] != multi_allocated[1],
+		"t65 bake multi: duplicate provisionals receive distinct positive identities")
+	multiple.undo()
+	check(multiple.next_layer_id == mini(multi_allocated[0], multi_allocated[1]),
+		"t65 bake multi: Undo restores the pre-allocation counter")
+	multiple.redo()
+	check(multiple.next_layer_id == maxi(multi_allocated[0], multi_allocated[1]) + 1,
+		"t65 bake multi: Redo restores the final counter")
+
+	var failed := fresh_document(fixture, "t65-node-bake-failed")
+	var fail_index := 200 * failed.package.terrain.dimensions.x + 200
+	check(failed.show_preview({fail_index: failed.package.terrain.heights[fail_index] + 5.0}),
+		"t65 bake failed: preview posted")
+	var fail_next := failed.next_layer_id
+	var fail_initial_count := failed.layers.size()
+	check(not failed.bake_preview([{}], [-1]) and failed.next_layer_id == fail_next,
+		"t65 bake failed: invalid stack consumes no identity")
+	check(failed.bake_preview(), "t65 bake failed: plain bake still succeeds after refusal")
+	var studio := fresh_studio(failed)
+	studio.sync_from_document()
+	studio.add_layer()
+	studio.discard_draft()
+	check(failed.next_layer_id == fail_next and failed.layers.size() == fail_initial_count,
+		"t65 bake failed: cancelled draft consumes no identity")
+	studio.queue_free()
+
+
+## T-66 P0: Bake must never commit a preview while an opacity gesture still
+## owns the document. The refusal must leave preview, layers, native heights,
+## history and the staged UID byte-identical, and the gesture must still commit.
+func test_t66_bake_admission_under_staged_opacity(fixture: String) -> void:
+	var doc := fresh_document(fixture, "t66-bake-staged-sculpt")
+	var terrain: Terrain = doc.package.terrain
+	check(doc.add_sculpt_layer() == 0, "t66 bake: sculpt layer")
+	check(doc.sculpt_dab(Vector2(220.0, 220.0), 12.0, 20.0), "t66 bake: sculpt delta")
+	check(doc.sculpt_preview(), "t66 bake: sculpt preview")
+	var sculpt_uid := int((doc.sculpt_layers[0] as Dictionary)["uid"])
+	var history := doc.undo_stack.size()
+	var preview: Dictionary = doc.preview_after.duplicate(true)
+	var native: PackedFloat32Array = terrain.heights.duplicate()
+	var layers_before: Variant = (doc.sculpt_layers[0] as Dictionary).duplicate(true)
+	var revision := doc.edit_revision
+	check(doc.begin_sculpt_opacity_preview(0), "t66 bake: staged sculpt opacity gesture")
+	check(doc.preview_sculpt_layer_opacity(sculpt_uid, 0.5), "t66 bake: staged opacity 0.5")
+	var staged_preview: Dictionary = doc.preview_after.duplicate(true)
+	var staged_heights: PackedFloat32Array = terrain.heights.duplicate()
+	check(not doc.bake_preview(), "t66 bake: generic Bake refuses staged opacity")
+	check(doc._sculpt_opacity_preview_uid == sculpt_uid, "t66 bake: gesture UID survives refusal")
+	check(doc.preview_owner == "sculpt" and doc.preview_after == staged_preview and terrain.heights == staged_heights,
+		"t66 bake: refusal preserves preview and native heights")
+	check((doc.sculpt_layers[0] as Dictionary) == layers_before, "t66 bake: refusal preserves layers")
+	check(doc.undo_stack.size() == history and doc.edit_revision == revision,
+		"t66 bake: refusal records no history")
+	check(doc.commit_sculpt_opacity_preview(sculpt_uid, 0.5), "t66 bake: gesture still commits after refusal")
+	doc.cancel_sculpt_opacity_preview(sculpt_uid)
+	check(doc._sculpt_opacity_preview_uid == -1, "t66 bake: cancel is a safe no-op after commit")
+	check(doc.bake_preview(), "t66 bake: legal Bake succeeds after commit")
+	check(doc.undo_stack.size() == history + 2, "t66 bake: commit and Bake each add one Undo")
+
+	var foreign := fresh_document(fixture, "t66-bake-staged-color")
+	check(foreign.add_color_layer() == 0, "t66 bake: color layer")
+	var color_sample := 200 * foreign.package.terrain.dimensions.x + 200
+	(foreign.color_layers[0] as Dictionary)["samples"] = {color_sample: {"rgb": 0xff0000, "coverage": 1.0}}
+	check(foreign.color_preview(), "t66 bake: color preview")
+	var color_uid := int((foreign.color_layers[0] as Dictionary)["uid"])
+	var color_history := foreign.undo_stack.size()
+	check(foreign.begin_color_opacity_preview(0), "t66 bake: staged color gesture")
+	check(foreign.preview_color_layer_opacity(color_uid, 0.4), "t66 bake: staged color opacity 0.4")
+	check(not foreign.bake_preview(), "t66 bake: generic Bake refuses staged color opacity")
+	check(foreign._color_opacity_preview_uid == color_uid, "t66 bake: color gesture UID survives refusal")
+	check(foreign.undo_stack.size() == color_history, "t66 bake: color refusal records no history")
+	foreign.cancel_color_opacity_preview(color_uid)
+
+
+## T-66 P0: Sculpt Bake must not delete the layer stack mid-gesture, and must
+## refuse foreign preview owners without touching the staged value.
+func test_t66_sculpt_bake_admission_under_staged_opacity(fixture: String) -> void:
+	var doc := fresh_document(fixture, "t66-sculpt-bake-staged")
+	var terrain: Terrain = doc.package.terrain
+	check(doc.add_sculpt_layer() == 0, "t66 sculpt bake: layer")
+	check(doc.sculpt_dab(Vector2(220.0, 220.0), 12.0, 20.0), "t66 sculpt bake: delta")
+	check(doc.sculpt_preview(), "t66 sculpt bake: preview")
+	var uid := int((doc.sculpt_layers[0] as Dictionary)["uid"])
+	var history := doc.undo_stack.size()
+	var native: PackedFloat32Array = terrain.heights.duplicate()
+	check(doc.begin_sculpt_opacity_preview(0), "t66 sculpt bake: staged gesture")
+	check(doc.preview_sculpt_layer_opacity(uid, 0.4), "t66 sculpt bake: staged 0.4")
+	var staged_heights: PackedFloat32Array = terrain.heights.duplicate()
+	check(not doc.bake_sculpt_layers(), "t66 sculpt bake: refuses staged opacity")
+	check(doc.sculpt_layers.size() == 1 and doc.preview_owner == "sculpt",
+		"t66 sculpt bake: refusal preserves stack and owner")
+	check(terrain.heights == staged_heights and doc.undo_stack.size() == history,
+		"t66 sculpt bake: refusal preserves native heights and history")
+	check(doc.commit_sculpt_opacity_preview(uid, 0.4), "t66 sculpt bake: gesture commits after refusal")
+	check(doc.sculpt_preview(), "t66 sculpt bake: recomposed preview")
+	check(doc.bake_sculpt_layers(), "t66 sculpt bake: legal Bake succeeds")
+	check(doc.sculpt_layers.is_empty(), "t66 sculpt bake: legal Bake clears stack")
+
+	var foreign := fresh_document(fixture, "t66-sculpt-bake-foreign")
+	check(foreign.add_sculpt_layer() == 0, "t66 sculpt bake: foreign layer")
+	check(foreign.sculpt_dab(Vector2(220.0, 220.0), 12.0, 20.0), "t66 sculpt bake: foreign delta")
+	check(foreign.preview_slope_plane(Vector2i(200, 200), 32.0, 300.0, Vector2(0.02, 0.0)),
+		"t66 sculpt bake: slope preview")
+	var slope_history := foreign.undo_stack.size()
+	check(not foreign.bake_sculpt_layers(), "t66 sculpt bake: foreign preview refused")
+	check(foreign.sculpt_layers.size() == 1 and foreign.undo_stack.size() == slope_history,
+		"t66 sculpt bake: foreign refusal preserves stack and history")
+
+
+## T-66 P0: staged Color Opacity must not be baked in by a generic Bake, and
+## an active mask stroke must never let a Bake commit staged samples.
+func test_t66_color_opacity_bake_admission(fixture: String) -> void:
+	var doc := fresh_document(fixture, "t66-bake-color-opacity")
+	check(doc.add_color_layer() == 0, "t66 color bake: layer")
+	var sample := 200 * doc.package.terrain.dimensions.x + 200
+	(doc.color_layers[0] as Dictionary)["samples"] = {sample: {"rgb": 0xff0000, "coverage": 1.0}}
+	check(doc.color_preview(), "t66 color bake: preview")
+	var uid := int((doc.color_layers[0] as Dictionary)["uid"])
+	var history := doc.undo_stack.size()
+	check(doc.begin_color_opacity_preview(0), "t66 color bake: staged gesture")
+	check(doc.preview_color_layer_opacity(uid, 0.3), "t66 color bake: staged 0.3")
+	check(not doc.bake_preview(), "t66 color bake: refuses staged opacity")
+	check(doc._color_opacity_preview_uid == uid and doc.undo_stack.size() == history,
+		"t66 color bake: staged identity and history survive")
+	check(doc.commit_color_opacity_preview(uid, 0.3), "t66 color bake: gesture commits")
+	check(doc.bake_preview(), "t66 color bake: legal Bake succeeds")
+
+	var masked := fresh_document(fixture, "t66-bake-mask-stroke")
+	check(masked.add_color_mask(0, 1.0) if masked.add_color_layer() == 0 else false,
+		"t66 color bake: mask stroke fixture")
+	check(masked.begin_color_mask_stroke(), "t66 color bake: mask stroke begins")
+	var mask_history := masked.undo_stack.size()
+	check(not masked.bake_preview(), "t66 color bake: refuses active mask stroke")
+	check(masked.color_mask_stroke_active and masked.undo_stack.size() == mask_history,
+		"t66 color bake: mask stroke survives refusal")
+	masked.cancel_color_mask_stroke()
+
+	var water := fresh_document(fixture, "t66-bake-water-stroke")
+	check(water.begin_water_stroke(), "t66 color bake: water stroke begins")
+	var water_history := water.undo_stack.size()
+	check(not water.bake_preview(), "t66 color bake: refuses active water stroke")
+	check(water.water_stroke_active and water.undo_stack.size() == water_history,
+		"t66 color bake: water stroke survives refusal")
+	water.end_water_stroke(0)
+
+
+## T-66 P0: Water Height is a document mutation and must carry the same
+## gesture admission as Paths, Objects and Environment. Undo/Redo uses the
+## internal primitive and must remain unaffected.
+func test_t66_water_height_admission(fixture: String) -> void:
+	var plain := fresh_document(fixture, "t66-water-plain")
+	var water_layer: int = int(plain.package.water.layers[0]["index"]) if not plain.package.water.layers.is_empty() else 0
+	var before := plain.water_layer_height(water_layer)
+	check(plain.set_water_height(water_layer, before + 10.0), "t66 water: normal committed edit")
+	check(plain.undo_stack.size() == 1, "t66 water: one Undo for committed edit")
+	plain.undo()
+	check(is_equal_approx(plain.water_layer_height(water_layer), before), "t66 water: undo restores height")
+	plain.redo()
+	check(is_equal_approx(plain.water_layer_height(water_layer), before + 10.0), "t66 water: redo restores height")
+	var noop_history := plain.undo_stack.size()
+	var revision := plain.edit_revision
+	check(plain.set_water_height(water_layer, before + 10.0), "t66 water: unchanged value is a no-op")
+	check(plain.undo_stack.size() == noop_history and plain.edit_revision == revision,
+		"t66 water: no-op adds no Undo and no revision")
+
+	var color := fresh_document(fixture, "t66-water-color-gesture")
+	check(color.add_color_layer() == 0, "t66 water: color layer")
+	var color_uid := int((color.color_layers[0] as Dictionary)["uid"])
+	var color_before := color.water_layer_height(water_layer)
+	var color_history := color.undo_stack.size()
+	check(color.begin_color_opacity_preview(0), "t66 water: staged color gesture")
+	check(not color.set_water_height(water_layer, color_before + 10.0), "t66 water: color gesture refuses Water Height")
+	check(is_equal_approx(color.water_layer_height(water_layer), color_before), "t66 water: refused edit leaves water unchanged")
+	check(color._color_opacity_preview_uid == color_uid, "t66 water: refused edit preserves gesture UID")
+	check(color.undo_stack.size() == color_history, "t66 water: refused edit adds no Undo")
+	color.cancel_color_opacity_preview(color_uid)
+
+	var sculpt := fresh_document(fixture, "t66-water-sculpt-gesture")
+	check(sculpt.add_sculpt_layer() == 0, "t66 water: sculpt layer")
+	check(sculpt.sculpt_dab(Vector2(220.0, 220.0), 12.0, 20.0), "t66 water: sculpt delta")
+	var sculpt_uid := int((sculpt.sculpt_layers[0] as Dictionary)["uid"])
+	var sculpt_before := sculpt.water_layer_height(water_layer)
+	check(sculpt.begin_sculpt_opacity_preview(0), "t66 water: staged sculpt gesture")
+	check(not sculpt.set_water_height(water_layer, sculpt_before + 10.0), "t66 water: sculpt gesture refuses Water Height")
+	check(is_equal_approx(sculpt.water_layer_height(water_layer), sculpt_before), "t66 water: sculpt refusal leaves water unchanged")
+	sculpt.cancel_sculpt_opacity_preview(sculpt_uid)
+
+	var stroke := fresh_document(fixture, "t66-water-stroke")
+	check(stroke.begin_water_stroke(), "t66 water: active water stroke")
+	check(not stroke.set_water_height(water_layer, stroke.water_layer_height(water_layer) + 10.0),
+		"t66 water: active water stroke refuses height change")
+	stroke.end_water_stroke(water_layer)
+
+	var preview := fresh_document(fixture, "t66-water-preview")
+	var sample := 200 * preview.package.terrain.dimensions.x + 200
+	check(preview.show_preview({sample: preview.package.terrain.heights[sample] + 1.0}, {}, "slope"),
+		"t66 water: foreign preview active")
+	var preview_before_height := preview.water_layer_height(water_layer)
+	check(not preview.set_water_height(water_layer, preview_before_height + 10.0),
+		"t66 water: foreign preview refuses height change")
+	preview.clear_preview()
+	check(preview.set_water_height(water_layer, preview_before_height + 10.0),
+		"t66 water: normal edit admitted after preview cleared")
+
+
+## T-66 P0: exact gesture ownership. A staged Color gesture admits only the
+## Color domain preview; Sculpt preview must not capture the document. The
+## mirror case refuses Color publication during a Sculpt gesture.
+func test_t66_preview_owner_exactness(fixture: String) -> void:
+	var doc := fresh_document(fixture, "t66-preview-color-gesture")
+	check(doc.add_color_layer() == 0, "t66 preview owner: color layer")
+	var color_sample := 200 * doc.package.terrain.dimensions.x + 200
+	(doc.color_layers[0] as Dictionary)["samples"] = {color_sample: {"rgb": 0xff0000, "coverage": 1.0}}
+	var color_uid := int((doc.color_layers[0] as Dictionary)["uid"])
+	var history := doc.undo_stack.size()
+	var native: PackedFloat32Array = doc.package.terrain.heights.duplicate()
+	check(doc.begin_color_opacity_preview(0), "t66 preview owner: staged Color gesture")
+	check(not doc.sculpt_preview(), "t66 preview owner: Sculpt Preview refused under Color gesture")
+	check(doc._color_opacity_preview_uid == color_uid, "t66 preview owner: refused Sculpt Preview keeps gesture UID")
+	check(doc.preview_owner.is_empty() and doc.package.terrain.heights == native,
+		"t66 preview owner: no stale owner or native mutation after refusal")
+	check(doc.undo_stack.size() == history, "t66 preview owner: refusal adds no Undo")
+	check(doc.color_preview() and doc.preview_owner == "color",
+		"t66 preview owner: own Color Preview admitted")
+	doc.cancel_color_opacity_preview(color_uid)
+
+	var mirror := fresh_document(fixture, "t66-preview-sculpt-gesture")
+	check(mirror.add_color_layer() == 0, "t66 preview owner: mirror color layer")
+	var mirror_sample := 200 * mirror.package.terrain.dimensions.x + 200
+	(mirror.color_layers[0] as Dictionary)["samples"] = {mirror_sample: {"rgb": 0xff0000, "coverage": 1.0}}
+	var mirror_uid := int((mirror.color_layers[0] as Dictionary)["uid"])
+	check(mirror.begin_color_opacity_preview(0), "t66 preview owner: mirror staged gesture")
+	check(mirror.preview_color_layer_opacity(mirror_uid, 0.4), "t66 preview owner: own Color Preview admitted")
+	check(mirror.preview_owner == "color", "t66 preview owner: own Color publication owns the surface")
+	check(mirror._color_opacity_preview_uid == mirror_uid, "t66 preview owner: own Color publication keeps UID")
+	mirror.cancel_color_opacity_preview(mirror_uid)
+	mirror.clear_preview()
+	check(mirror.add_sculpt_layer() == 0, "t66 preview owner: mirror sculpt layer")
+	check(mirror.sculpt_dab(Vector2(220.0, 220.0), 12.0, 20.0), "t66 preview owner: mirror sculpt delta")
+	var mirror_sculpt_uid := int((mirror.sculpt_layers[0] as Dictionary)["uid"])
+	check(mirror.begin_sculpt_opacity_preview(0), "t66 preview owner: mirror Sculpt gesture")
+	check(not mirror.show_preview({}, {Terrain.Layer.COLOR: {mirror_sample: 0xff0000}}, "color"),
+		"t66 preview owner: direct Color publication refused under Sculpt gesture")
+	check(mirror._sculpt_opacity_preview_uid == mirror_sculpt_uid, "t66 preview owner: Sculpt gesture UID survives refusal")
+	check(mirror.preview_owner.is_empty(), "t66 preview owner: no stale owner after cross-domain refusal")
+	mirror.cancel_sculpt_opacity_preview(mirror_sculpt_uid)
+
+
+## T-66 P1: identical VRV Preview inputs must not accumulate displacement on
+## the displayed surface. Repeated evaluation, parameter A/B/A, Cancel and
+## one-Undo Apply all operate on the committed baseline.
+func test_t66_vrv_preview_determinism(fixture: String) -> void:
+	var doc := fresh_document(fixture, "t66-vrv-determinism")
+	var terrain: Terrain = doc.package.terrain
+	var dims := terrain.dimensions
+	var native: PackedFloat32Array = terrain.heights.duplicate()
+	var region := Rect2i(maxi(0, dims.x / 2 - 24), maxi(0, dims.y / 2 - 24), 48, 48)
+	var operations := ["smooth", "rough_plus", "rough_minus", "relief_plus", "relief_minus"]
+	for op in operations:
+		var params := {"strength": 35, "grain_m": 16, "seed": 7, "symmetry": "none"}
+		check(doc.preview_vrv_shape(String(op), params, region), "t66 vrv: %s Preview A" % op)
+		var first: Dictionary = doc.preview_after.duplicate(true)
+		var shown: PackedFloat32Array = terrain.heights.duplicate()
+		check(not first.is_empty(), "t66 vrv: %s produced values" % op)
+		check(doc.preview_vrv_shape(String(op), params, region), "t66 vrv: %s Preview A repeat" % op)
+		check(doc.preview_after == first and terrain.heights == shown,
+			"t66 vrv: %s repeated preview is deterministic" % op)
+		doc.clear_preview()
+		check(terrain.heights == native, "t66 vrv: %s Cancel restores exact baseline" % op)
+
+	var params_a := {"strength": 25, "grain_m": 16, "seed": 7, "symmetry": "none"}
+	var params_b := {"strength": 65, "grain_m": 16, "seed": 7, "symmetry": "none"}
+	check(doc.preview_vrv_shape("rough_plus", params_a, region), "t66 vrv: parameter A")
+	var first_values: Dictionary = doc.preview_after.duplicate(true)
+	check(doc.preview_vrv_shape("rough_plus", params_b, region), "t66 vrv: parameter B")
+	check(doc.preview_after != first_values, "t66 vrv: parameter B differs from A")
+	check(doc.preview_vrv_shape("rough_plus", params_a, region), "t66 vrv: parameter A again")
+	check(doc.preview_after == first_values, "t66 vrv: parameter A restored exactly")
+	doc.clear_preview()
+	var history := doc.undo_stack.size()
+	check(doc.preview_vrv_shape("rough_plus", params_a, region), "t66 vrv: apply preview")
+	check(doc.bake_preview(), "t66 vrv: Apply bakes preview")
+	check(doc.undo_stack.size() == history + 1, "t66 vrv: Apply records one Undo")
+	doc.undo()
+	check(terrain.heights == native, "t66 vrv: Undo restores exact baseline")
+	doc.redo()
+	check(terrain.heights != native, "t66 vrv: Redo re-applies baked result")
+
+
+
+## T-67 P0: a Node Studio result must publish as an owned "node" preview and
+## strict publication must refuse a foreign composition instead of clearing it.
+func test_t67_node_preview_ownership(fixture: String) -> void:
+	var doc := fresh_document(fixture, "t67-node-owner")
+	var terrain: Terrain = doc.package.terrain
+	var native: PackedFloat32Array = terrain.heights.duplicate()
+	var sample := 200 * terrain.dimensions.x + 200
+	check(doc.add_sculpt_layer() == 0, "t67 node: sculpt layer")
+	check(doc.sculpt_dab(Vector2(200.0, 200.0), 12.0, 20.0, Document.BrushShape.CIRCLE),
+		"t67 node: sculpt delta")
+	check(doc.sculpt_preview(), "t67 node: sculpt owns the surface")
+	var sculpt_values: Dictionary = doc.preview_after.duplicate(true)
+	var sculpt_shown: PackedFloat32Array = terrain.heights.duplicate()
+	var history := doc.undo_stack.size()
+
+	# Strict owner-aware publication is refused before any buffer is cleared.
+	var candidate := {sample: native[sample] + 9.0}
+	check(not doc.show_preview(candidate, {}, "node", true),
+		"t67 node: strict publication refuses a foreign Sculpt preview")
+	check(doc.preview_owner == "sculpt" and doc.preview_after == sculpt_values
+		and terrain.heights == sculpt_shown and doc.undo_stack.size() == history,
+		"t67 node: refusal preserves composition, display and history")
+
+	# The current default path must not be silently repurposed for node results.
+	check(doc.show_preview(candidate), "t67 node: legacy ownerless publication is still available")
+	check(doc.preview_owner.is_empty(), "t67 node: legacy publication keeps the empty owner")
+
+	doc.clear_preview()
+	check(doc.bake_preview([], [], "node") == false, "t67 node: ownerless preview cannot be baked as node")
+	check(doc.undo_stack.size() == history, "t67 node: failed owner bake records no Undo")
+	check(doc.show_preview(candidate, {}, "node", true), "t67 node: owned publication admitted on a free surface")
+	check(doc.preview_owner == "node" and not doc.preview_after.is_empty(), "t67 node: document owns the node preview")
+	check(doc.show_preview({sample: native[sample] + 12.0}, {}, "node", true),
+		"t67 node: owned replacement updates the node preview")
+	check(doc.preview_owner == "node" and absf(float(doc.preview_after[sample]) - (native[sample] + 12.0)) < 0.01,
+		"t67 node: owned replacement keeps ownership and new data")
+	doc.clear_preview()
+	check(terrain.heights == native, "t67 node: cancel restores exact native heights")
+
+	# Invalid async result must not clear a live Node preview.
+	check(doc.show_preview(candidate, {}, "node", true), "t67 node: preview for stale-result guard")
+	var preserved: Dictionary = doc.preview_after.duplicate(true)
+	check(not doc.show_preview({"oops": 1.0}, {}, "node", true), "t67 node: invalid result refused")
+	check(doc.preview_owner == "node" and doc.preview_after == preserved,
+		"t67 node: invalid result preserves the live preview")
+	doc.clear_preview()
+
+
+## T-67 P0: Node Bake must consume only a node-owned preview, produce one Undo
+## and leave native TER restored exactly by Undo and reproduced by Redo.
+func test_t67_node_preview_bake_history(fixture: String) -> void:
+	var doc := fresh_document(fixture, "t67-node-bake")
+	var terrain: Terrain = doc.package.terrain
+	var native: PackedFloat32Array = terrain.heights.duplicate()
+	var sample := 200 * terrain.dimensions.x + 200
+	var candidate := {sample: native[sample] + 7.0}
+	var history := doc.undo_stack.size()
+	check(doc.show_preview(candidate, {}, "node", true), "t67 bake: node preview published")
+	check(doc.bake_preview([], [], "node"), "t67 bake: node-owned Bake admitted")
+	check(doc.undo_stack.size() == history + 1, "t67 bake: one atomic Undo")
+	check(absf(terrain.heights[sample] - (native[sample] + 7.0)) < 0.01,
+		"t67 bake: native sample receives the preview value")
+	check(not doc.has_preview() and doc.preview_owner.is_empty(), "t67 bake: preview ownership released")
+	doc.undo()
+	check(terrain.heights == native, "t67 bake: Undo restores exact native baseline")
+	doc.redo()
+	check(absf(terrain.heights[sample] - (native[sample] + 7.0)) < 0.01,
+		"t67 bake: Redo restores the baked value")
+
+
+## T-67 P1: global Mask Presets are versioned, strictly validated, atomically
+## published, independent of BZMAG and applied with clipboard Undo semantics.
+func test_t67_mask_presets(fixture: String) -> void:
+	const Presets := preload("res://core/mask_presets.gd")
+	var doc := fresh_document(fixture, "t67-presets")
+	var terrain: Terrain = doc.package.terrain
+	var dims := terrain.dimensions
+	var color_sample := 200 * dims.x + 200
+	var sculpt_sample := 210 * dims.x + 210
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.25), "t67 preset: color layer and mask")
+	check(doc.add_sculpt_layer() == 0 and doc.add_sculpt_mask(0, 0.0), "t67 preset: sculpt layer and mask")
+	(doc.color_layers[0] as Dictionary)["mask"]["samples"] = {color_sample: 0.8}
+	(doc.sculpt_layers[0] as Dictionary)["mask"]["samples"] = {sculpt_sample: 0.6}
+	var color_payload := doc.copy_mask("color", 0)
+	var sculpt_payload := doc.copy_mask("sculpt", 0)
+	check(not color_payload.is_empty() and not sculpt_payload.is_empty(), "t67 preset: clipboard capture")
+
+	var store := Presets.new()
+	store.root = scratch.path_join("mask-presets")
+	var history := doc.undo_stack.size()
+	check(store.save("color", "Edge Fade", color_payload, "soft boundary"), "t67 preset: atomic save")
+	check(store.save("sculpt", "Ridge Reveal", sculpt_payload), "t67 preset: sculpt save")
+	check(doc.undo_stack.size() == history, "t67 preset: saving records no document Undo")
+	var loaded := store.load_preset("color", "Edge Fade")
+	check(int(loaded.get("schema", -1)) == Presets.SCHEMA and String(loaded.get("domain", "")) == "color",
+		"t67 preset: schema and domain survive JSON round trip")
+	check((loaded["samples"] as Dictionary) == (color_payload["samples"] as Dictionary),
+		"t67 preset: sparse samples survive JSON integers-as-floats")
+	check(store.list("color").size() == 1 and store.list("sculpt").size() == 1,
+		"t67 preset: library listing is domain separated")
+
+	# Save is a detached snapshot: later live edits cannot change stored data.
+	check(doc.fill_color_mask(0, 0.0), "t67 preset: mutate source mask after save")
+	check(is_equal_approx(float(store.load_preset("color", "Edge Fade")["default"]), 0.25),
+		"t67 preset: stored data is independent of the layer")
+	var apply_history := doc.undo_stack.size()
+	check(doc.apply_mask_preset("color", 0, loaded), "t67 preset: apply to existing mask")
+	check(doc.undo_stack.size() == apply_history + 1, "t67 preset: apply records one Undo")
+	check(is_equal_approx(float(((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["default"]), 0.25),
+		"t67 preset: applied default restored")
+	doc.undo()
+	check(is_equal_approx(float(((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["default"]), 0.0),
+		"t67 preset: Undo restores pre-apply mask")
+	doc.redo()
+	check(is_equal_approx(float(((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["default"]), 0.25),
+		"t67 preset: Redo reapplies the preset")
+	var noop_history := doc.undo_stack.size()
+	check(doc.apply_mask_preset("color", 0, loaded), "t67 preset: identical apply admitted")
+	check(doc.undo_stack.size() == noop_history, "t67 preset: identical apply records no Undo")
+
+	var fresh := fresh_document(fixture, "t67-preset-unmasked")
+	check(fresh.add_color_layer() == 0, "t67 preset: unmasked target")
+	var fresh_history := fresh.undo_stack.size()
+	check(fresh.apply_mask_preset("color", 0, loaded), "t67 preset: apply to unmasked layer")
+	check((fresh.color_layers[0] as Dictionary).get("mask", null) is Dictionary,
+		"t67 preset: apply creates a mask")
+	check(fresh.undo_stack.size() == fresh_history + 1, "t67 preset: unmasked apply is one Undo")
+	fresh.undo()
+	check((fresh.color_layers[0] as Dictionary).get("mask", null) == null,
+		"t67 preset: Undo removes the created mask")
+
+	# Reject incompatible dimensions, domain and malformed records before any mutation.
+	var wrong_dims := loaded.duplicate(true)
+	wrong_dims["width"] = dims.x + 1
+	check(not doc.apply_mask_preset("color", 0, wrong_dims), "t67 preset: apply rejects bad dimensions")
+	var out_of_range := loaded.duplicate(true)
+	out_of_range["samples"] = {dims.x * dims.y: 0.5}
+	check(not store.save("color", "Out of Range", out_of_range), "t67 preset: out-of-range sample rejected")
+	check(not store.save("sculpt", "Cross Domain", color_payload), "t67 preset: cross-domain save rejected")
+	check(not doc.apply_mask_preset("sculpt", 0, color_payload), "t67 preset: cross-domain apply rejected")
+	var malformed := loaded.duplicate(true)
+	malformed["samples"] = {"oops": 0.5}
+	check(not doc.apply_mask_preset("color", 0, malformed), "t67 preset: malformed samples rejected")
+	check(doc.undo_stack.size() == noop_history, "t67 preset: all refusals record no Undo")
+
+	check(store.rename("color", "Edge Fade", "Soft Edge"), "t67 preset: rename")
+	check(store.exists("color", "Soft Edge") and not store.exists("color", "Edge Fade"),
+		"t67 preset: rename replaces the old name")
+	check(doc.undo_stack.size() == noop_history, "t67 preset: rename records no Undo")
+	check(store.delete("color", "Soft Edge"), "t67 preset: delete")
+	check(store.list("color").is_empty(), "t67 preset: deleted preset leaves the library")
+
+	# Reopen in a new store instance: presets are reusable across sessions.
+	check(store.save("color", "Persistent", color_payload), "t67 preset: save for reopen")
+	var reopened_store := Presets.new()
+	reopened_store.root = store.root
+	var reopened := reopened_store.load_preset("color", "Persistent")
+	check(not reopened.is_empty() and (reopened["samples"] as Dictionary) == (color_payload["samples"] as Dictionary),
+		"t67 preset: reusable from a fresh store instance")
+	var writer := Snapshots.new()
+	var project := scratch.path_join("t67-preset-roundtrip.bzmag")
+	check(writer.save_project(doc, project), "t67 preset: BZMAG save")
+	var reopened_doc := Document.new()
+	check(reopened_doc.open(project), "t67 preset: BZMAG reopen")
+	check((reopened_doc.color_layers[0] as Dictionary)["mask"] == (doc.color_layers[0] as Dictionary)["mask"],
+		"t67 preset: mask state survives BZMAG round trip")
+
+
+
+## T-67 P1: a rectangle is an editor-side constraint enforced at the sample
+## mutation boundary, including mirrored dabs, large brushes and inverted rects.
+func test_t67_rectangle_mask_painting(fixture: String) -> void:
+	const Presets := preload("res://core/mask_presets.gd")
+	var doc := fresh_document(fixture, "t67-rect-paint")
+	var terrain: Terrain = doc.package.terrain
+	var dims := terrain.dimensions
+	var inside := 210 * dims.x + 210
+	var outside := 210 * dims.x + 260
+	var far_outside := 210 * dims.x + 300
+	var edge_outside := 210 * dims.x + 232
+	check(doc.add_sculpt_layer() == 0 and doc.add_sculpt_mask(0, 0.0), "t67 rect: sculpt layer and mask")
+	check(doc.set_mask_selection(Rect2i(200, 200, 32, 32), true), "t67 rect: set half-open rectangle")
+	check(doc.begin_sculpt_mask_stroke(), "t67 rect: begin stroke")
+	# Large brush crosses the border; only samples inside the rect may change.
+	check(doc.sculpt_mask_dab(Vector2(216.0, 216.0), 64.0, 1.0, Document.BrushShape.CIRCLE, 1.0),
+		"t67 rect: dab crosses the rectangle border")
+	var mask: Dictionary = (doc.sculpt_layers[0] as Dictionary)["mask"]
+	var samples: Dictionary = mask["samples"]
+	check(samples.has(inside), "t67 rect: inside sample painted")
+	check(not samples.has(outside) and not samples.has(far_outside) and not samples.has(edge_outside),
+		"t67 rect: outside samples unchanged")
+	var stroke_history := doc.undo_stack.size()
+	check(doc.end_sculpt_mask_stroke(), "t67 rect: commit stroke")
+	check(doc.undo_stack.size() == stroke_history + 1, "t67 rect: one Undo for the stroke")
+	doc.undo()
+	check(((doc.sculpt_layers[0] as Dictionary)["mask"] as Dictionary)["samples"].is_empty(),
+		"t67 rect: Undo restores empty mask")
+	doc.redo()
+	check(((doc.sculpt_layers[0] as Dictionary)["mask"] as Dictionary)["samples"].has(inside),
+		"t67 rect: Redo restores constrained mask")
+
+	# Inverted selection: every sample outside the rectangle may change.
+	var inverse := fresh_document(fixture, "t67-rect-inverse")
+	check(inverse.add_sculpt_layer() == 0 and inverse.add_sculpt_mask(0, 0.0), "t67 rect: inverse layer")
+	check(inverse.set_mask_selection(Rect2i(200, 200, 32, 32), true), "t67 rect: inverse base rectangle")
+	check(inverse.invert_mask_selection(), "t67 rect: inversion admitted")
+	check(inverse.begin_sculpt_mask_stroke(), "t67 rect: inverted stroke begins")
+	check(inverse.sculpt_mask_dab(Vector2(260.0, 210.0), 8.0, 1.0, Document.BrushShape.CIRCLE, 1.0),
+		"t67 rect: inverted dab paints outside")
+	var inv_samples: Dictionary = ((inverse.sculpt_layers[0] as Dictionary)["mask"] as Dictionary)["samples"]
+	check(inv_samples.has(outside) and not inv_samples.has(inside),
+		"t67 rect: inverted selection excludes the rectangle")
+	inverse.cancel_sculpt_mask_stroke()
+
+	# Mirrored dab must satisfy the constraint independently per sample.
+	var mirror := fresh_document(fixture, "t67-rect-mirror")
+	check(mirror.add_sculpt_layer() == 0 and mirror.add_sculpt_mask(0, 0.0), "t67 rect: mirror layer")
+	check(mirror.set_mask_selection(Rect2i(200, 200, 32, 32), true), "t67 rect: mirror rectangle")
+	check(mirror.begin_sculpt_mask_stroke(), "t67 rect: mirror stroke begins")
+	var mirrored_point := Vector2(dims.x - 1 - 216.0, 216.0)
+	check(mirror.sculpt_mask_dab(mirrored_point, 64.0, 1.0, Document.BrushShape.CIRCLE, 1.0),
+		"t67 rect: mirrored dab rejected by selection")
+	var mirror_samples: Dictionary = ((mirror.sculpt_layers[0] as Dictionary)["mask"] as Dictionary)["samples"]
+	check(mirror_samples.is_empty(), "t67 rect: mirrored dab writes nothing outside the selection")
+	mirror.cancel_sculpt_mask_stroke()
+
+	# Lifecycle: zero-size and out-of-map rectangles clear the constraint;
+	# document switch must not leave a stale filter behind.
+	check(doc.set_mask_selection(Rect2i(5, 5, 0, 10), true), "t67 rect: zero-size selection clears constraint")
+	check(not doc.mask_selection_enabled, "t67 rect: zero-size selection not active")
+	check(doc.set_mask_selection(Rect2i(dims.x - 8, dims.y - 8, 40, 40), true), "t67 rect: clipped border rect")
+	check(doc.mask_selection_rect.end == dims, "t67 rect: border rect clipped to map limits")
+	check(doc.set_mask_selection(Rect2i(-20, -20, 40, 40), true), "t67 rect: partly outside selection clipped")
+	check(doc.mask_selection_rect.position == Vector2i.ZERO, "t67 rect: negative origin clipped")
+	var other := fresh_document(fixture, "t67-rect-other-doc")
+	check(other.set_mask_selection(Rect2i(), false), "t67 rect: no selection means unconstrained")
+	check(other.sample_in_mask_selection(0, 0) and other.sample_in_mask_selection(dims.x - 1, dims.y - 1),
+		"t67 rect: no selection accepts every sample")
+
+
+## Presets, clipboard and whole-mask operations stay whole-mask under an active
+## rectangle; only the brush obeys the region constraint.
+func test_t67_selection_preset_interaction(fixture: String) -> void:
+	const Presets := preload("res://core/mask_presets.gd")
+	var doc := fresh_document(fixture, "t67-selection-policy")
+	var terrain: Terrain = doc.package.terrain
+	var dims := terrain.dimensions
+	var inside := 210 * dims.x + 210
+	var outside := 210 * dims.x + 260
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.0), "t67 policy: color mask")
+	(doc.color_layers[0] as Dictionary)["mask"]["samples"] = {inside: 1.0, outside: 1.0}
+	var payload := doc.copy_mask("color", 0)
+	var store := Presets.new()
+	store.root = scratch.path_join("t67-policy-presets")
+	check(store.save("color", "Whole", payload), "t67 policy: save whole-mask preset")
+	check(doc.set_mask_selection(Rect2i(200, 200, 32, 32), true), "t67 policy: active rectangle")
+	check(doc.fill_color_mask(0, 0.0), "t67 policy: Fill stays whole-mask")
+	check(((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["samples"].is_empty(),
+		"t67 policy: Fill ignores the rectangle")
+	check(doc.apply_mask_preset("color", 0, store.load_preset("color", "Whole")),
+		"t67 policy: Apply Preset ignores the rectangle")
+	var restored: Dictionary = ((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["samples"]
+	check(restored.has(inside) and restored.has(outside), "t67 policy: preset restores every sample")
+	check(doc.paste_mask("color", 0, payload), "t67 policy: Paste ignores the rectangle")
+	check(((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["samples"] == restored,
+		"t67 policy: clipboard payload stays whole-mask")
+	check(doc.invert_color_mask(0), "t67 policy: Invert ignores the rectangle")
+	var inverted: Dictionary = ((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["samples"]
+	check(is_equal_approx(float(inverted[inside]), 0.0) and is_equal_approx(float(inverted[outside]), 0.0)
+		and is_equal_approx(float(((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["default"]), 1.0),
+		"t67 policy: inverted mask is whole-mask")
+
+
+## T-71 CORE-2/CORE-4: selection inversion is an exact toggle, a full-map
+## inversion forbids every sample, and refusals never report false success.
+func test_t71_mask_selection_invariants(fixture: String) -> void:
+	var doc := fresh_document(fixture, "t71-selection-invariants")
+	var dims: Vector2i = doc.package.terrain.dimensions
+	var inside := 210 * dims.x + 210
+	var outside := 210 * dims.x + 260
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.0),
+		"t71 selection: masked color layer")
+	check(doc.set_mask_selection(Rect2i(200, 200, 32, 32), true),
+		"t71 selection: rectangle set")
+	check(doc.sample_in_mask_selection(210, 210) and not doc.sample_in_mask_selection(260, 210),
+		"t71 selection: initial rectangle admits only the interior")
+	check(doc.invert_mask_selection(), "t71 selection: first invert admitted")
+	check(not doc.sample_in_mask_selection(210, 210) and doc.sample_in_mask_selection(260, 210),
+		"t71 selection: first invert flips sample filtering")
+	check(doc.invert_mask_selection(), "t71 selection: second invert admitted")
+	check(not doc.mask_selection_inverted and doc.sample_in_mask_selection(210, 210)
+		and not doc.sample_in_mask_selection(260, 210),
+		"t71 selection: second invert restores the original selection")
+	# A single band is representable as a rectangle; it must not inherit the
+	# inverted flag from an earlier complement.
+	check(doc.invert_mask_selection(), "t71 selection: band invert admitted")
+	check(doc.set_mask_selection(Rect2i(0, 0, 32, dims.y), true),
+		"t71 selection: edge band set")
+	check(doc.invert_mask_selection() and not doc.mask_selection_inverted,
+		"t71 selection: single-band complement clears the inverted flag")
+	check(not doc.sample_in_mask_selection(16, 210) and doc.sample_in_mask_selection(260, 210),
+		"t71 selection: single-band complement filters the correct half")
+	# Full-map inversion must leave an active selection that admits no sample.
+	check(doc.set_mask_selection(Rect2i(0, 0, dims.x, dims.y), true),
+		"t71 selection: full map set")
+	check(doc.invert_mask_selection(), "t71 selection: full map invert admitted")
+	check(doc.mask_selection_enabled and doc.mask_selection_rect == Rect2i(0, 0, dims.x, dims.y)
+		and doc.mask_selection_inverted,
+		"t71 selection: full map stays active and inverted instead of clearing")
+	check(doc.begin_color_mask_stroke(), "t71 selection: inverted full map admits a stroke")
+	check(doc.color_mask_dab(Vector2(210.0, 210.0), 2.0, 1.0, Document.BrushShape.CIRCLE),
+		"t71 selection: dab admitted but has no eligible samples")
+	check(doc.color_mask_dab(Vector2(260.0, 210.0), 2.0, 1.0, Document.BrushShape.CIRCLE),
+		"t71 selection: second dab also has no eligible samples")
+	check(((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["samples"].is_empty(),
+		"t71 selection: inverted full map admits no sample")
+	doc.cancel_color_mask_stroke()
+	check(not doc.sample_in_mask_selection(210, 210) and not doc.sample_in_mask_selection(260, 210),
+		"t71 selection: inverted full map admits no sample")
+	check(doc.invert_mask_selection() and doc.sample_in_mask_selection(210, 210)
+		and doc.sample_in_mask_selection(260, 210),
+		"t71 selection: second full-map invert restores unrestricted coverage")
+	# CORE-4: a document refusal must not be reported as a completed selection.
+	var staged := fresh_document(fixture, "t71-selection-refusal")
+	check(staged.add_sculpt_layer() == 0 and staged.begin_sculpt_opacity_preview(0),
+		"t71 refusal: staged opacity gesture opened")
+	var previous_rect := staged.mask_selection_rect
+	check(not staged.set_mask_selection(Rect2i(200, 200, 32, 32), true),
+		"t71 refusal: selection change refused during gesture")
+	check(staged.mask_selection_rect == previous_rect and staged.error.contains("gesture"),
+		"t71 refusal: refusal preserves state and reports the document error")
+	staged.cancel_sculpt_opacity_preview()
+
+
+## T-71 CORE-6: a node-draft mutation must not clear another tool's preview.
+func test_t71_node_studio_foreign_preview(fixture: String) -> void:
+	var doc := fresh_document(fixture, "t71-node-foreign")
+	check(doc.add_sculpt_layer() == 0, "t71 node: sculpt layer")
+	check(doc.sculpt_dab(Vector2(200.0, 200.0), 8.0, 20.0, Document.BrushShape.CIRCLE),
+		"t71 node: sculpt delta")
+	check(doc.sculpt_preview() and doc.preview_owner == "sculpt",
+		"t71 node: sculpt owns the surface")
+	var studio := fresh_studio(doc)
+	studio.set_parameter("opacity", 0.5)
+	check(doc.preview_owner == "sculpt" and doc.has_preview(),
+		"t71 node: parameter edit preserves a foreign preview")
+	studio.queue_free()
+	doc.clear_preview()
+
+
+## T-71 CORE-5 and CORE-8: strict reader paths and loud WATR failures.
+func test_t71_color_layers_without_sculpt(fixture: String) -> void:
+	var doc := fresh_document(fixture, "t71-no-sculpt")
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.25),
+		"t71 color only: layer and mask")
+	var writer := Snapshots.new()
+	var project := scratch.path_join("t71-color-only.bzmag")
+	check(writer.save_project(doc, project), "t71 color only: save BZMAG")
+	var record: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(project))
+	record.erase("sculptLayers")
+	var stripped := scratch.path_join("t71-color-no-sculpt.bzmag")
+	var out := FileAccess.open(stripped, FileAccess.WRITE)
+	out.store_string(JSON.stringify(record))
+	out.close()
+	var reopened := Document.new()
+	check(reopened.open(stripped), "t71 color only: schema-valid file opens: " + reopened.error)
+	check(reopened.color_layers.size() == 1,
+		"t71 color only: color layers survive when sculptLayers is absent")
+	doc.clear_preview()
+
+
+func test_t71_invalid_watr_companion(fixture: String) -> void:
+	var stage := copy_package(fixture, scratch.path_join("t71-bad-wat"))
+	var wat_path := ""
+	for name in DirAccess.get_files_at(stage.get_base_dir()):
+		if name.get_extension().to_lower() == "wat" or name.to_lower().ends_with(".wat"):
+			wat_path = stage.get_base_dir().path_join(name)
+			break
+	check(not wat_path.is_empty(), "t71 wat: companion staged")
+	if wat_path.is_empty():
+		return
+	var bytes := FileAccess.get_file_as_bytes(wat_path)
+	check(bytes.size() > 0, "t71 wat: staged companion bytes available")
+	if bytes.is_empty():
+		return
+	bytes.resize(bytes.size() - 1)
+	var out := FileAccess.open(wat_path, FileAccess.WRITE)
+	check(out != null, "t71 wat: staged companion opened for write")
+	if out == null:
+		return
+	out.store_buffer(bytes)
+	out.close()
+	var package := Package.new()
+	var bzn_path := ""
+	for name in DirAccess.get_files_at(stage.get_base_dir()):
+		if name.get_extension().to_lower() == "bzn" or name.to_lower().ends_with(".bzn"):
+			bzn_path = stage.get_base_dir().path_join(name)
+			break
+	check(not package.open(bzn_path), "t71 wat: truncated companion is refused")
+	check(package.error.contains("WATR"), "t71 wat: error names the WATR companion: " + package.error)
+
+## T-72: production Layers-panel preset workflow with no injected callback.
+func test_t72_production_preset_gui(fixture: String) -> void:
+	const Presets := preload("res://core/mask_presets.gd")
+	var doc := fresh_document(fixture, "t72-preset-gui")
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.25),
+		"t72 preset GUI: masked color layer")
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	panel.set_mask_preset_root(scratch.path_join("t72-presets"))
+	check(not panel.mask_preset_input.is_valid(), "t72 preset GUI: no injected test callback")
+	check(preset_row_exists(panel), "t72 preset GUI: production name row exists")
+	var messages: Array[String] = []
+	panel.mask_actions_applied.connect(func(_domain: String, msg: String): messages.append(msg))
+
+	panel._on_mask_action("color", 7)
+	check(panel.preset_row.visible and panel.preset_name_edit.visible and not panel.preset_pick.visible,
+		"t72 preset GUI: Save asks for a name")
+	panel.preset_name_edit.text = "Edge Fade"
+	panel._on_preset_confirm()
+	await process_frame
+	var store := Presets.new()
+	store.root = scratch.path_join("t72-presets")
+	check(store.exists("color", "Edge Fade"), "t72 preset GUI: Save writes through production UI")
+	check(messages.size() == 1 and messages[0].contains("Edge Fade"),
+		"t72 preset GUI: Save reports the written preset")
+
+	panel._on_mask_action("color", 7)
+	panel.preset_name_edit.text = "Ridge"
+	panel._on_preset_confirm()
+	await process_frame
+	check(store.exists("color", "Ridge"), "t72 preset GUI: second preset saved")
+	check(store.list("color").size() == 2, "t72 preset GUI: two presets listed")
+
+	check(doc.fill_color_mask(0, 0.0), "t72 preset GUI: mutate mask to 0")
+	panel.refresh()
+	panel._on_mask_action("color", 8)
+	check(panel.preset_row.visible and panel.preset_pick.visible and panel.preset_pick.item_count == 2,
+		"t72 preset GUI: Apply offers an explicit choice")
+	panel.preset_pick.select(1)
+	panel._on_preset_confirm()
+	await process_frame
+	check(is_equal_approx(float(((doc.color_layers[0] as Dictionary)["mask"] as Dictionary)["default"]), 0.25),
+		"t72 preset GUI: Apply restores the selected preset")
+
+	panel.refresh()
+	panel._on_mask_action("color", 9)
+	check(panel.preset_pick.item_count == 2, "t72 preset GUI: Rename offers explicit choice")
+	panel.preset_pick.select(0)
+	panel._on_preset_confirm()
+	await process_frame
+	panel.preset_name_edit.text = "Soft Edge"
+	panel._on_preset_confirm()
+	await process_frame
+	check(not store.exists("color", "Edge Fade") and store.exists("color", "Soft Edge"),
+		"t72 preset GUI: Rename changes the chosen preset only")
+
+	panel.refresh()
+	panel._on_mask_action("color", 10)
+	var ridge_index := preset_pick_index(panel, "Ridge")
+	check(ridge_index >= 0, "t72 preset GUI: Delete lists the named preset")
+	panel.preset_pick.select(maxi(ridge_index, 0))
+	panel._on_preset_confirm()
+	await process_frame
+	check(panel.preset_row.visible and panel.preset_prompt_label.text.contains("Delete preset"),
+		"t72 preset GUI: Delete asks for explicit confirmation")
+	panel._on_preset_cancel()
+	await process_frame
+	check(store.list("color").size() == 2, "t72 preset GUI: Cancel deletes nothing")
+	panel._on_mask_action("color", 10)
+	ridge_index = preset_pick_index(panel, "Ridge")
+	check(ridge_index >= 0, "t72 preset GUI: Delete re-lists the named preset")
+	panel.preset_pick.select(maxi(ridge_index, 0))
+	panel._on_preset_confirm()
+	await process_frame
+	panel._on_preset_confirm()
+	await process_frame
+	check(store.list("color").size() == 1 and not store.exists("color", "Ridge"),
+		"t72 preset GUI: confirmed Delete removes the chosen preset")
+	panel.queue_free()
+
+
+func preset_pick_index(panel: Node, prefix: String) -> int:
+	for i in panel.preset_pick.item_count:
+		if String(panel.preset_pick.get_item_text(i)).begins_with(prefix):
+			return i
+	return -1
+
+
+func preset_row_exists(panel: Node) -> bool:
+	return panel.get("preset_row") != null
+
+
+## T-72: rectangle gesture is one-shot and selection mode is visible in the UI.
+func test_t72_selection_gui_contract(fixture: String) -> void:
+	var doc := fresh_document(fixture, "t72-selection-gui")
+	var dims: Vector2i = doc.package.terrain.dimensions
+	root.size = Vector2i(1120, 690)
+	var editor_scene := preload("res://editor.tscn")
+	var editor := editor_scene.instantiate()
+	root.add_child(editor)
+	editor.settings_path = scratch.path_join("t72-selection-editor.cfg")
+	for _i in 4:
+		await process_frame
+	check(editor.open_map(doc.package.source_path), "t72 selection UI: open map")
+	for _i in 4:
+		await process_frame
+	editor.set_mask_select_tool(true)
+	var view_rect: Rect2 = editor.top.view_rect()
+	check(view_rect.has_area(), "t72 selection UI: top view has a drawable rect")
+	var start_point := view_rect.position + view_rect.size * 0.35
+	var end_point := view_rect.position + view_rect.size * 0.65
+	check(editor.top.sample_at(start_point).x >= 0.0 and editor.top.sample_at(end_point).x >= 0.0,
+		"t72 selection UI: both drag points map onto the terrain")
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = start_point
+	editor.view_input(press, editor.top)
+	var motion := InputEventMouseMotion.new()
+	motion.position = end_point
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	editor.view_input(motion, editor.top)
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.position = end_point
+	editor.view_input(release, editor.top)
+	check(not editor.mask_select_tool and not editor.mask_selecting,
+		"t72 selection UI: drag release returns to brush")
+	check(editor.document.mask_selection_enabled and editor.top.mask_selection.has_area(),
+		"t72 selection UI: committed constraint and overlay persist")
+	check(editor.tool_badge.text.contains("MASK INCLUDE RECT"),
+		"t72 selection UI: status badge names paint-inside")
+	editor.layers_panel._handle_mask_rect_action(13, "color")
+	check(editor.tool_badge.text.contains("MASK EXCLUDE RECT"),
+		"t72 selection UI: status badge names paint-outside after invert")
+	editor.layers_panel._handle_mask_rect_action(12, "color")
+	check(not editor.document.mask_selection_enabled and editor.top.mask_selection == Rect2i(),
+		"t72 selection UI: Clear keeps 2D mirror honest")
+	check(editor.scene_view.mask_selection == Rect2i(),
+		"t72 selection UI: Clear keeps 3D mirror honest")
+	check(editor.tool_badge.text.find("MASK") < 0, "t72 selection UI: badge drops stale mode")
+	check(dims.x > 0, "t72 selection UI: fixture dimensions valid")
+	editor.queue_free()
+
+
+func preset_file_hashes(directory: String) -> Dictionary:
+	var hashes := {}
+	for file in DirAccess.get_files_at(directory):
+		var context := HashingContext.new()
+		if context.start(HashingContext.HASH_SHA256) != OK:
+			continue
+		context.update(FileAccess.get_file_as_bytes(directory.path_join(file)))
+		hashes[file] = context.finish().hex_encode()
+	return hashes
+
+
+func sculpt_mask_defaults(doc: Document) -> Array:
+	var defaults: Array = []
+	for layer_v in doc.sculpt_layers:
+		var mask_data: Variant = (layer_v as Dictionary).get("mask", null)
+		defaults.append(-1.0 if mask_data == null else float((mask_data as Dictionary)["default"]))
+	return defaults
+
+
+## T-74 P0-1: the chooser is bound to the action's explicit domain. The item
+## the user sees, selects and confirms is exactly the store entry acted upon,
+## even when the two libraries differ in size and alphabetical order.
+func test_t74_preset_domain_integrity(fixture: String) -> void:
+	const Presets := preload("res://core/mask_presets.gd")
+	var doc := fresh_document(fixture, "t74-preset-domain")
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.25),
+		"t74 domain: masked color layer")
+	check(doc.add_sculpt_layer() == 0 and doc.add_sculpt_mask(0, 0.4),
+		"t74 domain: masked sculpt layer")
+	var preset_root := scratch.path_join("t74-presets")
+	var store := Presets.new()
+	store.root = preset_root
+	check(store.save("color", "Alpha Color", doc.copy_mask("color", 0)), "t74 domain: color preset A")
+	check(store.save("color", "Zulu Color", doc.copy_mask("color", 0)), "t74 domain: color preset B")
+	check(store.save("sculpt", "Ridge", doc.copy_mask("sculpt", 0)), "t74 domain: sculpt preset")
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	panel.set_mask_preset_root(preset_root)
+	var messages: Array[String] = []
+	panel.mask_actions_applied.connect(func(_domain: String, msg: String): messages.append(msg))
+
+	check(doc.fill_color_mask(0, 0.0) and doc.fill_sculpt_mask(0, 0.0),
+		"t74 domain: both targets reset before apply")
+	panel.refresh()
+	panel._on_mask_action("sculpt", 8)
+	check(panel.preset_pick.item_count == 1,
+		"t74 domain: sculpt Apply lists only the sculpt library (%d items)" % panel.preset_pick.item_count)
+	check(panel.preset_pick.item_count == 1
+		and String(panel.preset_pick.get_item_text(0)).begins_with("Ridge"),
+		"t74 domain: sculpt Apply shows the sculpt preset")
+	panel._on_preset_confirm()
+	await process_frame
+	check(is_equal_approx(float((((doc.sculpt_layers[0] as Dictionary)["mask"]) as Dictionary)["default"]), 0.4),
+		"t74 domain: sculpt Apply wrote the sculpt preset")
+	check(is_equal_approx(float((((doc.color_layers[0] as Dictionary)["mask"]) as Dictionary)["default"]), 0.0),
+		"t74 domain: sculpt Apply left the color mask untouched")
+
+	panel.refresh()
+	panel._on_mask_action("color", 8)
+	check(panel.preset_pick.item_count == 2,
+		"t74 domain: color Apply lists only the color library (%d items)" % panel.preset_pick.item_count)
+	check(panel.preset_pick.item_count == 2
+		and String(panel.preset_pick.get_item_text(0)).begins_with("Alpha Color")
+		and String(panel.preset_pick.get_item_text(1)).begins_with("Zulu Color"),
+		"t74 domain: color chooser is the alphabetical color library")
+	panel.preset_pick.select(1)
+	panel._on_preset_confirm()
+	await process_frame
+	check(is_equal_approx(float((((doc.color_layers[0] as Dictionary)["mask"]) as Dictionary)["default"]), 0.25),
+		"t74 domain: color Apply wrote the color preset")
+
+	var color_hashes := preset_file_hashes(preset_root.path_join("color"))
+	panel.refresh()
+	panel._on_mask_action("sculpt", 9)
+	check(panel.preset_pick.item_count == 1
+		and String(panel.preset_pick.get_item_text(0)).begins_with("Ridge"),
+		"t74 domain: sculpt Rename lists the sculpt library")
+	panel._on_preset_confirm()
+	await process_frame
+	panel.preset_name_edit.text = "Ridge Two"
+	panel._on_preset_confirm()
+	await process_frame
+	check(store.exists("sculpt", "Ridge Two") and not store.exists("sculpt", "Ridge"),
+		"t74 domain: sculpt Rename changed the selected sculpt preset")
+	check(preset_file_hashes(preset_root.path_join("color")) == color_hashes,
+		"t74 domain: sculpt Rename left the color files byte-identical")
+
+	var color_before_delete := preset_file_hashes(preset_root.path_join("color"))
+	panel.refresh()
+	panel._on_mask_action("sculpt", 10)
+	check(panel.preset_pick.item_count == 1
+		and String(panel.preset_pick.get_item_text(0)).begins_with("Ridge Two"),
+		"t74 domain: sculpt Delete lists the sculpt library")
+	panel._on_preset_confirm()
+	await process_frame
+	check(panel.preset_prompt_label.text.contains("Delete preset 'Ridge Two'"),
+		"t74 domain: Delete confirms the visible sculpt choice")
+	panel._on_preset_confirm()
+	await process_frame
+	check(store.list("sculpt").is_empty(), "t74 domain: Delete removed the selected sculpt preset")
+	check(preset_file_hashes(preset_root.path_join("color")) == color_before_delete,
+		"t74 domain: sculpt Delete left the color files byte-identical")
+	check(messages.size() == 4, "t74 domain: each completed action reported exactly once")
+	panel.queue_free()
+
+
+## T-74 P0-2: after every await the action resolves its layer by UID inside the
+## originating document. A reorder retargets nothing, a deletion and a document
+## switch refuse instead of mutating a foreign layer or project.
+func test_t74_preset_async_identity(fixture: String) -> void:
+	const Presets := preload("res://core/mask_presets.gd")
+	var doc := fresh_document(fixture, "t74-async-identity")
+	check(doc.add_sculpt_layer() == 0 and doc.add_sculpt_mask(0, 0.9), "t74 async: sculpt layer A")
+	check(doc.add_sculpt_layer() == 1 and doc.add_sculpt_mask(1, 0.1), "t74 async: sculpt layer B")
+	var preset_root := scratch.path_join("t74-async-presets")
+	var store := Presets.new()
+	store.root = preset_root
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	panel.set_mask_preset_root(preset_root)
+	check(doc.set_active_sculpt_layer(0), "t74 async: layer A active")
+
+	panel._on_mask_action("sculpt", 7)
+	check(panel.preset_row.visible, "t74 async: Save prompt open")
+	check(doc.move_sculpt_layer(0, 1), "t74 async: reorder while Save prompt is open")
+	panel.preset_name_edit.text = "Moved Ridge"
+	panel._on_preset_confirm()
+	await process_frame
+	check(store.exists("sculpt", "Moved Ridge"), "t74 async: Save commits after reorder")
+	check(is_equal_approx(float(store.load_preset("sculpt", "Moved Ridge")["default"]), 0.9),
+		"t74 async: Save followed the original UID, not the stale index")
+
+	check(doc.set_active_sculpt_layer(0), "t74 async: layer B active for the deletion case")
+	panel.refresh()
+	panel._on_mask_action("sculpt", 7)
+	check(doc.remove_sculpt_layer(0), "t74 async: target layer deleted while Save prompt is open")
+	panel.preset_name_edit.text = "Ghost"
+	panel._on_preset_confirm()
+	await process_frame
+	check(not store.exists("sculpt", "Ghost"), "t74 async: deleted target writes no preset")
+	check(panel.sculpt_status.text.contains("no longer exists"),
+		"t74 async: refusal names the missing layer")
+
+	var doc2 := fresh_document(fixture, "t74-async-apply")
+	check(doc2.add_sculpt_layer() == 0 and doc2.add_sculpt_mask(0, 0.9), "t74 async apply: layer A")
+	check(doc2.add_sculpt_layer() == 1 and doc2.add_sculpt_mask(1, 0.5), "t74 async apply: layer B")
+	var apply_panel := LayersPanel.new()
+	root.add_child(apply_panel)
+	apply_panel.bind_document(doc2)
+	apply_panel.set_mask_preset_root(preset_root)
+	check(doc2.fill_sculpt_mask(0, 0.0), "t74 async apply: layer A reset")
+	check(doc2.set_active_sculpt_layer(0), "t74 async apply: layer A active")
+	apply_panel.refresh()
+	apply_panel._on_mask_action("sculpt", 8)
+	check(apply_panel.preset_pick.item_count == 1, "t74 async apply: chooser lists the saved preset")
+	check(doc2.move_sculpt_layer(0, 1), "t74 async apply: reorder while Apply prompt is open")
+	apply_panel._on_preset_confirm()
+	await process_frame
+	check(is_equal_approx(float((((doc2.sculpt_layers[1] as Dictionary)["mask"]) as Dictionary)["default"]), 0.9),
+		"t74 async apply: preset landed on the original layer at its new slot")
+	check(is_equal_approx(float((((doc2.sculpt_layers[0] as Dictionary)["mask"]) as Dictionary)["default"]), 0.5),
+		"t74 async apply: the layer that took the old index is untouched")
+
+	var doc_b := fresh_document(fixture, "t74-async-switch")
+	check(doc_b.add_sculpt_layer() == 0 and doc_b.add_sculpt_mask(0, 0.1), "t74 async switch: document B")
+	var switch_panel := LayersPanel.new()
+	root.add_child(switch_panel)
+	switch_panel.bind_document(doc2)
+	switch_panel.set_mask_preset_root(preset_root)
+	switch_panel.refresh()
+	var doc_a_before := sculpt_mask_defaults(doc2)
+	switch_panel._on_mask_action("sculpt", 8)
+	check(switch_panel.preset_row.visible, "t74 async switch: Apply prompt open")
+	var doc_b_history := doc_b.undo_stack.size()
+	var doc_b_before := sculpt_mask_defaults(doc_b)
+	switch_panel.bind_document(doc_b)
+	check(not switch_panel.preset_row.visible, "t74 async switch: rebind closes the stale prompt")
+	switch_panel._on_preset_confirm()
+	await process_frame
+	check(doc_b.undo_stack.size() == doc_b_history, "t74 async switch: new document records no Undo")
+	check(sculpt_mask_defaults(doc_b) == doc_b_before, "t74 async switch: new document mask unchanged")
+	check(sculpt_mask_defaults(doc2) == doc_a_before, "t74 async switch: old document unchanged")
+
+	switch_panel.refresh()
+	switch_panel._on_mask_action("sculpt", 7)
+	switch_panel.refresh()
+	switch_panel.preset_name_edit.text = "After Refresh"
+	switch_panel._on_preset_confirm()
+	await process_frame
+	check(store.exists("sculpt", "After Refresh"),
+		"t74 async: a harmless panel refresh keeps the pending Save alive")
+	panel.queue_free()
+	apply_panel.queue_free()
+	switch_panel.queue_free()
+
+
+## T-74 P0-3: one visible confirmation resolves at most one pending action.
+func test_t74_preset_prompt_concurrency(fixture: String) -> void:
+	const Presets := preload("res://core/mask_presets.gd")
+	var doc := fresh_document(fixture, "t74-preset-concurrency")
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.25), "t74 prompt: masked color layer")
+	check(doc.add_sculpt_layer() == 0 and doc.add_sculpt_mask(0, 0.5), "t74 prompt: masked sculpt layer")
+	var preset_root := scratch.path_join("t74-concurrency-presets")
+	var store := Presets.new()
+	store.root = preset_root
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	panel.set_mask_preset_root(preset_root)
+	var messages: Array[String] = []
+	panel.mask_actions_applied.connect(func(_domain: String, msg: String): messages.append(msg))
+
+	panel.refresh()
+	panel._on_mask_action("color", 7)
+	check(panel.preset_row.visible and panel.preset_prompt_label.text.contains("Save Mask Preset"),
+		"t74 prompt: Save prompt open")
+	panel._on_mask_action("color", 8)
+	check(panel.preset_prompt_label.text.contains("Save Mask Preset"),
+		"t74 prompt: a second same-domain action cannot steal the open prompt")
+	check(panel.color_status.text.contains("open preset prompt"),
+		"t74 prompt: the second action reports the refusal")
+	panel._on_mask_action("sculpt", 7)
+	check(panel.sculpt_status.text.contains("open preset prompt"),
+		"t74 prompt: a cross-domain action is refused while a prompt is open")
+	panel.preset_name_edit.text = "Only One"
+	panel._on_preset_confirm()
+	await process_frame
+	check(store.list("color").size() == 1 and store.exists("color", "Only One"),
+		"t74 prompt: one confirmation writes exactly one preset")
+	var color_snapshot := preset_file_hashes(preset_root.path_join("color"))
+	panel._on_preset_confirm()
+	panel._on_preset_cancel()
+	await process_frame
+	check(preset_file_hashes(preset_root.path_join("color")) == color_snapshot,
+		"t74 prompt: duplicate Confirm/Cancel after the prompt closed mutate nothing")
+	check(messages.size() == 1, "t74 prompt: exactly one action reported")
+
+	panel.refresh()
+	panel._on_mask_action("color", 7)
+	panel._on_preset_cancel()
+	await process_frame
+	check(preset_file_hashes(preset_root.path_join("color")) == color_snapshot,
+		"t74 prompt: Cancel writes nothing")
+	check(messages.size() == 1, "t74 prompt: Cancel reports nothing as completed")
+	panel.queue_free()
+
+
+## T-74 P1: a normal refresh must not re-enumerate the preset library.
+func test_t74_preset_metadata_cache(fixture: String) -> void:
+	const Presets := preload("res://core/mask_presets.gd")
+	var doc := fresh_document(fixture, "t74-preset-cache")
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.25), "t74 cache: masked color layer")
+	var preset_root := scratch.path_join("t74-cache-presets")
+	var store := Presets.new()
+	store.root = preset_root
+	check(store.save("color", "Cached", doc.copy_mask("color", 0)), "t74 cache: seeded preset")
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	panel.set_mask_preset_root(preset_root)
+	Presets.list_calls = 0
+	panel.refresh()
+	var cold := Presets.list_calls
+	check(cold == 0, "t74 cache: a warm refresh re-enumerates nothing (%d calls)" % cold)
+	panel.refresh()
+	panel.refresh()
+	check(Presets.list_calls == cold, "t74 cache: repeated refreshes stay on the metadata cache")
+
+	panel._on_mask_action("color", 7)
+	panel.preset_name_edit.text = "Fresh"
+	panel._on_preset_confirm()
+	await process_frame
+	check(Presets.list_calls == 1, "t74 cache: Save invalidates exactly once (%d calls)" % Presets.list_calls)
+	panel.refresh()
+	panel.refresh()
+	check(Presets.list_calls == 1, "t74 cache: post-save refreshes reuse the new metadata")
+	panel._on_mask_action("color", 8)
+	check(panel.preset_pick.item_count == 2,
+		"t74 cache: the saved preset is visible without extra enumeration (%d items)" % panel.preset_pick.item_count)
+	panel._on_preset_cancel()
+	await process_frame
+	panel.queue_free()
+
+
+## T-74 P1: selection mutation has one admission policy. A staged opacity
+## gesture refuses both rectangle set and rectangle invert, and a refusal
+## preserves the exact previous selection.
+func test_t74_selection_invert_admission(fixture: String) -> void:
+	var doc := fresh_document(fixture, "t74-selection-invert")
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.0),
+		"t74 invert: masked color layer")
+	check(doc.set_mask_selection(Rect2i(200, 200, 32, 32), true), "t74 invert: rectangle set")
+	var rect_before := doc.mask_selection_rect
+	var inverted_before := doc.mask_selection_inverted
+	check(doc.begin_color_opacity_preview(0), "t74 invert: staged color opacity gesture")
+	check(not doc.invert_mask_selection(),
+		"t74 invert: refused while a staged opacity gesture owns the document")
+	check(doc.mask_selection_enabled and doc.mask_selection_rect == rect_before
+		and doc.mask_selection_inverted == inverted_before,
+		"t74 invert: refusal preserves the exact selection state")
+	check(doc.error.contains("gesture"), "t74 invert: refusal names the gesture")
+	doc.cancel_color_opacity_preview()
+	check(doc.invert_mask_selection(), "t74 invert: admitted after the gesture is cancelled")
+	check(not doc.sample_in_mask_selection(210, 210) and doc.sample_in_mask_selection(260, 210),
+		"t74 invert: complement filtering is exact")
+	check(doc.invert_mask_selection() and doc.sample_in_mask_selection(210, 210)
+		and not doc.sample_in_mask_selection(260, 210),
+		"t74 invert: double invert restores the original rectangle")
+
+	var sculpt_doc := fresh_document(fixture, "t74-selection-invert-sculpt")
+	check(sculpt_doc.add_sculpt_layer() == 0 and sculpt_doc.add_sculpt_mask(0, 0.0),
+		"t74 invert: masked sculpt layer")
+	check(sculpt_doc.set_mask_selection(Rect2i(200, 200, 32, 32), true),
+		"t74 invert: sculpt rectangle set")
+	check(sculpt_doc.begin_sculpt_opacity_preview(0), "t74 invert: staged sculpt opacity gesture")
+	check(not sculpt_doc.invert_mask_selection(),
+		"t74 invert: refused during a sculpt opacity gesture")
+	sculpt_doc.cancel_sculpt_opacity_preview()
+	check(sculpt_doc.invert_mask_selection(),
+		"t74 invert: sculpt cancel restores invert admission")
+
 
