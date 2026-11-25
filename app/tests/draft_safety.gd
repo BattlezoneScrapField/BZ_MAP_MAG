@@ -216,6 +216,9 @@ func run() -> void:
 	await test_t74_preset_prompt_concurrency(args[0])
 	await test_t74_preset_metadata_cache(args[0])
 	await test_t74_selection_invert_admission(args[0])
+	test_t75_preset_record_integrity(args[0])
+	await test_t75_preset_stale_confirmation_gui(args[0])
+	await test_t75_preset_async_library_scope(args[0])
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -5356,5 +5359,306 @@ func test_t74_selection_invert_admission(fixture: String) -> void:
 	sculpt_doc.cancel_sculpt_opacity_preview()
 	check(sculpt_doc.invert_mask_selection(),
 		"t74 invert: sculpt cancel restores invert admission")
+
+
+## T-75 P0/P1: a destructive confirmation is bound to the record's bytes, the
+## library exposes only canonical files, and rename is capacity-neutral.
+func test_t75_preset_record_integrity(fixture: String) -> void:
+	const Presets := preload("res://core/mask_presets.gd")
+	var doc := fresh_document(fixture, "t75-preset-store")
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.25),
+		"t75 store: masked color layer")
+	check(doc.add_sculpt_layer() == 0 and doc.add_sculpt_mask(0, 0.4),
+		"t75 store: masked sculpt layer")
+	var payload := doc.copy_mask("color", 0)
+	var sculpt_payload := doc.copy_mask("sculpt", 0)
+	var preset_root := scratch.path_join("t75-presets")
+	var store := Presets.new()
+	store.root = preset_root
+	check(store.save("color", "Ridge", payload), "t75 store: canonical seed")
+
+	# --- P1 canonical file identity
+	var directory := preset_root.path_join("color")
+	var canonical := directory.path_join(Presets.filename("color", "Ridge"))
+	check(FileAccess.file_exists(canonical), "t75 canonical: canonical file exists")
+	var stray := directory.path_join("arbitrary-copy.json")
+	check(copy_preset_file(canonical, stray), "t75 canonical: stray copy of a valid record")
+	var listed := store.list("color")
+	check(listed.size() == 1 and String(listed[0]["name"]) == "Ridge",
+		"t75 canonical: a stray copy is not a second preset (%d entries)" % listed.size())
+	check(store.ignored.size() == 1 and store.ignored[0].contains("arbitrary-copy.json"),
+		"t75 canonical: the ignored file is diagnosed, not deleted")
+	check(FileAccess.file_exists(stray), "t75 canonical: the stray user file is preserved")
+	var wrong_domain := directory.path_join("sculpt-record.json")
+	var sculpt_json := JSON.stringify(_preset_record(sculpt_payload, "Ridge"), "", true, true)
+	check(write_text_file(wrong_domain, sculpt_json), "t75 canonical: wrong-domain record written")
+	check(write_text_file(directory.path_join("corrupt.json"), "{not json"),
+		"t75 canonical: corrupt json written")
+	check(store.list("color").size() == 1, "t75 canonical: corrupt and cross-domain files never list")
+	check(store.list("sculpt").is_empty(), "t75 canonical: cross-domain file does not leak into sculpt")
+	check(store.delete("color", "Ridge"), "t75 canonical: delete the canonical record")
+	check(store.list("color").is_empty(), "t75 canonical: malformed leftovers do not become entries")
+	check(FileAccess.file_exists(stray), "t75 canonical: delete touches only its own record")
+
+	# --- P0 stale Delete confirmation
+	check(store.save("color", "Ridge", payload), "t75 toctou: delete seed")
+	var delete_identity := store.record_identity("color", "Ridge")
+	check(not String(delete_identity["digest"]).is_empty()
+			and String(delete_identity["path"]).ends_with(Presets.filename("color", "Ridge")),
+		"t75 toctou: the delete identity is the canonical record digest")
+	var newer := payload.duplicate(true)
+	newer["default"] = 0.75
+	check(store.save("color", "Ridge", newer), "t75 toctou: record replaced while the prompt is open")
+	check(not store.delete("color", "Ridge", delete_identity),
+		"t75 toctou: the stale confirmation is refused")
+	check(store.error.contains("changed on disk"),
+		"t75 toctou: refusal names the change: " + store.error)
+	var surviving_delete := store.load_preset("color", "Ridge")
+	check(not surviving_delete.is_empty()
+			and is_equal_approx(float(surviving_delete.get("default", -1.0)), 0.75),
+		"t75 toctou: the unseen replacement survives")
+	check(store.delete("color", "Ridge", store.record_identity("color", "Ridge")),
+		"t75 toctou: an unchanged record still deletes")
+
+	# --- P0 stale Replace confirmation
+	check(store.save("color", "Ridge", payload), "t75 toctou: replace seed")
+	var replace_identity := store.record_identity("color", "Ridge")
+	var concurrent := payload.duplicate(true)
+	concurrent["default"] = 0.5
+	check(store.save("color", "Ridge", concurrent), "t75 toctou: concurrent writer published")
+	var attempted := payload.duplicate(true)
+	attempted["default"] = 0.9
+	check(not store.save("color", "Ridge", attempted, "", replace_identity),
+		"t75 toctou: the stale replace is refused")
+	var surviving_replace := store.load_preset("color", "Ridge")
+	check(not surviving_replace.is_empty()
+			and is_equal_approx(float(surviving_replace.get("default", -1.0)), 0.5),
+		"t75 toctou: newer data is not overwritten")
+	check(store.save("color", "Ridge", attempted, "", store.record_identity("color", "Ridge")),
+		"t75 toctou: a fresh identity admits the replace")
+
+	# --- Cross-domain identity
+	check(store.save("sculpt", "Ridge", sculpt_payload), "t75 domain: same name in the sculpt library")
+	var sculpt_identity := store.record_identity("sculpt", "Ridge")
+	check(store.delete("color", "Ridge", store.record_identity("color", "Ridge")),
+		"t75 domain: deleting the color record")
+	check(store.exists("sculpt", "Ridge") and store.record_identity("sculpt", "Ridge") == sculpt_identity,
+		"t75 domain: the identically named sculpt record is untouched")
+
+	# --- P1 capacity-neutral rename at MAX_PRESETS
+	var capacity_root := scratch.path_join("t75-capacity")
+	var capacity := Presets.new()
+	capacity.root = capacity_root
+	check(seed_preset_library(capacity_root, payload, Presets.MAX_PRESETS),
+		"t75 capacity: seeded %d canonical records" % Presets.MAX_PRESETS)
+	check(capacity.list("color").size() == Presets.MAX_PRESETS, "t75 capacity: full library listed")
+	var stage_path := capacity_root.path_join("color").path_join(
+		Presets.filename("color", "Cap 1") + ".stage")
+	check(write_text_file(stage_path, "stale staging bytes"), "t75 capacity: stale stage file left behind")
+	check(capacity.list("color").size() == Presets.MAX_PRESETS,
+		"t75 capacity: a stale stage file never becomes a preset")
+	check(not capacity.save("color", "Overflow", payload),
+		"t75 capacity: a 513th record is still refused")
+	check(capacity.rename("color", "Cap 1", "Cap 1 Renamed"),
+		"t75 capacity: rename admitted at full capacity (%s)" % capacity.error)
+	check(capacity.list("color").size() == Presets.MAX_PRESETS,
+		"t75 capacity: the rename keeps exactly %d records" % Presets.MAX_PRESETS)
+	check(capacity.exists("color", "Cap 1 Renamed") and not capacity.exists("color", "Cap 1"),
+		"t75 capacity: the record moved to the new name")
+	check(FileAccess.file_exists(stage_path), "t75 capacity: the rename never consumed the stage file")
+	var renamed := capacity.load_preset("color", "Cap 1 Renamed")
+	check(not renamed.is_empty()
+			and (renamed["samples"] as Dictionary) == (payload["samples"] as Dictionary),
+		"t75 capacity: the rename preserved the mask samples")
+	check(not capacity.rename("color", "Cap 2", "Cap 3"),
+		"t75 capacity: a rename onto an existing name is refused")
+	check(capacity.exists("color", "Cap 2") and capacity.exists("color", "Cap 3"),
+		"t75 capacity: the refused rename destroyed nothing")
+
+	# --- P1 concurrent writers
+	var shared_root := scratch.path_join("t75-shared")
+	var writer_a := Presets.new()
+	writer_a.root = shared_root
+	var writer_b := Presets.new()
+	writer_b.root = shared_root
+	var bytes_a := payload.duplicate(true)
+	bytes_a["default"] = 0.1
+	var bytes_b := payload.duplicate(true)
+	bytes_b["default"] = 0.9
+	check(writer_a.save("color", "Race", bytes_a), "t75 race: writer A published")
+	var stale_race := writer_a.record_identity("color", "Race")
+	check(writer_b.save("color", "Race", bytes_b), "t75 race: writer B published the same name")
+	var survivor := writer_a.load_preset("color", "Race")
+	check(not survivor.is_empty() and is_equal_approx(float(survivor["default"]), 0.9),
+		"t75 race: the last complete publication wins atomically")
+	check(writer_a.list("color").size() == 1, "t75 race: exactly one canonical record remains")
+	check(stage_files(shared_root.path_join("color")).is_empty(),
+		"t75 race: per-writer staging leaves no residue")
+	check(not writer_a.delete("color", "Race", stale_race),
+		"t75 race: a stale identity cannot delete a record another writer changed")
+	check(writer_a.exists("color", "Race"), "t75 race: the writer's data survived the stale delete")
+
+
+## T-75 P0: the real Layers panel cannot delete a record that was replaced
+## while its confirmation was visible.
+func test_t75_preset_stale_confirmation_gui(fixture: String) -> void:
+	const Presets := preload("res://core/mask_presets.gd")
+	var doc := fresh_document(fixture, "t75-stale-gui")
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.25),
+		"t75 gui: masked color layer")
+	var preset_root := scratch.path_join("t75-gui-presets")
+	var store := Presets.new()
+	store.root = preset_root
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	panel.set_mask_preset_root(preset_root)
+	var messages: Array[String] = []
+	panel.mask_actions_applied.connect(func(_domain: String, msg: String): messages.append(msg))
+
+	panel._on_mask_action("color", 7)
+	panel.preset_name_edit.text = "Ridge"
+	panel._on_preset_confirm()
+	await process_frame
+	check(store.exists("color", "Ridge"), "t75 gui: preset saved through the production UI")
+
+	panel.refresh()
+	panel._on_mask_action("color", 10)
+	var index := preset_pick_index(panel, "Ridge")
+	check(index >= 0, "t75 gui: Delete lists the saved preset")
+	panel.preset_pick.select(maxi(index, 0))
+	panel._on_preset_confirm()
+	await process_frame
+	check(panel.preset_prompt_label.text.contains("Delete preset 'Ridge'"),
+		"t75 gui: Delete confirmation is open")
+	var replacement := doc.copy_mask("color", 0)
+	replacement["default"] = 1.0
+	check(store.save("color", "Ridge", replacement),
+		"t75 gui: another writer replaced the record while the prompt was open")
+	panel._on_preset_confirm()
+	await process_frame
+	check(store.exists("color", "Ridge"),
+		"t75 gui: the unseen replacement survives the stale confirmation")
+	var surviving_gui := store.load_preset("color", "Ridge")
+	check(not surviving_gui.is_empty()
+			and is_equal_approx(float(surviving_gui.get("default", -1.0)), 1.0),
+		"t75 gui: the replacement bytes are untouched")
+	check(panel.color_status.text.contains("changed on disk"),
+		"t75 gui: the refusal is reported: " + panel.color_status.text)
+	check(messages.size() == 1,
+		"t75 gui: a refused Delete is never reported as completed (%d messages)" % messages.size())
+
+	panel.refresh()
+	panel._on_mask_action("color", 10)
+	index = preset_pick_index(panel, "Ridge")
+	panel.preset_pick.select(maxi(index, 0))
+	panel._on_preset_confirm()
+	await process_frame
+	panel._on_preset_confirm()
+	await process_frame
+	check(not store.exists("color", "Ridge"),
+		"t75 gui: a renewed confirmation deletes the current record")
+	check(messages.size() == 2 and messages[1].contains("deleted"),
+		"t75 gui: Save and the renewed Delete each report once (%d)" % messages.size())
+	panel.queue_free()
+
+
+## T-75 P1: Rename/Delete are global library mutations. They survive a layer
+## reorder, they are cancelled by a document rebind, and they never report a
+## completion on a document the panel moved away from.
+func test_t75_preset_async_library_scope(fixture: String) -> void:
+	const Presets := preload("res://core/mask_presets.gd")
+	var doc := fresh_document(fixture, "t75-async-scope")
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.25),
+		"t75 async: first color layer")
+	check(doc.add_color_layer() == 1 and doc.add_color_mask(1, 0.5),
+		"t75 async: second color layer")
+	var preset_root := scratch.path_join("t75-async-presets")
+	var store := Presets.new()
+	store.root = preset_root
+	check(store.save("color", "Ridge", doc.copy_mask("color", 0)), "t75 async: seeded preset")
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	panel.set_mask_preset_root(preset_root)
+	var messages: Array[String] = []
+	panel.mask_actions_applied.connect(func(_domain: String, msg: String): messages.append(msg))
+
+	panel.refresh()
+	panel._on_mask_action("color", 9)
+	check(panel.preset_pick.item_count == 1, "t75 async: Rename lists the preset")
+	panel._on_preset_confirm()
+	await process_frame
+	check(doc.move_color_layer(0, 1), "t75 async: layers reordered inside the rename prompt")
+	panel.preset_name_edit.text = "Ridge Renamed"
+	var history := doc.undo_stack.size()
+	panel._on_preset_confirm()
+	await process_frame
+	check(store.exists("color", "Ridge Renamed") and not store.exists("color", "Ridge"),
+		"t75 async: the global rename ignores the layer identity")
+	check(doc.undo_stack.size() == history, "t75 async: a library rename records no document Undo")
+	check(messages.size() == 1 and messages[0].contains("renamed"),
+		"t75 async: the rename reports once on its own document")
+
+	# A document rebind cancels the visible prompt: no global mutation sneaks in.
+	var other := fresh_document(fixture, "t75-async-other")
+	check(other.add_color_layer() == 0 and other.add_color_mask(0, 0.1), "t75 async: second document")
+	panel.refresh()
+	panel._on_mask_action("color", 10)
+	panel.preset_pick.select(0)
+	panel._on_preset_confirm()
+	await process_frame
+	check(panel.preset_row.visible and panel.preset_prompt_label.text.contains("Delete preset"),
+		"t75 async: Delete confirmation open")
+	var before := preset_file_hashes(preset_root.path_join("color"))
+	panel.bind_document(other)
+	check(not panel.preset_row.visible, "t75 async: rebind closes the stale confirmation")
+	panel._on_preset_confirm()
+	await process_frame
+	check(preset_file_hashes(preset_root.path_join("color")) == before,
+		"t75 async: a cancelled confirmation mutates no file")
+	check(messages.size() == 1, "t75 async: a cancelled Delete reports nothing")
+	panel.queue_free()
+
+
+func _preset_record(payload: Dictionary, name: String) -> Dictionary:
+	var record := payload.duplicate(true)
+	record["name"] = name
+	record["description"] = ""
+	return record
+
+
+func copy_preset_file(source: String, target: String) -> bool:
+	return write_text_file(target, FileAccess.get_file_as_bytes(source).get_string_from_utf8())
+
+
+func write_text_file(path: String, text: String) -> bool:
+	var handle := FileAccess.open(path, FileAccess.WRITE)
+	if handle == null:
+		return false
+	handle.store_string(text)
+	handle.close()
+	return true
+
+
+func seed_preset_library(root_path: String, payload: Dictionary, count: int) -> bool:
+	const Presets := preload("res://core/mask_presets.gd")
+	var directory := root_path.path_join("color")
+	if DirAccess.make_dir_recursive_absolute(directory) != OK:
+		return false
+	for i in count:
+		var record := _preset_record(payload, "Cap %d" % (i + 1))
+		if not write_text_file(directory.path_join(Presets.filename("color", String(record["name"]))),
+				JSON.stringify(record, "", true, true)):
+			return false
+	return true
+
+
+func stage_files(directory: String) -> Array[String]:
+	var result: Array[String] = []
+	for file in DirAccess.get_files_at(directory):
+		if file.contains(".stage"):
+			result.append(file)
+	return result
 
 

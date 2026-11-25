@@ -647,6 +647,16 @@ func _preset_target_index(action_doc: Document, domain: String, uid: int) -> int
 	return index
 
 
+## Rename/Delete are global library mutations: after the user picked a record
+## they need no live layer. Their completion must still never be reported on a
+## document the panel has since been rebound to.
+func _report_preset_library_change(action_doc: Document, domain: String, message: String) -> void:
+	if action_doc != null and document == action_doc:
+		mask_actions_applied.emit(domain, message)
+	else:
+		_mask_status(domain).text = message
+
+
 func _run_mask_preset_action(action_doc: Document, domain: String, action_uid: int, action: int) -> void:
 	match action:
 		7:
@@ -656,7 +666,10 @@ func _run_mask_preset_action(action_doc: Document, domain: String, action_uid: i
 			var save_index := _preset_target_index(action_doc, domain, action_uid)
 			if save_index < 0:
 				return
-			if mask_presets.exists(domain, save_name) and not await _confirm_preset_replace("Replace preset '%s'?" % save_name):
+			# The confirmation is bound to the exact bytes the user is looking at,
+			# so a record replaced while the prompt is open is never overwritten.
+			var save_expect := mask_presets.record_identity(domain, save_name)
+			if save_expect["exists"] and not await _confirm_preset_replace("Replace preset '%s'?" % save_name):
 				return
 			save_index = _preset_target_index(action_doc, domain, action_uid)
 			if save_index < 0:
@@ -665,8 +678,12 @@ func _run_mask_preset_action(action_doc: Document, domain: String, action_uid: i
 			if save_payload.is_empty():
 				_mask_status(domain).text = "[ERR] " + action_doc.error
 				return
-			if not mask_presets.save(domain, save_name, save_payload):
-				_mask_status(domain).text = "[ERR] " + mask_presets.error
+			if not mask_presets.save(domain, save_name, save_payload, "", save_expect):
+				# refresh() rewrites the status line, so the refusal is reported last.
+				var save_error := mask_presets.error
+				_invalidate_preset_metadata(domain)
+				refresh()
+				_mask_status(domain).text = "[ERR] " + save_error
 				return
 			_invalidate_preset_metadata(domain)
 			refresh()
@@ -703,15 +720,19 @@ func _run_mask_preset_action(action_doc: Document, domain: String, action_uid: i
 			if rename_chosen < 0 or rename_chosen >= rename_entries.size():
 				return
 			var old_name := String((rename_entries[rename_chosen] as Dictionary)["name"])
+			var old_identity := mask_presets.record_identity(domain, old_name)
 			var new_name := await _ask_mask_preset_name("Rename Mask Preset", "New name")
 			if new_name.is_empty():
 				return
-			if not mask_presets.rename(domain, old_name, new_name):
-				_mask_status(domain).text = "[ERR] " + mask_presets.error
+			if not mask_presets.rename(domain, old_name, new_name, old_identity):
+				var rename_error := mask_presets.error
+				_invalidate_preset_metadata(domain)
+				refresh()
+				_mask_status(domain).text = "[ERR] " + rename_error
 				return
 			_invalidate_preset_metadata(domain)
 			refresh()
-			mask_actions_applied.emit(domain, "%s mask preset renamed to '%s' (no Undo)." % [
+			_report_preset_library_change(action_doc, domain, "%s mask preset renamed to '%s' (no Undo)." % [
 				"Sculpt" if domain == "sculpt" else "Color", new_name])
 		10:
 			var delete_entries: Array = _mask_preset_entries[domain]
@@ -721,14 +742,19 @@ func _run_mask_preset_action(action_doc: Document, domain: String, action_uid: i
 			if delete_chosen < 0 or delete_chosen >= delete_entries.size():
 				return
 			var delete_name := String((delete_entries[delete_chosen] as Dictionary)["name"])
+			# Deleting binds to the record's bytes, never to its name alone.
+			var delete_identity := mask_presets.record_identity(domain, delete_name)
 			if not await _confirm_preset_replace("Delete preset '%s'?" % delete_name):
 				return
-			if not mask_presets.delete(domain, delete_name):
-				_mask_status(domain).text = "[ERR] " + mask_presets.error
+			if not mask_presets.delete(domain, delete_name, delete_identity):
+				var delete_error := mask_presets.error
+				_invalidate_preset_metadata(domain)
+				refresh()
+				_mask_status(domain).text = "[ERR] " + delete_error
 				return
 			_invalidate_preset_metadata(domain)
 			refresh()
-			mask_actions_applied.emit(domain, "%s mask preset '%s' deleted (no Undo)." % [
+			_report_preset_library_change(action_doc, domain, "%s mask preset '%s' deleted (no Undo)." % [
 				"Sculpt" if domain == "sculpt" else "Color", delete_name])
 
 func _setup_mask_thumbnail(target: TextureRect, domain: String) -> void:
