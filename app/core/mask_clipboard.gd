@@ -41,13 +41,20 @@ static func validate(payload: Variant, domain: String, dimensions: Vector2i, sam
 	if not payload is Dictionary:
 		return false
 	var data := payload as Dictionary
-	if int(data.get("schema", -1)) != SCHEMA:
+	var schema: Variant = data.get("schema", null)
+	if not (schema is int or schema is float) or not is_finite(float(schema)) or float(schema) != floorf(float(schema)) or int(schema) != SCHEMA:
 		return false
-	if String(data.get("domain", "")) != domain:
+	var stored_domain: Variant = data.get("domain", null)
+	if not stored_domain is String or String(stored_domain) != domain:
 		return false
 	if dimensions.x <= 0 or dimensions.y <= 0 or dimensions.x * dimensions.y != sample_count:
 		return false
-	if int(data.get("width", -1)) != dimensions.x or int(data.get("height", -1)) != dimensions.y:
+	var width: Variant = data.get("width", null)
+	var height: Variant = data.get("height", null)
+	for candidate: Variant in [width, height]:
+		if not (candidate is int or candidate is float) or not is_finite(float(candidate)) or float(candidate) != floorf(float(candidate)):
+			return false
+	if int(width) != dimensions.x or int(height) != dimensions.y:
 		return false
 	var enabled: Variant = data.get("enabled", null)
 	if not enabled is bool:

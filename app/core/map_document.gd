@@ -690,8 +690,8 @@ func _normalized_layer_stack(raw_layers: Array) -> Array:
 func commit_procedural_layers(next_layers: Array, next_uids: Array[int] = [], focus_index: int = -1, clear_active_preview: bool = true) -> bool:
 	if package == null:
 		return fail("Open a map before editing procedural layers.")
-	if stroke_active or water_stroke_active:
-		return fail("Finish the current stroke before editing procedural layers.")
+	if has_active_edit_gesture():
+		return fail("Finish the current edit gesture before editing procedural layers.")
 	if next_layers.is_empty() or next_layers.size() > Graph.MAX_LAYERS:
 		return fail("A node stack needs one to %d layers." % Graph.MAX_LAYERS)
 	var graph := Graph.new()
@@ -700,6 +700,10 @@ func commit_procedural_layers(next_layers: Array, next_uids: Array[int] = [], fo
 	ensure_layer_uids()
 	var before_layers := _normalized_layer_stack(layers)
 	var before_uids: Array[int] = layer_uids.duplicate()
+	var before_next_uid: int = next_layer_id
+	var local_next_uid: int = before_next_uid
+	for uid in before_uids:
+		local_next_uid = maxi(local_next_uid, uid + 1)
 	var after_layers := _normalized_layer_stack(next_layers)
 	var after_uids: Array[int] = []
 	if next_uids.size() == after_layers.size():
@@ -707,19 +711,20 @@ func commit_procedural_layers(next_layers: Array, next_uids: Array[int] = [], fo
 		for uid in next_uids:
 			var clean_uid := int(uid)
 			if clean_uid <= 0 or seen.has(clean_uid):
-				clean_uid = next_layer_id
-				next_layer_id += 1
+				clean_uid = local_next_uid
+				local_next_uid += 1
 			seen[clean_uid] = true
 			after_uids.append(clean_uid)
-			next_layer_id = maxi(next_layer_id, clean_uid + 1)
+			local_next_uid = maxi(local_next_uid, clean_uid + 1)
 	else:
 		for i in after_layers.size():
 			if i < before_uids.size():
 				after_uids.append(before_uids[i])
 			else:
-				after_uids.append(next_layer_id)
-				next_layer_id += 1
+				after_uids.append(local_next_uid)
+				local_next_uid += 1
 	if before_layers == after_layers and before_uids == after_uids:
+		next_layer_id = local_next_uid
 		return true
 	if clear_active_preview and has_preview():
 		clear_preview()
@@ -731,9 +736,12 @@ func commit_procedural_layers(next_layers: Array, next_uids: Array[int] = [], fo
 		"after": after_layers.duplicate(true),
 		"uids_before": before_uids.duplicate(),
 		"uids_after": after_uids.duplicate(),
+		"next_uid_before": before_next_uid,
+		"next_uid_after": local_next_uid,
 		"focus_before": focus_before,
 		"focus_after": focus_after,
 	})
+	next_layer_id = local_next_uid
 	_apply_procedural_layers(after_layers, after_uids, focus_after)
 	return true
 
@@ -751,7 +759,6 @@ func add_procedural_layer(template_layer: Dictionary = {}) -> int:
 	staged.append(item)
 	var staged_uids: Array[int] = layer_uids.duplicate()
 	var new_uid := next_layer_id
-	next_layer_id += 1
 	staged_uids.append(new_uid)
 	var target_idx := staged.size() - 1
 	if not commit_procedural_layers(staged, staged_uids, target_idx):
@@ -853,7 +860,7 @@ func _apply_color_layers(state: Array, active_uid: int) -> void:
 	color_layers_changed.emit(active_color_uid)
 
 
-func _commit_color_layers(state: Array, active_uid: int) -> bool:
+func _commit_color_layers(state: Array, active_uid: int, next_uid_after: int = -1) -> bool:
 	if package == null or has_active_edit_gesture():
 		return fail("Finish the current edit gesture before editing color layers.")
 	if not ColorLayers.validate_stack(state, package.terrain.heights.size()):
@@ -870,8 +877,12 @@ func _commit_color_layers(state: Array, active_uid: int) -> bool:
 		_clear_color_live_preview()
 		if _color_composition_active:
 			clear_preview()
-	push_history({"color": true, "before": before, "after": after,
-		"active_before": active_color_uid, "active_after": active_uid})
+	var history := {"color": true, "before": before, "after": after,
+		"active_before": active_color_uid, "active_after": active_uid}
+	if next_uid_after >= 0:
+		history["next_uid_before"] = next_color_uid
+		history["next_uid_after"] = next_uid_after
+	push_history(history)
 	_apply_color_layers(after, active_uid)
 	if gray_active:
 		_refresh_grayscale_after_mutation()
@@ -886,7 +897,7 @@ func add_color_layer() -> int:
 	var state := _color_snapshot()
 	var uid := next_color_uid
 	state.append(ColorLayers.layer(uid))
-	if not _commit_color_layers(state, uid):
+	if not _commit_color_layers(state, uid, uid + 1):
 		return -1
 	next_color_uid += 1
 	return color_layers.size() - 1
@@ -1487,7 +1498,7 @@ func _apply_sculpt_layers(state: Array, active_uid: int) -> void:
 	sculpt_layers_changed.emit(active_sculpt_uid)
 
 
-func _commit_sculpt_layers(state: Array, active_uid: int) -> bool:
+func _commit_sculpt_layers(state: Array, active_uid: int, next_uid_after: int = -1) -> bool:
 	if package == null or has_active_edit_gesture():
 		return fail("Finish the current edit gesture before editing sculpt layers.")
 	if not Sculpt.validate_stack(state, package.terrain.heights.size()):
@@ -1505,8 +1516,12 @@ func _commit_sculpt_layers(state: Array, active_uid: int) -> bool:
 	var sculpt_preview_active := (has_preview() and preview_owner == "sculpt") or _sculpt_composition_active
 	if sculpt_preview_active:
 		clear_preview()
-	push_history({"sculpt": true, "before": before, "after": after,
-		"active_before": active_sculpt_uid, "active_after": active_uid})
+	var history := {"sculpt": true, "before": before, "after": after,
+		"active_before": active_sculpt_uid, "active_after": active_uid}
+	if next_uid_after >= 0:
+		history["next_uid_before"] = next_sculpt_uid
+		history["next_uid_after"] = next_uid_after
+	push_history(history)
 	_apply_sculpt_layers(after, active_uid)
 	if gray_active:
 		_refresh_grayscale_after_mutation()
@@ -1523,10 +1538,10 @@ func add_sculpt_layer() -> int:
 		return -1
 	var state := _sculpt_snapshot()
 	var uid := next_sculpt_uid
-	next_sculpt_uid += 1
 	state.append(Sculpt.layer(uid))
-	if not _commit_sculpt_layers(state, uid):
+	if not _commit_sculpt_layers(state, uid, uid + 1):
 		return -1
+	next_sculpt_uid = uid + 1
 	return sculpt_layers.size() - 1
 
 
@@ -1922,10 +1937,9 @@ func paste_mask(domain: String, index: int, payload: Dictionary) -> bool:
 		return fail("The copied mask does not match this layer's domain or terrain.")
 	var state: Array = _color_snapshot() if domain == "color" else _sculpt_snapshot()
 	var target: Dictionary = state[index]
-	if not target.get("mask", null) is Dictionary:
-		return fail("The selected layer has no mask.")
 	var replacement := MaskClipboard.to_mask(payload)
-	if (target["mask"] as Dictionary) == replacement:
+	var existing: Variant = target.get("mask", null)
+	if existing is Dictionary and (existing as Dictionary) == replacement:
 		return true
 	target["mask"] = replacement
 	if domain == "color":
@@ -1962,13 +1976,13 @@ func duplicate_mask_layer(domain: String, index: int) -> int:
 	fresh["name"] = (source_name + " mask copy").substr(0, 64)
 	fresh["mask"] = MaskClipboard.to_mask(payload)
 	state.append(fresh)
-	var ok := _commit_color_layers(state, uid) if color else _commit_sculpt_layers(state, uid)
+	var ok := _commit_color_layers(state, uid, uid + 1) if color else _commit_sculpt_layers(state, uid, uid + 1)
 	if not ok:
 		return -1
 	if color:
-		next_color_uid += 1
+		next_color_uid = uid + 1
 	else:
-		next_sculpt_uid += 1
+		next_sculpt_uid = uid + 1
 	return state.size() - 1
 
 
@@ -2608,7 +2622,7 @@ func _restore_history_preview(was_sculpt: bool, was_color: bool = false) -> bool
 
 
 func undo() -> void:
-	if has_active_edit_transaction() or undo_stack.is_empty():
+	if has_active_edit_gesture() or undo_stack.is_empty():
 		return
 	var gray_domain := mask_grayscale_domain()
 	var was_sculpt := _sculpt_composition_active or _sculpt_live_preview or (has_preview() and preview_owner == "sculpt")
@@ -2633,7 +2647,7 @@ func undo() -> void:
 
 
 func redo() -> void:
-	if has_active_edit_transaction() or redo_stack.is_empty():
+	if has_active_edit_gesture() or redo_stack.is_empty():
 		return
 	var gray_domain := mask_grayscale_domain()
 	var was_sculpt := _sculpt_composition_active or _sculpt_live_preview or (has_preview() and preview_owner == "sculpt")
@@ -2735,12 +2749,21 @@ func apply_history(change: Dictionary, direction: String) -> void:
 		var uid_key := "uids_before" if direction == "before" else "uids_after"
 		var focus_key := "focus_before" if direction == "before" else "focus_after"
 		_apply_procedural_layers(change[direction] as Array, _to_int_array(change.get(uid_key, [])), int(change.get(focus_key, -1)))
+		if change.has("next_uid_before"):
+			var next_key := "next_uid_before" if direction == "before" else "next_uid_after"
+			next_layer_id = int(change[next_key])
 	elif change.has("sculpt"):
 		var active_key := "active_before" if direction == "before" else "active_after"
 		_apply_sculpt_layers(change[direction] as Array, int(change.get(active_key, -1)))
+		if change.has("next_uid_before"):
+			var uid_key := "next_uid_before" if direction == "before" else "next_uid_after"
+			next_sculpt_uid = int(change[uid_key])
 	elif change.has("color"):
 		var active_key := "active_before" if direction == "before" else "active_after"
 		_apply_color_layers(change[direction] as Array, int(change.get(active_key, -1)))
+		if change.has("next_uid_before"):
+			var uid_key := "next_uid_before" if direction == "before" else "next_uid_after"
+			next_color_uid = int(change[uid_key])
 	else:
 		var materials := {}
 		for layer: int in change.get("materials", {}):
@@ -2753,6 +2776,9 @@ func apply_history(change: Dictionary, direction: String) -> void:
 			var l_key := "layers_before" if direction == "before" else "layers_after"
 			var u_key := "uids_before" if direction == "before" else "uids_after"
 			_apply_procedural_layers(change[l_key] as Array, _to_int_array(change.get(u_key, [])), -1)
+			if change.has("next_uid_before"):
+				var next_key := "next_uid_before" if direction == "before" else "next_uid_after"
+				next_layer_id = int(change[next_key])
 
 
 func path_at(index: int) -> Dictionary:

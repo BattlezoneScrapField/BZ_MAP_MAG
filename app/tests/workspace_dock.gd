@@ -1051,6 +1051,28 @@ func run() -> void:
 		var undo_img := root.get_texture().get_image()
 		undo_img.save_png(shots_dir.path_join("grayscale-after-undo-mask-removal-1280x720.png"))
 		print("SHOT=grayscale-after-undo-mask-removal-1280x720.png (%dx%d)" % [undo_img.get_width(), undo_img.get_height()])
+	# T-64: staged Color opacity must disable every toolbar action that can
+	# capture or navigate committed state; the original slider gesture stays live.
+	check(editor.open_map(plgr_bzn), "T-64 GUI: clean Stock BZN for gesture lock")
+	check(editor.document.add_color_layer() == 0, "T-64 GUI: color layer for gesture lock")
+	check(editor.document.add_color_mask(0, 0.25), "T-64 GUI: mask history for gesture lock")
+	var gesture_uid: int = editor.document.active_color_uid
+	editor.layers_panel.color_opacity.gesture_started.emit(0.5)
+	editor.layers_panel._on_color_opacity_preview_changed(0.35)
+	check(editor.document.has_staged_opacity_gesture(), "T-64 GUI: stage Color opacity")
+	editor.sync_actions()
+	check(editor.undo_button.disabled and editor.redo_button.disabled and editor.save_button.disabled
+		and editor.export_button.disabled and editor.playtest_button.disabled,
+		"T-64 GUI: staged gesture disables Undo/Redo/Save/Export/Playtest")
+	var launcher_before: int = editor.launcher_pid
+	var game_before: int = editor.game_pid
+	editor.playtest()
+	check(editor.launcher_pid == launcher_before and editor.game_pid == game_before,
+		"T-64 GUI: Playtest service refuses before process launch")
+	editor.layers_panel._on_color_opacity_gesture_ended(false)
+	editor.sync_actions()
+	check(not editor.undo_button.disabled and not editor.save_button.disabled and not editor.export_button.disabled,
+		"T-64 GUI: gesture terminal event restores toolbar admission")
 	# T-63 Stage B: the Selected Mask workflow driven through the real dock menu.
 	check(editor.open_map(plgr_bzn), "T-63 GUI: reopen Stock BZN for the mask workflow")
 	check(editor.document.add_color_layer() == 0, "T-63 GUI: color layer")
@@ -1101,6 +1123,50 @@ func run() -> void:
 		"T-63 GUI: Duplicate adds an independent mask layer")
 	check(editor.layers_panel.color_mask_thumb.texture != null,
 		"T-63 GUI: the duplicated layer keeps a thumbnail")
+	# T-64: the same real popup can Paste into a compatible layer that never
+	# had a mask, then Undo/Redo that creation through the real Edit menu.
+	check(editor.document.add_color_layer() >= 0, "T-64 GUI: unmasked Color target")
+	var unmasked_index: int = editor.document.color_layers.size() - 1
+	var unmasked_uid: int = int((editor.document.color_layers[unmasked_index] as Dictionary)["uid"])
+	check(editor.document.set_active_color_layer(unmasked_index), "T-64 GUI: select unmasked Color target")
+	editor.layers_panel.refresh()
+	check(not editor.layers_panel.color_mask_actions.disabled,
+		"T-64 GUI: Mask Actions stays available for compatible Paste")
+	var paste_item_index: int = clipboard_popup.get_item_index(5)
+	check(not clipboard_popup.is_item_disabled(paste_item_index), "T-64 GUI: Paste item enabled on an unmasked target")
+	var unmasked_history: int = editor.document.undo_stack.size()
+	clipboard_popup.id_pressed.emit(5)
+	for _i in 3:
+		await process_frame
+	check(editor.document.undo_stack.size() == unmasked_history + 1,
+		"T-64 GUI: popup Paste creates the mask in one Undo")
+	var unmasked_record: Variant = editor.document.color_layers[unmasked_index]
+	check(unmasked_record is Dictionary and (unmasked_record as Dictionary).get("mask", null) is Dictionary,
+		"T-64 GUI: popup Paste creates the target mask")
+	undo_popup.id_pressed.emit(undo_id)
+	for _i in 3:
+		await process_frame
+	check(editor.document.undo_stack.size() == unmasked_history,
+		"T-64 GUI: real Undo removes the pasted mask creation")
+	unmasked_record = editor.document.color_layers[unmasked_index] if unmasked_index < editor.document.color_layers.size() else null
+	check(unmasked_record is Dictionary and (unmasked_record as Dictionary).get("mask", null) == null,
+		"T-64 GUI: real Undo removes the pasted mask creation")
+	var redo_popup: PopupMenu = null
+	var redo_id := -1
+	for node in editor.find_children("*", "MenuButton", true, false):
+		var popup := (node as MenuButton).get_popup()
+		for i in popup.item_count:
+			if popup.get_item_text(i) == "Redo (Ctrl+Y)":
+				redo_popup = popup
+				redo_id = popup.get_item_id(i)
+	check(redo_popup != null and redo_id >= 0, "T-64 GUI: Edit menu exposes Redo")
+	if redo_popup != null and redo_id >= 0:
+		redo_popup.id_pressed.emit(redo_id)
+	for _i in 3:
+		await process_frame
+	unmasked_record = editor.document.color_layers[unmasked_index] if unmasked_index < editor.document.color_layers.size() else null
+	check(unmasked_record is Dictionary and (unmasked_record as Dictionary).get("mask", null) is Dictionary,
+		"T-64 GUI: real Redo restores the pasted mask creation")
 	if is_gpu:
 		DisplayServer.window_set_size(Vector2i(1280, 720))
 		for _i in 5:

@@ -7,6 +7,7 @@ const Graph := preload("res://nodes/height_graph.gd")
 const SliderField := preload("res://themes/slider_field.gd")
 const CollapsibleSection := preload("res://ui/collapsible_section.gd")
 const MaskThumbnail := preload("res://ui/mask_thumbnail.gd")
+const MaskClipboard := preload("res://core/mask_clipboard.gd")
 
 signal layer_selected(index: int)
 signal edit_graph_requested(index: int)
@@ -352,9 +353,26 @@ func _make_mask_actions(menu: MenuButton, domain: String) -> void:
 	for spec in [["Fill White", 0], ["Fill Black", 1], ["Clear Overrides", 2], ["Invert", 3]]:
 		popup.add_item(String(spec[0]), int(spec[1]))
 	popup.add_separator()
-	for spec in [["Copy Mask", 4], ["Paste Mask", 5], ["Duplicate Mask", 6]]:
+	for spec in [["Copy Mask", 4], ["Paste Mask", 5], ["Duplicate Mask to New Layer", 6]]:
 		popup.add_item(String(spec[0]), int(spec[1]))
 	popup.id_pressed.connect(func(id: int): _on_mask_action(domain, id))
+
+
+## Utilities that edit a mask need an attached mask; Copy and Duplicate also do.
+## Paste only needs a compatible clipboard and a live target layer, so Mask
+## Actions stays usable on an unmasked layer instead of blocking the workflow.
+func _sync_mask_action_items(menu: MenuButton, domain: String, has_mask: bool, has_layer: bool) -> void:
+	var popup := menu.get_popup()
+	menu.disabled = document == null or not has_layer
+	var compatible := false
+	if document != null and has_layer and not mask_clipboard.is_empty():
+		compatible = MaskClipboard.validate(mask_clipboard, domain,
+			document.package.terrain.dimensions, document.package.terrain.heights.size())
+	for id in range(0, 4):
+		popup.set_item_disabled(popup.get_item_index(id), not has_mask)
+	popup.set_item_disabled(popup.get_item_index(4), not has_mask)
+	popup.set_item_disabled(popup.get_item_index(5), not compatible)
+	popup.set_item_disabled(popup.get_item_index(6), not has_mask)
 
 
 func _setup_mask_thumbnail(target: TextureRect, domain: String) -> void:
@@ -366,11 +384,34 @@ func _setup_mask_thumbnail(target: TextureRect, domain: String) -> void:
 
 ## Thumbnails regenerate only when the domain's layer revision moved, and each
 ## one is a bounded 64x64 raster, so a tiny dab never repaints the whole map.
+func _prune_mask_thumb_cache() -> void:
+	if document == null:
+		_mask_thumb_cache.clear()
+		return
+	var live_sculpt: Dictionary = {}
+	var live_color: Dictionary = {}
+	for layer in document.sculpt_layers:
+		live_sculpt[int((layer as Dictionary)["uid"])] = true
+	for layer in document.color_layers:
+		live_color[int((layer as Dictionary)["uid"])] = true
+	for key: Variant in _mask_thumb_cache.keys():
+		var text := String(key)
+		var uid := int(text.get_slice(":", 1))
+		var live: Dictionary = live_sculpt if text.begins_with("sculpt:") else live_color
+		if not live.has(uid):
+			_mask_thumb_cache.erase(key)
+
+
 func _update_mask_thumbnail(domain: String, index: int, target: TextureRect) -> void:
 	if document == null or index < 0:
 		target.texture = null
 		return
-	var layer: Dictionary = document.sculpt_layers[index] if domain == "sculpt" else document.color_layers[index]
+	var stack: Array = document.sculpt_layers if domain == "sculpt" else document.color_layers
+	if stack.is_empty():
+		target.texture = null
+		return
+	index = clampi(index, 0, stack.size() - 1)
+	var layer: Dictionary = stack[index]
 	var uid := int(layer["uid"])
 	var revision := document.sculpt_revision if domain == "sculpt" else document.color_revision
 	var key := "%s:%d" % [domain, uid]
@@ -475,6 +516,7 @@ func _copy_mask(domain: String, index: int) -> void:
 	mask_actions_applied.emit(domain, "%s mask copied (default %d%%, %d overrides, no Undo)." % [
 		"Sculpt" if domain == "sculpt" else "Color",
 		int(round(float(payload["default"]) * 100.0)), (payload["samples"] as Dictionary).size()])
+	refresh()
 
 
 ## Paste is one Undo step, or none at all when the target already matches the
@@ -561,6 +603,7 @@ func refresh(select_idx: int = -1) -> void:
 
 	document.ensure_layer_uids()
 	_sync_grayscale_state()
+	_prune_mask_thumb_cache()
 	if select_idx >= 0:
 		selected_index = select_idx
 	selected_index = clampi(selected_index, 0, document.layers.size() - 1)
@@ -813,7 +856,7 @@ func _refresh_sculpt_list() -> void:
 	_update_mask_thumbnail("sculpt", active, sculpt_mask_thumb)
 	sculpt_mask_btn.text = "− Mask" if mask_data != null else "+ Mask"
 	sculpt_mask_enabled.disabled = mask_data == null
-	sculpt_mask_actions.disabled = mask_data == null
+	_sync_mask_action_items(sculpt_mask_actions, "sculpt", mask_data != null, active >= 0)
 	sculpt_mask_gray.disabled = mask_data == null and not sculpt_mask_gray.button_pressed
 	sculpt_mask_enabled.set_pressed_no_signal(mask_data != null and bool((mask_data as Dictionary)["enabled"]))
 
@@ -1015,7 +1058,7 @@ func _refresh_color_list() -> void:
 		_update_mask_thumbnail("color", active, color_mask_thumb)
 		color_mask_btn.text = "− Mask" if mask_data != null else "+ Mask"
 		color_mask_enabled.disabled = mask_data == null
-		color_mask_actions.disabled = mask_data == null
+		_sync_mask_action_items(color_mask_actions, "color", mask_data != null, active >= 0)
 		color_mask_gray.disabled = mask_data == null and not color_mask_gray.button_pressed
 		color_mask_enabled.set_pressed_no_signal(mask_data != null and bool((mask_data as Dictionary)["enabled"]))
 		color_visible.set_pressed_no_signal(bool(cur["enabled"]))

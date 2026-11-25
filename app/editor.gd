@@ -1631,7 +1631,7 @@ func _shortcut_input(event: InputEvent) -> void:
 
 
 func sync_actions() -> void:
-	var locked := document == null or document.has_active_edit_transaction() or path_drag_view != null or object_tool.drag_view != null
+	var locked := document == null or document.has_active_edit_gesture() or path_drag_view != null or object_tool.drag_view != null
 	undo_button.disabled = locked or document.undo_stack.is_empty()
 	redo_button.disabled = locked or document.redo_stack.is_empty()
 	save_button.disabled = locked
@@ -2876,8 +2876,8 @@ func playtest_route_plan() -> Dictionary:
 func playtest() -> void:
 	if launcher_pid > 0 or game_pid > 0 or document == null:
 		return
-	if document.has_active_edit_transaction():
-		report("Finish the active brush or drag transaction before Playtest.")
+	if document.has_active_edit_gesture():
+		report("Finish the active edit gesture before Playtest.")
 		return
 	if not find_steam_game():
 		show_playtest_setup()
@@ -3085,7 +3085,7 @@ func autosave_root(custom := "") -> String:
 func autosave_now(custom_root := "") -> bool:
 	if document == null:
 		return false
-	if document.has_active_edit_transaction():
+	if document.has_active_edit_gesture():
 		# Defer without resetting the timer so the next tick retries after commit.
 		return false
 	autosave_seconds = 0.0

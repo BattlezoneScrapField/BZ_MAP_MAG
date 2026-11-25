@@ -181,6 +181,13 @@ func run() -> void:
 	test_cross_domain_gesture_admission(args[0])
 	test_sculpt_opacity_reentrant_begin(args[0])
 	test_selected_mask_workflow(args[0])
+	test_duplicate_layer_uid_history(args[0])
+	test_document_gesture_serialization_guard(args[0])
+	test_paste_mask_into_unmasked_layer(args[0])
+	test_clipboard_strict_schema(args[0])
+	test_sparse_thumbnail_coverage(args[0])
+	test_procedural_uid_history(args[0])
+	test_mask_thumbnail_cache_lifecycle(args[0])
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -2686,7 +2693,7 @@ func test_mask_actions_ui_dispatch(fixture: String) -> void:
 		"ui: mask action labels match commands")
 	check(popup.is_item_separator(4), "ui: clipboard actions are separated from the utilities")
 	check(popup.get_item_text(5) == "Copy Mask" and popup.get_item_text(6) == "Paste Mask" \
-		and popup.get_item_text(7) == "Duplicate Mask",
+		and popup.get_item_text(7) == "Duplicate Mask to New Layer",
 		"ui: selected mask clipboard actions wired")
 	check(not panel.color_mask_actions.disabled and not panel.sculpt_mask_actions.disabled,
 		"ui: mask actions enabled for masked layers")
@@ -3529,3 +3536,384 @@ func test_selected_mask_workflow(fixture: String) -> void:
 			"mask workflow: native RGB matches the composed layer stack")
 		check(absf(reimported.heights[sample] - float(expected_heights.get(sample, doc.base_heights[sample]))) < 0.01,
 			"mask workflow: native height matches the composed layer stack")
+
+
+## T-63: a layer UID allocated by an add or a mask Duplicate belongs to that
+## history entry. Undo must release it and Redo must reallocate the same UID, so
+## the next new layer never skips a freed number.
+func test_duplicate_layer_uid_history(fixture: String) -> void:
+	var doc := fresh_document(fixture, "duplicate-uid-history")
+	check(doc.add_color_layer() == 0, "uid history: color layer A")
+	check(doc.add_color_mask(0, 0.25), "uid history: color mask")
+	var uid_before: int = doc.next_color_uid
+	check(doc.duplicate_mask_layer("color", 0) == 1, "uid history: duplicate color layer")
+	check(doc.next_color_uid == uid_before + 1, "uid history: duplicate advances the color allocator")
+	doc.undo()
+	check(doc.color_layers.size() == 1, "uid history: Undo removes the duplicate")
+	check(doc.next_color_uid == uid_before, "uid history: Undo restores the color allocator")
+	var fresh_index := doc.add_color_layer()
+	check(fresh_index == 1, "uid history: fresh color layer takes the freed UID")
+	check(int((doc.color_layers[1] as Dictionary)["uid"]) == uid_before,
+		"uid history: the fresh color layer UID equals the undone duplicate")
+	doc.undo()
+	check(doc.next_color_uid == uid_before, "uid history: Undo of the fresh layer restores the allocator")
+	doc.redo()
+	check(doc.next_color_uid == uid_before + 1, "uid history: Redo of the fresh layer advances the allocator")
+
+	var sculpt := fresh_document(fixture, "duplicate-uid-history-sculpt")
+	check(sculpt.add_sculpt_layer() == 0, "uid history: sculpt layer A")
+	check(sculpt.add_sculpt_mask(0, 0.25), "uid history: sculpt mask")
+	var sculpt_uid_before: int = sculpt.next_sculpt_uid
+	check(sculpt.duplicate_mask_layer("sculpt", 0) == 1, "uid history: duplicate sculpt layer")
+	check(sculpt.next_sculpt_uid == sculpt_uid_before + 1, "uid history: duplicate advances the sculpt allocator")
+	sculpt.undo()
+	check(sculpt.sculpt_layers.size() == 1, "uid history: Undo removes the sculpt duplicate")
+	check(sculpt.next_sculpt_uid == sculpt_uid_before, "uid history: Undo restores the sculpt allocator")
+	check(sculpt.add_sculpt_layer() == 1, "uid history: fresh sculpt layer takes the freed UID")
+	check(int((sculpt.sculpt_layers[1] as Dictionary)["uid"]) == sculpt_uid_before,
+		"uid history: the fresh sculpt layer UID equals the undone duplicate")
+
+
+## T-64 P0: a staged opacity gesture owns every operation that captures or
+## navigates the committed document, including zero-movement and empty-preview
+## gestures. Commit/Cancel release the same gate without losing the staged state.
+func test_document_gesture_serialization_guard(fixture: String) -> void:
+	for domain in ["color", "sculpt"]:
+		for movement in [false, true]:
+			var doc := fresh_document(fixture, "gesture-serialization-%s-%s" % [domain, str(movement)])
+			if domain == "color":
+				check(doc.add_color_layer() == 0, "gesture serialization: color layer")
+				check(doc.add_color_mask(0, 0.25), "gesture serialization: color history")
+			else:
+				check(doc.add_sculpt_layer() == 0, "gesture serialization: sculpt layer")
+				check(doc.add_sculpt_mask(0, 0.25), "gesture serialization: sculpt history")
+			var uid := doc.active_color_uid if domain == "color" else doc.active_sculpt_uid
+			var began := doc.begin_color_opacity_preview(0) if domain == "color" else doc.begin_sculpt_opacity_preview(0)
+			check(began, "gesture serialization: BEGIN " + domain)
+			var staged := false
+			if movement:
+				staged = doc.preview_color_layer_opacity(uid, 0.4) if domain == "color" else doc.preview_sculpt_layer_opacity(uid, 0.4)
+				check(staged, "gesture serialization: staged opacity changes the preview")
+			check(doc.has_active_edit_gesture(), "gesture serialization: gesture owns the document")
+			var before_layers: Variant = doc.color_layers.duplicate(true) if domain == "color" else doc.sculpt_layers.duplicate(true)
+			var before_undo: int = doc.undo_stack.size()
+			var before_redo: int = doc.redo_stack.size()
+			var before_edit_revision: int = doc.edit_revision
+			var before_layer_revision: int = doc.layer_stack_revision
+			var before_uid: int = doc.next_layer_id
+			var writer := Snapshots.new()
+			var project := scratch.path_join("gesture-refused-%s-%s.bzmag" % [domain, str(movement)])
+			var exported := scratch.path_join("gesture-refused-%s-%s-native" % [domain, str(movement)])
+			DirAccess.remove_absolute(project)
+			if DirAccess.dir_exists_absolute(exported):
+				DirAccess.remove_absolute(exported)
+			check(not writer.save_project(doc, project), "gesture serialization: Save refused")
+			check(not FileAccess.file_exists(project), "gesture serialization: Save creates no partial file")
+			check(not writer.export_native(doc, exported), "gesture serialization: Native Export refused")
+			check(not DirAccess.dir_exists_absolute(exported), "gesture serialization: Export creates no folder")
+			var store := Store.new()
+			var autosave_root := scratch.path_join("gesture-autosave-%s-%s" % [domain, str(movement)])
+			check(store.publish(doc, autosave_root, 2).is_empty(), "gesture serialization: autosave deferred")
+			check(not DirAccess.dir_exists_absolute(Store.project_dir(autosave_root, doc.package.source_path)),
+				"gesture serialization: autosave creates no slot directory")
+			doc.undo()
+			check(doc.undo_stack.size() == before_undo, "gesture serialization: Undo refused")
+			doc.redo()
+			check(doc.redo_stack.size() == before_redo, "gesture serialization: Redo refused")
+			check(doc.add_procedural_layer() < 0, "gesture serialization: Procedural Add refused")
+			check(doc.remove_procedural_layer(0) == false, "gesture serialization: Procedural Remove refused")
+			check(doc.next_layer_id == before_uid and doc.layer_stack_revision == before_layer_revision,
+				"gesture serialization: refused procedural edits consume no UID or revision")
+			var after_layers: Variant = doc.color_layers if domain == "color" else doc.sculpt_layers
+			check(after_layers == before_layers and doc.undo_stack.size() == before_undo and doc.redo_stack.size() == before_redo
+				and doc.edit_revision == before_edit_revision, "gesture serialization: refusals preserve committed data and history")
+			check((doc._color_opacity_preview_uid == uid if domain == "color" else doc._sculpt_opacity_preview_uid == uid),
+				"gesture serialization: staged identity survives refusals")
+			var value := 0.4 if movement else 1.0
+			var committed := doc.commit_color_opacity_preview(uid, value) if domain == "color" else doc.commit_sculpt_opacity_preview(uid, value)
+			check(committed and not doc.has_active_edit_gesture(), "gesture serialization: original gesture commits after refusals")
+			check(writer.save_project(doc, project), "gesture serialization: Save accepted after commit")
+			doc.clear_preview()
+			check(writer.export_native(doc, exported), "gesture serialization: Export accepted after commit")
+
+			var cancelled := fresh_document(fixture, "gesture-cancel-%s-%s" % [domain, str(movement)])
+			if domain == "color":
+				cancelled.add_color_layer()
+				cancelled.add_color_mask(0, 0.25)
+			else:
+				cancelled.add_sculpt_layer()
+				cancelled.add_sculpt_mask(0, 0.25)
+			var cancel_uid := cancelled.active_color_uid if domain == "color" else cancelled.active_sculpt_uid
+			check(cancelled.begin_color_opacity_preview(0) if domain == "color" else cancelled.begin_sculpt_opacity_preview(0),
+				"gesture serialization: BEGIN for Cancel")
+			if movement:
+				check(cancelled.preview_color_layer_opacity(cancel_uid, 0.35) if domain == "color" else cancelled.preview_sculpt_layer_opacity(cancel_uid, 0.35),
+					"gesture serialization: stage for Cancel")
+			if domain == "color":
+				cancelled.cancel_color_opacity_preview(cancel_uid)
+			else:
+				cancelled.cancel_sculpt_opacity_preview(cancel_uid)
+			check(not cancelled.has_active_edit_gesture(), "gesture serialization: Cancel releases the document")
+			check(writer.save_project(cancelled, scratch.path_join("gesture-cancel-%s-%s.bzmag" % [domain, str(movement)])),
+				"gesture serialization: Save accepted after Cancel")
+
+
+## T-64 P1: Paste creates a mask on a compatible unmasked target in one Undo;
+## existing masks, strict admission, persistence and native composition stay exact.
+func test_paste_mask_into_unmasked_layer(fixture: String) -> void:
+	for domain in ["color", "sculpt"]:
+		var doc := fresh_document(fixture, "paste-unmasked-" + domain)
+		if domain == "color":
+			check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.2), "paste unmasked: color source")
+			check(doc.color_dab(Vector2(100.0, 100.0), 8.0, 0x336699, Document.BrushShape.CIRCLE),
+				"paste unmasked: color source sample")
+			check(doc.add_color_layer() == 1, "paste unmasked: color target")
+		else:
+			check(doc.add_sculpt_layer() == 0 and doc.add_sculpt_mask(0, 0.2), "paste unmasked: sculpt source")
+			check(doc.sculpt_dab(Vector2(100.0, 100.0), 8.0, 20.0, Document.BrushShape.CIRCLE),
+				"paste unmasked: sculpt source sample")
+			check(doc.add_sculpt_layer() == 1, "paste unmasked: sculpt target")
+		var payload := doc.copy_mask(domain, 0)
+		check(not payload.is_empty(), "paste unmasked: Copy source mask")
+		check(doc.fill_color_mask(0, 1.0) if domain == "color" else doc.fill_sculpt_mask(0, 1.0),
+			"paste unmasked: source changes independently after Copy")
+		var target: Dictionary = doc.color_layers[1] if domain == "color" else doc.sculpt_layers[1]
+		check(target.get("mask", null) == null, "paste unmasked: target begins without a mask")
+		var history: int = doc.undo_stack.size()
+		check(doc.paste_mask(domain, 1, payload), "paste unmasked: Paste creates target mask: " + doc.error)
+		check(doc.undo_stack.size() == history + 1, "paste unmasked: one Undo entry")
+		check(((doc.color_layers[1] if domain == "color" else doc.sculpt_layers[1]) as Dictionary).get("mask", null) is Dictionary,
+			"paste unmasked: target receives a mask")
+		var pasted: Variant = ((doc.color_layers[1] if domain == "color" else doc.sculpt_layers[1]) as Dictionary)["mask"]
+		check(pasted is Dictionary and not is_same((pasted as Dictionary)["samples"], payload["samples"]),
+			"paste unmasked: target and clipboard are independent")
+		doc.undo()
+		check(((doc.color_layers[1] if domain == "color" else doc.sculpt_layers[1]) as Dictionary).get("mask", null) == null,
+			"paste unmasked: Undo removes the created mask")
+		doc.redo()
+		check(((doc.color_layers[1] if domain == "color" else doc.sculpt_layers[1]) as Dictionary).get("mask", null) is Dictionary,
+			"paste unmasked: Redo restores the created mask")
+		var noop_history: int = doc.undo_stack.size()
+		check(doc.paste_mask(domain, 1, payload) and doc.undo_stack.size() == noop_history,
+			"paste unmasked: identical replacement is a no-op")
+		var uid := doc.active_color_uid if domain == "color" else doc.active_sculpt_uid
+		check(doc.begin_color_opacity_preview(1) if domain == "color" else doc.begin_sculpt_opacity_preview(1),
+			"paste unmasked: stage opacity on target")
+		var staged_history: int = doc.undo_stack.size()
+		check(not doc.paste_mask(domain, 1, payload) and doc.undo_stack.size() == staged_history,
+			"paste unmasked: staged opacity refuses Paste")
+		if domain == "color":
+			doc.cancel_color_opacity_preview(uid)
+		else:
+			doc.cancel_sculpt_opacity_preview(uid)
+		var writer := Snapshots.new()
+		var project := scratch.path_join("paste-unmasked-" + domain + ".bzmag")
+		check(writer.save_project(doc, project), "paste unmasked: save BZMAG")
+		var reopened := Document.new()
+		check(reopened.open(project), "paste unmasked: reopen BZMAG")
+		var reopened_target: Dictionary = reopened.color_layers[1] if domain == "color" else reopened.sculpt_layers[1]
+		check(reopened_target.get("mask", null) is Dictionary,
+			"paste unmasked: created mask persists")
+		doc.clear_preview()
+		var exported := scratch.path_join("paste-unmasked-" + domain + "-native")
+		check(writer.export_native(doc, exported), "paste unmasked: native export: " + writer.error)
+
+
+## T-64 P1: clipboard schema and dimensions are strict Variant values, never
+## silently coerced strings/floats; malformed sparse keys and values are refused.
+func test_clipboard_strict_schema(fixture: String) -> void:
+	var doc := fresh_document(fixture, "clipboard-strict")
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.25), "clipboard strict: color mask")
+	var dims: Vector2i = doc.package.terrain.dimensions
+	var payload := doc.copy_mask("color", 0)
+	check(MaskClipboard.validate(payload, "color", dims, doc.package.terrain.heights.size()),
+		"clipboard strict: canonical capture admitted")
+	for value in ["1", 1.5, NAN, INF, true]:
+		var bad: Dictionary = payload.duplicate(true)
+		bad["schema"] = value
+		check(not MaskClipboard.validate(bad, "color", dims, doc.package.terrain.heights.size()),
+			"clipboard strict: schema rejected " + str(value))
+	for field in ["width", "height"]:
+		for value in [str(dims.x), 1.5, NAN, INF, -1, 0]:
+			var bad: Dictionary = payload.duplicate(true)
+			bad[field] = value
+			check(not MaskClipboard.validate(bad, "color", dims, doc.package.terrain.heights.size()),
+				"clipboard strict: %s rejected %s" % [field, str(value)])
+	var bad_default: Dictionary = payload.duplicate(true)
+	bad_default["default"] = NAN
+	check(not MaskClipboard.validate(bad_default, "color", dims, doc.package.terrain.heights.size()),
+		"clipboard strict: NaN default rejected")
+	bad_default["default"] = INF
+	check(not MaskClipboard.validate(bad_default, "color", dims, doc.package.terrain.heights.size()),
+		"clipboard strict: infinite default rejected")
+	var fractional: Dictionary = payload.duplicate(true)
+	(fractional["samples"] as Dictionary)[1.5] = 0.5
+	check(not MaskClipboard.validate(fractional, "color", dims, doc.package.terrain.heights.size()),
+		"clipboard strict: fractional sparse key rejected")
+	var duplicate: Dictionary = payload.duplicate(true)
+	(duplicate["samples"] as Dictionary)[5.0] = 0.25
+	(duplicate["samples"] as Dictionary)[5] = 0.75
+	check(not MaskClipboard.validate(duplicate, "color", dims, doc.package.terrain.heights.size()),
+		"clipboard strict: duplicate canonical sparse address rejected")
+	var before: Variant = (doc.color_layers[0] as Dictionary).duplicate(true)
+	var history: int = doc.undo_stack.size()
+	var bad_schema: Dictionary = payload.duplicate(true)
+	bad_schema["schema"] = "1"
+	check(not doc.paste_mask("color", 0, bad_schema), "clipboard strict: model Paste refuses string schema")
+	check((doc.color_layers[0] as Dictionary) == before and doc.undo_stack.size() == history,
+		"clipboard strict: failed Paste changes no layer or history")
+
+
+## T-64 P1: every occupied thumbnail bin must reveal its sparse samples. Tiny
+## white/black/gray islands, thin lines, gradients and disabled/default masks
+## retain bounded output and use no terrain-sized working dictionary.
+func test_sparse_thumbnail_coverage(fixture: String) -> void:
+	var dims := Vector2i(1024, 1024)
+	var count := dims.x * dims.y
+	var spot := 5 * dims.x + 5
+	var spot_image: Image = MaskThumbnail.build({"enabled": true, "default": 0.0, "samples": {spot: 1.0}}, dims).get_image()
+	check(spot_image.get_pixel(0, 0).is_equal_approx(Color8(255, 255, 255)),
+		"thumbnail sparse: off-grid white spot is visible")
+	check(spot_image.get_pixel(1, 0).is_equal_approx(Color8(0, 0, 0)),
+		"thumbnail sparse: one sample does not flood neighboring output bins")
+	var away := 500 * dims.x + 500
+	var away_image: Image = MaskThumbnail.build({"enabled": true, "default": 0.0, "samples": {away: 1.0}}, dims).get_image()
+	check(away_image.get_pixel(31, 31).is_equal_approx(Color8(255, 255, 255)),
+		"thumbnail sparse: distant white spot is visible")
+	var black_image: Image = MaskThumbnail.build({"enabled": true, "default": 1.0, "samples": {spot: 0.0}}, dims).get_image()
+	check(black_image.get_pixel(0, 0).is_equal_approx(Color8(0, 0, 0)),
+		"thumbnail sparse: black spot on white default is visible")
+	var gray_image: Image = MaskThumbnail.build({"enabled": true, "default": 0.5, "samples": {spot: 0.75}}, dims).get_image()
+	check(gray_image.get_pixel(0, 0).is_equal_approx(Color8(191, 191, 191)),
+		"thumbnail sparse: gray spot differs from its nonzero default")
+	var line: Dictionary = {}
+	for x in range(1000, 1020):
+		line[500 * dims.x + x] = 1.0
+	var line_image: Image = MaskThumbnail.build({"enabled": true, "default": 0.0, "samples": line}, dims, 8).get_image()
+	var line_visible := false
+	for y in 8:
+		for x in 8:
+			if line_image.get_pixel(x, y).is_equal_approx(Color8(255, 255, 255)):
+				line_visible = true
+	check(line_visible, "thumbnail sparse: thin line is visible")
+	var gradient: Dictionary = {}
+	for i in 100000:
+		gradient[(i * 7919) % count] = float(i % 255) / 254.0
+	var large_dims := Vector2i(2048, 2048)
+	var gradient_image: Image = MaskThumbnail.build({"enabled": true, "default": 0.0, "samples": gradient}, large_dims, 128).get_image()
+	check(gradient_image.get_width() == 128 and gradient_image.get_height() == 128,
+		"thumbnail sparse: large sparse payload stays bounded at 128x128")
+	var disabled: Image = MaskThumbnail.build({"enabled": false, "default": 0.0, "samples": {spot: 0.0}}, dims).get_image()
+	check(disabled.get_pixel(0, 0).is_equal_approx(Color8(255, 255, 255)),
+		"thumbnail sparse: disabled mask remains full strength")
+	var default_only: Image = MaskThumbnail.build({"enabled": true, "default": 0.5, "samples": {}}, dims).get_image()
+	check(default_only.get_pixel(0, 0).is_equal_approx(Color8(128, 128, 128)),
+		"thumbnail sparse: default-only mask remains exact")
+
+
+## T-64 P1: Procedural UIDs belong to history and failed commits consume none.
+## Node Studio negative draft identities must still become unique positive UIDs
+## only when the draft is committed.
+func test_procedural_uid_history(fixture: String) -> void:
+	var doc := fresh_document(fixture, "procedural-uid-history")
+	var initial_next: int = doc.next_layer_id
+	check(doc.add_procedural_layer() == 1, "procedural UID: first add")
+	var allocated: int = doc.layer_uid(1)
+	check(allocated == initial_next and doc.next_layer_id == initial_next + 1,
+		"procedural UID: allocation advances exactly once")
+	doc.undo()
+	check(doc.next_layer_id == initial_next and doc.layer_index_by_uid(allocated) < 0,
+		"procedural UID: Undo releases the allocated UID")
+	check(doc.add_procedural_layer() == 1 and doc.layer_uid(1) == allocated,
+		"procedural UID: next Add reuses the freed UID")
+	doc.redo()
+	check(doc.next_layer_id == initial_next + 1, "procedural UID: Redo restores allocator state")
+	var before_failed: int = doc.next_layer_id
+	check(doc.add_color_layer() == 0, "procedural UID: color layer for foreign gesture")
+	var color_uid := doc.active_color_uid
+	check(doc.begin_color_opacity_preview(0), "procedural UID: staged color gesture")
+	check(doc.add_procedural_layer() < 0 and doc.next_layer_id == before_failed,
+		"procedural UID: failed Add consumes no identity")
+	doc.cancel_color_opacity_preview(color_uid)
+	check(doc.add_procedural_layer() >= 0, "procedural UID: multiple Add remains valid")
+	doc.undo()
+	doc.redo()
+	var uids: Array[int] = doc.layer_uids.duplicate()
+	check(uids.size() == uids.size() and not uids.has(0), "procedural UID: no zero identity")
+	for i in uids.size():
+		for j in range(i + 1, uids.size()):
+			check(uids[i] != uids[j], "procedural UID: no duplicate live identity")
+	var studio := fresh_studio(doc)
+	studio.sync_from_document()
+	studio.add_layer()
+	studio.add_layer()
+	var draft_uids: Array[int] = studio.working_uids.duplicate()
+	check(draft_uids.has(-1) and draft_uids.has(-2), "procedural UID: Node Studio keeps negative draft identities")
+	var before_draft: int = doc.next_layer_id
+	check(studio.keep_layers(), "procedural UID: Node Studio draft commit")
+	check(doc.next_layer_id == before_draft + 2 and not doc.layer_uids.has(-1) and not doc.layer_uids.has(-2),
+		"procedural UID: draft commit allocates two positive identities")
+	var committed_uids: Array[int] = doc.layer_uids.duplicate()
+	doc.undo()
+	check(doc.next_layer_id == before_draft and doc.layer_uids.size() == committed_uids.size() - 2,
+		"procedural UID: Undo draft commit releases its identities")
+	var reusable_uid: int = doc.next_layer_id
+	check(doc.add_procedural_layer() >= 0 and doc.layer_uid(doc.layers.size() - 1) == reusable_uid,
+		"procedural UID: freed draft identity is reusable")
+	doc.undo()
+	check(doc.layer_uids.size() == committed_uids.size() - 2,
+		"procedural UID: Undo restores exact committed identities")
+	var save_snapshot: Array[int] = doc.layer_uids.duplicate()
+	var save_next: int = doc.next_layer_id
+	doc.redo()
+	check(doc.layer_uid(doc.layers.size() - 1) == reusable_uid, "procedural UID: Redo restores the reuse")
+	doc.layer_uids = save_snapshot
+	doc.next_layer_id = save_next
+	var writer := Snapshots.new()
+	var project := scratch.path_join("procedural-uid-history.bzmag")
+	check(writer.save_project(doc, project), "procedural UID: save BZMAG")
+	var reopened := Document.new()
+	check(reopened.open(project) and reopened.layer_uids == save_snapshot,
+		"procedural UID: save/reopen preserves exact identities")
+	studio.queue_free()
+
+
+## T-64 P1: thumbnail entries are keyed by live layer identity, pruned after
+## add/delete/undo/redo cycles and reused while the layer revision is unchanged.
+func test_mask_thumbnail_cache_lifecycle(fixture: String) -> void:
+	var doc := fresh_document(fixture, "thumbnail-cache")
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.25), "thumbnail cache: masked color layer")
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	var first: Texture2D = panel.color_mask_thumb.texture
+	panel.refresh()
+	check(panel.color_mask_thumb.texture == first, "thumbnail cache: unchanged revision reuses texture")
+	for _i in range(100):
+		check(doc.add_color_layer() >= 0, "thumbnail cache: Add cycle")
+		doc.remove_color_layer(doc.color_layers.size() - 1)
+		panel.refresh()
+	check(panel._mask_thumb_cache.size() <= ColorLayers.MAX_LAYERS,
+		"thumbnail cache: stale entries stay bounded across Add/Delete cycles")
+	var active_uid: int = doc.active_color_uid
+	doc.remove_color_layer(doc.color_index_by_uid(active_uid))
+	panel.refresh()
+	check(not panel._mask_thumb_cache.has("color:%d" % active_uid), "thumbnail cache: deleted UID is released immediately")
+	doc.undo()
+	panel.refresh()
+	check(panel._mask_thumb_cache.has("color:%d" % active_uid), "thumbnail cache: Undo restores the layer thumbnail")
+	doc.redo()
+	panel.refresh()
+	check(not panel._mask_thumb_cache.has("color:%d" % active_uid), "thumbnail cache: Redo Delete releases the thumbnail")
+	doc.undo()
+	panel.refresh()
+	check(doc.fill_color_mask(doc.color_index_by_uid(active_uid), 1.0), "thumbnail cache: mask mutation")
+	panel.refresh()
+	check(panel.color_mask_thumb.texture != null and panel.color_mask_thumb.texture != first,
+		"thumbnail cache: painting invalidates the correct revision")
+	var other := fresh_document(fixture, "thumbnail-cache-other")
+	panel.bind_document(other)
+	check(panel._mask_thumb_cache.is_empty(),
+		"thumbnail cache: document replacement releases stale textures")
+	panel.queue_free()
+

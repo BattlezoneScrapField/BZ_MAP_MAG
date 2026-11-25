@@ -356,8 +356,8 @@ static func _rewrite_trn_size(content: String, origin: Vector2i, dims: Vector2i,
 
 
 func save_project(document: Document, target: String) -> bool:
-	if document.has_active_edit_transaction():
-		return fail("Finish the active brush or drag transaction before saving.")
+	if document.has_active_edit_gesture():
+		return fail("Finish the active edit gesture before saving.")
 	if not target.is_absolute_path() or target.get_extension().to_lower() != "bzmag" or exists(target):
 		return fail("Choose a new .bzmag file in an existing folder.")
 	if not document.package.check_sources():
@@ -470,8 +470,8 @@ static func basis_array(basis: Basis) -> Array:
 
 
 func export_native(document: Document, target: String) -> bool:
-	if document.has_active_edit_transaction():
-		return fail("Finish the active brush or drag transaction before exporting.")
+	if document.has_active_edit_gesture():
+		return fail("Finish the active edit gesture before exporting.")
 	if document.has_preview():
 		return fail("Apply or clear the terrain preview before exporting.")
 	target = target.simplify_path()
