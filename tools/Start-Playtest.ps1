@@ -24,6 +24,38 @@ $ErrorActionPreference = 'Stop'
 $preparedRuntime = $null
 $junctions = [System.Collections.Generic.List[string]]::new()
 
+function Invoke-BzmagPython([string[]] $PyArgs) {
+    if ($env:BZMAG_PYTHON -and (Test-Path -LiteralPath $env:BZMAG_PYTHON -PathType Leaf)) {
+        return (& $env:BZMAG_PYTHON @PyArgs)
+    }
+    $pyCmd = Get-Command python -ErrorAction SilentlyContinue
+    if ($pyCmd -and $pyCmd.Source -notlike '*\WindowsApps\python.exe') {
+        return (& $pyCmd.Source @PyArgs)
+    }
+    $py3Cmd = Get-Command python3 -ErrorAction SilentlyContinue
+    if ($py3Cmd -and $py3Cmd.Source -notlike '*\WindowsApps\python3.exe') {
+        return (& $py3Cmd.Source @PyArgs)
+    }
+    $pyLauncher = Get-Command py -ErrorAction SilentlyContinue
+    if ($pyLauncher) {
+        $null = & $pyLauncher.Source -3 --version 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            return (& $pyLauncher.Source -3 @PyArgs)
+        }
+    }
+    foreach ($regRoot in 'HKCU:\SOFTWARE\Python\PythonCore','HKLM:\SOFTWARE\Python\PythonCore') {
+        if (-not (Test-Path $regRoot)) { continue }
+        foreach ($verKey in (Get-ChildItem $regRoot -ErrorAction SilentlyContinue | Sort-Object PSChildName -Descending)) {
+            $inst = Get-ItemProperty (Join-Path $verKey.PSPath 'InstallPath') -ErrorAction SilentlyContinue
+            $exePath = if ($inst -and $inst.ExecutablePath) { [string]$inst.ExecutablePath } elseif ($inst -and $inst.'(default)') { Join-Path ([string]$inst.'(default)') 'python.exe' } else { '' }
+            if ($exePath -and (Test-Path -LiteralPath $exePath -PathType Leaf)) {
+                return (& $exePath @PyArgs)
+            }
+        }
+    }
+    throw 'Python 3 runtime not found on PATH (checked BZMAG_PYTHON, python, python3, py -3, and Python registry). Install Python 3 to convert 1196 BZN maps.'
+}
+
 function Clear-PreparedRuntime {
     if (-not $preparedRuntime) { return }
     $gameFolder = Get-Item -LiteralPath $preparedRuntime -Force -ErrorAction SilentlyContinue
@@ -174,7 +206,7 @@ if ($launchRoute -eq 'convert') {
     if (-not (Test-Path -LiteralPath $converter -PathType Leaf)) {
         throw "The VRV layout converter is missing at $converter."
     }
-    $probe = & python $converter inspect $Mission
+    $probe = Invoke-BzmagPython @($converter, 'inspect', $Mission)
     if ($LASTEXITCODE) { throw 'VRV could not identify this BZN layout.' }
     $layout = $probe | ConvertFrom-Json
 }
@@ -245,10 +277,10 @@ $bznCopy = Join-Path $pack $missionName
 if ($launchRoute -eq 'convert') {
     if ($layout.schema -ne '185') {
         $conversion = Join-Path $run 'migration'
-        & python $converter convert $bznCopy --to 185 --output-dir $conversion
+        Invoke-BzmagPython @($converter, 'convert', $bznCopy, '--to', '185', '--output-dir', $conversion)
         if ($LASTEXITCODE) { throw 'BZN layout review or conversion failed.' }
         Copy-Item -LiteralPath (Join-Path $conversion $missionName) -Destination $bznCopy -Force
-        $verify = & python $converter inspect $bznCopy
+        $verify = Invoke-BzmagPython @($converter, 'inspect', $bznCopy)
         if ($LASTEXITCODE) { throw 'The converted BZN could not be re-inspected.' }
         $verified = $verify | ConvertFrom-Json
         if ($verified.schema -ne '185') {

@@ -43,6 +43,7 @@ func _ready() -> void:
 
 	tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tabs.clip_tabs = true
 	add_child(tabs)
 
 	# --- Tab 1: Project Target Profile ---
@@ -54,6 +55,7 @@ func _ready() -> void:
 
 	var det_hdr := Label.new()
 	det_hdr.text = "Detected Map Evidence (non-destructive)"
+	det_hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	prof_tab.add_child(det_hdr)
 	detected_label.fit_content = true
 	detected_label.scroll_active = false

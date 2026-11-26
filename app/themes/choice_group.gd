@@ -48,7 +48,7 @@ func _init(columns: int = 0, expand_buttons: bool = false) -> void:
 	_outer.add_child(_header_row)
 
 	_filter_input.placeholder_text = "Filter options…"
-	_filter_input.custom_minimum_size.x = 130
+	_filter_input.custom_minimum_size.x = 96
 	_filter_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_filter_input.text_changed.connect(_on_filter_text_changed)
 	_header_row.add_child(_filter_input)
@@ -93,6 +93,10 @@ func add_item(label: String, _id: int = -1) -> void:
 	btn.disabled = disabled
 	if _expand:
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	elif label.length() > 22:
+		btn.clip_text = true
+		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		btn.custom_minimum_size.x = 172.0
 	btn.pressed.connect(_on_button_pressed.bind(idx))
 	_container.add_child(btn)
 	_buttons.append(btn)
