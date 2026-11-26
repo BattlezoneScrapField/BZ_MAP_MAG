@@ -38,6 +38,13 @@ Clean them as part of finishing any session, and opportunistically during long o
    via `Build-Desktop.ps1` and may be pruned. Suite evidence under `V:/_TEMP_/` is
    pruned only through `Clean-TempEvidence.ps1`, and only after its content is
    recorded in `docs/EVIDENCE.md`.
+5. Playtest profile isolation: `Start-Playtest.ps1` always reuses the single constant
+   `My Games\Battlezone Combat Commander\BZMAG_Playtest` profile (never per-run
+   `BZMAG-<32hex>` folders), and automatically cleans finished `build/BZMAG-*` /
+   `%TEMP%/bzm/BZMAG-*` runs. To remove legacy `BZMAG-<32hex>` profile folders from
+   older builds safely, run:
+   `powershell -NoProfile -ExecutionPolicy Bypass -File tools/Clean-PlaytestProfiles.ps1 -Apply`
+   (dry run by default; never touches `BZMAG_Playtest`, `VRV`, `pilots`, `saved`, or logs).
 
 ## Commands and fixed paths
 
