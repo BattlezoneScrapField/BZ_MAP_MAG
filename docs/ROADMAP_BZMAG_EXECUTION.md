@@ -20,7 +20,7 @@ slices (see below) which this ledger was created to own.
 |---|---|---|---|---|
 | R01 | Continuous readable terrain wire across camera angles | GREEN_FOCUSED | WP-002/004 | explicit `PRIMITIVE_LINES` chunk pass in `render/terrain_view.gd`; assertions in `tests/terrain_workflow.gd`; GPU probe `tests/wire_render_probe.gd` (256/256 chunks, 18.6% near / 45.0% far ink, no gap); open: LOD-1 density mismatch (~3.7 vs 7.4 px pitch), real-editor 1280x720 screenshot |
 | R02 | Independent typed layer domains, groups, Solo/Mute | NOT_STARTED | WP-042+ | capability matrix not written yet |
-| R03 | MMB value ladder keeps its rung on diagonal drags | NOT_STARTED | WP-033 | `themes/slider_field.gd` still re-evaluates rung per event |
+| R03 | MMB value ladder keeps its rung on diagonal drags | GREEN_FOCUSED | WP-033 | 13 px deliberate-rung hysteresis with a sticky dead band, end clamping, value+step in the overlay, one commit on release and exact cancel; focused oracle `tests/slider_ladder.gd`; open: real GUI gesture across Sculpt/Color/Fog/Water/Object fields |
 | R04 | No implementation words like `(Docked)` in labels | GREEN_FOCUSED | WP-032 | labels cleaned in `editor.gd`; label/popup regression scan in `tests/terrain_workflow.gd`; open: full user-string audit |
 | R05 | Object Browser Tiles with model thumbnails | NOT_STARTED | WP-030 | list-only today |
 | R06 | Bounded responsive toolbar, path combo not stretched | GREEN_FOCUSED | WP-032 | `path_list` 140 px, clipped, `fit_to_longest_item=false`; assertion in `tests/terrain_workflow.gd`; open: responsive/DPI screenshot matrix |
@@ -31,13 +31,13 @@ slices (see below) which this ledger was created to own.
 | R11 | Object click must not leave Terrain Brush active | GREEN_FOCUSED | WP-009/010 | `place_on_select` default on + persisted, one-click arms OBJECT_PLACE, and a translucent placement ghost follows the hovered sample (hidden on cancel/out-of-map); pinned in `tests/object_authoring.gd` and `tests/object_gestures.gd`; open: real GUI placement |
 | R12 | 2D view FPS collapse with many objects | GREEN_FOCUSED | WP-003/006/007/008 | cached view->base table (O(N^2) removed), marker cache, `TopCursor` overlay; focused numbers in `tests/top_view_perf.gd` (5.71 ms per 2000 lookups, 14.63 ms marker pass); open: P50/P95/P99 CSV and 3D-only comparison |
 | R13 | Docking anywhere; 2D under Attributes first | NOT_STARTED | WP-038/039 | fixed columns today |
-| R14 | Remove path from FileDialog Favorites | NOT_STARTED | WP-034 | |
-| R15 | Pages instead of Show More | NOT_STARTED | WP-028 | `PAGE_SIZE`/`visible_limit` still appended |
-| R16 | Human game names with ODF as secondary id | NOT_STARTED | WP-029 | `unitName` fallback exists, policy not finished |
+| R14 | Remove path from FileDialog Favorites | GREEN_FOCUSED | WP-034 | app-owned favorite folders persisted in user settings with Open/Remove; Remove edits the list only (never the filesystem), missing folders stay removable with a report, entries dedupe/bound at 12; OS-native pickers stay separate; focused oracle `tests/favorites.gd`; open: real dialog screenshot |
+| R15 | Pages instead of Show More | GREEN_FOCUSED | WP-028 | bounded 50/100/200 page model with first/prev/next/last, page indicator, keyboard paging, stable odf+mod selection across pages and off-page resolution; oracle in `tests/object_authoring.gd`; open: synthetic 0/1/boundary catalogs and 1000-entry latency |
+| R16 | Human game names with ODF as secondary id | GREEN_FOCUSED | WP-029 | rows/detail lead with a verified ODF unitName, keep the exact ODF secondary, append source mod on duplicate names and mark `no unitName` when only the stem exists; oracle in `tests/object_authoring.gd`; open: localization tables and GUI screenshot |
 | R17 | Visible textured 3D water + controls | IMPLEMENTING | WP-020/021/022 | world-anchored procedural water shader with drifting waves/normal, shared across blocks; panel labels it Approximate editor-only; height changes rebuild live; focused oracle `tests/water_preview.gd`; open: real WAT fixture screenshots, 2D/3D visual comparison, native WAT reimport after coverage edits |
 | R18 | Fog controls visibly affect the viewport | GREEN_FOCUSED | WP-023/024 | invalid Start>=End keeps the last valid depth fog and reports the exact rule; panel inline validation and explicit Swap repair; live preview debounced from control values; focused oracle `tests/fog_preview.gd`; open: same-camera GUI screenshots and native SKY reimport on changed fields |
 | R19 | Palette Manager with user palettes | NOT_STARTED | WP-040/041 | |
-| R20 | Primary tools promoted to the top shelf | NOT_STARTED | WP-031 | |
+| R20 | Primary tools promoted to the top shelf | GREEN_FOCUSED | WP-031 | `PrimaryToolShelf` with Brush/Shape/Sel-Move/Place/Path/Water/Nodes, single WorkspaceState truth, disabled reasons and arming feedback; focused oracle `tests/tool_shelf.gd`; open: theme/narrow-width screenshots and layout restore |
 | R21 | Terrain shader graph (typed DAG, bake) | NOT_STARTED | WP-048..053 | |
 | R22 | Deep non-destructive procedural layers | NOT_STARTED | WP-042+ | |
 | R23 | Shape preview survives edits; `Live [x]` | GREEN_FOCUSED | WP-025/026/027 | single Live toggle with 0.12 s debounce, recompute from committed heights, last-valid kept on invalid edit, owned-only clearing, one-Undo Apply, deterministic A→B→A; focused oracle `tests/shape_live.gd`; open: real GUI slider/mask test and Native TER after Apply |
@@ -64,5 +64,4 @@ slices (see below) which this ledger was created to own.
 3. WP-023/024: fog validation and live preview.
 4. WP-025/026/027: Shape `Live [x]` lifecycle.
 5. WP-020/021/022: real WAT fixture water visibility, screenshots and native reimport.
-6. WP-028/029/030/031/032/033/034: browser pagination, names, tiles, tool shelf,
-   ladder, favorites.
+6. WP-028/029/031/033/034 done (GREEN_FOCUSED); remaining W4: WP-030 tiles, WP-032 responsive/DPI matrix.

@@ -1,41 +1,53 @@
 # BZ_MAP_MAG roadmap checkpoint
 
-Updated: 2026-11-26 (night shift, after the W2 camera/object slice). Long form:
+Updated: 2026-11-26 (night shift, after the W1–W4 milestone). Long form:
 `docs/ROADMAP_BZMAG_EXECUTION.md`; roadmap contract:
 `audit/SAIHANDOFF_2_BZ_MAP_MAG_MULTIDAY_ROADMAP.md`.
 
 ## Live state
 
 - Branch `main`. Validated and committed slices:
-  - `860956c` W1/W2/W4 render+2D+browser slice (R01/R08/R12/R11/R04/R06).
-  - `6d7cd07` camera/input slice (R09/R10/R27/R28).
-  - `28026e4` object gestures (R07/R11/R26) with the placement ghost.
-- Untouched protected assets: `.recovery/`, `.saipen/`, `build/object-preview/`,
+  - `860956c` W1 render/2D/browser: R01 wire line pass, R08 alpha, R12 2D hot path,
+    R11 place-on-select, R04/R06 labels and path selector.
+  - `6d7cd07` camera/input: R09/R10/R27/R28 (default WASD, RTS, Insert/Back, Focus).
+  - `28026e4` object gestures: R07/R11/R26 (threshold, Alt+LMB rotate, group pivot,
+    placement ghost).
+  - `207a86c`+ clean desktop build and INTEGRATION PASS=12 on that tree.
+  - `c86ad0a` W3: R18 fog validation/live preview, R23 Shape `Live [x]`, R17
+    procedural water preview.
+  - `9259618` R15 pagination, `7cff1a6` R20 tool shelf, `2e5a4cd` R03 ladder
+    hysteresis, `4ef8ad0` R14 favorites, `acfb131` R16 human-first names, `580e00d`
+    responsive wrapping of the new rows.
+- Untouched protected assets: `.recovery/` (now in the machine-local
+  `.git/info/exclude`), `.saipen/`, `build/object-preview/`,
   `build/terrain_oracle.exe`, `map_references/`, installed game, VRV checkout.
 
-## Slice evidence
+## Evidence
 
-- Focused oracles on the committed tree: `app/tests/camera_views.gd`,
-  `app/tests/object_gestures.gd`, `app/tests/top_view_perf.gd` — all `FAILURES: 0`;
-  log hashes in `docs/EVIDENCE.md`.
-- Canonical: `tools/Test-Terrain.ps1` exit 0, three chained `FAILURES: 0` on the W2
-  tree (terrain/layout/autosave hashes in `docs/EVIDENCE.md`).
-- GPU: `app/tests/wire_render_probe.gd` frames for R01 (256/256 wire chunks, no
-  missing chunk, 18.6%/45.0% ink) in `V:/_TEMP_/bzmag-wire-probe/`.
+- `docs/EVIDENCE.md` carries the exact focused/canonical/GPU results and log
+  SHA-256s for every slice, including the INTEGRATION `PASS=12 FAIL=0` run on
+  `207a86c`.
+- Focused oracles now include `top_view_perf`, `wire_render_probe`, `camera_views`,
+  `object_gestures`, `fog_preview`, `shape_live`, `water_preview`, `tool_shelf`,
+  `slider_ladder`, `favorites`.
 
-## Known open parts (not defects hidden by this checkpoint)
+## Known open parts (honest)
 
-- R01/R08/R12/R10/R11/R26/R27/R28 are `GREEN_FOCUSED`, not `DONE`: real-editor
-  screenshots (1280×720), a real foliage asset comparison and a P50/P95/P99 CSV are
-  still missing.
-- R07/R09/R25 stay `IMPLEMENTING`: the full browse→place→drag→rotate→duplicate→
-  delete→Undo→BZN journey and BZCC Foreground/Background paint parity are not GUI
-  verified. The wire LOD-1 density mismatch (~3.7 vs 7.4 px pitch) is a quality item.
-- No PERFORMANCE, GUI, GAME or RELEASE level run for this tree.
+- Almost every touched R-ID is `GREEN_FOCUSED`, not `DONE`: no real GUI screenshot
+  session (1280×720), no PERFORMANCE run, no P50/P95/P99 CSV, no real foliage asset,
+  no same-camera fog/water comparison, no native SKY/WAT reimport after edited values.
+- W4 remaining: R05 Object Browser Tiles/thumbnails (WP-030) and the R06 responsive
+  DPI screenshot matrix (WP-032). R16 localization tables and R03 cross-domain GUI
+  traces remain open.
+- W5–W9 are not started: unified typed layers/groups (R02/R22), Node Studio UX (R24),
+  arbitrary docking/palettes (R13/R19), Shader Graph (R21).
+- No GAME/RELEASE run; no publication claim.
 
 ## NEXT EXACT SAFE ACTION
 
-Finish W3 in this order: WP-023/024 fog validation and live preview, WP-025/026/027
-Shape `Live [x]`, WP-020/021 water visibility and textured preview; each with a
-focused oracle, a canonical suite pass and a GUI/evidence note. Then W4 browser and
-toolbar slices.
+Start W5/W6, not R05 thumbnails first: the roadmap's dependency order puts the
+selected-entity model and typed layer capability matrix ahead of the large graph
+work. Concretely: write the per-domain layer capability matrix (WP-042), then the
+first non-destructive Slope/Shape layer proof-of-concept (WP-044). In parallel keep
+R05 tiles deferred with its concrete blocker (lazy NativeModels thumbnail queue and
+cache policy) documented in `docs/EDITOR_PARITY.md`.
