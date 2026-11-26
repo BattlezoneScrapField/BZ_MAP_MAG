@@ -334,10 +334,15 @@ func run() -> void:
 		and is_equal_approx(editor.scene_view.world_env.environment.fog_depth_begin, 180.0)
 		and is_equal_approx(editor.scene_view.world_env.environment.fog_depth_end, 520.0),
 		"W2/7 3D Approximate Editor Preview matches exact fogStart=180 and fogEnd=520 without silent clamp")
-	# Verify unusual source ordering (fogStart == fogEnd) in preview disables fog instead of silently clamping fogEnd = fogStart + 1
-	editor.scene_view.apply_environment_preview({"fogColor": [0.5, 0.5, 0.5, 1.0], "fogStart": 1000.0, "fogEnd": 1000.0}, true)
-	check(not editor.scene_view.world_env.environment.fog_enabled,
-		"W2 preview does not silently clamp fogStart==fogEnd into fogEnd=fogStart+1")
+	# Verify unusual source ordering (fogStart == fogEnd) never silently clamps
+	# fogEnd = fogStart + 1. The preview keeps the last valid range (180/520) and the
+	# status explains the refusal; the authored values are not rewritten.
+	var invalid_fog_preview: Dictionary = editor.scene_view.apply_environment_preview(
+		{"fogColor": [0.5, 0.5, 0.5, 1.0], "fogStart": 1000.0, "fogEnd": 1000.0}, true)
+	check(String(invalid_fog_preview.get("error", "")).contains("Fog Start must be below Fog End")
+		and is_equal_approx(editor.scene_view.world_env.environment.fog_depth_begin, 180.0)
+		and is_equal_approx(editor.scene_view.world_env.environment.fog_depth_end, 520.0),
+		"W2 preview does not silently clamp fogStart==fogEnd; it keeps the last valid range and reports the rule")
 	editor.scene_view.apply_environment_preview(editor.document.effective_environment(), true)
 	env_dlg.preview_check.button_pressed = false
 	check(not editor.scene_view.env_preview_enabled and not editor.scene_view.world_env.environment.fog_enabled,
