@@ -55,6 +55,11 @@ var preview_button: Button
 var keep_button: Button
 var discard_button: Button
 var viewport_button: Button
+var examples_button: Button
+var problems_button: Button
+var reset_button: Button
+var problems_box := VBoxContainer.new()
+var problems_label := Label.new()
 var preview_channel := ChoiceGroup.new(0)
 var attributes_panel := VBoxContainer.new()
 var loading := false
@@ -85,6 +90,12 @@ func _ready() -> void:
 	discard_button = button(actions, "Discard Draft", discard_draft)
 	discard_button.disabled = true
 	viewport_button = button(actions, "View 3D/2D", func(): viewport_requested.emit())
+	examples_button = button(actions, "Examples", load_example)
+	problems_button = button(actions, "Problems", show_problems)
+	reset_button = button(actions, "Reset Layer", reset_selected_layer)
+	examples_button.tooltip_text = "Load a known-good Noise → Height/RGB/Tile chain into the selected layer"
+	problems_button.tooltip_text = "List actionable problems: unconnected outputs, invalid parameters, stack errors"
+	reset_button.tooltip_text = "Reset the selected layer to the default chain"
 	for b in [preview_button, bake_button, keep_button, discard_button, viewport_button]:
 		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var spacer := Control.new()
@@ -116,6 +127,11 @@ func _ready() -> void:
 	preview_channel.item_selected.connect(func(_index): show_preview_channel())
 	view_row.add_child(preview_channel)
 
+	var output_hint := Label.new()
+	output_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	output_hint.text = "Outputs: Height (green) · RGB · Base Tile. Ports show typed sockets; select a node to edit it in Attributes."
+	add_child(output_hint)
+
 	# Full central GraphEdit
 	nodes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	nodes.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -131,6 +147,10 @@ func _ready() -> void:
 	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	message.text = "Connect Height, Color or Base Tile output. Preview around the terrain cursor."
 	add_child(message)
+	problems_box.visible = false
+	add_child(problems_box)
+	problems_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	problems_box.add_child(problems_label)
 
 	# Build Right-Inspector Node Attributes panel (hosted in AttributesInspector)
 	attributes_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -689,6 +709,84 @@ func make_graph() -> void:
 			label(node, description)
 			node.set_slot(row, not inputs.is_empty(), input_type, inks[input_type], has_output, output, inks[output])
 		nodes.add_child(node)
+
+
+## One-click guided example: a complete, valid Height + RGB + Base Tile chain with
+## meaningful parameters, so an uninstructed user can press Preview and see a result.
+func load_example() -> void:
+	if document == null or working.is_empty():
+		return
+	var item: Dictionary = working[selected]
+	item["enabled"] = true
+	item["opacity"] = 1.0
+	item["seed"] = 42.0
+	item["scale"] = 48.0
+	item["amplitude"] = 18.0
+	item["low"] = -50.0
+	item["high"] = 150.0
+	item["color_low"] = Terrain.rgb_word(Color(0.22, 0.28, 0.20))
+	item["color_high"] = Terrain.rgb_word(Color(0.55, 0.48, 0.33))
+	item["tile_low"] = 0
+	item["tile_high"] = 3
+	item["tile_height"] = 50.0
+	var links: Dictionary = item["links"].duplicate(true)
+	links[Graph.BLEND] = [Graph.INPUT, Graph.NOISE]
+	links[Graph.CLAMP] = [Graph.BLEND]
+	links[Graph.OUTPUT] = [Graph.CLAMP]
+	links[Graph.COLOR_RAMP] = [Graph.CLAMP]
+	links[Graph.COLOR_OUTPUT] = [Graph.COLOR_RAMP]
+	links[Graph.TILE_SELECT] = [Graph.CLAMP, ""]
+	links[Graph.TILE_OUTPUT] = [Graph.TILE_SELECT]
+	item["links"] = links
+	working[selected] = Graph.normalize_layer(item)
+	_mark_draft_mutated()
+	_load_layer_ui(selected, false)
+	problems_box.visible = false
+	set_message("Example chain: Height → Noise Δ (48 m, ±18 m) → Clamp → Height Output; RGB ramp → Color Output; Height → Tile Select → Base Tile. Press Preview, then Bake.")
+
+
+func reset_selected_layer() -> void:
+	if document == null or working.is_empty():
+		return
+	working[selected] = Graph.layer()
+	_mark_draft_mutated()
+	_load_layer_ui(selected, false)
+	problems_box.visible = false
+	set_message("Layer reset to the default Height → Noise → Clamp → Output chain. Preview when ready.")
+
+
+## Actionable diagnostics for the selected layer and the draft stack. Never a silent
+## no-op: an unconnected output or invalid parameter is named explicitly.
+func diagnostics() -> Array[String]:
+	var result: Array[String] = []
+	if document == null:
+		result.append("No map is open. Open a map before using the Node Graph.")
+		return result
+	var graph := Graph.new()
+	if not graph.validate_stack(working):
+		result.append("Stack: " + graph.error)
+	var item: Dictionary = working[selected] if selected >= 0 and selected < working.size() else {}
+	if not item.is_empty():
+		var links: Dictionary = item.get("links", {})
+		for output: String in [Graph.OUTPUT, Graph.COLOR_OUTPUT, Graph.TILE_OUTPUT]:
+			var row: Array = links.get(output, [])
+			if row.is_empty() or String(row[0]).is_empty():
+				result.append("%s is not connected; that channel will not be produced by this layer." % output)
+		if float(item.get("low", 0.0)) > float(item.get("high", 0.0)):
+			result.append("Clamp minimum is above maximum; fix Min H / Max H.")
+		if float(item.get("scale", 0.0)) <= 0.0:
+			result.append("Noise scale must be positive.")
+	if result.is_empty():
+		result.append("No problems: the selected layer's parameters are valid and Height, RGB and Base Tile outputs are connected.")
+	return result
+
+
+func show_problems() -> void:
+	var lines := diagnostics()
+	problems_label.text = "
+".join(lines)
+	problems_box.visible = true
+	set_message(lines[0])
 
 
 func load_layer(index: int) -> void:
