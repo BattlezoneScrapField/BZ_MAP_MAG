@@ -45,11 +45,10 @@ Updated: 2026-11-26 (night shift, after the W1–W4 milestone). Long form:
 
 ## NEXT EXACT SAFE ACTION
 
-WP-043, WP-044, WP-045 and the WP-046 read-only history filter are delivered.
-Continue with dependency-safe local reversal: compute an inverse/compensating
-transaction at the current head, check the dependency graph, push one normal global
-history entry, and refuse with a reason when a later layer depends on the change.
-Then extend ordering semantics with clamped/masked inter-layer composition and
-persist expanded/selected group state. Keep R05 tiles deferred with its concrete
-blocker (bounded NativeModels thumbnail queue and hash/profile cache policy)
-recorded in `docs/EDITOR_PARITY.md`.
+WP-043/044/045 and the WP-046 history filter plus dependency-safe local reversal are
+delivered. Continue with the remaining W8 semantics: clamped/masked inter-layer
+composition (documented math and bounds), expanded/selected group state in the
+workspace file, and then move to W6 Node Studio onboarding or W7 docking/palettes as
+the next dependency-ready epics. Keep R05 tiles deferred with its concrete blocker
+(bounded NativeModels thumbnail queue and hash/profile cache policy) recorded in
+`docs/EDITOR_PARITY.md`.
