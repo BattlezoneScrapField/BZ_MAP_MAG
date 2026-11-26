@@ -277,7 +277,8 @@ var _top_grayscale_state := false
 
 func _ready() -> void:
 	DisplayServer.window_set_min_size(Vector2i(640, 540))
-	RenderingServer.set_debug_generate_wireframes(true)
+	# The terrain wire is an explicit line pass (render/terrain_view.gd), so the engine
+	# no longer has to build a wireframe index buffer for every mesh it creates.
 	var settings := ConfigFile.new()
 	settings.load(settings_path)
 	theme_slug = String(settings.get_value("ui", "theme", Wintage.DEFAULT_THEME))
@@ -285,6 +286,7 @@ func _ready() -> void:
 		theme_slug = Wintage.DEFAULT_THEME
 	ui_compact = bool(settings.get_value("ui", "compact", false))
 	ui_font_size = clampi(int(settings.get_value("ui", "font_size", 12)), 10, 24)
+	object_browser.place_on_select = bool(settings.get_value("ui", "place_on_select", true))
 	var colors := Wintage.palette(theme_slug)
 	theme = Wintage.make(colors, ui_font_size, ui_compact)
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -401,8 +403,8 @@ func _build_top_bar(parent: Control) -> void:
 	])
 	_add_menu(bar, "Terrain", [
 		["Terrain Brush (Alt+H)", activate_terrain_brush],
-		["Slope Studio (Docked)", open_slope_studio],
-		["Shape Terrain (Docked)", open_terrain_tools],
+		["Slope Studio", open_slope_studio],
+		["Shape Terrain", open_terrain_tools],
 		["Procedural Layers / Nodes", open_studio],
 		["Water Editor", toggle_water_edit],
 	])
@@ -644,7 +646,7 @@ func _build_settings_workspace_page() -> void:
 	paths.add_theme_constant_override("separation", 5)
 	pad.add_child(paths)
 
-	add_label(paths, "Workspace, Paths & Playtest Settings (Docked — No Modal Popup)")
+	add_label(paths, "Workspace, Paths & Playtest")
 	add_label(paths, "Battlezone installation folder")
 	add_folder_field(paths, game_path, game_picker, "Select the Battlezone installation folder")
 	add_label(paths, "VRV source folder (optional 1196 converter and VSR assets)")
@@ -950,6 +952,11 @@ func _wire_workspace_signals() -> void:
 	object_browser.entry_selected.connect(func(_entry: Dictionary):
 		if workspace_state.left_tab == WorkspaceState.LeftTab.ASSETS:
 			workspace_state.set_inspector_context(WorkspaceState.InspectorContext.OBJECT_BROWSER))
+	object_browser.place_on_select_changed.connect(func(on: bool):
+		var store := ConfigFile.new()
+		store.load(settings_path)
+		store.set_value("ui", "place_on_select", on)
+		store.save(settings_path))
 	object_attributes.updated.connect(func(msg: String):
 		scene_tree.request_rebuild()
 		sync_actions()
@@ -1448,9 +1455,14 @@ func add_camera_toolbar(parent: Control) -> void:
 	move_objects_button.toggle_mode = true
 	move_path_button = add_button(parent, "Move Pt", path_tool_changed, "Drag AI path points in 2D/3D")
 	move_path_button.toggle_mode = true
-	path_list.custom_minimum_size.x = 84
-	path_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	path_list.tooltip_text = "Display a native BZN path in both views"
+	# An OptionButton sizes itself to its longest item, so one long native path name
+	# stretched this selector across the toolbar. Bound it and clip the readout.
+	path_list.fit_to_longest_item = false
+	path_list.clip_text = true
+	path_list.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	path_list.custom_minimum_size = Vector2(140, 0)
+	path_list.size_flags_horizontal = Control.SIZE_FILL
+	path_list.tooltip_text = "Display a native BZN path in both views (the list shows full names)"
 	path_list.add_item("Path overlay")
 	path_list.disabled = true
 	path_list.item_selected.connect(select_path)
@@ -3287,8 +3299,9 @@ func set_cursor(point: Vector2) -> void:
 		return
 	cursor = point
 	var brush_point := Vector2(-1, -1) if move_path_button.button_pressed or object_tool.active or painting_water_active() or workspace_state.active_tool in [WorkspaceState.Tool.SLOPE, WorkspaceState.Tool.OBJECT_PLACE] else point
+	# Cursor motion repaints only the footprint overlay; the raster and the object
+	# markers are untouched (see render/top_view.gd and render/top_cursor.gd).
 	top.cursor = brush_point
-	top.queue_redraw()
 	scene_view.show_cursor(brush_point)
 	if point.x >= 0:
 		last_cursor = point

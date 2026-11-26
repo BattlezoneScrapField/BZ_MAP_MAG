@@ -2,6 +2,12 @@ extends Node3D
 
 const Assets := preload("res://formats/native_assets.gd")
 
+const ALPHA_IGNORE := 0
+const ALPHA_CUTOUT := 1
+const ALPHA_BLENDED := 2
+const CUTOUT_THRESHOLD := 0.5
+const ALPHA_SAMPLE_BUDGET := 4096
+
 var materials := {}
 var models := {}
 var instances := {}
@@ -165,8 +171,52 @@ func material_for(name: String, diffuse: Color, textures: Dictionary) -> Standar
 		if texture != null and not texture.is_empty():
 			result.albedo_texture = ImageTexture.create_from_image(texture)
 			result.albedo_color = Color.WHITE
+			# A texture whose alpha was ignored was drawn against an opaque black
+			# matte: every cutout leaf and grass card rendered as a black rectangle.
+			apply_alpha_mode(result, texture)
 	materials[key] = result
 	return result
+
+
+## Classifies a decoded texture so cutouts are discarded and truly translucent
+## surfaces are blended; opaque textures keep the opaque path unchanged.
+static func alpha_mode(image: Image) -> int:
+	var detected := image.detect_alpha()
+	if detected == Image.ALPHA_NONE:
+		return ALPHA_IGNORE
+	if detected == Image.ALPHA_BIT:
+		return ALPHA_CUTOUT
+	var rgba := image
+	if rgba.get_format() != Image.FORMAT_RGBA8:
+		rgba = image.duplicate()
+	rgba.convert(Image.FORMAT_RGBA8)
+	var data := rgba.get_data()
+	var total := data.size() / 4
+	if total <= 0:
+		return ALPHA_CUTOUT
+	var stride := maxi(1, total / ALPHA_SAMPLE_BUDGET)
+	var partial := 0
+	var samples := 0
+	var index := 0
+	while index < total:
+		var value := data[index * 4 + 3]
+		if value > 8 and value < 247:
+			partial += 1
+		samples += 1
+		index += stride
+	# A cutout sheet has hard edges, so sampled alpha is almost always 0 or 255.
+	return ALPHA_BLENDED if partial * 20 > samples else ALPHA_CUTOUT
+
+
+static func apply_alpha_mode(material: StandardMaterial3D, image: Image) -> void:
+	match alpha_mode(image):
+		ALPHA_CUTOUT:
+			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			material.alpha_scissor_threshold = CUTOUT_THRESHOLD
+			material.alpha_antialiasing_mode = BaseMaterial3D.ALPHA_ANTIALIASING_OFF
+		ALPHA_BLENDED:
+			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			material.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 
 func diffuse_binding(name: String, textures: Dictionary) -> String:

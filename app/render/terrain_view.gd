@@ -37,6 +37,11 @@ var tile_material: ShaderMaterial
 var tile_maps := {}
 var textures_visible := false
 var meshes := {}
+# Terrain wire is an explicit line pass. The engine debug wireframe drew chunks that
+# were rebuilt after bind as filled surfaces, which is the fragmented wire the user saw.
+var wire_enabled := false
+var wire_meshes := {}
+var wire_material := StandardMaterial3D.new()
 var chunk_steps := {}
 var brush_focus := Vector2(-1, -1)
 var lod_rebuilds_last := 0
@@ -46,6 +51,7 @@ var lod_pending_count := 0
 var total_chunk_rebuilds := 0
 var _last_lod_cam_sample := Vector2(INF, INF)
 var _last_lod_brush := Vector2(INF, INF)
+var _last_lod_distance := 0.0
 var _index_cache := {}
 var _chunk_buffers := {}
 var _cursor_mesh := ImmediateMesh.new()
@@ -85,6 +91,10 @@ func _ready() -> void:
 	terrain_material.vertex_color_use_as_albedo = true
 	terrain_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	terrain_material.roughness = 1
+	wire_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wire_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	wire_material.disable_fog = true
+	wire_material.albedo_color = palette.get("borderHighlight", Color.WHITE)
 	world.add_child(marker)
 	_mask_selection_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_mask_selection_material.albedo_color = palette["borderHighlight"]
@@ -183,12 +193,17 @@ func bind(value: Document) -> void:
 		mesh.hide()
 		mesh.queue_free()
 	meshes.clear()
+	for mesh: MeshInstance3D in wire_meshes.values():
+		mesh.hide()
+		mesh.queue_free()
+	wire_meshes.clear()
 	chunk_steps.clear()
 	lod_queue.clear()
 	lod_pending_count = 0
 	lod_revision += 1
 	_last_lod_cam_sample = Vector2(INF, INF)
 	_last_lod_brush = Vector2(INF, INF)
+	_last_lod_distance = 0.0
 	brush_focus = Vector2(-1, -1)
 	set_process(false)
 	var terrain := document.package.terrain
@@ -279,18 +294,25 @@ func schedule_lod(force := false) -> int:
 		return 0
 	var terrain := document.package.terrain
 	var cam_sample := Vector2(center.x, center.z) / terrain.SPACING - Vector2(terrain.origin)
+	var zoomed := _last_lod_distance > 0.0 and absf(log(distance / _last_lod_distance)) >= 0.18
 	if not force and _last_lod_cam_sample.is_finite():
 		var cam_moved := cam_sample.distance_squared_to(_last_lod_cam_sample) >= float(CHUNK * CHUNK) * 0.0625
 		var brush_moved := (brush_focus.x >= 0.0) != (_last_lod_brush.x >= 0.0) or (brush_focus.x >= 0.0 and brush_focus.distance_squared_to(_last_lod_brush) >= float(CHUNK * CHUNK) * 0.0625)
-		if not cam_moved and not brush_moved:
+		if not cam_moved and not brush_moved and not zoomed:
 			return lod_queue.size()
 	_last_lod_cam_sample = cam_sample
+	_last_lod_distance = distance
 	_last_lod_brush = brush_focus
 	lod_revision += 1
 	var queued: Array[Vector2i] = []
 	for start: Vector2i in meshes:
 		var wanted := desired_lod_step(start)
 		if int(chunk_steps.get(start, -1)) != wanted:
+			queued.append(start)
+	# Wire density follows the camera distance, so a zoom step rebuilds the line pass
+	# even where the terrain LOD step did not change.
+	if zoomed and wire_enabled and queued.is_empty():
+		for start: Vector2i in meshes:
 			queued.append(start)
 	if queued.is_empty():
 		lod_queue.clear()
@@ -497,6 +519,9 @@ func build_chunk(start: Vector2i, step_override: int = 0) -> void:
 		world.add_child(instance)
 		meshes[start] = instance
 	meshes[start].mesh = mesh
+	meshes[start].visible = not wire_enabled
+	if wire_enabled:
+		_update_chunk_wire(start, step, points, nx, nz)
 	total_chunk_rebuilds += 1
 
 
@@ -568,7 +593,93 @@ func fly_step(forward: float, side: float, rise: float, delta: float) -> void:
 
 
 func set_wireframe(enabled: bool) -> void:
-	viewport.debug_draw = Viewport.DEBUG_DRAW_WIREFRAME if enabled else Viewport.DEBUG_DRAW_DISABLED
+	if wire_enabled == enabled:
+		return
+	wire_enabled = enabled
+	wire_material.albedo_color = palette.get("borderHighlight", Color.WHITE)
+	for start: Vector2i in meshes:
+		meshes[start].visible = not enabled
+	if enabled:
+		# Wire is built from the same chunk/LOD grid as the solid surface, once per
+		# rebuild, so it survives every camera move, LOD step and chunk border.
+		for start: Vector2i in meshes:
+			build_chunk(start)
+	else:
+		for mesh: MeshInstance3D in wire_meshes.values():
+			mesh.hide()
+
+
+## Terrain samples per screen pixel at the focus plane; the wire uses it to keep its
+## lines readable instead of collapsing into a solid sheet or a pixel-noise field.
+func samples_per_pixel() -> float:
+	if document == null or viewport.size.y <= 0.0:
+		return 1.0
+	var world_span := 0.0
+	if camera.projection == Camera3D.PROJECTION_ORTHOGONAL:
+		world_span = camera.size
+	else:
+		world_span = 2.0 * distance * tan(deg_to_rad(camera.fov) * 0.5)
+	if not is_finite(world_span) or world_span <= 0.0:
+		return 1.0
+	return (world_span / maxf(0.01, document.package.terrain.SPACING)) / float(viewport.size.y)
+
+
+func wire_decimation(step: int) -> int:
+	if step <= 0:
+		return 1
+	var per_pixel := samples_per_pixel()
+	if not is_finite(per_pixel) or per_pixel <= 0.0:
+		return 1
+	# A ~4 px pitch reads as a grid at every zoom and LOD; a 2 px pitch of one-pixel
+	# lines merges into a solid sheet on a fine chunk.
+	return clampi(int(ceil((4.0 * per_pixel) / float(step))), 1, 16)
+
+
+func _update_chunk_wire(start: Vector2i, step: int, points: PackedVector3Array, nx: int, nz: int) -> void:
+	var instance: MeshInstance3D = wire_meshes.get(start)
+	if instance == null:
+		instance = MeshInstance3D.new()
+		world.add_child(instance)
+		wire_meshes[start] = instance
+	if nx < 2 or nz < 2:
+		instance.hide()
+		return
+	var stride := wire_decimation(step)
+	var lines := PackedInt32Array()
+	# Horizontal grid lines, decimated so neighbours stay about four pixels apart.
+	for j in nz:
+		var row := j * nx
+		var i := 0
+		while i < nx - 1:
+			var step_to := mini(i + stride, nx - 1)
+			lines.append(row + i)
+			lines.append(row + step_to)
+			i = step_to
+	# Vertical grid lines on the same decimated columns.
+	var columns: Array[int] = []
+	var column := 0
+	while column < nx - 1:
+		columns.append(column)
+		column = mini(column + stride, nx - 1)
+	columns.append(nx - 1)
+	for j in nz:
+		var row := j * nx
+		var below_row := mini(j + stride, nz - 1)
+		if below_row == j:
+			continue
+		var below := below_row * nx
+		for column_index: int in columns:
+			lines.append(row + column_index)
+			lines.append(below + column_index)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = points
+	arrays[Mesh.ARRAY_INDEX] = lines
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, arrays)
+	mesh.surface_set_material(0, wire_material)
+	instance.mesh = mesh
+	instance.show()
 
 
 func show_vertex_colors(enabled: bool) -> void:

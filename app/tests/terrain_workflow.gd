@@ -17,6 +17,7 @@ const Package := preload("res://formats/map_package.gd")
 const VrvShapes := preload("res://core/vrv_shapes.gd")
 const Wintage := preload("res://themes/wintage.gd")
 const NativeAssets := preload("res://formats/native_assets.gd")
+const ObjectBrowser := preload("res://tools/object_browser.gd")
 
 var failures := 0
 
@@ -29,6 +30,31 @@ func check(condition: bool, description: String) -> void:
 	if not condition:
 		failures += 1
 		printerr("FAIL: " + description)
+
+
+## Wire mode must own a line surface for every terrain chunk, with the solid
+## surface hidden; a partially converted chunk set is the fragmented wire defect.
+func _wire_chunks_visible(view) -> bool:
+	if view.wire_meshes.is_empty() or view.wire_meshes.size() != view.meshes.size():
+		return false
+	for start: Vector2i in view.wire_meshes:
+		var wire: MeshInstance3D = view.wire_meshes[start]
+		if not wire.visible or wire.mesh == null or wire.mesh.get_surface_count() != 1:
+			return false
+		if wire.mesh.surface_get_primitive_type(0) != Mesh.PRIMITIVE_LINES:
+			return false
+		if view.meshes[start].visible:
+			return false
+	return true
+
+
+func _solid_chunks_visible(view) -> bool:
+	if view.meshes.is_empty():
+		return false
+	for start: Vector2i in view.meshes:
+		if not view.meshes[start].visible:
+			return false
+	return true
 
 
 func run() -> void:
@@ -528,7 +554,10 @@ func test_brush_controls(editor: Control) -> void:
 	editor.brush_panel.pressure_buttons[2].pressed.emit()
 	check(editor.brush_panel.pressure == 50, "pressure button sets 50 percent without typing")
 	editor.show_wire(true)
-	check(editor.scene_view.viewport.debug_draw == Viewport.DEBUG_DRAW_WIREFRAME, "Wire displays terrain wireframe")
+	check(editor.scene_view.wire_enabled and _wire_chunks_visible(editor.scene_view),
+		"Wire displays a terrain line pass for every chunk")
+	check(editor.scene_view.viewport.debug_draw == Viewport.DEBUG_DRAW_DISABLED,
+		"Wire no longer depends on the engine debug wireframe draw")
 	editor.show_wire(false)
 	editor.scene_view.set_view(true)
 	check(editor.scene_view.camera.projection == Camera3D.PROJECTION_ORTHOGONAL, "Top switches to orthographic camera")
@@ -1600,8 +1629,9 @@ func test_adaptive_terrain_lod() -> void:
 	check(int(info["resolution_m"]) == 2 and absf(float(info["height"]) - 118.0) < 0.01,
 		"exact-height inspection reports 2 m LOD and exact native sample height")
 	editor.scene_view.set_wireframe(true)
-	check(editor.scene_view.viewport.debug_draw == Viewport.DEBUG_DRAW_WIREFRAME, "wireframe toggle activates")
+	check(editor.scene_view.wire_enabled and _wire_chunks_visible(editor.scene_view), "wireframe toggle activates")
 	editor.scene_view.set_wireframe(false)
+	check(not editor.scene_view.wire_enabled and _solid_chunks_visible(editor.scene_view), "Solid restores the terrain surface")
 
 	var frame_started := Time.get_ticks_usec()
 	await process_frame
@@ -2767,6 +2797,23 @@ func test_hold_ui_font_playtest(editor: Control, brave_source: String, blank_sou
 	var obrowser = editor.object_browser
 	check(obrowser.is_visible_in_tree() and not obrowser.catalog_entries.is_empty(),
 		"Object Browser docked Assets panel populates catalog cleanly: size=%s count=%d" % [str(obrowser.size), obrowser.catalog_entries.size()])
+	check(obrowser.place_on_select_button.button_pressed and obrowser.place_on_select,
+		"Object Browser defaults to arming placement on a single catalog click")
+	check(not editor.path_list.fit_to_longest_item and editor.path_list.custom_minimum_size.x <= 160.0,
+		"Path selector stays bounded instead of stretching across the toolbar (min width %.0f)" % editor.path_list.custom_minimum_size.x)
+	var docked_labels: Array[String] = []
+	for node in editor.find_children("*", "Label", true, false):
+		var label_text := (node as Label).text
+		if "Docked" in label_text or "No Modal Popup" in label_text:
+			docked_labels.append(label_text)
+	for node in editor.find_children("*", "PopupMenu", true, false):
+		var popup := node as PopupMenu
+		for item_index in popup.item_count:
+			var item_text := popup.get_item_text(item_index)
+			if "Docked" in item_text or "No Modal Popup" in item_text:
+				docked_labels.append(item_text)
+	check(docked_labels.is_empty(),
+		"No user-facing label describes the internal docking implementation: %s" % str(docked_labels))
 	if DisplayServer.get_name() != "headless":
 		await process_frame
 		await RenderingServer.frame_post_draw

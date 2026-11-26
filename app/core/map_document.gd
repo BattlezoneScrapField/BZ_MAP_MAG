@@ -56,6 +56,12 @@ var object_label_edits := {}
 var object_odf_edits := {}
 var object_additions: Array = []
 var object_removals := {}
+# View indices are resolved through a cached list of surviving base objects. Rebuilding
+# that list per lookup made every object query O(N) and every marker pass O(N^2);
+# the cache is invalidated by every removal-set mutation (see _invalidate_object_views).
+var _object_view_bases := PackedInt32Array()
+var _object_view_bases_valid := false
+var _object_view_bases_count := -1
 var next_object_id := 1
 var water_edits := {}
 var water_heights := {}
@@ -296,6 +302,7 @@ func open(path: String) -> bool:
 	object_edits = {}
 	object_additions = []
 	object_removals = {}
+	_invalidate_object_views()
 	next_object_id = 1
 	water_edits = {}
 	water_heights = {}
@@ -2848,6 +2855,7 @@ func apply_history(change: Dictionary, direction: String) -> void:
 			object_removals[base] = true
 		else:
 			object_removals.erase(base)
+		_invalidate_object_views()
 		objects_changed.emit()
 	elif change.has("material"):
 		apply_materials(change["material"], change[direction])
@@ -3615,9 +3623,8 @@ func read_saved_basis(values: Variant) -> Basis:
 
 func object_entries() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	for index in package.objects.size():
-		if not object_removals.has(index):
-			result.append({"base": index})
+	for base in _surviving_object_bases():
+		result.append({"base": base})
 	for slot in object_additions.size():
 		result.append({"added": slot})
 	return result
@@ -3707,11 +3714,32 @@ func object_count() -> int:
 	return package.objects.size() - object_removals.size() + object_additions.size()
 
 
+func _surviving_object_bases() -> PackedInt32Array:
+	if _object_view_bases_valid and _object_view_bases_count == package.objects.size():
+		return _object_view_bases
+	_object_view_bases.clear()
+	for index in package.objects.size():
+		if not object_removals.has(index):
+			_object_view_bases.append(index)
+	_object_view_bases_count = package.objects.size()
+	_object_view_bases_valid = true
+	return _object_view_bases
+
+
+func _invalidate_object_views() -> void:
+	_object_view_bases_valid = false
+
+
 func object_entry(view: int) -> Dictionary:
 	if view < 0:
 		return {}
-	var entries := object_entries()
-	return entries[view] if view < entries.size() else {}
+	var bases := _surviving_object_bases()
+	if view < bases.size():
+		return {"base": bases[view]}
+	var slot := view - bases.size()
+	if slot >= 0 and slot < object_additions.size():
+		return {"added": slot}
+	return {}
 
 
 func object_is_added(view: int) -> bool:
@@ -3866,6 +3894,7 @@ func _apply_profile_conversion(state: Dictionary) -> void:
 	profile_explicit = bool(state["explicit"])
 	object_odf_edits = (state["odf_edits"] as Dictionary).duplicate()
 	object_removals = (state["removals"] as Dictionary).duplicate()
+	_invalidate_object_views()
 	has_mission_dll_override = bool(state.get("has_dll", false))
 	mission_dll_override = String(state.get("dll", ""))
 	objects_changed.emit()
@@ -4169,6 +4198,7 @@ func remove_object(view: int) -> bool:
 
 func remove_base_object(base: int, announce: bool) -> void:
 	object_removals[base] = true
+	_invalidate_object_views()
 	if announce:
 		objects_changed.emit()
 

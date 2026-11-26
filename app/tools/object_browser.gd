@@ -49,6 +49,7 @@ signal place_requested(odf: String, team: int, template_view: int, is_native_new
 signal place_at_cursor_requested(odf: String, team: int, template_view: int, is_native_new: bool)
 signal status_message(text: String)
 signal entry_selected(entry: Dictionary)
+signal place_on_select_changed(enabled: bool)
 
 var document: Document
 var registry: ModRegistry
@@ -83,6 +84,8 @@ var capability_label := Label.new()
 var team_field := SliderField.new()
 var place_mode_button := Button.new()
 var place_cursor_button := Button.new()
+var place_on_select_button := CheckButton.new()
+var place_on_select := true
 var _rebuilding := false
 
 
@@ -128,7 +131,7 @@ func _ready() -> void:
 	item_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	item_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	item_list.custom_minimum_size.y = 140
-	item_list.item_selected.connect(func(_i: int): update_selection_detail())
+	item_list.item_selected.connect(_on_item_selected)
 	item_list.item_activated.connect(func(_i: int): request_place_mode())
 	add_child(item_list)
 
@@ -164,6 +167,14 @@ func _ready() -> void:
 	place_cursor_button.tooltip_text = "Place immediately at current terrain cursor or map center"
 	place_cursor_button.pressed.connect(request_place_at_cursor)
 	quick_place.add_child(place_cursor_button)
+
+	place_on_select_button.text = "Place on select"
+	place_on_select_button.tooltip_text = "A single click on a catalog entry arms placement at once (Shift+click keeps placing, Esc cancels)"
+	place_on_select_button.button_pressed = place_on_select
+	place_on_select_button.toggled.connect(func(on: bool):
+		place_on_select = on
+		place_on_select_changed.emit(on))
+	quick_place.add_child(place_on_select_button)
 
 	# Detail panel (mounted inside Right Attributes Inspector OBJECT_BROWSER context!)
 	detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -534,6 +545,14 @@ func inspect_entry_capabilities(entry: Dictionary) -> Dictionary:
 		"placement": place_st,
 		"depInfo": dep_info,
 	}
+
+
+func _on_item_selected(_index: int) -> void:
+	update_selection_detail()
+	# The user picks an asset to place it: arming the tool here removes the hidden
+	# double-click step that left the Terrain Brush owning the next click.
+	if place_on_select:
+		request_place_mode()
 
 
 func update_selection_detail() -> void:

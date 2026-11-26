@@ -102,6 +102,35 @@ func run() -> void:
 		"Object Browser search finds uepool01 by display name 'Biometal'")
 	browser.search_box.text = ""
 	browser.rebuild_list()
+
+	# SAIHANDOFF-45 R11: a single click on a placeable row arms placement itself. The
+	# old flow needed a double click or the Place button and left the Terrain Brush
+	# owning the next viewport click.
+	var placeable_row := -1
+	for row_index in browser.item_list.item_count:
+		var row_meta := int(browser.item_list.get_item_metadata(row_index))
+		if row_meta >= 0 and row_meta < browser.filtered_entries.size() and String(browser.filtered_entries[row_meta]["placement"]) == ObjectBrowser.PLACE_ENABLED:
+			placeable_row = row_index
+			break
+	check(placeable_row >= 0, "R11: catalog exposes a placeable row inside the first page")
+	if placeable_row >= 0:
+		var row_odf := String(browser.filtered_entries[int(browser.item_list.get_item_metadata(placeable_row))]["odf"])
+		browser.place_on_select = true
+		browser.item_list.select(placeable_row)
+		browser.item_list.item_selected.emit(placeable_row)
+		await process_frame
+		check(not editor.pending_place_spec.is_empty() and String(editor.pending_place_spec.get("odf", "")) == row_odf,
+			"R11: one catalog click arms OBJECT_PLACE for %s" % row_odf)
+		check(editor.workspace_state.active_tool == editor.workspace_state.Tool.OBJECT_PLACE,
+			"R11: one catalog click switches the tool out of the terrain brush")
+		editor.cancel_place_object(false)
+		browser.place_on_select = false
+		browser.item_list.select(placeable_row)
+		browser.item_list.item_selected.emit(placeable_row)
+		await process_frame
+		check(editor.pending_place_spec.is_empty(),
+			"R11: with Place on select off a catalog click only inspects the entry")
+		browser.place_on_select = true
 	browser.hide()
 
 	# Step 3: Refusal on unverified new class (NEVER generic blob!)

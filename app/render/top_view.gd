@@ -2,15 +2,52 @@ extends Control
 
 const Document := preload("res://core/map_document.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
+const TopCursor := preload("res://render/top_cursor.gd")
 const TILE := 64
 const STRIDE := 2
 
-var document: Document
+var document: Document:
+	set(value):
+		if document != null:
+			if document.objects_changed.is_connected(_invalidate_markers):
+				document.objects_changed.disconnect(_invalidate_markers)
+			if document.object_moved.is_connected(_on_object_moved):
+				document.object_moved.disconnect(_on_object_moved)
+		document = value
+		_markers_valid = false
+		if document != null:
+			document.objects_changed.connect(_invalidate_markers)
+			document.object_moved.connect(_on_object_moved)
 var tiles := {}
 var _tile_images := {}
-var cursor := Vector2(-1, -1)
-var radius_m := 32.0
-var square_brush := false
+# Pointer motion repaints only the overlay: rebuilding the raster and the object
+# marker pass for every mouse event was the dominant 3D+2D frame cost.
+var cursor: Vector2 = Vector2(-1, -1):
+	set(value):
+		if cursor == value:
+			return
+		cursor = value
+		if _cursor_overlay != null:
+			_cursor_overlay.queue_redraw()
+var radius_m: float = 32.0:
+	set(value):
+		if radius_m == value:
+			return
+		radius_m = value
+		if _cursor_overlay != null:
+			_cursor_overlay.queue_redraw()
+var square_brush: bool = false:
+	set(value):
+		if square_brush == value:
+			return
+		square_brush = value
+		if _cursor_overlay != null:
+			_cursor_overlay.queue_redraw()
+var _cursor_overlay: Control
+var _marker_world := PackedVector3Array()
+var _marker_pool_ref := PackedInt32Array()
+var _marker_pool_hint := PackedByteArray()
+var _markers_valid := false
 var palette: Dictionary
 var path_overlay := {}
 var extra_paths: Array[Dictionary] = []
@@ -25,6 +62,42 @@ var object_preview := Vector3.INF
 var preview_layer := Terrain.Layer.HEIGHT
 var preview_tile_lane := 0
 var mask_selection := Rect2i()
+
+
+func _ready() -> void:
+	if _cursor_overlay == null:
+		_cursor_overlay = TopCursor.new()
+		add_child(_cursor_overlay)
+		_cursor_overlay.host = self
+
+
+func _on_object_moved(_view: int) -> void:
+	_markers_valid = false
+	queue_redraw()
+
+
+func _invalidate_markers() -> void:
+	_markers_valid = false
+	queue_redraw()
+
+
+## Object world positions and marker classes are resolved once per document change,
+## never per pointer event; the draw pass only maps them to screen pixels.
+func _resolve_markers() -> void:
+	if _markers_valid and _marker_world.size() == document.object_count():
+		return
+	_marker_world.clear()
+	_marker_pool_ref.clear()
+	_marker_pool_hint.clear()
+	var count := document.object_count()
+	_marker_world.resize(count)
+	_marker_pool_ref.resize(count)
+	_marker_pool_hint.resize(count)
+	for index in count:
+		_marker_world[index] = document.object_position(index)
+		_marker_pool_ref[index] = document.object_pool_reference(index)
+		_marker_pool_hint[index] = 1 if "pool" in document.object_odf(index).to_lower() else 0
+	_markers_valid = true
 
 
 func bind(value: Document) -> void:
@@ -165,12 +238,13 @@ func _draw() -> void:
 		var group_delta := Vector3.ZERO
 		if move_objects and selected_object >= 0 and object_preview.is_finite():
 			group_delta = object_preview - document.object_position(selected_object)
-		for index in document.object_count():
+		_resolve_markers()
+		for index in _marker_world.size():
 			var selected: bool = sel_set.has(index)
-			var world := (document.object_position(index) + group_delta) if (selected and object_preview.is_finite()) else document.object_position(index)
+			var world := (_marker_world[index] + group_delta) if (selected and object_preview.is_finite()) else _marker_world[index]
 			var pixel := path_point_pixel(Vector2(world.x, world.z))
 			if rect.has_point(pixel):
-				var pool := pools.has(document.object_pool_reference(index)) or ("pool" in document.object_odf(index).to_lower())
+				var pool := pools.has(_marker_pool_ref[index]) or _marker_pool_hint[index] == 1
 				var radius := 6.0 if selected else (4.0 if pool else 1.5)
 				draw_circle(pixel, radius, palette["accentTeal"] if selected else palette["borderHighlight"], not pool and not selected)
 	for secondary: Dictionary in extra_paths:
@@ -195,11 +269,5 @@ func _draw() -> void:
 			if path_overlay["type"] == 2:
 				points.append(points[0])
 			draw_polyline(points, palette["borderHighlight"], 1.0)
-	if cursor.x >= 0:
-		var center := rect.position + cursor * pixel_scale
-		var radius := radius_m / document.package.terrain.SPACING * pixel_scale.x
-		if square_brush:
-			draw_rect(Rect2(center - Vector2.ONE * radius, Vector2.ONE * radius * 2), palette["borderHighlight"], false, 1.0)
-		else:
-			draw_arc(center, radius, 0, TAU, 48, palette["borderHighlight"], 1.0)
-		draw_circle(center, 2, palette["borderHighlight"])
+	# The brush footprint lives in the cursor overlay (see top_cursor.gd) so pointer
+	# motion never repaints the tiles or the object markers.
