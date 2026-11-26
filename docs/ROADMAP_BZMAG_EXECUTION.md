@@ -24,11 +24,11 @@ slices (see below) which this ledger was created to own.
 | R04 | No implementation words like `(Docked)` in labels | GREEN_FOCUSED | WP-032 | labels cleaned in `editor.gd`; label/popup regression scan in `tests/terrain_workflow.gd`; open: full user-string audit |
 | R05 | Object Browser Tiles with model thumbnails | NOT_STARTED | WP-030 | list-only today |
 | R06 | Bounded responsive toolbar, path combo not stretched | GREEN_FOCUSED | WP-032 | `path_list` 140 px, clipped, `fit_to_longest_item=false`; assertion in `tests/terrain_workflow.gd`; open: responsive/DPI screenshot matrix |
-| R07 | Obvious Object Select/Move/Edit/Delete workflow | IMPLEMENTING | WP-009/010 | select→place armed in `object_browser.gd`; transform UX still open |
+| R07 | Obvious Object Select/Move/Edit/Delete workflow | IMPLEMENTING | WP-009/010 | one-click place, ghost, thresholded move and Alt+LMB rotate are implemented and pinned in `tests/object_authoring.gd` + `tests/object_gestures.gd`; open: full browse→place→drag→rotate→duplicate→delete→Undo→BZN journey in a real GUI |
 | R08 | Foliage alpha cutouts, no black rectangles | GREEN_FOCUSED | WP-002/005 | `native_models.gd` opaque/cutout/blended classification + 0.5 scissor; assertions and material states in `tests/top_view_perf.gd`; open: real foliage asset screenshot and BZCC comparison |
-| R09 | RTS camera + BZCC fg/bg paint parity, no RMB collision | NOT_STARTED | WP-015/017/018 | input matrix not written |
-| R10 | WASD camera without needing Fly mode | NOT_STARTED | WP-016 | `editor.gd` still gates WASD on Fly |
-| R11 | Object click must not leave Terrain Brush active | GREEN_FOCUSED | WP-009/010 | `place_on_select` default on + persisted, one-click arms OBJECT_PLACE; test in `tests/object_authoring.gd`; open: ghost preview and real GUI |
+| R09 | RTS camera + BZCC fg/bg paint parity, no RMB collision | IMPLEMENTING | WP-015/017/018 | RTS camera profile with ground-plane pan and map clamp; help dialog is the readable binding table; RMB orbit/MMB pan/LMB paint ownership is separated; open: verified BZCC Foreground/Background paint parity |
+| R10 | WASD camera without needing Fly mode | GREEN_FOCUSED | WP-016 | WASD moves the camera in Orbit/RTS/Fly, diagonal normalized, text/graph focus wins; `tests/camera_views.gd` pins movement, clamp, ownership; open: real GUI key trace |
+| R11 | Object click must not leave Terrain Brush active | GREEN_FOCUSED | WP-009/010 | `place_on_select` default on + persisted, one-click arms OBJECT_PLACE, and a translucent placement ghost follows the hovered sample (hidden on cancel/out-of-map); pinned in `tests/object_authoring.gd` and `tests/object_gestures.gd`; open: real GUI placement |
 | R12 | 2D view FPS collapse with many objects | GREEN_FOCUSED | WP-003/006/007/008 | cached view->base table (O(N^2) removed), marker cache, `TopCursor` overlay; focused numbers in `tests/top_view_perf.gd` (5.71 ms per 2000 lookups, 14.63 ms marker pass); open: P50/P95/P99 CSV and 3D-only comparison |
 | R13 | Docking anywhere; 2D under Attributes first | NOT_STARTED | WP-038/039 | fixed columns today |
 | R14 | Remove path from FileDialog Favorites | NOT_STARTED | WP-034 | |
@@ -43,9 +43,9 @@ slices (see below) which this ledger was created to own.
 | R23 | Shape preview survives edits; `Live [x]` | NOT_STARTED | WP-025/026/027 | `mark_dirty()` clears preview |
 | R24 | Node Studio understandable first flow | NOT_STARTED | WP-035..037 | |
 | R25 | Capability-aware full object attributes | IMPLEMENTING | WP-013 | X/Y/Z/Yaw exists; floor snap and capability matrix open |
-| R26 | Reliable move gestures, rotate-to-cursor, 90° snap | NOT_STARTED | WP-011/012 | |
-| R27 | Contextual `Focus` with visible target | NOT_STARTED | WP-019 | |
-| R28 | Insert resets view, `Back` restores it | NOT_STARTED | WP-019 | |
+| R26 | Reliable move gestures, rotate-to-cursor, 90° snap | GREEN_FOCUSED | WP-011/012 | DPI-scaled drag threshold, one-Undo commit, Alt+LMB rotate-to-cursor with seam wrap, Shift+Alt 90° snap, centroid group rotation via `rotate_objects_batch`, cancel on Esc/RMB/focus loss/document switch; `tests/object_gestures.gd`; open: real GUI drag and pitch/roll/scale refusal text |
+| R27 | Contextual `Focus` with visible target | GREEN_FOCUSED | WP-019 | dynamic `Focus Sel`/`Focus Pt`/`Focus` label, identity tooltip and status report with world position; object → path point → last cursor → map centre order; `tests/camera_views.gd`; open: GUI screenshot |
+| R28 | Insert resets view, `Back` restores it | GREEN_FOCUSED | WP-019 | Insert is a canonical map-centred orthographic top reset; Back restores exact bounded (16) deduplicated camera snapshots including projection/size/fly; zero document Undo; `tests/camera_views.gd`; open: GUI screenshot |
 
 ## Rules used here
 
@@ -60,7 +60,7 @@ slices (see below) which this ledger was created to own.
 ## Next queue (dependency-ready)
 
 1. WP-054 gate slice (remaining): real-editor wire/alpha/perf GUI evidence, P50/P95/P99 CSV, INTEGRATION run.
-2. WP-015/016/017/019: input matrix, default WASD, RTS profile, Focus/Insert/Back.
+2. WP-015/016/017/019 (done, GUI proof open): input matrix, default WASD, RTS profile, Focus/Insert/Back; WP-011/012 move/rotate gestures.
 3. WP-023/024: fog validation and live preview.
 4. WP-025/026/027: Shape `Live [x]` lifecycle.
 5. WP-020/021: water visibility and textured preview.
