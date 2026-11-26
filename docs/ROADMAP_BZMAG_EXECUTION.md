@@ -1,0 +1,68 @@
+# BZ_MAP_MAG roadmap execution ledger
+
+Source of truth: `audit/SAIHANDOFF_2_BZ_MAP_MAG_MULTIDAY_ROADMAP.md` (SAIHANDOFF 2).
+This file is the live backlog the executing agent maintains; the audit document is the
+contract, not a second board. Requirement IDs R01–R28 and work packages WP-001–WP-060
+are copied from the handoff and keep their meaning.
+
+Status vocabulary (from the handoff §0): `NOT_STARTED`, `INVESTIGATING`,
+`RED_REPRODUCED`, `IMPLEMENTING`, `GREEN_FOCUSED`, `INTEGRATED`, `GUI_PROVEN`,
+`NATIVE_PROVEN`, `RELEASE_VERIFIED`, `BLOCKED_EXTERNAL`, `DONE`. A ticket is only
+`DONE` when every applicable acceptance criterion of its R-ID has evidence. A headless
+suite alone never yields `GUI_PROVEN` or `NATIVE_PROVEN`.
+
+Baseline: HEAD `894fb8b` (T-76 DONE). Working tree already carries the first W1/W2/W4
+slices (see below) which this ledger was created to own.
+
+## Requirement board
+
+| R-ID | Short requirement | State | Work package | Evidence / open part |
+|---|---|---|---|---|
+| R01 | Continuous readable terrain wire across camera angles | GREEN_FOCUSED | WP-002/004 | explicit `PRIMITIVE_LINES` chunk pass in `render/terrain_view.gd`; assertions in `tests/terrain_workflow.gd`; GPU probe `tests/wire_render_probe.gd` (256/256 chunks, 18.6% near / 45.0% far ink, no gap); open: LOD-1 density mismatch (~3.7 vs 7.4 px pitch), real-editor 1280x720 screenshot |
+| R02 | Independent typed layer domains, groups, Solo/Mute | NOT_STARTED | WP-042+ | capability matrix not written yet |
+| R03 | MMB value ladder keeps its rung on diagonal drags | NOT_STARTED | WP-033 | `themes/slider_field.gd` still re-evaluates rung per event |
+| R04 | No implementation words like `(Docked)` in labels | GREEN_FOCUSED | WP-032 | labels cleaned in `editor.gd`; label/popup regression scan in `tests/terrain_workflow.gd`; open: full user-string audit |
+| R05 | Object Browser Tiles with model thumbnails | NOT_STARTED | WP-030 | list-only today |
+| R06 | Bounded responsive toolbar, path combo not stretched | GREEN_FOCUSED | WP-032 | `path_list` 140 px, clipped, `fit_to_longest_item=false`; assertion in `tests/terrain_workflow.gd`; open: responsive/DPI screenshot matrix |
+| R07 | Obvious Object Select/Move/Edit/Delete workflow | IMPLEMENTING | WP-009/010 | select→place armed in `object_browser.gd`; transform UX still open |
+| R08 | Foliage alpha cutouts, no black rectangles | GREEN_FOCUSED | WP-002/005 | `native_models.gd` opaque/cutout/blended classification + 0.5 scissor; assertions and material states in `tests/top_view_perf.gd`; open: real foliage asset screenshot and BZCC comparison |
+| R09 | RTS camera + BZCC fg/bg paint parity, no RMB collision | NOT_STARTED | WP-015/017/018 | input matrix not written |
+| R10 | WASD camera without needing Fly mode | NOT_STARTED | WP-016 | `editor.gd` still gates WASD on Fly |
+| R11 | Object click must not leave Terrain Brush active | GREEN_FOCUSED | WP-009/010 | `place_on_select` default on + persisted, one-click arms OBJECT_PLACE; test in `tests/object_authoring.gd`; open: ghost preview and real GUI |
+| R12 | 2D view FPS collapse with many objects | GREEN_FOCUSED | WP-003/006/007/008 | cached view->base table (O(N^2) removed), marker cache, `TopCursor` overlay; focused numbers in `tests/top_view_perf.gd` (5.71 ms per 2000 lookups, 14.63 ms marker pass); open: P50/P95/P99 CSV and 3D-only comparison |
+| R13 | Docking anywhere; 2D under Attributes first | NOT_STARTED | WP-038/039 | fixed columns today |
+| R14 | Remove path from FileDialog Favorites | NOT_STARTED | WP-034 | |
+| R15 | Pages instead of Show More | NOT_STARTED | WP-028 | `PAGE_SIZE`/`visible_limit` still appended |
+| R16 | Human game names with ODF as secondary id | NOT_STARTED | WP-029 | `unitName` fallback exists, policy not finished |
+| R17 | Visible textured 3D water + controls | NOT_STARTED | WP-020/021/022 | flat `accentTeal` material today |
+| R18 | Fog controls visibly affect the viewport | NOT_STARTED | WP-023/024 | silent disable when start >= end |
+| R19 | Palette Manager with user palettes | NOT_STARTED | WP-040/041 | |
+| R20 | Primary tools promoted to the top shelf | NOT_STARTED | WP-031 | |
+| R21 | Terrain shader graph (typed DAG, bake) | NOT_STARTED | WP-048..053 | |
+| R22 | Deep non-destructive procedural layers | NOT_STARTED | WP-042+ | |
+| R23 | Shape preview survives edits; `Live [x]` | NOT_STARTED | WP-025/026/027 | `mark_dirty()` clears preview |
+| R24 | Node Studio understandable first flow | NOT_STARTED | WP-035..037 | |
+| R25 | Capability-aware full object attributes | IMPLEMENTING | WP-013 | X/Y/Z/Yaw exists; floor snap and capability matrix open |
+| R26 | Reliable move gestures, rotate-to-cursor, 90° snap | NOT_STARTED | WP-011/012 | |
+| R27 | Contextual `Focus` with visible target | NOT_STARTED | WP-019 | |
+| R28 | Insert resets view, `Back` restores it | NOT_STARTED | WP-019 | |
+
+## Rules used here
+
+- One writer per file; slices commit separately (`feat` and `docs` apart) with the
+  project trailer, per `AGENTS.md`.
+- Every claim in the `Evidence` column must name a real path, log or hash. Do not
+  upgrade a state without new evidence.
+- `GREEN_FOCUSED` = same-source focused oracle GREEN. It is not `DONE`.
+- Native claims need an independent decode (TER/BZN/WAT/SKY) and the matching game run
+  where the handoff demands it.
+
+## Next queue (dependency-ready)
+
+1. WP-054 gate slice (remaining): real-editor wire/alpha/perf GUI evidence, P50/P95/P99 CSV, INTEGRATION run.
+2. WP-015/016/017/019: input matrix, default WASD, RTS profile, Focus/Insert/Back.
+3. WP-023/024: fog validation and live preview.
+4. WP-025/026/027: Shape `Live [x]` lifecycle.
+5. WP-020/021: water visibility and textured preview.
+6. WP-028/029/030/031/032/033/034: browser pagination, names, tiles, tool shelf,
+   ladder, favorites.
