@@ -59,6 +59,13 @@ var shape_del_button := Button.new()
 var shape_list := VBoxContainer.new()
 var shape_name_field := LineEdit.new()
 var shape_rename_button := Button.new()
+var shape_solo_banner := Label.new()
+var shape_exit_solo_button := Button.new()
+var shape_group_pick := OptionButton.new()
+var shape_group_name := LineEdit.new()
+var shape_group_new_button := Button.new()
+var shape_group_rename_button := Button.new()
+var shape_group_assign_button := Button.new()
 var selected_shape_uid := 0
 var _bound_shape_document: Document
 
@@ -202,7 +209,39 @@ func _ready() -> void:
 	rename_row.add_child(shape_rename_button)
 	var shape_note := Label.new()
 	shape_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	shape_note.text = "Layers compose as deltas over the committed terrain (Live preview). Bake or native export stages the composed heights; base TER bytes stay untouched."
+	shape_solo_banner.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	shape_solo_banner.text = "SOLO PREVIEW: only one layer is visible. Export still includes every enabled layer. Exit Solo before Bake."
+	shape_solo_banner.add_theme_color_override("font_color", Color(1.0, 0.72, 0.25))
+	shape_solo_banner.visible = false
+	shape_layers_sec.add_content(shape_solo_banner)
+	shape_exit_solo_button.text = "Exit Solo"
+	shape_exit_solo_button.pressed.connect(func(): _set_shape_solo(0))
+	shape_exit_solo_button.visible = false
+	shape_layers_sec.add_content(shape_exit_solo_button)
+	var group_row := HBoxContainer.new()
+	shape_layers_sec.add_content(group_row)
+	shape_group_pick.fit_to_longest_item = false
+	shape_group_pick.clip_text = true
+	shape_group_pick.custom_minimum_size = Vector2(140, 0)
+	shape_group_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shape_group_pick.tooltip_text = "Editor-only group for terrain authoring layers; it never changes native export."
+	group_row.add_child(shape_group_pick)
+	shape_group_new_button.text = "New Group"
+	shape_group_new_button.pressed.connect(create_shape_group)
+	group_row.add_child(shape_group_new_button)
+	var group_name_row := HBoxContainer.new()
+	shape_layers_sec.add_content(group_name_row)
+	shape_group_name.placeholder_text = "Group name"
+	shape_group_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	group_name_row.add_child(shape_group_name)
+	shape_group_rename_button.text = "Rename Group"
+	shape_group_rename_button.pressed.connect(rename_shape_group)
+	group_name_row.add_child(shape_group_rename_button)
+	shape_group_assign_button.text = "Assign Selected to Group"
+	shape_group_assign_button.pressed.connect(assign_selected_to_shape_group)
+	shape_layers_sec.add_content(shape_group_assign_button)
+	shape_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	shape_note.text = "Layers compose as deltas over the committed terrain (Live preview). Bake or native export stages the composed heights; base TER bytes stay untouched. Solo is preview-only."
 	shape_layers_sec.add_content(shape_note)
 
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -439,6 +478,12 @@ func _refresh_shape_layers() -> void:
 			document.set_shape_layer_enabled(uid, on)
 			_after_shape_layer_change())
 		row.add_child(enabled)
+		var solo := CheckBox.new()
+		solo.text = "Solo"
+		solo.button_pressed = uid == document.shape_solo_uid
+		solo.tooltip_text = "Show only this layer in the viewport; export still includes every enabled layer"
+		solo.toggled.connect(func(on: bool): _set_shape_solo(uid if on else 0))
+		row.add_child(solo)
 		var name_button := Button.new()
 		name_button.text = "%s · %s" % [String(record.get("name", "Shape")), String(record.get("params", {}).get("profile", ""))]
 		name_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -472,7 +517,13 @@ func _refresh_shape_layers() -> void:
 	shape_del_button.disabled = selected_shape_uid == 0
 	shape_rename_button.disabled = selected_shape_uid == 0
 	shape_update_button.disabled = selected_shape_uid == 0
-	bake_layers_button.disabled = document.shape_layers.is_empty()
+	bake_layers_button.disabled = document.shape_layers.is_empty() or document.shape_solo_uid != 0
+	var solo_layer := document.shape_layer_by_uid(document.shape_solo_uid)
+	shape_exit_solo_button.visible = document.shape_solo_uid != 0
+	shape_solo_banner.visible = document.shape_solo_uid != 0
+	if document.shape_solo_uid != 0:
+		shape_solo_banner.text = "SOLO PREVIEW: %s. Export still includes every enabled layer. Exit Solo before Bake." % String(solo_layer.get("name", "layer"))
+	_refresh_shape_group_choices()
 
 
 func _move_selected_shape(delta: int) -> void:
@@ -497,6 +548,84 @@ func delete_selected_shape() -> void:
 	document.remove_shape_layer(selected_shape_uid)
 	selected_shape_uid = 0
 	_after_shape_layer_change()
+
+
+func _set_shape_solo(uid: int) -> void:
+	if document == null:
+		return
+	if not document.set_shape_solo(uid):
+		message.text = "[ERR] " + document.error
+		return
+	_after_shape_layer_change()
+	if uid != 0:
+		message.text = "Solo preview: %s. Export still includes every enabled layer." % String(document.shape_layer_by_uid(uid).get("name", "layer"))
+	else:
+		message.text = "Solo preview off; every enabled layer composes again."
+
+
+func selected_shape_group_uid() -> int:
+	if shape_group_pick == null or shape_group_pick.selected < 0 or shape_group_pick.selected >= shape_group_pick.item_count:
+		return 0
+	return int(shape_group_pick.get_item_metadata(shape_group_pick.selected))
+
+
+func _refresh_shape_group_choices() -> void:
+	if shape_group_pick == null or document == null:
+		return
+	var prior := selected_shape_group_uid()
+	shape_group_pick.clear()
+	shape_group_pick.add_item("No group")
+	shape_group_pick.set_item_metadata(0, 0)
+	for record: Dictionary in document.shape_groups:
+		var members: Array = record.get("members", [])
+		shape_group_pick.add_item("%s (%d)" % [String(record.get("name", "Group")), members.size()])
+		shape_group_pick.set_item_metadata(shape_group_pick.item_count - 1, int(record.get("uid", 0)))
+	var pick := document.shape_group_uid_for_layer(selected_shape_uid)
+	if pick == 0 and prior != 0 and document.shape_group_index(prior) >= 0:
+		pick = prior
+	var row := 0
+	for i in shape_group_pick.item_count:
+		if int(shape_group_pick.get_item_metadata(i)) == pick:
+			row = i
+	shape_group_pick.select(row)
+	var group := document.shape_group_by_uid(pick)
+	shape_group_name.text = String(group.get("name", ""))
+	shape_group_new_button.disabled = false
+	shape_group_rename_button.disabled = group.is_empty()
+	shape_group_assign_button.disabled = selected_shape_uid == 0 or pick == 0
+
+
+func create_shape_group() -> void:
+	if document == null:
+		return
+	var uid := document.add_shape_group(shape_group_name.text)
+	if uid < 0:
+		message.text = "[ERR] " + document.error
+		return
+	_refresh_shape_layers()
+	message.text = "Created shape-layer group #%d (editor-only)." % uid
+
+
+func rename_shape_group() -> void:
+	if document == null:
+		return
+	var uid := selected_shape_group_uid()
+	if uid == 0:
+		return
+	if not document.rename_shape_group(uid, shape_group_name.text):
+		message.text = "[ERR] " + document.error
+		return
+	_refresh_shape_layers()
+
+
+func assign_selected_to_shape_group() -> void:
+	if document == null or selected_shape_uid == 0:
+		return
+	var uid := selected_shape_group_uid()
+	if not document.set_shape_layer_group(selected_shape_uid, uid):
+		message.text = "[ERR] " + document.error
+		return
+	_refresh_shape_layers()
 
 
 func update_selected_shape_params() -> void:

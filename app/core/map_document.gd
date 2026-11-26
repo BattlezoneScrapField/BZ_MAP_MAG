@@ -72,6 +72,12 @@ var next_group_uid := 1
 var shape_layers: Array = []
 var next_shape_uid := 1
 var shape_revision := 0
+# Editor-only logical groups for terrain authoring layers, plus a transient Solo
+# preview (never saved, never exported: export always composes all enabled layers).
+const MAX_SHAPE_GROUPS := 128
+var shape_groups: Array[Dictionary] = []
+var next_shape_group_uid := 1
+var shape_solo_uid := 0
 var _shape_export_error := ""
 # View indices are resolved through a cached list of surviving base objects. Rebuilding
 # that list per lookup made every object query O(N) and every marker pass O(N^2);
@@ -383,6 +389,9 @@ func open(path: String) -> bool:
 	shape_layers.clear()
 	next_shape_uid = 1
 	shape_revision = 0
+	shape_groups.clear()
+	next_shape_group_uid = 1
+	shape_solo_uid = 0
 	_shape_export_error = ""
 	detected_profile_info = ModRegistry.detect_map_profiles(package)
 	mod_profile = String(detected_profile_info.get("recommendedMod", "stock"))
@@ -517,6 +526,8 @@ func open(path: String) -> bool:
 		if not read_object_groups(saved.get("objectGroups", []), saved.get("nextGroupUid", 1)):
 			return false
 		if not read_shape_layers(saved.get("shapeLayers", []), saved.get("nextShapeUid", 1)):
+			return false
+		if not read_shape_groups(saved.get("shapeGroups", []), saved.get("nextShapeGroupUid", 1)):
 			return false
 		if not read_water_edits(saved.get("waterEdits", {})):
 			return false
@@ -2650,7 +2661,14 @@ func preview_shape_layers() -> bool:
 		return fail("Finish the current preview before composing shape layers.")
 	var limit := minf(MAX_EDITOR_ABS_HEIGHT, package.granularity * 32000.0)
 	var baseline := shape_baseline()
-	var composed := ShapeLayers.compose(shape_layers, package.terrain.dimensions, package.terrain.origin, baseline, limit)
+	var active: Array = shape_layers
+	if shape_solo_uid != 0:
+		# Solo is an analysis preview: only the solo layer contributes to the viewport.
+		active = []
+		for item: Dictionary in shape_layers:
+			if int(item.get("uid", 0)) == shape_solo_uid:
+				active.append(item)
+	var composed := ShapeLayers.compose(active, package.terrain.dimensions, package.terrain.origin, baseline, limit)
 	if not String(composed.get("error", "")).is_empty():
 		return fail(String(composed["error"]))
 	var values: Dictionary = composed["values"]
@@ -2674,6 +2692,8 @@ func bake_shape_layers() -> bool:
 		return fail("There are no shape layers to bake.")
 	if not has_preview() or preview_owner != "shape_layer":
 		return fail("Preview the shape layers before baking them.")
+	if shape_solo_uid != 0:
+		return fail("Exit Solo before baking: Bake consumes every layer, but the solo preview contains only one.")
 	if preview_source_revision != document_id_source_revision():
 		return fail("The project changed since the shape preview. Recompose before baking.")
 	var heights := preview_after.duplicate()
@@ -2725,6 +2745,261 @@ func read_shape_layers(raw_layers: Variant, raw_next_uid: Variant) -> bool:
 	next_shape_uid = next_uid
 	shape_revision += 1
 	shape_layers_changed.emit()
+	return true
+
+
+# --- Shape-layer logical groups and Solo preview -----------------------------
+
+func _duplicate_shape_groups() -> Array[Dictionary]:
+	var copy: Array[Dictionary] = []
+	for record: Dictionary in shape_groups:
+		copy.append(record.duplicate(true))
+	return copy
+
+
+func _commit_shape_groups(next_groups: Array[Dictionary], next_uid: int) -> void:
+	var before: Array = []
+	for record: Dictionary in shape_groups:
+		before.append(record.duplicate(true))
+	var before_uid := next_shape_group_uid
+	shape_groups = next_groups
+	next_shape_group_uid = next_uid
+	var after: Array = []
+	for record: Dictionary in shape_groups:
+		after.append(record.duplicate(true))
+	push_history({
+		"shape_groups": {
+			"before": before,
+			"after": after,
+			"uid_before": before_uid,
+			"uid_after": next_uid,
+		},
+	})
+	shape_layers_changed.emit()
+
+
+func _shape_group_cycle_free(next_groups: Array[Dictionary], uid: int, parent_uid: int) -> bool:
+	if parent_uid == 0:
+		return true
+	if parent_uid == uid:
+		return false
+	var lookup := {}
+	for record: Dictionary in next_groups:
+		lookup[int(record.get("uid", 0))] = int(record.get("parent_uid", 0))
+	var cursor := parent_uid
+	for _guard in MAX_SHAPE_GROUPS + 1:
+		if cursor == 0:
+			return true
+		if cursor == uid:
+			return false
+		cursor = int(lookup.get(cursor, 0))
+	return false
+
+
+func shape_group_index(uid: int) -> int:
+	for index in shape_groups.size():
+		if int((shape_groups[index] as Dictionary).get("uid", 0)) == uid:
+			return index
+	return -1
+
+
+func shape_group_by_uid(uid: int) -> Dictionary:
+	var index := shape_group_index(uid)
+	return shape_groups[index] if index >= 0 else {}
+
+
+func shape_group_members(uid: int) -> Array:
+	var members: Array = []
+	var record := shape_group_by_uid(uid)
+	if record.is_empty():
+		return members
+	for layer_uid in record.get("members", []):
+		var layer := shape_layer_by_uid(int(layer_uid))
+		if not layer.is_empty():
+			members.append(layer)
+	return members
+
+
+func shape_group_uid_for_layer(layer_uid: int) -> int:
+	for record: Dictionary in shape_groups:
+		if (record.get("members", []) as Array).has(layer_uid):
+			return int(record.get("uid", 0))
+	return 0
+
+
+func valid_shape_group_name(name: String) -> bool:
+	var trimmed := name.strip_edges()
+	if trimmed.is_empty() or trimmed.length() > 64:
+		return false
+	for i in trimmed.length():
+		var code := trimmed.unicode_at(i)
+		if code < 32 or code > 126:
+			return false
+	return true
+
+
+func add_shape_group(name: String) -> int:
+	if package == null:
+		return -1
+	if shape_groups.size() >= MAX_SHAPE_GROUPS:
+		fail("Too many shape-layer groups.")
+		return -1
+	var trimmed := name.strip_edges()
+	if trimmed.is_empty():
+		trimmed = "Shape Group %d" % next_shape_group_uid
+	if not valid_shape_group_name(trimmed):
+		fail("Group names are printable ASCII, 1-64 characters.")
+		return -1
+	var next := _duplicate_shape_groups()
+	var uid := next_shape_group_uid
+	next.append({"uid": uid, "name": trimmed, "parent_uid": 0, "members": []})
+	_commit_shape_groups(next, uid + 1)
+	return uid
+
+
+func rename_shape_group(uid: int, name: String) -> bool:
+	var index := shape_group_index(uid)
+	if index < 0:
+		return fail("Choose an existing shape-layer group.")
+	if not valid_shape_group_name(name):
+		return fail("Group names are printable ASCII, 1-64 characters.")
+	var trimmed := name.strip_edges()
+	if String(shape_groups[index].get("name", "")) == trimmed:
+		return true
+	var next := _duplicate_shape_groups()
+	next[index]["name"] = trimmed
+	_commit_shape_groups(next, next_shape_group_uid)
+	return true
+
+
+func remove_shape_group(uid: int) -> bool:
+	var index := shape_group_index(uid)
+	if index < 0:
+		return fail("Choose an existing shape-layer group.")
+	var parent_uid := int(shape_groups[index].get("parent_uid", 0))
+	var next: Array[Dictionary] = []
+	for record: Dictionary in shape_groups:
+		if int(record.get("uid", 0)) == uid:
+			continue
+		var entry := record.duplicate(true)
+		if int(entry.get("parent_uid", 0)) == uid:
+			entry["parent_uid"] = parent_uid
+		next.append(entry)
+	_commit_shape_groups(next, next_shape_group_uid)
+	return true
+
+
+func set_shape_group_parent(uid: int, parent_uid: int) -> bool:
+	var index := shape_group_index(uid)
+	if index < 0:
+		return fail("Choose an existing shape-layer group.")
+	if parent_uid != 0 and shape_group_index(parent_uid) < 0:
+		return fail("Choose an existing parent group or no parent.")
+	if not _shape_group_cycle_free(shape_groups, uid, parent_uid):
+		return fail("A group cannot be parented under itself or its own descendant.")
+	if int(shape_groups[index].get("parent_uid", 0)) == parent_uid:
+		return true
+	var next := _duplicate_shape_groups()
+	next[index]["parent_uid"] = parent_uid
+	_commit_shape_groups(next, next_shape_group_uid)
+	return true
+
+
+## A shape layer belongs to at most one logical group. Removing it from every other
+## group first keeps the saved payload single-membership and unambiguous.
+func set_shape_layer_group(layer_uid: int, group_uid: int) -> bool:
+	if shape_layer_index(layer_uid) < 0:
+		return fail("Choose an existing shape layer.")
+	if group_uid != 0 and shape_group_index(group_uid) < 0:
+		return fail("Choose an existing shape-layer group or no group.")
+	var next := _duplicate_shape_groups()
+	for record: Dictionary in next:
+		var members: Array = record.get("members", [])
+		members.erase(layer_uid)
+		record["members"] = members
+	if group_uid != 0:
+		var index := -1
+		for i in next.size():
+			if int(next[i].get("uid", 0)) == group_uid:
+				index = i
+				break
+		if index < 0:
+			return false
+		var target: Array = next[index].get("members", [])
+		target.append(layer_uid)
+		next[index]["members"] = target
+	_commit_shape_groups(next, next_shape_group_uid)
+	return true
+
+
+## Solo is transient editor state: it never enters BZMAG and never changes export.
+func set_shape_solo(uid: int) -> bool:
+	if uid != 0 and shape_layer_index(uid) < 0:
+		return fail("Choose an existing shape layer to solo.")
+	if shape_solo_uid == uid:
+		return true
+	shape_solo_uid = uid
+	shape_layers_changed.emit()
+	return true
+
+
+func read_shape_groups(raw_groups: Variant, raw_next_uid: Variant) -> bool:
+	var groups: Array[Dictionary] = []
+	var max_uid := 0
+	if raw_groups != null:
+		if not raw_groups is Array or (raw_groups as Array).size() > MAX_SHAPE_GROUPS:
+			return fail("Invalid project shape-layer groups.")
+		var seen_uids := {}
+		var seen_layers := {}
+		for item in (raw_groups as Array):
+			if not item is Dictionary:
+				return fail("Invalid project shape-layer group record.")
+			var record: Dictionary = item
+			var raw_uid: Variant = record.get("uid")
+			if not (raw_uid is int or raw_uid is float) or not is_finite(float(raw_uid)):
+				return fail("Invalid project shape-layer group identity.")
+			var uid_number := float(raw_uid)
+			if uid_number <= 0.0 or uid_number != floorf(uid_number) or uid_number > 2147483647.0 or seen_uids.has(int(uid_number)):
+				return fail("Invalid project shape-layer group identity.")
+			var uid := int(uid_number)
+			seen_uids[uid] = true
+			max_uid = maxi(max_uid, uid)
+			var name := String(record.get("name", ""))
+			if not valid_shape_group_name(name):
+				return fail("Invalid project shape-layer group name.")
+			var raw_parent: Variant = record.get("parent_uid", 0)
+			if not (raw_parent is int or raw_parent is float) or not is_finite(float(raw_parent)):
+				return fail("Invalid project shape-layer group parent.")
+			var parent_uid := int(float(raw_parent))
+			if parent_uid < 0 or parent_uid == uid:
+				return fail("Invalid project shape-layer group parent.")
+			var members: Array[int] = []
+			var raw_members: Variant = record.get("members", [])
+			if not raw_members is Array:
+				return fail("Invalid project shape-layer group members.")
+			for value in (raw_members as Array):
+				if not (value is int or value is float) or not is_finite(float(value)):
+					return fail("Invalid project shape-layer group member.")
+				var layer_uid := int(float(value))
+				if float(layer_uid) != float(value) or shape_layer_index(layer_uid) < 0 or seen_layers.has(layer_uid):
+					return fail("Invalid or duplicate project shape-layer group member.")
+				seen_layers[layer_uid] = true
+				members.append(layer_uid)
+			groups.append({"uid": uid, "name": name.strip_edges(), "parent_uid": parent_uid, "members": members})
+		for record: Dictionary in groups:
+			var parent_uid := int(record.get("parent_uid", 0))
+			if parent_uid != 0 and not seen_uids.has(parent_uid):
+				return fail("Project shape-layer group references a missing parent.")
+			if not _shape_group_cycle_free(groups, int(record.get("uid", 0)), parent_uid):
+				return fail("Project shape-layer group parent graph contains a cycle.")
+	var next_uid := max_uid + 1
+	if raw_next_uid != null and (raw_next_uid is int or raw_next_uid is float) and is_finite(float(raw_next_uid)):
+		var candidate := int(float(raw_next_uid))
+		if candidate <= 0 or float(candidate) != float(raw_next_uid):
+			return fail("Invalid project next shape-layer group identity.")
+		next_uid = maxi(next_uid, candidate)
+	shape_groups = groups
+	next_shape_group_uid = next_uid
 	return true
 
 
@@ -3175,6 +3450,14 @@ func apply_history(change: Dictionary, direction: String) -> void:
 		_apply_shape_layers(shape_payload.get(direction, []))
 		if shape_payload.has("uid_" + direction):
 			next_shape_uid = int(shape_payload["uid_" + direction])
+	elif change.has("shape_groups"):
+		var group_payload: Dictionary = change["shape_groups"]
+		shape_groups.clear()
+		for entry: Dictionary in group_payload.get(direction, []):
+			shape_groups.append((entry as Dictionary).duplicate(true))
+		if group_payload.has("uid_" + direction):
+			next_shape_group_uid = int(group_payload["uid_" + direction])
+		shape_layers_changed.emit()
 	elif change.has("object_label"):
 		apply_object_label(change["object_label"], String(change[direction]))
 	elif change.has("object_add") or change.has("object_add_removed"):

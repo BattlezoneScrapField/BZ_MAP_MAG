@@ -421,6 +421,7 @@ func save_project(document: Document, target: String) -> bool:
 		"objectOdfEdits": object_odf_edits, "objectRemovals": object_removals, "objectInserts": object_inserts, "waterEdits": water_records,
 		"objectGroups": document.object_groups.duplicate(true), "nextGroupUid": document.next_group_uid,
 		"shapeLayers": document.shape_layers_record(), "nextShapeUid": document.next_shape_uid,
+		"shapeGroups": document.shape_groups.duplicate(true), "nextShapeGroupUid": document.next_shape_group_uid,
 		"target": {
 			"engineProfile": document.engine_profile,
 			"modProfile": document.mod_profile,
