@@ -106,6 +106,9 @@ var wire_enabled := false
 ## 8 = 16 m, 16 = 32 m, 32 = 64 m.
 var wire_grid_step := 4
 var wire_meshes := {}
+## Per-chunk static pitch used to build the cached wire mesh, so camera moves and LOD
+## rebuilds never regenerate an unchanged static grid.
+var _wire_pitch_by_chunk := {}
 var wire_material := StandardMaterial3D.new()
 var chunk_steps := {}
 var brush_focus := Vector2(-1, -1)
@@ -330,6 +333,7 @@ func bind(value: Document) -> void:
 		mesh.hide()
 		mesh.queue_free()
 	wire_meshes.clear()
+	_wire_pitch_by_chunk.clear()
 	chunk_steps.clear()
 	lod_queue.clear()
 	lod_pending_count = 0
@@ -665,6 +669,7 @@ func refresh(region: Rect2i) -> void:
 	var start := (affected.position / CHUNK) * CHUNK
 	for z in range(start.y, affected.end.y, CHUNK):
 		for x in range(start.x, affected.end.x, CHUNK):
+			_wire_pitch_by_chunk.erase(Vector2i(x, z))
 			build_chunk(Vector2i(x, z))
 	if not path_overlay.is_empty() or not extra_paths.is_empty():
 		show_path(path_overlay)
@@ -811,8 +816,12 @@ func set_wireframe(enabled: bool) -> void:
 	if enabled:
 		# Wire is built from the same chunk/LOD grid as the solid surface, once per
 		# rebuild, so it survives every camera move, LOD step and chunk border.
-		for start: Vector2i in meshes:
-			build_chunk(start)
+		if wire_grid_step > 0:
+			for start: Vector2i in meshes:
+				_build_wire_only(start)
+		else:
+			for start: Vector2i in meshes:
+				build_chunk(start)
 	else:
 		for mesh: MeshInstance3D in wire_meshes.values():
 			mesh.hide()
@@ -840,8 +849,12 @@ func set_wire_grid_step(step: int) -> void:
 	wire_grid_step = valid
 	_last_wire_pitch = -1
 	if wire_enabled and document != null:
-		for start: Vector2i in meshes:
-			build_chunk(start)
+		if wire_grid_step > 0:
+			for start: Vector2i in meshes:
+				_build_wire_only(start)
+		else:
+			for start: Vector2i in meshes:
+				build_chunk(start)
 
 
 func wire_world_pitch() -> int:
@@ -872,6 +885,10 @@ func _update_chunk_wire(start: Vector2i, step: int, points: PackedVector3Array, 
 		instance = MeshInstance3D.new()
 		world.add_child(instance)
 		wire_meshes[start] = instance
+	if wire_grid_step > 0:
+		_update_chunk_wire_static(start, instance)
+		return
+	_wire_pitch_by_chunk.erase(start)
 	if nx < 2 or nz < 2:
 		instance.hide()
 		return
@@ -881,34 +898,6 @@ func _update_chunk_wire(start: Vector2i, step: int, points: PackedVector3Array, 
 	var wnx := nx
 	var wnz := nz
 	var stride := wire_decimation(step)
-	# When the user picks a static fine grid (e.g. 2 m or 4 m) finer than the chunk's
-	# LOD step, sample exact terrain heights for that static grid spacing.
-	if wire_grid_step > 0 and wire_grid_step < step and document != null and document.package != null and document.package.terrain != null:
-		var terrain := document.package.terrain
-		var max_coord := terrain.dimensions - Vector2i.ONE
-		var chunk_center := Vector2(start) + Vector2(CHUNK, CHUNK) * 0.5
-		var cam_sample := Vector2(center.x, center.z) / terrain.SPACING - Vector2(terrain.origin)
-		var fine_allowed := (terrain.dimensions.x <= 1024) or (chunk_center.distance_to(cam_sample) <= 512.0)
-		if fine_allowed:
-			var wstep := wire_grid_step
-			var end := (start + Vector2i(CHUNK, CHUNK)).min(max_coord)
-			wnx = ceili(float(end.x - start.x) / wstep) + 1
-			wnz = ceili(float(end.y - start.y) / wstep) + 1
-			wire_points = PackedVector3Array()
-			wire_points.resize(wnx * wnz)
-			var heights := terrain.heights
-			var row := terrain.dimensions.x
-			var spacing := terrain.SPACING
-			var ox := terrain.origin.x
-			var oz := terrain.origin.y
-			for j in wnz:
-				var z := mini(start.y + j * wstep, end.y)
-				var z_row := z * row
-				var zw := float(z + oz) * spacing
-				for i in wnx:
-					var x := mini(start.x + i * wstep, end.x)
-					wire_points[j * wnx + i] = Vector3(float(x + ox) * spacing, heights[z_row + x] + 0.04, zw)
-			stride = 1
 	var rows: Array[int] = []
 	var r := 0
 	while r < wnz - 1:
@@ -921,15 +910,79 @@ func _update_chunk_wire(start: Vector2i, step: int, points: PackedVector3Array, 
 		columns.append(c)
 		c = mini(c + stride, wnx - 1)
 	columns.append(wnx - 1)
+	instance.mesh = _grid_line_mesh(wire_points, wnx, wnz, rows, columns)
+	instance.show()
+
+
+## Static contract: the requested pitch is generated from the terrain heights on every
+## chunk, independent of camera distance and geometry LOD. The mesh is cached per chunk
+## for the active pitch, so orbit/pan/zoom and LOD rebuilds never touch unchanged wire.
+func _update_chunk_wire_static(start: Vector2i, instance: MeshInstance3D) -> void:
+	var pitch := wire_grid_step
+	_last_wire_pitch = pitch
+	if int(_wire_pitch_by_chunk.get(start, -1)) == pitch and instance.mesh != null:
+		instance.show()
+		return
+	var terrain: Terrain = document.package.terrain if document != null and document.package != null else null
+	if terrain == null:
+		instance.hide()
+		return
+	var max_coord := terrain.dimensions - Vector2i.ONE
+	var end := (start + Vector2i(CHUNK, CHUNK)).min(max_coord)
+	if end.x <= start.x or end.y <= start.y:
+		instance.hide()
+		return
+	var wnx := ceili(float(end.x - start.x) / pitch) + 1
+	var wnz := ceili(float(end.y - start.y) / pitch) + 1
+	var wire_points := PackedVector3Array()
+	wire_points.resize(wnx * wnz)
+	var heights := terrain.heights
+	var row := terrain.dimensions.x
+	var spacing := terrain.SPACING
+	var ox := terrain.origin.x
+	var oz := terrain.origin.y
+	for j in wnz:
+		var z := mini(start.y + j * pitch, end.y)
+		var z_row := z * row
+		var zw := float(z + oz) * spacing
+		for i in wnx:
+			var x := mini(start.x + i * pitch, end.x)
+			wire_points[j * wnx + i] = Vector3(float(x + ox) * spacing, heights[z_row + x] + 0.04, zw)
+	instance.mesh = _grid_line_mesh(wire_points, wnx, wnz)
+	_wire_pitch_by_chunk[start] = pitch
+	instance.show()
+
+
+## Rebuilds only one chunk's wire (no solid geometry work) when a static pitch is active.
+func _build_wire_only(start: Vector2i) -> void:
+	if wire_grid_step <= 0:
+		build_chunk(start)
+		return
+	var instance: MeshInstance3D = wire_meshes.get(start)
+	if instance == null:
+		instance = MeshInstance3D.new()
+		world.add_child(instance)
+		wire_meshes[start] = instance
+	_update_chunk_wire_static(start, instance)
+
+
+func _grid_line_mesh(wire_points: PackedVector3Array, wnx: int, wnz: int,
+		rows: Array = [], columns: Array = []) -> ArrayMesh:
+	if rows.is_empty():
+		for r in wnz:
+			rows.append(r)
+	if columns.is_empty():
+		for c in wnx:
+			columns.append(c)
 	var lines := PackedInt32Array()
-	# Horizontal grid lines spaced by `stride` rows, hugging each vertex along the row
-	# so the grid stays clean, uniform across LOD boundaries and follows terrain hills.
+	# Horizontal grid lines hug each vertex along the row so the grid stays clean,
+	# uniform across LOD boundaries and follows terrain hills.
 	for row_j: int in rows:
 		var row := row_j * wnx
 		for i in range(wnx - 1):
 			lines.append(row + i)
 			lines.append(row + i + 1)
-	# Vertical grid lines spaced by `stride` columns, hugging each vertex along the column.
+	# Vertical grid lines hug each vertex along the column.
 	for col_i: int in columns:
 		for j in range(wnz - 1):
 			lines.append(j * wnx + col_i)
@@ -941,8 +994,7 @@ func _update_chunk_wire(start: Vector2i, step: int, points: PackedVector3Array, 
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, arrays)
 	mesh.surface_set_material(0, wire_material)
-	instance.mesh = mesh
-	instance.show()
+	return mesh
 
 
 func show_vertex_colors(enabled: bool) -> void:
