@@ -470,7 +470,8 @@ func _refresh_shape_layers() -> void:
 	if shape_list == null:
 		return
 	for child in shape_list.get_children():
-		child.queue_free()
+		shape_list.remove_child(child)
+		child.free()
 	if document == null:
 		return
 	var found := false
@@ -487,17 +488,13 @@ func _refresh_shape_layers() -> void:
 		var enabled := CheckBox.new()
 		enabled.button_pressed = bool(record.get("enabled", true))
 		enabled.tooltip_text = "Include this layer in the composed preview/export"
-		enabled.toggled.connect(func(on: bool):
-			if document == null:
-				return
-			document.set_shape_layer_enabled(uid, on)
-			_after_shape_layer_change())
+		enabled.toggled.connect(_on_shape_layer_enabled.bind(uid))
 		row.add_child(enabled)
 		var solo := CheckBox.new()
 		solo.text = "Solo"
 		solo.button_pressed = uid == document.shape_solo_uid
 		solo.tooltip_text = "Show only this layer in the viewport; export still includes every enabled layer"
-		solo.toggled.connect(func(on: bool): _set_shape_solo(uid if on else 0))
+		solo.toggled.connect(_on_shape_layer_solo.bind(uid))
 		row.add_child(solo)
 		var name_button := Button.new()
 		name_button.text = "%s · %s" % [String(record.get("name", "Shape")), String(record.get("params", {}).get("profile", ""))]
@@ -505,9 +502,7 @@ func _refresh_shape_layers() -> void:
 		name_button.toggle_mode = true
 		name_button.button_pressed = uid == selected_shape_uid
 		name_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		name_button.pressed.connect(func():
-			selected_shape_uid = uid
-			_refresh_shape_layers())
+		name_button.pressed.connect(_select_shape_layer.bind(uid))
 		row.add_child(name_button)
 		var opacity := SliderField.new()
 		opacity.min_value = 0.0
@@ -518,11 +513,7 @@ func _refresh_shape_layers() -> void:
 		opacity.set_readout_width(38.0)
 		opacity.custom_minimum_size.x = 96
 		opacity.tooltip_text = "Layer opacity; one Undo step per completed gesture"
-		opacity.value_committed.connect(func(_before: float, after: float):
-			if document == null:
-				return
-			document.set_shape_layer_opacity(uid, after / 100.0)
-			_after_shape_layer_change())
+		opacity.value_committed.connect(_on_shape_layer_opacity.bind(uid))
 		row.add_child(opacity)
 	var layer := document.shape_layer_by_uid(selected_shape_uid)
 	shape_name_field.text = String(layer.get("name", ""))
@@ -546,7 +537,8 @@ func _refresh_shape_history() -> void:
 	if history_list == null or document == null:
 		return
 	for child in history_list.get_children():
-		child.queue_free()
+		history_list.remove_child(child)
+		child.free()
 	var layer_uid := selected_shape_uid if history_filter_selected.button_pressed else 0
 	var entries: Array[Dictionary] = document.history_for_layer(layer_uid, "shape_layer", 12)
 	if entries.is_empty():
@@ -559,10 +551,53 @@ func _refresh_shape_history() -> void:
 		var layer_name := String(document.shape_layer_by_uid(uid).get("name", ""))
 		if layer_name.is_empty():
 			layer_name = "layer #%d" % uid if uid > 0 else "all shape layers"
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		history_list.add_child(row)
 		var label := Label.new()
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		label.text = "#%d · %s · %s" % [int(entry.get("id", 0)), layer_name, String(entry.get("domain", ""))]
-		history_list.add_child(label)
+		row.add_child(label)
+		var entry_id := int(entry.get("id", 0))
+		var revert := Button.new()
+		revert.text = "Revert"
+		revert.tooltip_text = "Apply a dependency-checked compensating change at the current head; global Undo can undo the revert."
+		revert.pressed.connect(_revert_history_entry.bind(entry_id))
+		row.add_child(revert)
+
+
+func _on_shape_layer_enabled(on: bool, uid: int) -> void:
+	if document == null:
+		return
+	document.set_shape_layer_enabled(uid, on)
+	_after_shape_layer_change()
+
+
+func _on_shape_layer_solo(on: bool, uid: int) -> void:
+	_set_shape_solo(uid if on else 0)
+
+
+func _select_shape_layer(uid: int) -> void:
+	selected_shape_uid = uid
+	_refresh_shape_layers()
+
+
+func _on_shape_layer_opacity(before: float, after: float, uid: int) -> void:
+	if document == null:
+		return
+	document.set_shape_layer_opacity(uid, after / 100.0)
+	_after_shape_layer_change()
+
+
+func _revert_history_entry(entry_id: int) -> void:
+	if document == null:
+		return
+	if not document.revert_shape_history(entry_id):
+		message.text = "[ERR] " + document.error
+		return
+	_after_shape_layer_change()
+	message.text = "Reverted shape-layer transaction #%d through a new compensating change. Global Undo can undo the revert." % entry_id
 
 
 func _move_selected_shape(delta: int) -> void:

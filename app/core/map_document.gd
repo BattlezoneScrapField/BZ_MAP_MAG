@@ -3420,13 +3420,23 @@ func push_history(change: Dictionary) -> void:
 		undo_stack.pop_front()
 	redo_stack.clear()
 	# Read-only layer-local history index: the authoritative journal stays the global
-	# chronological stack; this is a derived annotation for filtering only.
-	history_journal.append({
+	# chronological stack; this is a derived annotation for filtering and for the
+	# dependency-checked local reversal below. Shape-layer payloads are kept here so a
+	# reversal can be computed even after the global stack drops the entry.
+	var entry := {
 		"id": _history_next_id,
 		"domain": _history_domain(change),
 		"layer_uid": _history_layer_uid(change),
 		"revision": edit_revision,
-	})
+	}
+	if change.has("shape_layers"):
+		var shape_payload: Dictionary = change["shape_layers"]
+		entry["before"] = (shape_payload.get("before", []) as Array).duplicate(true)
+		entry["after"] = (shape_payload.get("after", []) as Array).duplicate(true)
+	elif change.has("shape_before") and change.has("shape_after"):
+		entry["before"] = (change["shape_before"] as Array).duplicate(true)
+		entry["after"] = (change["shape_after"] as Array).duplicate(true)
+	history_journal.append(entry)
 	_history_next_id += 1
 	while history_journal.size() > HISTORY_JOURNAL_LIMIT:
 		history_journal.pop_front()
@@ -3514,6 +3524,97 @@ func history_for_layer(layer_uid: int = 0, domain: String = "", limit: int = 50)
 		if result.size() >= maxi(1, limit):
 			break
 	return result
+
+
+func _shape_record_by_uid(list: Array, uid: int) -> Dictionary:
+	for item in list:
+		if item is Dictionary and int((item as Dictionary).get("uid", 0)) == uid:
+			return (item as Dictionary).duplicate(true)
+	return {}
+
+
+func _shape_record_index(list: Array, uid: int) -> int:
+	for index in list.size():
+		var item: Variant = list[index]
+		if item is Dictionary and int((item as Dictionary).get("uid", 0)) == uid:
+			return index
+	return -1
+
+
+## Dependency-safe local reversal, first slice: shape-layer transactions only. The
+## inverse is a compensating transaction at the current head — one normal global
+## history entry — and is refused when a later transaction depends on the target
+## layer or a later stack-wide change exists. History is never rewritten.
+func can_revert_shape_history(entry_id: int) -> Dictionary:
+	var index := -1
+	for i in history_journal.size():
+		if int(history_journal[i].get("id", -1)) == entry_id:
+			index = i
+			break
+	if index < 0:
+		return {"ok": false, "reason": "Unknown history entry."}
+	var entry: Dictionary = history_journal[index]
+	if String(entry.get("domain", "")) != "shape_layer":
+		return {"ok": false, "reason": "Only shape-layer transactions support local reversal in this slice."}
+	var uid := int(entry.get("layer_uid", 0))
+	if uid <= 0:
+		return {"ok": false, "reason": "This is a stack-wide shape change; use global Undo or duplicate it as a new layer."}
+	if not entry.has("before") or not entry.has("after"):
+		return {"ok": false, "reason": "This transaction has no stored shape-layer payload."}
+	for i in range(index + 1, history_journal.size()):
+		var later: Dictionary = history_journal[i]
+		if String(later.get("domain", "")) != "shape_layer":
+			continue
+		var later_uid := int(later.get("layer_uid", 0))
+		if later_uid == uid or later_uid == 0:
+			return {"ok": false, "reason": "A later shape-layer transaction depends on this change (#%d). Use global Undo." % int(later.get("id", 0))}
+	var before_record := _shape_record_by_uid(entry["before"] as Array, uid)
+	var after_record := _shape_record_by_uid(entry["after"] as Array, uid)
+	if before_record.is_empty() and after_record.is_empty():
+		return {"ok": false, "reason": "This transaction does not identify one layer."}
+	var current := shape_layer_by_uid(uid)
+	if before_record.is_empty() and current.is_empty():
+		return {"ok": true, "reason": "already applied"}
+	if not before_record.is_empty() and current == before_record:
+		return {"ok": true, "reason": "already applied"}
+	return {"ok": true, "reason": ""}
+
+
+func revert_shape_history(entry_id: int) -> bool:
+	var verdict := can_revert_shape_history(entry_id)
+	if not bool(verdict.get("ok", false)):
+		return fail(String(verdict.get("reason", "This history entry cannot be reverted locally.")))
+	if String(verdict.get("reason", "")) == "already applied":
+		return true
+	var entry := {}
+	for item: Dictionary in history_journal:
+		if int(item.get("id", -1)) == entry_id:
+			entry = item
+			break
+	if entry.is_empty():
+		return fail("Unknown history entry.")
+	var uid := int(entry.get("layer_uid", 0))
+	var before: Array = entry.get("before", [])
+	var after: Array = entry.get("after", [])
+	var before_record := _shape_record_by_uid(before, uid)
+	var next := _shape_snapshot()
+	var current_index := shape_layer_index(uid)
+	if before_record.is_empty():
+		# The target added this layer; the inverse removes exactly that record.
+		if current_index >= 0:
+			next.remove_at(current_index)
+	else:
+		var restored := ShapeLayers.normalize(before_record)
+		if current_index >= 0:
+			next[current_index] = restored
+		else:
+			var insert_at := _shape_record_index(before, uid)
+			next.insert(clampi(insert_at, 0, next.size()), restored)
+	var error := ShapeLayers.validate_stack(next)
+	if not error.is_empty():
+		return fail(error)
+	_commit_shape_layers(next, next_shape_uid)
+	return true
 
 
 func apply_history(change: Dictionary, direction: String) -> void:

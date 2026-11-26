@@ -145,29 +145,29 @@ func run() -> void:
 	doc.redo()
 	check(doc.history_journal.size() == stable_count, "Undo and Redo add no journal entries")
 
-	# --- The index is bounded ----------------------------------------------------
-	for i in 200:
-		doc.push_history({"before": {1: 100.0}, "after": {1: 101.0}, "materials": {}})
-	check(doc.history_journal.size() == doc.HISTORY_JOURNAL_LIMIT,
-		"the history index is bounded at %d entries (got %d)" % [doc.HISTORY_JOURNAL_LIMIT, doc.history_journal.size()])
-
 	# --- The panel filters display only and has no revert control --------------
 	panel._refresh_shape_layers()
 	panel.selected_shape_uid = uid_a
 	panel._refresh_shape_history()
 	var rows: Array = panel.history_list.get_children()
 	check(rows.size() >= 1, "the panel history list shows layer A's entries")
-	var has_button := false
+	var has_revert := false
 	for row in rows:
-		if row is Button:
-			has_button = true
-	check(not has_button, "the read-only slice offers no revert button")
+		if row is HBoxContainer and row.get_child_count() > 1 and row.get_child(1) is Button:
+			has_revert = true
+	check(has_revert, "each history row offers the dependency-checked Revert control")
 	check(panel.history_note.text.contains("never reverts"),
-		"the panel states that the filter never reverts history")
+		"the panel states that the filter itself never rewrites history")
 	panel.history_filter_selected.button_pressed = false
 	panel._refresh_shape_history()
 	var all_rows: Array = panel.history_list.get_children()
 	check(all_rows.size() >= rows.size(), "the all-layers filter shows at least as many entries")
+
+	# --- The index is bounded ----------------------------------------------------
+	for i in 200:
+		doc.push_history({"before": {1: 100.0}, "after": {1: 101.0}, "materials": {}})
+	check(doc.history_journal.size() == doc.HISTORY_JOURNAL_LIMIT,
+		"the history index is bounded at %d entries (got %d)" % [doc.HISTORY_JOURNAL_LIMIT, doc.history_journal.size()])
 
 	# --- Session-only: a reopened project has no journal -----------------------
 	var real := Document.new()
