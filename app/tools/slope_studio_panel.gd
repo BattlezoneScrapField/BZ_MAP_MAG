@@ -46,6 +46,21 @@ var cancel_button := Button.new()
 # last valid preview instead of clearing it.
 var live_check := CheckBox.new()
 var live_timer := Timer.new()
+# Non-destructive Shape Layer stack. Add as Layer stores the current parameters; the
+# list below edits that stack (enable/opacity/order/duplicate/delete) and Bake layers
+# commits the composed result as one Undo.
+var add_layer_button := Button.new()
+var bake_layers_button := Button.new()
+var shape_up_button := Button.new()
+var shape_down_button := Button.new()
+var shape_dup_button := Button.new()
+var shape_update_button := Button.new()
+var shape_del_button := Button.new()
+var shape_list := VBoxContainer.new()
+var shape_name_field := LineEdit.new()
+var shape_rename_button := Button.new()
+var selected_shape_uid := 0
+var _bound_shape_document: Document
 
 var _target_height_row: Control
 var _angle_row: Control
@@ -143,6 +158,52 @@ func _ready() -> void:
 	cancel_button.tooltip_text = "Clear live preview and restore committed heights"
 	cancel_button.pressed.connect(cancel_shape)
 	actions.add_child(cancel_button)
+	add_layer_button.text = "Add as Layer"
+	add_layer_button.tooltip_text = "Store the current shape as a non-destructive layer instead of baking it into the terrain"
+	add_layer_button.pressed.connect(add_shape_layer_from_params)
+	actions.add_child(add_layer_button)
+
+	var shape_layers_sec := CollapsibleSection.new("Shape Layers (non-destructive)", "slope_layers", true)
+	add_child(shape_layers_sec)
+	shape_list.add_theme_constant_override("separation", 2)
+	shape_layers_sec.add_content(shape_list)
+	var shape_actions := HFlowContainer.new()
+	shape_actions.add_theme_constant_override("h_separation", 4)
+	shape_actions.add_theme_constant_override("v_separation", 3)
+	shape_layers_sec.add_content(shape_actions)
+	shape_up_button.text = "Up"
+	shape_up_button.tooltip_text = "Move the selected layer earlier in the shape stack"
+	shape_up_button.pressed.connect(func(): _move_selected_shape(-1))
+	shape_actions.add_child(shape_up_button)
+	shape_down_button.text = "Down"
+	shape_down_button.pressed.connect(func(): _move_selected_shape(1))
+	shape_actions.add_child(shape_down_button)
+	shape_dup_button.text = "Duplicate"
+	shape_dup_button.pressed.connect(duplicate_selected_shape)
+	shape_actions.add_child(shape_dup_button)
+	shape_update_button.text = "Update Selected"
+	shape_update_button.tooltip_text = "Replace the selected layer's parameters with the current Slope Studio values (one Undo)"
+	shape_update_button.pressed.connect(update_selected_shape_params)
+	shape_actions.add_child(shape_update_button)
+	shape_del_button.text = "Delete"
+	shape_del_button.pressed.connect(delete_selected_shape)
+	shape_actions.add_child(shape_del_button)
+	bake_layers_button.text = "Bake Layers"
+	bake_layers_button.tooltip_text = "Bake the composed shape layers into height edits as one Undo and remove the consumed layer records"
+	bake_layers_button.pressed.connect(bake_shape_layers_now)
+	shape_actions.add_child(bake_layers_button)
+	var rename_row := HBoxContainer.new()
+	shape_layers_sec.add_content(rename_row)
+	shape_name_field.placeholder_text = "Selected layer name"
+	shape_name_field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rename_row.add_child(shape_name_field)
+	shape_rename_button.text = "Rename"
+	shape_rename_button.pressed.connect(rename_selected_shape)
+	rename_row.add_child(shape_rename_button)
+	var shape_note := Label.new()
+	shape_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	shape_note.text = "Layers compose as deltas over the committed terrain (Live preview). Bake or native export stages the composed heights; base TER bytes stay untouched."
+	shape_layers_sec.add_content(shape_note)
 
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(message)
@@ -240,6 +301,8 @@ func begin(value: Document, world_anchor: Vector2, preserve_params: bool = false
 	if document == null:
 		_preview_armed = false
 		_initialized = false
+		_bind_shape_document()
+		_refresh_shape_layers()
 		return
 	anchor = world_anchor
 	var terrain := document.package.terrain
@@ -281,6 +344,8 @@ func begin(value: Document, world_anchor: Vector2, preserve_params: bool = false
 		reset_preview_message()
 	else:
 		_sync_visible_rows()
+	_bind_shape_document()
+	_refresh_shape_layers()
 
 
 func reset_preview_message() -> void:
@@ -320,6 +385,171 @@ func _on_live_toggled(on: bool) -> void:
 		live_changed.emit(false)
 
 
+# --- Non-destructive shape layers --------------------------------------------
+
+func add_shape_layer_from_params() -> void:
+	if document == null:
+		return
+	var uid := document.add_shape_layer(params(), batch(), "")
+	if uid < 0:
+		message.text = "[ERR] " + document.error
+		return
+	selected_shape_uid = uid
+	_after_shape_layer_change()
+	message.text = "Added shape layer #%d. Live composes deltas over the committed terrain." % uid
+
+
+func _after_shape_layer_change() -> void:
+	if document == null:
+		return
+	live_timer.stop()
+	if document.preview_shape_layers():
+		var count := document.preview_after.size()
+		message.text = "Shape layers composed: %d sample(s) differ from the committed terrain." % count
+	else:
+		message.text = "[ERR] " + document.error
+	preview_state_changed.emit(document.has_preview() and document.preview_owner == "shape_layer")
+	_refresh_shape_layers()
+
+
+func _refresh_shape_layers() -> void:
+	if shape_list == null:
+		return
+	for child in shape_list.get_children():
+		child.queue_free()
+	if document == null:
+		return
+	var found := false
+	for record: Dictionary in document.shape_layers:
+		if int(record.get("uid", 0)) == selected_shape_uid:
+			found = true
+	if not found:
+		selected_shape_uid = int(document.shape_layers[0]["uid"]) if not document.shape_layers.is_empty() else 0
+	for record: Dictionary in document.shape_layers:
+		var uid := int(record.get("uid", 0))
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		shape_list.add_child(row)
+		var enabled := CheckBox.new()
+		enabled.button_pressed = bool(record.get("enabled", true))
+		enabled.tooltip_text = "Include this layer in the composed preview/export"
+		enabled.toggled.connect(func(on: bool):
+			if document == null:
+				return
+			document.set_shape_layer_enabled(uid, on)
+			_after_shape_layer_change())
+		row.add_child(enabled)
+		var name_button := Button.new()
+		name_button.text = "%s · %s" % [String(record.get("name", "Shape")), String(record.get("params", {}).get("profile", ""))]
+		name_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		name_button.toggle_mode = true
+		name_button.button_pressed = uid == selected_shape_uid
+		name_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_button.pressed.connect(func():
+			selected_shape_uid = uid
+			_refresh_shape_layers())
+		row.add_child(name_button)
+		var opacity := SliderField.new()
+		opacity.min_value = 0.0
+		opacity.max_value = 100.0
+		opacity.step = 1.0
+		opacity.value = float(record.get("opacity", 1.0)) * 100.0
+		opacity.set_unit_suffix("%")
+		opacity.set_readout_width(38.0)
+		opacity.custom_minimum_size.x = 96
+		opacity.tooltip_text = "Layer opacity; one Undo step per completed gesture"
+		opacity.value_committed.connect(func(_before: float, after: float):
+			if document == null:
+				return
+			document.set_shape_layer_opacity(uid, after / 100.0)
+			_after_shape_layer_change())
+		row.add_child(opacity)
+	var layer := document.shape_layer_by_uid(selected_shape_uid)
+	shape_name_field.text = String(layer.get("name", ""))
+	shape_up_button.disabled = selected_shape_uid == 0
+	shape_down_button.disabled = selected_shape_uid == 0
+	shape_dup_button.disabled = selected_shape_uid == 0
+	shape_del_button.disabled = selected_shape_uid == 0
+	shape_rename_button.disabled = selected_shape_uid == 0
+	shape_update_button.disabled = selected_shape_uid == 0
+	bake_layers_button.disabled = document.shape_layers.is_empty()
+
+
+func _move_selected_shape(delta: int) -> void:
+	if document == null or selected_shape_uid == 0:
+		return
+	document.reorder_shape_layer(selected_shape_uid, delta)
+	_after_shape_layer_change()
+
+
+func duplicate_selected_shape() -> void:
+	if document == null or selected_shape_uid == 0:
+		return
+	var uid := document.duplicate_shape_layer(selected_shape_uid)
+	if uid > 0:
+		selected_shape_uid = uid
+	_after_shape_layer_change()
+
+
+func delete_selected_shape() -> void:
+	if document == null or selected_shape_uid == 0:
+		return
+	document.remove_shape_layer(selected_shape_uid)
+	selected_shape_uid = 0
+	_after_shape_layer_change()
+
+
+func update_selected_shape_params() -> void:
+	if document == null or selected_shape_uid == 0:
+		return
+	if not document.set_shape_layer_params(selected_shape_uid, params(), batch()):
+		message.text = "[ERR] " + document.error
+		return
+	_after_shape_layer_change()
+	message.text = "Updated shape layer #%d with the current parameters." % selected_shape_uid
+
+
+func rename_selected_shape() -> void:
+	if document == null or selected_shape_uid == 0:
+		return
+	if not document.rename_shape_layer(selected_shape_uid, shape_name_field.text):
+		message.text = "[ERR] " + document.error
+		return
+	_refresh_shape_layers()
+
+
+func bake_shape_layers_now() -> void:
+	if document == null:
+		return
+	if not document.preview_shape_layers() and not (document.has_preview() and document.preview_owner == "shape_layer"):
+		message.text = "[ERR] " + document.error
+		return
+	if not document.bake_shape_layers():
+		message.text = "[ERR] " + document.error
+		return
+	selected_shape_uid = 0
+	preview_state_changed.emit(false)
+	message.text = "Baked the shape layers into height edits (1 undo step). Layers consumed."
+	updated.emit("Baked shape layers into terrain (1 undo step).")
+	_refresh_shape_layers()
+
+
+func _bind_shape_document() -> void:
+	if document == _bound_shape_document:
+		return
+	if _bound_shape_document != null and _bound_shape_document.shape_layers_changed.is_connected(_on_shape_layers_changed):
+		_bound_shape_document.shape_layers_changed.disconnect(_on_shape_layers_changed)
+	_bound_shape_document = document
+	if document != null and not document.shape_layers_changed.is_connected(_on_shape_layers_changed):
+		document.shape_layers_changed.connect(_on_shape_layers_changed)
+
+
+func _on_shape_layers_changed() -> void:
+	if not _initialized:
+		return
+	_refresh_shape_layers()
+
+
 ## Cancels the debounce and recomputes now (tests and explicit calls).
 func flush_live_preview() -> bool:
 	live_timer.stop()
@@ -337,11 +567,11 @@ func set_live_state(on: bool) -> void:
 
 
 func clear_owned_preview() -> void:
-	# Never clear a foreign Sculpt/Color/Grayscale/Node preview: this panel owns the
-	# preview only while the document reports it as the slope preview.
+	# This panel owns both the slope-parameter preview and the shape-layer
+	# composition; any other owner (Sculpt/Color/Grayscale/Node) is never cleared.
 	var was_armed := _preview_armed
 	_preview_armed = false
-	if document != null and document.has_preview() and document.preview_owner == "slope":
+	if document != null and document.has_preview() and document.preview_owner in ["slope", "shape_layer"]:
 		document.clear_preview()
 	if was_armed:
 		preview_state_changed.emit(false)
@@ -359,7 +589,7 @@ func cancel_shape() -> void:
 
 
 func is_preview_active() -> bool:
-	return _preview_armed and document != null and document.has_preview() and document.preview_owner == "slope"
+	return document != null and document.has_preview() and document.preview_owner in ["slope", "shape_layer"]
 
 
 func params() -> Dictionary:

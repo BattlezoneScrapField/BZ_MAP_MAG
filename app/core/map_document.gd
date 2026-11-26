@@ -10,6 +10,7 @@ const Water := preload("res://formats/water_v5.gd")
 const SkyEnv := preload("res://formats/sky_env.gd")
 const Sculpt := preload("res://core/sculpt_layers.gd")
 const ColorLayers := preload("res://core/color_layers.gd")
+const ShapeLayers := preload("res://core/shape_layers.gd")
 const MaskClipboard := preload("res://core/mask_clipboard.gd")
 const SlopeShapes := preload("res://core/slope_shapes.gd")
 const VrvShapes := preload("res://core/vrv_shapes.gd")
@@ -27,6 +28,7 @@ signal paths_changed
 signal object_moved(view_index: int)
 signal objects_changed
 signal object_groups_changed
+signal shape_layers_changed
 signal water_changed
 signal profile_changed
 signal environment_changed
@@ -64,6 +66,13 @@ const MAX_OBJECT_GROUPS := 512
 const MAX_GROUP_MEMBERS := 65536
 var object_groups: Array[Dictionary] = []
 var next_group_uid := 1
+# Non-destructive Slope/Shape authoring layers: parameters with a stable UID,
+# composed as deltas over the committed terrain. They stay editor state until an
+# explicit Bake or a staged native export.
+var shape_layers: Array = []
+var next_shape_uid := 1
+var shape_revision := 0
+var _shape_export_error := ""
 # View indices are resolved through a cached list of surviving base objects. Rebuilding
 # that list per lookup made every object query O(N) and every marker pass O(N^2);
 # the cache is invalidated by every removal-set mutation (see _invalidate_object_views).
@@ -371,6 +380,10 @@ func open(path: String) -> bool:
 	base_heights = terrain.heights.duplicate()
 	object_groups.clear()
 	next_group_uid = 1
+	shape_layers.clear()
+	next_shape_uid = 1
+	shape_revision = 0
+	_shape_export_error = ""
 	detected_profile_info = ModRegistry.detect_map_profiles(package)
 	mod_profile = String(detected_profile_info.get("recommendedMod", "stock"))
 	mission_profile = String(detected_profile_info.get("recommendedMission", "blank"))
@@ -502,6 +515,8 @@ func open(path: String) -> bool:
 		if not read_object_additions(saved.get("objectInserts", [])):
 			return false
 		if not read_object_groups(saved.get("objectGroups", []), saved.get("nextGroupUid", 1)):
+			return false
+		if not read_shape_layers(saved.get("shapeLayers", []), saved.get("nextShapeUid", 1)):
 			return false
 		if not read_water_edits(saved.get("waterEdits", {})):
 			return false
@@ -2400,18 +2415,317 @@ func sculpt_preview() -> bool:
 	return show_preview(values, {}, "sculpt")
 
 
-## Final terrain heights for a lossless native export: committed edits plus
-## every enabled sculpt layer, evaluated through the same deterministic
-## composer as the preview. The document and its Undo history are untouched.
+## Final terrain heights for a lossless native export: committed edits plus every
+## enabled sculpt layer and non-destructive shape layer, evaluated through the same
+## deterministic composers as the preview. The document and its Undo history stay
+## untouched; a composition error is reported through shape_export_error().
 func export_heights() -> Dictionary:
+	_shape_export_error = ""
 	var result := edits.duplicate()
-	if sculpt_layers.is_empty():
+	if not sculpt_layers.is_empty():
+		var limit := minf(MAX_EDITOR_ABS_HEIGHT, package.granularity * 32000.0)
+		var values := Sculpt.compose(base_heights, sculpt_layers, limit, edits)
+		for index: int in values:
+			result[index] = values[index]
+	if shape_layers.is_empty():
 		return result
 	var limit := minf(MAX_EDITOR_ABS_HEIGHT, package.granularity * 32000.0)
-	var values := Sculpt.compose(base_heights, sculpt_layers, limit, edits)
-	for index: int in values:
-		result[index] = values[index]
+	var baseline := shape_baseline()
+	var composed := ShapeLayers.compose(shape_layers, package.terrain.dimensions, package.terrain.origin, baseline, limit)
+	if not String(composed.get("error", "")).is_empty():
+		_shape_export_error = String(composed["error"])
+		return result
+	for index: int in composed["values"]:
+		result[index] = composed["values"][index]
 	return result
+
+
+func shape_export_error() -> String:
+	return _shape_export_error
+
+
+## JSON-safe shape-layer records for project persistence.
+func shape_layers_record() -> Array:
+	var out: Array = []
+	for item: Dictionary in shape_layers:
+		out.append(ShapeLayers.serialize(item))
+	return out
+
+
+## Committed composition used as the base for shape-layer deltas: base heights plus
+## height edits plus every enabled sculpt layer. Never reads the preview buffers, so
+## Live recomputation cannot compound itself.
+func shape_baseline() -> PackedFloat32Array:
+	var baseline := base_heights.duplicate()
+	for index: int in edits:
+		baseline[index] = float(edits[index])
+	if not sculpt_layers.is_empty():
+		var limit := minf(MAX_EDITOR_ABS_HEIGHT, package.granularity * 32000.0)
+		var values := Sculpt.compose(base_heights, sculpt_layers, limit, edits)
+		for index: int in values:
+			baseline[index] = values[index]
+	return baseline
+
+
+func _shape_snapshot() -> Array:
+	var out: Array = []
+	for item: Dictionary in shape_layers:
+		out.append(ShapeLayers.normalize(item))
+	return out
+
+
+func _apply_shape_layers(state: Array) -> void:
+	shape_layers = []
+	for item in state:
+		if item is Dictionary:
+			shape_layers.append(ShapeLayers.normalize(item))
+	shape_revision += 1
+	shape_layers_changed.emit()
+
+
+func _commit_shape_layers(state: Array, next_uid: int) -> void:
+	var before := _shape_snapshot()
+	var after: Array = []
+	for item in state:
+		after.append(ShapeLayers.normalize(item as Dictionary))
+	var before_uid := next_shape_uid
+	_apply_shape_layers(after)
+	next_shape_uid = next_uid
+	push_history({
+		"shape_layers": {
+			"before": before,
+			"after": after.duplicate(true),
+			"uid_before": before_uid,
+			"uid_after": next_uid,
+		},
+	})
+
+
+func shape_layer_index(uid: int) -> int:
+	for index in shape_layers.size():
+		if int((shape_layers[index] as Dictionary).get("uid", 0)) == uid:
+			return index
+	return -1
+
+
+func shape_layer_by_uid(uid: int) -> Dictionary:
+	var index := shape_layer_index(uid)
+	return shape_layers[index] if index >= 0 else {}
+
+
+func add_shape_layer(params: Dictionary, batch: Dictionary, name: String = "") -> int:
+	if package == null or has_active_edit_gesture():
+		fail("Finish the current edit gesture before adding a shape layer.")
+		return -1
+	if shape_layers.size() >= ShapeLayers.MAX_LAYERS:
+		fail("Too many shape layers.")
+		return -1
+	var candidate := ShapeLayers.layer(next_shape_uid, name)
+	candidate["params"] = params.duplicate(true)
+	candidate["batch"] = batch.duplicate(true)
+	var error := ShapeLayers.validate_layer(candidate)
+	if not error.is_empty():
+		fail(error)
+		return -1
+	var next := _shape_snapshot()
+	next.append(candidate)
+	_commit_shape_layers(next, next_shape_uid + 1)
+	return int(candidate["uid"])
+
+
+func rename_shape_layer(uid: int, name: String) -> bool:
+	var index := shape_layer_index(uid)
+	if index < 0:
+		return fail("Choose an existing shape layer.")
+	if not ShapeLayers.valid_name(name):
+		return fail("Shape layer names are printable ASCII, 1-%d characters." % ShapeLayers.MAX_NAME)
+	var trimmed := name.strip_edges()
+	if String(shape_layers[index].get("name", "")) == trimmed:
+		return true
+	var next := _shape_snapshot()
+	next[index]["name"] = trimmed
+	_commit_shape_layers(next, next_shape_uid)
+	return true
+
+
+func set_shape_layer_params(uid: int, params: Dictionary, batch: Dictionary) -> bool:
+	var index := shape_layer_index(uid)
+	if index < 0:
+		return fail("Choose an existing shape layer.")
+	var candidate := ShapeLayers.normalize(shape_layers[index])
+	candidate["params"] = params.duplicate(true)
+	candidate["batch"] = batch.duplicate(true)
+	var error := ShapeLayers.validate_layer(candidate)
+	if not error.is_empty():
+		return fail(error)
+	var next := _shape_snapshot()
+	next[index]["params"] = candidate["params"]
+	next[index]["batch"] = candidate["batch"]
+	_commit_shape_layers(next, next_shape_uid)
+	return true
+
+
+func remove_shape_layer(uid: int) -> bool:
+	var index := shape_layer_index(uid)
+	if index < 0:
+		return fail("Choose an existing shape layer.")
+	var next := _shape_snapshot()
+	next.remove_at(index)
+	_commit_shape_layers(next, next_shape_uid)
+	clear_shape_layer_preview()
+	return true
+
+
+func set_shape_layer_enabled(uid: int, enabled: bool) -> bool:
+	var index := shape_layer_index(uid)
+	if index < 0:
+		return fail("Choose an existing shape layer.")
+	if bool(shape_layers[index].get("enabled", true)) == enabled:
+		return true
+	var next := _shape_snapshot()
+	next[index]["enabled"] = enabled
+	_commit_shape_layers(next, next_shape_uid)
+	return true
+
+
+func set_shape_layer_opacity(uid: int, opacity: float) -> bool:
+	var index := shape_layer_index(uid)
+	if index < 0:
+		return fail("Choose an existing shape layer.")
+	if not is_finite(opacity) or opacity < 0.0 or opacity > 1.0:
+		return fail("Shape layer opacity must be between 0 and 1.")
+	if is_equal_approx(float(shape_layers[index].get("opacity", 1.0)), opacity):
+		return true
+	var next := _shape_snapshot()
+	next[index]["opacity"] = opacity
+	_commit_shape_layers(next, next_shape_uid)
+	return true
+
+
+## Moves a layer one position earlier (-1) or later (+1) in the evaluation stack.
+## Shape deltas add, so order does not change the arithmetic today; the stable order
+## is still preserved for the UI and for future clamped/masked semantics.
+func reorder_shape_layer(uid: int, delta: int) -> bool:
+	var index := shape_layer_index(uid)
+	if index < 0:
+		return fail("Choose an existing shape layer.")
+	var target := clampi(index + delta, 0, shape_layers.size() - 1)
+	if target == index:
+		return true
+	var next := _shape_snapshot()
+	var record: Dictionary = next[index]
+	next.remove_at(index)
+	next.insert(target, record)
+	_commit_shape_layers(next, next_shape_uid)
+	return true
+
+
+func duplicate_shape_layer(uid: int) -> int:
+	var index := shape_layer_index(uid)
+	if index < 0:
+		fail("Choose an existing shape layer.")
+		return -1
+	if shape_layers.size() >= ShapeLayers.MAX_LAYERS:
+		fail("Too many shape layers.")
+		return -1
+	var record := ShapeLayers.normalize(shape_layers[index])
+	var next_uid := next_shape_uid
+	record["uid"] = next_uid
+	record["name"] = (String(record["name"]) + " copy").substr(0, ShapeLayers.MAX_NAME)
+	var next := _shape_snapshot()
+	next.insert(index + 1, record)
+	_commit_shape_layers(next, next_uid + 1)
+	return next_uid
+
+
+## Recomputes the enabled shape layers against the committed composition and shows
+## them through the shared preview pipeline with the "shape_layer" owner.
+func preview_shape_layers() -> bool:
+	if package == null or has_active_edit_gesture():
+		return fail("Finish the current edit gesture before previewing shape layers.")
+	if shape_layers.is_empty():
+		clear_shape_layer_preview()
+		return true
+	if has_preview() and preview_owner != "shape_layer":
+		return fail("Finish the current preview before composing shape layers.")
+	var limit := minf(MAX_EDITOR_ABS_HEIGHT, package.granularity * 32000.0)
+	var baseline := shape_baseline()
+	var composed := ShapeLayers.compose(shape_layers, package.terrain.dimensions, package.terrain.origin, baseline, limit)
+	if not String(composed.get("error", "")).is_empty():
+		return fail(String(composed["error"]))
+	var values: Dictionary = composed["values"]
+	if values.is_empty():
+		clear_shape_layer_preview()
+		return true
+	return show_preview(values, {}, "shape_layer")
+
+
+func clear_shape_layer_preview() -> void:
+	if has_preview() and preview_owner == "shape_layer":
+		clear_preview()
+
+
+## Bakes the composed shape-layer preview into height edits as one atomic transaction
+## and removes the now-consumed layer records; Undo restores both.
+func bake_shape_layers() -> bool:
+	if package == null or has_active_edit_gesture():
+		return fail("Finish the current edit gesture before baking shape layers.")
+	if shape_layers.is_empty():
+		return fail("There are no shape layers to bake.")
+	if not has_preview() or preview_owner != "shape_layer":
+		return fail("Preview the shape layers before baking them.")
+	if preview_source_revision != document_id_source_revision():
+		return fail("The project changed since the shape preview. Recompose before baking.")
+	var heights := preview_after.duplicate()
+	var history := {
+		"before": preview_before.duplicate(),
+		"after": heights,
+		"materials": {},
+		"shape_before": _shape_snapshot(),
+		"shape_after": [],
+		"shape_uid_before": next_shape_uid,
+		"shape_uid_after": 1,
+	}
+	clear_preview()
+	apply(heights)
+	push_history(history)
+	_apply_shape_layers([])
+	next_shape_uid = 1
+	return true
+
+
+## Validates and installs saved shape layers. Rejects duplicate/invalid UIDs,
+## malformed parameters, excessive layer counts and bad next-UID metadata before any
+## state is changed.
+func read_shape_layers(raw_layers: Variant, raw_next_uid: Variant) -> bool:
+	var layers: Array = []
+	if raw_layers != null:
+		if not raw_layers is Array or (raw_layers as Array).size() > ShapeLayers.MAX_LAYERS:
+			return fail("Invalid project shape layers.")
+		for item in (raw_layers as Array):
+			if not item is Dictionary:
+				return fail("Invalid project shape layer record.")
+			var clean := ShapeLayers.normalize(item as Dictionary)
+			var error := ShapeLayers.validate_layer(clean)
+			if not error.is_empty():
+				return fail("Invalid project shape layer: " + error)
+			layers.append(clean)
+		var stack_error := ShapeLayers.validate_stack(layers)
+		if not stack_error.is_empty():
+			return fail("Invalid project shape layers: " + stack_error)
+	var next_uid := 1
+	for item: Dictionary in layers:
+		next_uid = maxi(next_uid, int(item["uid"]) + 1)
+	if raw_next_uid != null and (raw_next_uid is int or raw_next_uid is float) and is_finite(float(raw_next_uid)):
+		var candidate := int(float(raw_next_uid))
+		if candidate <= 0 or float(candidate) != float(raw_next_uid):
+			return fail("Invalid project next shape layer identity.")
+		next_uid = maxi(next_uid, candidate)
+	shape_layers = layers
+	next_shape_uid = next_uid
+	shape_revision += 1
+	shape_layers_changed.emit()
+	return true
 
 
 func bake_sculpt_layers() -> bool:
@@ -2856,6 +3170,11 @@ func apply_history(change: Dictionary, direction: String) -> void:
 		if group_payload.has("uid_" + direction):
 			next_group_uid = int(group_payload["uid_" + direction])
 		object_groups_changed.emit()
+	elif change.has("shape_layers"):
+		var shape_payload: Dictionary = change["shape_layers"]
+		_apply_shape_layers(shape_payload.get(direction, []))
+		if shape_payload.has("uid_" + direction):
+			next_shape_uid = int(shape_payload["uid_" + direction])
 	elif change.has("object_label"):
 		apply_object_label(change["object_label"], String(change[direction]))
 	elif change.has("object_add") or change.has("object_add_removed"):
@@ -2932,6 +3251,11 @@ func apply_history(change: Dictionary, direction: String) -> void:
 			if change.has("next_uid_before"):
 				var next_key := "next_uid_before" if direction == "before" else "next_uid_after"
 				next_layer_id = int(change[next_key])
+		if change.has("shape_before") and change.has("shape_after"):
+			var sh_key := "shape_before" if direction == "before" else "shape_after"
+			_apply_shape_layers(change[sh_key] as Array)
+			if change.has("shape_uid_before") and change.has("shape_uid_after"):
+				next_shape_uid = int(change["shape_uid_before"] if direction == "before" else change["shape_uid_after"])
 
 
 func path_at(index: int) -> Dictionary:

@@ -206,6 +206,8 @@ var saved_layers: Array = []
 var saved_sculpt_layers: Array = []
 var saved_color_layers: Array = []
 var saved_path_edits := {}
+var saved_object_groups: Array = []
+var saved_shape_layers: Array = []
 var saved_object_edits := {}
 var saved_object_label_edits := {}
 var saved_object_odf_edits := {}
@@ -2029,6 +2031,7 @@ func has_unsaved_changes() -> bool:
 		or document.color_layers != saved_color_layers
 		or (studio.document == document and studio.has_uncommitted_draft())
 		or document.path_edits != saved_path_edits or document.asset_profile != saved_asset_profile
+		or document.object_groups != saved_object_groups or document.shape_layers != saved_shape_layers
 		or document.engine_profile != saved_engine_profile or document.mod_profile != saved_mod_profile
 		or document.mission_profile != saved_mission_profile
 		or document.profile_explicit != saved_profile_explicit
@@ -2048,6 +2051,8 @@ func remember_saved_changes() -> void:
 	saved_sculpt_layers = document.sculpt_layers.duplicate(true)
 	saved_color_layers = document.color_layers.duplicate(true)
 	saved_path_edits = document.path_edits.duplicate(true)
+	saved_object_groups = document.object_groups.duplicate(true)
+	saved_shape_layers = document.shape_layers.duplicate(true)
 	saved_object_edits = document.object_edits.duplicate(true)
 	saved_object_label_edits = document.object_label_edits.duplicate()
 	saved_object_odf_edits = document.object_odf_edits.duplicate()

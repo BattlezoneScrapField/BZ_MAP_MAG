@@ -420,6 +420,7 @@ func save_project(document: Document, target: String) -> bool:
 		"layers": document.layers, "layerUids": document.layer_uids.duplicate(), "sculptLayers": document.sculpt_layers.duplicate(true), "activeSculptUid": document.active_sculpt_uid, "colorLayers": document.color_layers.duplicate(true), "activeColorUid": document.active_color_uid, "pathEdits": path_edits, "objectEdits": object_edits, "objectLabelEdits": object_label_edits,
 		"objectOdfEdits": object_odf_edits, "objectRemovals": object_removals, "objectInserts": object_inserts, "waterEdits": water_records,
 		"objectGroups": document.object_groups.duplicate(true), "nextGroupUid": document.next_group_uid,
+		"shapeLayers": document.shape_layers_record(), "nextShapeUid": document.next_shape_uid,
 		"target": {
 			"engineProfile": document.engine_profile,
 			"modProfile": document.mod_profile,
@@ -587,6 +588,8 @@ func export_native(document: Document, target: String) -> bool:
 	var export_colors := document.export_colors()
 	var terrain := package.terrain.encode(export_edits, export_colors)
 	var names := PackedStringArray(package.files.keys())
+	if not document.shape_export_error().is_empty():
+		return rollback(stage, names, document.shape_export_error())
 	var hashes := {}
 	for name in names:
 		var output := stage.path_join(name)
