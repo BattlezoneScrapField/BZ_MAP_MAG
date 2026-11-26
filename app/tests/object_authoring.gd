@@ -131,6 +131,60 @@ func run() -> void:
 		check(editor.pending_place_spec.is_empty(),
 			"R11: with Place on select off a catalog click only inspects the entry")
 		browser.place_on_select = true
+
+	# SAIHANDOFF-2 R15: a bounded page model replaces the appended Show More list.
+	check(not ("show_more_button" in browser), "R15: the Object Browser has no Show More button")
+	browser.page_size = 50
+	browser.page_index = 0
+	browser.selected_key = ""
+	browser.rebuild_list()
+	var total_filtered := browser.filtered_entries.size()
+	var expected_pages := maxi(1, int(ceil(float(total_filtered) / 50.0)))
+	check(browser.item_list.item_count == mini(50, total_filtered),
+		"R15: page 1 builds a bounded page (%d rows for %d matches)" % [browser.item_list.item_count, total_filtered])
+	check(browser.page_count() == expected_pages, "R15: page count matches the filtered catalog")
+	check(browser.count_label.text.contains("Page 1 /") and browser.count_label.text.contains("filtered"),
+		"R15: the count label reports page position and filtered/total counts")
+	check(browser.prev_button.disabled and browser.first_button.disabled,
+		"R15: previous/first are disabled on the first page")
+	if total_filtered > 50:
+		browser.place_on_select = false
+		browser.item_list.select(0)
+		browser.item_list.item_selected.emit(0)
+		await process_frame
+		var selected_before := String(browser.selected_entry().get("odf", ""))
+		var key_before: String = browser.selected_key
+		browser._go_page(1)
+		check(browser.page_index == 1 and browser.item_list.item_count <= 50,
+			"R15: Next builds a bounded second page")
+		check(browser.selected_key == key_before, "R15: the selected asset key survives the page change")
+		check(not browser.selected_entry().is_empty() and String(browser.selected_entry().get("odf", "")) == selected_before,
+			"R15: the selected asset resolves even while its row is off-page")
+		browser._go_page(0)
+		var restored := browser.item_list.get_selected_items()
+		check(not restored.is_empty()
+			and String(browser.filtered_entries[int(browser.item_list.get_item_metadata(restored[0]))].get("odf", "")) == selected_before,
+			"R15: returning to page 1 restores the exact selected asset")
+		browser._go_page(browser.page_count() - 1)
+		check(browser.item_list.item_count == total_filtered - (expected_pages - 1) * 50,
+			"R15: the last page holds the remainder")
+		check(browser.next_button.disabled and browser.last_button.disabled,
+			"R15: next/last are disabled on the last page")
+		var key_event := InputEventKey.new()
+		key_event.keycode = KEY_PAGEUP
+		key_event.pressed = true
+		var page_before := browser.page_index
+		browser._on_list_gui_input(key_event)
+		check(browser.page_index == page_before - 1, "R15: PageUp moves one page back from the list")
+		browser.place_on_select = true
+	browser.search_box.text = "uepool"
+	browser._reset_paging_and_rebuild()
+	check(browser.page_index == 0, "R15: a filter change resets to page 1")
+	browser.search_box.text = ""
+	browser.page_size = 50
+	browser.page_index = 0
+	browser.selected_key = ""
+	browser.rebuild_list()
 	browser.hide()
 
 	# Step 3: Refusal on unverified new class (NEVER generic blob!)

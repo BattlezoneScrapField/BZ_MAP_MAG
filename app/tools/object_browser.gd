@@ -12,8 +12,6 @@ const ChoiceGroup := preload("res://themes/choice_group.gd")
 const SliderField := preload("res://themes/slider_field.gd")
 const CollapsibleSection := preload("res://ui/collapsible_section.gd")
 
-const PAGE_SIZE := 260
-
 const CAP_NEW_CLASS := "VERIFIED_NEW_CLASS"
 const CAP_TEMPLATE_CLONE := "TEMPLATE_CLONE_ONLY"
 const CAP_MISSING_ASSET := "MISSING_ASSET"
@@ -65,7 +63,14 @@ var catalog_entries: Array[Dictionary] = []
 var filtered_entries: Array[Dictionary] = []
 var parsed_cache: Dictionary = {}
 var dep_cache: Dictionary = {}
-var visible_limit := PAGE_SIZE
+# Page model: a bounded page of rows is built from the full filtered list, so memory
+# and UI latency scale with the page, not with the catalog size. Selection survives a
+# page change through a stable odf+mod key instead of a reused row index.
+const PAGE_SIZE_DEFAULT := 50
+const PAGE_SIZES := [50, 100, 200]
+var page_size := PAGE_SIZE_DEFAULT
+var page_index := 0
+var selected_key := ""
 
 var env_badge := Label.new()
 var search_box := LineEdit.new()
@@ -74,7 +79,13 @@ var faction_group := ChoiceGroup.new(0)
 var availability_group := ChoiceGroup.new(0)
 var count_label := Label.new()
 var item_list := ItemList.new()
-var show_more_button := Button.new()
+var pager_row := HBoxContainer.new()
+var first_button := Button.new()
+var prev_button := Button.new()
+var next_button := Button.new()
+var last_button := Button.new()
+var page_label := Label.new()
+var page_size_group := OptionButton.new()
 var refresh_button := Button.new()
 var detail_panel := VBoxContainer.new()
 var detail_title := Label.new()
@@ -133,12 +144,42 @@ func _ready() -> void:
 	item_list.custom_minimum_size.y = 140
 	item_list.item_selected.connect(_on_item_selected)
 	item_list.item_activated.connect(func(_i: int): request_place_mode())
+	item_list.gui_input.connect(_on_list_gui_input)
 	add_child(item_list)
 
-	show_more_button.text = "Show More (+%d)" % PAGE_SIZE
-	show_more_button.hide()
-	show_more_button.pressed.connect(_show_more_rows)
-	add_child(show_more_button)
+	# Bounded pager: first/previous, page indicator, next/last and a fixed page size.
+	# There is no progressively appended mega-list.
+	pager_row.add_theme_constant_override("separation", 3)
+	add_child(pager_row)
+	first_button.text = "|◀"
+	first_button.tooltip_text = "First page (Home)"
+	prev_button.text = "◀"
+	prev_button.tooltip_text = "Previous page (PageUp)"
+	next_button.text = "▶"
+	next_button.tooltip_text = "Next page (PageDown)"
+	last_button.text = "▶|"
+	last_button.tooltip_text = "Last page (End)"
+	page_label.text = "Page 1 / 1"
+	page_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	for button: Button in [first_button, prev_button, next_button, last_button]:
+		button.custom_minimum_size.x = 26
+	pager_row.add_child(first_button)
+	pager_row.add_child(prev_button)
+	pager_row.add_child(page_label)
+	pager_row.add_child(next_button)
+	pager_row.add_child(last_button)
+	page_size_group.add_item("50 / page", 0)
+	page_size_group.add_item("100 / page", 1)
+	page_size_group.add_item("200 / page", 2)
+	page_size_group.select(0)
+	page_size_group.tooltip_text = "Rows built per page; memory scales with this value, not the catalog size"
+	pager_row.add_child(page_size_group)
+	first_button.pressed.connect(func(): _go_page(0))
+	prev_button.pressed.connect(func(): _go_page(page_index - 1))
+	next_button.pressed.connect(func(): _go_page(page_index + 1))
+	last_button.pressed.connect(func(): _go_page(page_count() - 1))
+	page_size_group.item_selected.connect(_on_page_size_selected)
 
 	var quick_place := HFlowContainer.new()
 	quick_place.add_theme_constant_override("h_separation", 4)
@@ -202,7 +243,7 @@ func begin(doc: Document, reg: ModRegistry, game: String, vrv: String) -> void:
 		if not _sync_if_assets_changed():
 			update_selection_detail()
 		return
-	visible_limit = PAGE_SIZE
+	page_index = 0
 	refresh_catalog()
 
 
@@ -241,7 +282,7 @@ func refresh_catalog() -> void:
 	dep_cache.clear()
 	in_map_templates.clear()
 	catalog_entries.clear()
-	visible_limit = PAGE_SIZE
+	page_index = 0
 
 	if not game_dir.strip_edges().is_empty() and registry.last_game_dir != game_dir.strip_edges():
 		registry.discover_installed(game_dir, vrv_dir)
@@ -412,13 +453,45 @@ static func _compute_runtime_status(asset_avail: String, serialization: String, 
 
 
 func _reset_paging_and_rebuild() -> void:
-	visible_limit = PAGE_SIZE
+	page_index = 0
 	rebuild_list()
 
 
-func _show_more_rows() -> void:
-	visible_limit += PAGE_SIZE
+func page_count() -> int:
+	return maxi(1, int(ceil(float(filtered_entries.size()) / float(maxi(1, page_size)))))
+
+
+func _go_page(index: int) -> void:
+	page_index = clampi(index, 0, page_count() - 1)
 	rebuild_list()
+
+
+func _on_page_size_selected(index: int) -> void:
+	page_size = int(PAGE_SIZES[clampi(index, 0, PAGE_SIZES.size() - 1)])
+	page_index = 0
+	rebuild_list()
+
+
+func _on_list_gui_input(event: InputEvent) -> void:
+	if not (event is InputEventKey) or not event.pressed or event.echo:
+		return
+	var key_event := event as InputEventKey
+	match key_event.keycode:
+		KEY_PAGEUP:
+			_go_page(page_index - 1)
+		KEY_PAGEDOWN:
+			_go_page(page_index + 1)
+		KEY_HOME:
+			_go_page(0)
+		KEY_END:
+			_go_page(page_count() - 1)
+		_:
+			return
+	item_list.accept_event()
+
+
+func _entry_key(entry: Dictionary) -> String:
+	return "%s|%s" % [String(entry.get("odf", "")), String(entry.get("sourceMod", ""))]
 
 
 func rebuild_list() -> void:
@@ -459,35 +532,56 @@ func rebuild_list() -> void:
 		filtered_entries.append(entry)
 
 	item_list.clear()
-	var shown := mini(filtered_entries.size(), visible_limit)
-	for i in shown:
+	var pages := page_count()
+	page_index = clampi(page_index, 0, pages - 1)
+	var page_start := page_index * page_size
+	var page_end := mini(page_start + page_size, filtered_entries.size())
+	if page_start > page_end:
+		page_start = page_end
+	var selected_row := -1
+	for i in range(page_start, page_end):
 		var e: Dictionary = filtered_entries[i]
 		var cap := String(e["capability"])
 		var tag := "[NEW]" if cap == CAP_NEW_CLASS else ("[CLONE]" if cap == CAP_TEMPLATE_CLONE else ("[MISS]" if cap == CAP_MISSING_ASSET else "[VIEW]"))
 		var title_part := "%s — %s" % [e["odf"], e["displayName"]] if String(e["displayName"]) != String(e["odf"]) else String(e["odf"])
 		item_list.add_item("%s %s (%s)" % [tag, title_part, e["category"]])
-		item_list.set_item_metadata(i, i)
+		var row := item_list.item_count - 1
+		item_list.set_item_metadata(row, i)
+		if not selected_key.is_empty() and _entry_key(e) == selected_key:
+			selected_row = row
 
-	var remaining := filtered_entries.size() - shown
-	if remaining > 0:
-		count_label.text = "%d / %d matches (total %d)" % [shown, filtered_entries.size(), catalog_entries.size()]
-		show_more_button.text = "Show More (+%d)" % mini(PAGE_SIZE, remaining)
-		show_more_button.show()
-	else:
-		count_label.text = "%d / %d objects" % [filtered_entries.size(), catalog_entries.size()]
-		show_more_button.hide()
-
-	if item_list.item_count > 0:
+	count_label.text = "Page %d / %d · %d per page · %d filtered / %d total" % [
+		page_index + 1, pages, page_size, filtered_entries.size(), catalog_entries.size()]
+	page_label.text = "Page %d / %d" % [page_index + 1, pages]
+	prev_button.disabled = page_index <= 0
+	first_button.disabled = page_index <= 0
+	next_button.disabled = page_index >= pages - 1
+	last_button.disabled = page_index >= pages - 1
+	# Restore the exact asset by key; never silently select a different first row on a
+	# page change. A fresh catalog with no selection still gets a usable default.
+	if selected_row >= 0:
+		item_list.select(selected_row)
+	elif selected_key.is_empty() and page_index == 0 and item_list.item_count > 0:
 		item_list.select(0)
+		selected_key = _entry_key(filtered_entries[page_start])
+	elif item_list.item_count > 0:
+		item_list.deselect_all()
 	update_selection_detail()
 
 
 func selected_entry() -> Dictionary:
 	var sel := item_list.get_selected_items()
-	if sel.is_empty():
-		return {}
-	var idx := int(item_list.get_item_metadata(sel[0]))
-	return filtered_entries[idx] if idx >= 0 and idx < filtered_entries.size() else {}
+	if not sel.is_empty():
+		var idx := int(item_list.get_item_metadata(sel[0]))
+		if idx >= 0 and idx < filtered_entries.size():
+			return filtered_entries[idx]
+	# Preserve the selected asset identity across pages and filters even when its row
+	# is not on the visible page.
+	if not selected_key.is_empty():
+		for entry: Dictionary in filtered_entries:
+			if _entry_key(entry) == selected_key:
+				return entry
+	return {}
 
 
 func inspect_entry_capabilities(entry: Dictionary) -> Dictionary:
@@ -548,6 +642,9 @@ func inspect_entry_capabilities(entry: Dictionary) -> Dictionary:
 
 
 func _on_item_selected(_index: int) -> void:
+	var entry := selected_entry()
+	if not entry.is_empty():
+		selected_key = _entry_key(entry)
 	update_selection_detail()
 	# The user picks an asset to place it: arming the tool here removes the hidden
 	# double-click step that left the Terrain Brush owning the next click.
