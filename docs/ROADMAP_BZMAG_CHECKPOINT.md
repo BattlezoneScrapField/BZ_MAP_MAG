@@ -45,9 +45,12 @@ Updated: 2026-11-26 (night shift, after the W1–W4 milestone). Long form:
 
 ## NEXT EXACT SAFE ACTION
 
-WP-042 is delivered: `docs/LAYER_CAPABILITY_MATRIX.md` records the audited per-domain
-contract. Continue W5: (1) `Place to Floor` / `Free Y` in the object Attributes (R25,
-WP-013), then (2) logical object groups with stable group UID and no native parent
-pointers (WP-043), then (3) the first non-destructive Slope/Shape layer (WP-044).
-Keep R05 tiles deferred with its concrete blocker (bounded NativeModels thumbnail
-queue and hash/profile cache policy) recorded in `docs/EDITOR_PARITY.md`.
+WP-042 and the R25 floor slice are delivered (`docs/LAYER_CAPABILITY_MATRIX.md`,
+`0c18c02`). Continue W5 with WP-043: a BZMAG-side logical object-group model with a
+stable group UID and parent UID, rename/expand/collapse/group selection/editor-only
+visibility, one atomic transform per group, and explicitly **no** fabricated native
+BZN parent pointers. Then WP-044: the first non-destructive Slope/Shape authoring
+layer (stable UID, parameters, composition above the committed terrain, BZMAG
+round-trip, staged native TER export with byte-identical originals). Keep R05 tiles
+deferred with its concrete blocker (bounded NativeModels thumbnail queue and
+hash/profile cache policy) recorded in `docs/EDITOR_PARITY.md`.
