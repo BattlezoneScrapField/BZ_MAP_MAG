@@ -103,6 +103,28 @@ func run() -> void:
 	browser.search_box.text = ""
 	browser.rebuild_list()
 
+	# SAIHANDOFF-2 R16: verified human names lead; the raw ODF identity always stays
+	# visible; a stem without a unitName is shown as an honest ODF-only fallback.
+	var ue_entry := {}
+	for entry: Dictionary in browser.catalog_entries:
+		if String(entry.get("stem", "")) == "uepool01":
+			ue_entry = entry
+			break
+	check(not ue_entry.is_empty(), "R16: uepool01 exists in the Stock catalog")
+	if not ue_entry.is_empty():
+		var human: String = ObjectBrowser.display_name_for(ue_entry)
+		check(not human.is_empty() and human.to_lower().contains("biometal"),
+			"R16: the ODF unitName provides the human name (got '%s')" % human)
+		var display_row: String = ObjectBrowser.row_text(ue_entry, {human: 2}, "[NEW]")
+		check(display_row.find(human) < display_row.find(String(ue_entry["odf"])) and display_row.contains(String(ue_entry["odf"])),
+			"R16: the human name leads and the exact ODF stays visible (got '%s')" % display_row)
+		check(display_row.contains(String(ue_entry["sourceMod"])),
+			"R16: a shared human name is disambiguated by the source mod")
+	var code_only := {"stem": "zzcodenly", "odf": "zzcodenly", "displayName": "zzcodenly", "category": "Craft", "sourceMod": "stock"}
+	check(ObjectBrowser.display_name_for(code_only).is_empty(), "R16: a bare stem is never presented as a human name")
+	check(ObjectBrowser.row_text(code_only, {}, "[VIEW]").contains("no unitName"),
+		"R16: the ODF-only fallback says so instead of inventing a name")
+
 	# SAIHANDOFF-45 R11: a single click on a placeable row arms placement itself. The
 	# old flow needed a double click or the Place button and left the Terrain Brush
 	# owning the next viewport click.

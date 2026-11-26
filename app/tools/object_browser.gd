@@ -494,6 +494,30 @@ func _entry_key(entry: Dictionary) -> String:
 	return "%s|%s" % [String(entry.get("odf", "")), String(entry.get("sourceMod", ""))]
 
 
+## A human name is only used when it is a real ODF unitName, never when it is just
+## the file stem. The ODF identity always stays visible in the row and the detail.
+static func display_name_for(entry: Dictionary) -> String:
+	var name := String(entry.get("displayName", "")).strip_edges()
+	var stem := String(entry.get("stem", "")).strip_edges()
+	if name.is_empty() or name.to_lower() == stem.to_lower() or name.to_lower() == String(entry.get("odf", "")).to_lower():
+		return ""
+	return name
+
+
+## Human name first, exact ODF identity second, source mod when two entries share a
+## human name, and a visible ODF-only fallback when no verified name exists.
+static func row_text(entry: Dictionary, name_counts: Dictionary, tag: String) -> String:
+	var human := display_name_for(entry)
+	var odf := String(entry.get("odf", ""))
+	var category := String(entry.get("category", ""))
+	if human.is_empty():
+		return "%s %s (%s) · no unitName" % [tag, odf, category]
+	var suffix := ""
+	if int(name_counts.get(human, 0)) > 1:
+		suffix = " · %s" % String(entry.get("sourceMod", "unknown"))
+	return "%s %s — %s (%s)%s" % [tag, human, odf, category, suffix]
+
+
 func rebuild_list() -> void:
 	if _rebuilding:
 		return
@@ -538,13 +562,17 @@ func rebuild_list() -> void:
 	var page_end := mini(page_start + page_size, filtered_entries.size())
 	if page_start > page_end:
 		page_start = page_end
+	var name_counts := {}
+	for entry: Dictionary in filtered_entries:
+		var human := display_name_for(entry)
+		if not human.is_empty():
+			name_counts[human] = int(name_counts.get(human, 0)) + 1
 	var selected_row := -1
 	for i in range(page_start, page_end):
 		var e: Dictionary = filtered_entries[i]
 		var cap := String(e["capability"])
 		var tag := "[NEW]" if cap == CAP_NEW_CLASS else ("[CLONE]" if cap == CAP_TEMPLATE_CLONE else ("[MISS]" if cap == CAP_MISSING_ASSET else "[VIEW]"))
-		var title_part := "%s — %s" % [e["odf"], e["displayName"]] if String(e["displayName"]) != String(e["odf"]) else String(e["odf"])
-		item_list.add_item("%s %s (%s)" % [tag, title_part, e["category"]])
+		item_list.add_item(row_text(e, name_counts, tag))
 		var row := item_list.item_count - 1
 		item_list.set_item_metadata(row, i)
 		if not selected_key.is_empty() and _entry_key(e) == selected_key:
@@ -680,7 +708,13 @@ func update_selection_detail() -> void:
 			class_lbl = "(unknown)"
 
 	var mod_id := String(active_env.get("modProfile", document.mod_profile)).to_upper()
-	detail_title.text = "%s (%s)" % [disp_name, odf_key]
+	var title_name := display_name_for(entry)
+	if title_name.is_empty() and disp_name != stem and disp_name.to_lower() != odf_key.to_lower():
+		title_name = disp_name
+	if title_name.is_empty():
+		detail_title.text = "%s · ODF-only name (no unitName in the readable ODF)" % odf_key
+	else:
+		detail_title.text = "%s — %s" % [title_name, odf_key]
 	capability_label.text = "Writer: %s | ODF: %s (%s)\nPreview: %s | Mod: %s | Runtime: %s | Place: %s" % [
 		String(caps["serialization"]),
 		String(caps["assetAvailability"]),
