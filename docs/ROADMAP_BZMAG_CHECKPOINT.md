@@ -45,10 +45,10 @@ Updated: 2026-11-26 (night shift, after the W1–W4 milestone). Long form:
 
 ## NEXT EXACT SAFE ACTION
 
-WP-043/044/045, the WP-046 history filter and local reversal, and ordered
-add/max/min/replace layer blend math are delivered. Next: persist expanded/selected
-group state in the workspace file, then start W6 Node Studio onboarding
-(Add Node / Connect / Live / Apply / Examples / Problems with a guided chain) and
-W7 docking/palettes. Keep R05 tiles deferred with its concrete blocker (bounded
-NativeModels thumbnail queue and hash/profile cache policy) recorded in
-`docs/EDITOR_PARITY.md`.
+WP-043/044/045, the WP-046 history filter and local reversal, ordered blend math, and
+the W6.1 Node Studio onboarding slice (Examples, Problems, Reset, Preview/Bake flow)
+are delivered. Next: W6.2 graph interaction (searchable add-node menu, per-node
+inline diagnostics, copy/paste/arrange and save/reopen of the guided graph), then
+persist expanded/selected group state, W7 docking/palettes and W9 shader graph.
+Keep R05 tiles deferred with its concrete blocker (bounded NativeModels thumbnail
+queue and hash/profile cache policy) recorded in `docs/EDITOR_PARITY.md`.
