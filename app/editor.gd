@@ -216,6 +216,7 @@ var vrv_configured := false
 var launcher_pid := -1
 var game_pid := -1
 var playtest_result := ""
+var playtest_run_dir := ""
 var settings_path := SETTINGS
 var playtest_root := ""
 var pending_path := ""
@@ -3645,6 +3646,7 @@ func playtest() -> void:
 		return
 	var writer := Snapshots.new()
 	var scratch := playtest_root if playtest_root != "" else OS.get_environment("TEMP").path_join("bzm")
+	_sweep_stale_playtest_runs(scratch)
 	var run := scratch.path_join("BZMAG-" + writer.nonce())
 	var game_folder := run.path_join("game")
 	if DirAccess.make_dir_recursive_absolute(game_folder) != OK:
@@ -3657,6 +3659,7 @@ func playtest() -> void:
 		report(writer.error)
 		return
 	var mission := target.path_join(document.package.source_path.get_file())
+	playtest_run_dir = run
 	playtest_result = run.path_join("playtest.json")
 	var args := PackedStringArray(["-NoProfile", "-NonInteractive", "-File", script, "-Game", game, "-Mission", mission, "-ResultFile", playtest_result, "-PreparedRun", run, "-WaitForGame", "-ModProfile", effective_mod, "-MissionProfile", document.mission_profile])
 	if OS.has_feature("editor"):
@@ -3715,7 +3718,48 @@ func poll_playtest() -> void:
 			report("Playtest helper returned without a launch result.")
 		game_pid = -1
 		playtest_result = ""
+		_cleanup_playtest_run_dir(playtest_run_dir)
+		playtest_run_dir = ""
 		sync_actions()
+
+
+func _is_bzmag_run_name(name_str: String) -> bool:
+	if not name_str.begins_with("BZMAG-") or name_str.length() != 38:
+		return false
+	for i in range(6, 38):
+		var c := name_str.unicode_at(i)
+		var is_hex := (c >= 48 and c <= 57) or (c >= 97 and c <= 102)
+		if not is_hex:
+			return false
+	return true
+
+
+func _cleanup_playtest_run_dir(dir_path: String) -> void:
+	if dir_path.is_empty() or not DirAccess.dir_exists_absolute(dir_path):
+		return
+	if not _is_bzmag_run_name(dir_path.get_file()):
+		return
+	# Never remove while staged game/ runtime (which may contain junctions) is still present.
+	if DirAccess.dir_exists_absolute(dir_path.path_join("game")):
+		return
+	var d := DirAccess.open(dir_path)
+	if d == null:
+		return
+	for f: String in d.get_files():
+		DirAccess.remove_absolute(dir_path.path_join(f))
+	if d.get_directories().is_empty():
+		DirAccess.remove_absolute(dir_path)
+
+
+func _sweep_stale_playtest_runs(scratch: String) -> void:
+	if scratch.is_empty() or not DirAccess.dir_exists_absolute(scratch):
+		return
+	var d := DirAccess.open(scratch)
+	if d == null:
+		return
+	for sub: String in d.get_directories():
+		if _is_bzmag_run_name(sub):
+			_cleanup_playtest_run_dir(scratch.path_join(sub))
 
 
 func mark_refresh(region: Rect2i) -> void:

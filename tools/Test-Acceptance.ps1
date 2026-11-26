@@ -530,6 +530,9 @@ public static class BzAcceptWin32 {
             if ($p -and -not $p.HasExited) {
                 & (Join-Path $PSScriptRoot 'Stop-OwnedProcesses.ps1') -Apply -RunToken $runToken | Out-Null
             }
+            if ($launch.Run -and (Test-Path -LiteralPath $launch.Run -PathType Container)) {
+                & (Join-Path $PSScriptRoot 'Clean-Build.ps1') -Keep 0 -Apply | Out-Null
+            }
             Start-Sleep -Seconds 1
             $finalLog = Get-ChildItem -LiteralPath $docsDir -Filter 'Battlezone*.log' -ErrorAction SilentlyContinue |
                 Where-Object { -not $beforeNames.ContainsKey($_.Name) -or $_.LastWriteTimeUtc -ge $startUtc } |

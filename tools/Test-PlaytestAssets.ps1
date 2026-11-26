@@ -342,6 +342,10 @@ function Start-Process {
         return
     }
     $config = [IO.File]::ReadAllText((Join-Path $WorkingDirectory 'bzmag.cfg'))
+    if ($config.IndexOf('AppendToMyDocs("BZMAG_Playtest");') -lt 0 -or
+        $config -match 'AppendToMyDocs\("BZMAG-[0-9a-f]{32}"\)') {
+        throw 'bzmag.cfg must reuse the single constant BZMAG_Playtest profile and never mint per-run BZMAG-<guid> My Documents folders.'
+    }
     if ($config.IndexOf('@rootdir\snapshot') -lt 0 -or $config.IndexOf('@rootdir\linkedassets\assets-0') -le $config.IndexOf('@rootdir\snapshot') -or
         -not (Test-Path -LiteralPath (Join-Path $WorkingDirectory 'Missions/LuaMission.dll')) -or
         -not (Test-Path -LiteralPath (Join-Path $WorkingDirectory 'snapshot/braveliltoaster.lua')) -or
@@ -361,4 +365,22 @@ if ($launch.ProcessId -ne 123 -or (Get-Content -LiteralPath $result -Raw | Conve
     [IO.Directory]::Exists((Join-Path $run 'game')) -or -not (Test-Path -LiteralPath (Join-Path $assetRoot 'braveliltoaster.lua'))) {
     throw 'The prepared launch did not complete cleanly or touched its linked assets.'
 }
-"PASS: BZN admission, adapter requirements, linked DLL/Lua, and prepared launch through the process boundary ($root)"
+if ((Split-Path -Leaf $launch.Profile) -ne 'BZMAG_Playtest' -or $launch.Profile -match 'BZMAG-[0-9a-f]{32}') {
+    throw "Playtest profile must be constant BZMAG_Playtest, got: $($launch.Profile)"
+}
+
+# Verify non-PreparedRun -WaitForGame sweeps stale dead build/BZMAG-<guid> dirs,
+# removes its own build/BZMAG-<guid> dir on exit, and reuses the exact same BZMAG_Playtest profile.
+$staleBuildRun = [IO.Directory]::CreateDirectory((Join-Path $parent ('BZMAG-' + [guid]::NewGuid().ToString('N')))).FullName
+[IO.File]::WriteAllText((Join-Path $staleBuildRun 'stale.txt'), 'stale')
+$cliLaunch = & $launcher @common -Mission $mission -WaitForGame -AssetProfile $profile
+if ($cliLaunch.Profile -ne $launch.Profile) {
+    throw "Repeated Playtest runs must reuse the same BZMAG_Playtest profile ($($launch.Profile) vs $($cliLaunch.Profile))."
+}
+if (Test-Path -LiteralPath $staleBuildRun) {
+    throw 'Start-Playtest did not sweep stale dead build/BZMAG-<guid> leftovers.'
+}
+if (Test-Path -LiteralPath $cliLaunch.Run) {
+    throw 'Start-Playtest -WaitForGame left its owned build/BZMAG-<guid> directory behind after exit.'
+}
+"PASS: BZN admission, adapter requirements, linked DLL/Lua, constant BZMAG_Playtest profile, automatic run cleanup, and prepared launch through the process boundary ($root)"

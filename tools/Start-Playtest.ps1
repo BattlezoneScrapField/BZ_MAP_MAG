@@ -23,6 +23,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Run-Ownership.ps1')
 $preparedRuntime = $null
 $junctions = [System.Collections.Generic.List[string]]::new()
+$script:PlaytestProfileName = 'BZMAG_Playtest'
 
 function Invoke-BzmagPython([string[]] $PyArgs) {
     if ($env:BZMAG_PYTHON -and (Test-Path -LiteralPath $env:BZMAG_PYTHON -PathType Leaf)) {
@@ -56,6 +57,57 @@ function Invoke-BzmagPython([string[]] $PyArgs) {
     throw 'Python 3 runtime not found on PATH (checked BZMAG_PYTHON, python, python3, py -3, and Python registry). Install Python 3 to convert 1196 BZN maps.'
 }
 
+function Remove-BzmagRunDirectory([string] $RunDir) {
+    if (-not $RunDir) { return }
+    $dir = Get-Item -LiteralPath $RunDir -Force -ErrorAction SilentlyContinue
+    if (-not $dir -or -not $dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+    if ($dir.Name -notmatch '^BZMAG-[a-f0-9]{32}$') { return }
+    $stack = [System.Collections.Generic.Stack[string]]::new()
+    $stack.Push($dir.FullName)
+    $links = [System.Collections.Generic.List[IO.FileSystemInfo]]::new()
+    while ($stack.Count -gt 0) {
+        foreach ($entry in Get-ChildItem -LiteralPath $stack.Pop() -Force -ErrorAction SilentlyContinue) {
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                $links.Add($entry)
+            } elseif ($entry.PSIsContainer) {
+                $stack.Push($entry.FullName)
+            }
+        }
+    }
+    foreach ($link in $links) {
+        if ($link.PSIsContainer) { [IO.Directory]::Delete($link.FullName, $false) }
+        else { [IO.File]::Delete($link.FullName) }
+    }
+    $verify = [System.Collections.Generic.Stack[string]]::new()
+    $verify.Push($dir.FullName)
+    while ($verify.Count -gt 0) {
+        foreach ($entry in Get-ChildItem -LiteralPath $verify.Pop() -Force -ErrorAction SilentlyContinue) {
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+            if ($entry.PSIsContainer) { $verify.Push($entry.FullName) }
+        }
+    }
+    Remove-Item -LiteralPath $dir.FullName -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+function Clear-StaleBuildPlaytestRuns([string] $RepoRoot) {
+    $buildDir = Join-Path $RepoRoot 'build'
+    if (-not (Test-Path -LiteralPath $buildDir -PathType Container)) { return }
+    $stale = @(Get-ChildItem -LiteralPath $buildDir -Directory -Force -ErrorAction SilentlyContinue |
+        Where-Object {
+            -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+            $_.Name -match '^BZMAG-[a-f0-9]{32}$'
+        })
+    if ($stale.Count -eq 0) { return }
+    $livePaths = @(Microsoft.PowerShell.Management\Get-Process -ErrorAction SilentlyContinue | ForEach-Object Path | Where-Object { $_ })
+    foreach ($folder in $stale) {
+        $prefix = $folder.FullName + [IO.Path]::DirectorySeparatorChar
+        if (@($livePaths | Where-Object { $_.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) {
+            continue
+        }
+        Remove-BzmagRunDirectory $folder.FullName
+    }
+}
+
 function Clear-PreparedRuntime {
     if (-not $preparedRuntime) { return }
     $gameFolder = Get-Item -LiteralPath $preparedRuntime -Force -ErrorAction SilentlyContinue
@@ -76,6 +128,17 @@ function Clear-PreparedRuntime {
         }
     }
     Remove-Item -LiteralPath $gameFolder.FullName -Recurse -Force
+}
+
+function Clear-OwnedRunIfComplete {
+    if ($PreparedRun -or -not $run) { return }
+    if ($ResultFile) {
+        $runPrefix = $run.TrimEnd('\') + '\'
+        if ([IO.Path]::GetFullPath($ResultFile).StartsWith($runPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            return
+        }
+    }
+    Remove-BzmagRunDirectory $run
 }
 
 function Get-ValidatedPackage([string] $MissionPath) {
@@ -153,7 +216,10 @@ trap {
         try { Write-BzmagJsonFile $ResultFile @{ error = $failure.Exception.Message } }
         catch { Write-Warning "Could not write Playtest failure status. $($_.Exception.Message)" }
     }
-    if (-not $gameProcess -or $gameProcess.HasExited) { Clear-PreparedRuntime }
+    if (-not $gameProcess -or $gameProcess.HasExited) {
+        Clear-PreparedRuntime
+        Clear-OwnedRunIfComplete
+    }
     throw $failure
 }
 $Game = (Resolve-Path -LiteralPath $Game).Path
@@ -255,6 +321,7 @@ if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw 'Start Steam
 
 if (-not $PreparedRun) {
     $repo = Split-Path -Parent $PSScriptRoot
+    Clear-StaleBuildPlaytestRuns $repo
     $session = 'BZMAG-' + [guid]::NewGuid().ToString('N')
     $run = (New-Item -ItemType Directory -Path (Join-Path $repo ('build/' + $session)) -Force).FullName
     $clone = (New-Item -ItemType Directory -Path (Join-Path $run 'game')).FullName
@@ -332,7 +399,7 @@ Set-Content -LiteralPath (Join-Path $clone 'steam_appid.txt') -Value '624970' -E
 @"
 ConfigureFileSystem()
 {
-    AppendToMyDocs("$session");
+    AppendToMyDocs("$script:PlaytestProfileName");
     ConfigureStream("base")
     {
         AddDirRecurse("@rootdir\snapshot");
@@ -350,7 +417,7 @@ $assetLines
 if ($StartInEditor) { $mode = '/startedit' } else { $mode = '' }
 $scriptMode = if ($WithoutMissionScript) { '/noscript' } else { '' }
 $arguments = "/win /nointro /binarymesh 0 /config bzmag.cfg /logconsole $mode $scriptMode `"$missionName`""
-$profile = Join-Path ([Environment]::GetFolderPath('MyDocuments')) "My Games/Battlezone Combat Commander/$session"
+$profile = Join-Path ([Environment]::GetFolderPath('MyDocuments')) "My Games/Battlezone Combat Commander/$script:PlaytestProfileName"
 $gameProcess = Start-Process -FilePath (Join-Path $clone 'battlezone2.exe') -WorkingDirectory $clone -ArgumentList $arguments -WindowStyle Normal -PassThru
 try {
     $null = New-BzmagRunRecord (Split-Path -Parent $PSScriptRoot) $run $gameProcess
@@ -370,4 +437,5 @@ if ($WaitForGame) {
         $result | Add-Member -NotePropertyName ExitCode -NotePropertyValue $exitCode
         Write-BzmagJsonFile $ResultFile $result
     }
+    Clear-OwnedRunIfComplete
 }

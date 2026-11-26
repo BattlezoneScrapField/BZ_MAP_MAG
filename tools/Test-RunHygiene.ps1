@@ -18,11 +18,12 @@ $workspace = New-FixtureDirectory (Join-Path $fixture 'workspace')
 $bin = New-FixtureDirectory (Join-Path $workspace 'tools')
 $docs = New-FixtureDirectory (Join-Path $workspace 'docs')
 $evidence = Join-Path $docs 'EVIDENCE.md'
-foreach ($script in 'Clean-Build.ps1','Clean-TempEvidence.ps1','Stop-OwnedProcesses.ps1','Run-Ownership.ps1') {
+foreach ($script in 'Clean-Build.ps1','Clean-TempEvidence.ps1','Clean-PlaytestProfiles.ps1','Stop-OwnedProcesses.ps1','Run-Ownership.ps1') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $script) -Destination $bin
 }
 $cleanBuild = Join-Path $bin 'Clean-Build.ps1'
 $cleanTemp = Join-Path $bin 'Clean-TempEvidence.ps1'
+$cleanProfiles = Join-Path $bin 'Clean-PlaytestProfiles.ps1'
 $stop = Join-Path $bin 'Stop-OwnedProcesses.ps1'
 $build = New-FixtureDirectory (Join-Path $workspace 'build')
 $preview = New-FixtureDirectory (Join-Path $build 'object-preview')
@@ -113,4 +114,25 @@ try {
         }
     }
 }
-"PASS: build and temp Keep 0/1/2, dry-run, idempotence, ownership, log retention, and PID reuse ($fixture)"
+
+# Verify Clean-PlaytestProfiles.ps1: dry-run removes 0, -Apply removes ONLY legacy
+# BZMAG-<32hex> profile folders while preserving BZMAG_Playtest and user folders.
+$fakeDocs = New-FixtureDirectory (Join-Path $fixture 'my-games-bzcc')
+$keepReuse = New-FixtureDirectory (Join-Path $fakeDocs 'BZMAG_Playtest')
+$keepVrv = New-FixtureDirectory (Join-Path $fakeDocs 'VRV')
+$keepPilots = New-FixtureDirectory (Join-Path $fakeDocs 'pilots')
+$legacyProfiles = for ($index = 0; $index -lt 3; $index++) {
+    $lp = New-FixtureDirectory (Join-Path $fakeDocs ('BZMAG-' + [guid]::NewGuid().ToString('N')))
+    [IO.File]::WriteAllText((Join-Path $lp 'render.cfg'), 'test')
+    $lp
+}
+$dryProf = @(& $cleanProfiles -DocumentsRoot $fakeDocs)
+Assert-Hygiene ($dryProf.Count -eq 3 -and (@($dryProf | Where-Object Present).Count -eq 3)) 'Profile cleanup dry-run did not report 3 intact legacy folders.'
+$appliedProf = @(& $cleanProfiles -DocumentsRoot $fakeDocs -Apply)
+Assert-Hygiene ($appliedProf.Count -eq 3 -and (@($appliedProf | Where-Object Present).Count -eq 0)) 'Profile cleanup -Apply did not remove all 3 legacy BZMAG-<guid> folders.'
+foreach ($kept in $keepReuse,$keepVrv,$keepPilots) {
+    Assert-Hygiene (Test-Path -LiteralPath $kept -PathType Container) "Profile cleanup touched protected folder $kept."
+}
+Assert-Hygiene (@(& $cleanProfiles -DocumentsRoot $fakeDocs -Apply).Count -eq 0) 'Profile cleanup is not idempotent.'
+
+"PASS: build, profile, and temp Keep 0/1/2, dry-run, idempotence, ownership, log retention, and PID reuse ($fixture)"
