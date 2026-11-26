@@ -19,7 +19,7 @@ slices (see below) which this ledger was created to own.
 | R-ID | Short requirement | State | Work package | Evidence / open part |
 |---|---|---|---|---|
 | R01 | Continuous readable terrain wire across camera angles | GREEN_FOCUSED | WP-002/004 | explicit `PRIMITIVE_LINES` chunk pass in `render/terrain_view.gd`; assertions in `tests/terrain_workflow.gd`; GPU probe `tests/wire_render_probe.gd` (256/256 chunks, 18.6% near / 45.0% far ink, no gap); open: LOD-1 density mismatch (~3.7 vs 7.4 px pitch), real-editor 1280x720 screenshot |
-| R02 | Independent typed layer domains, groups, Solo/Mute | INVESTIGATING | WP-042+ | audited per-domain capability matrix written in `docs/LAYER_CAPABILITY_MATRIX.md` (native write surface, preview/commit, identity, blend math, export, Undo); open: stable group UID, Solo/Mute, non-destructive shape layers |
+| R02 | Independent typed layer domains, groups, Solo/Mute | IMPLEMENTING | WP-042/043/044 | capability matrix; editor-only object groups with stable UID/parent UID (native-token membership, BZMAG persistence, byte-identical native export); non-destructive Slope/Shape layer stack with stable UID, Live delta composition over committed heights, one-Undo mutations/bake, BZMAG round-trip and staged native TER composition; oracles `tests/object_groups.gd` + `tests/shape_layers.gd`; open: Scene-Tree group tree, Solo banner, logical terrain-layer groups |
 | R03 | MMB value ladder keeps its rung on diagonal drags | GREEN_FOCUSED | WP-033 | 13 px deliberate-rung hysteresis with a sticky dead band, end clamping, value+step in the overlay, one commit on release and exact cancel; focused oracle `tests/slider_ladder.gd`; open: real GUI gesture across Sculpt/Color/Fog/Water/Object fields |
 | R04 | No implementation words like `(Docked)` in labels | GREEN_FOCUSED | WP-032 | labels cleaned in `editor.gd`; label/popup regression scan in `tests/terrain_workflow.gd`; open: full user-string audit |
 | R05 | Object Browser Tiles with model thumbnails | NOT_STARTED | WP-030 | list-only today |
@@ -39,7 +39,7 @@ slices (see below) which this ledger was created to own.
 | R19 | Palette Manager with user palettes | NOT_STARTED | WP-040/041 | |
 | R20 | Primary tools promoted to the top shelf | GREEN_FOCUSED | WP-031 | `PrimaryToolShelf` with Brush/Shape/Sel-Move/Place/Path/Water/Nodes, single WorkspaceState truth, disabled reasons and arming feedback; focused oracle `tests/tool_shelf.gd`; open: theme/narrow-width screenshots and layout restore |
 | R21 | Terrain shader graph (typed DAG, bake) | NOT_STARTED | WP-048..053 | |
-| R22 | Deep non-destructive procedural layers | INVESTIGATING | WP-042+ | capability matrix (WP-042) documents current Sculpt/Color/graph/native semantics and the missing Solo/Mute/group/local-history pieces; open: group UID, composition graph, layer-local history filter |
+| R22 | Deep non-destructive procedural layers | IMPLEMENTING | WP-042/043/044+ | capability matrix, object group UID model and the first complete non-destructive shape-layer vertical slice (params, Live, opacity/enable/reorder/duplicate, one-Undo bake, persistence, staged export); open: Solo preview, terrain-layer groups/parents, clamped inter-layer ordering, layer-local history filter (WP-045/046) |
 | R23 | Shape preview survives edits; `Live [x]` | GREEN_FOCUSED | WP-025/026/027 | single Live toggle with 0.12 s debounce, recompute from committed heights, last-valid kept on invalid edit, owned-only clearing, one-Undo Apply, deterministic A→B→A; focused oracle `tests/shape_live.gd`; open: real GUI slider/mask test and Native TER after Apply |
 | R24 | Node Studio understandable first flow | NOT_STARTED | WP-035..037 | |
 | R25 | Capability-aware full object attributes | IMPLEMENTING | WP-013 | X/Y/Z/Yaw plus Place to Floor with canonical bilinear sampling, explicit floor offset, Free Y refusal and one-Undo group placement; Pitch/Roll/Scale are stated read-only; focused oracle `tests/object_floor.gd`; open: real GUI screenshot and native BZN reimport of a floor-placed object |
@@ -69,3 +69,4 @@ W1–W4 are committed and gated: clean desktop build on `409a608` and INTEGRATIO
 4. WP-025/026/027: Shape `Live [x]` lifecycle.
 5. WP-020/021/022: real WAT fixture water visibility, screenshots and native reimport.
 6. WP-028/029/031/033/034 done (GREEN_FOCUSED); remaining W4: WP-030 tiles, WP-032 responsive/DPI matrix.
+7. WP-043/044 delivered; next W5/W8: WP-045 Solo preview + composition semantics, WP-046 layer-local history filter.
