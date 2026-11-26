@@ -219,6 +219,9 @@ func run() -> void:
 	test_t75_preset_record_integrity(args[0])
 	await test_t75_preset_stale_confirmation_gui(args[0])
 	await test_t75_preset_async_library_scope(args[0])
+	test_t76_preset_atomic_mutations(args[0])
+	test_t76_preset_identity_and_capacity(args[0])
+	await test_t76_preset_multi_instance_refresh(args[0])
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -5618,6 +5621,263 @@ func test_t75_preset_async_library_scope(fixture: String) -> void:
 	check(preset_file_hashes(preset_root.path_join("color")) == before,
 		"t75 async: a cancelled confirmation mutates no file")
 	check(messages.size() == 1, "t75 async: a cancelled Delete reports nothing")
+	panel.queue_free()
+
+
+## T-76 P0: Rename is a two-phase transaction inside the library critical
+## section. A foreign writer that replaces the source between destination
+## publication and source removal must win: the newer source survives, and the
+## result is reported as partial instead of success.
+func test_t76_preset_atomic_mutations(fixture: String) -> void:
+	const Presets := preload("res://core/mask_presets.gd")
+	var doc := fresh_document(fixture, "t76-atomic")
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.25),
+		"t76 atomic: masked color layer")
+	var payload := doc.copy_mask("color", 0)
+	var preset_root := scratch.path_join("t76-atomic-presets")
+	var store := Presets.new()
+	store.root = preset_root
+	check(store.save("color", "Ridge", payload), "t76 atomic: canonical seed")
+	var identity := store.record_identity("color", "Ridge")
+	check(String(identity["state"]) == Presets.STATE_VALID and bool(identity["exists"]),
+		"t76 atomic: a valid record reports present_valid")
+	check(not DirAccess.dir_exists_absolute(preset_root.path_join(Presets.LOCK_DIR_NAME)),
+		"t76 atomic: the library lock is released after a normal save")
+
+	# A writer outside this library protocol replaces the source exactly between
+	# destination publication and source removal.
+	var newer := payload.duplicate(true)
+	newer["default"] = 0.85
+	store.rename_publish_probe = func(_domain: String, old_name: String, _new_name: String) -> void:
+		var records := preload("res://core/mask_presets.gd")
+		write_text_file(records.preset_path(preset_root, "color", old_name),
+			JSON.stringify(_preset_record(newer, old_name), "", true, true))
+	check(not store.rename("color", "Ridge", "Ridge Renamed", identity),
+		"t76 atomic: a rename whose source changed is never reported as success")
+	store.rename_publish_probe = Callable()
+	check(String(store.last_rename_partial.get("reason", "")) == "source_changed",
+		"t76 atomic: the partial state is recorded (%s)" % str(store.last_rename_partial))
+	check(store.error.contains("partially completed") and store.error.contains("Ridge Renamed"),
+		"t76 atomic: the refusal names the partial rename: " + store.error)
+	var surviving_source := store.load_preset("color", "Ridge")
+	check(not surviving_source.is_empty()
+			and is_equal_approx(float(surviving_source.get("default", -1.0)), 0.85),
+		"t76 atomic: the newer source data survives the rename")
+	var published_copy := store.load_preset("color", "Ridge Renamed")
+	check(not published_copy.is_empty()
+			and is_equal_approx(float(published_copy.get("default", -1.0)), 0.25),
+		"t76 atomic: the destination holds the pre-change copy (recoverable)")
+	check(store.list("color").size() == 2, "t76 atomic: both records stay inspectable")
+	check(store.delete("color", "Ridge Renamed", store.record_identity("color", "Ridge Renamed")),
+		"t76 atomic: the partial destination is reconciled explicitly")
+	check(store.exists("color", "Ridge"), "t76 atomic: reconciliation never deletes the newer source")
+
+	# --- P0 same-target publication: one snapshot admits exactly one writer.
+	var writer_a := Presets.new()
+	writer_a.root = preset_root
+	var writer_b := Presets.new()
+	writer_b.root = preset_root
+	check(writer_a.save("color", "Harmony", payload), "t76 cas: writer A seed")
+	var shared := writer_a.record_identity("color", "Harmony")
+	var bytes_a := payload.duplicate(true)
+	bytes_a["default"] = 0.1
+	var bytes_b := payload.duplicate(true)
+	bytes_b["default"] = 0.9
+	check(writer_a.save("color", "Harmony", bytes_a, "", shared), "t76 cas: writer A published")
+	check(not writer_b.save("color", "Harmony", bytes_b, "", shared),
+		"t76 cas: writer B's stale publication is refused (%s)" % writer_b.error)
+	check(writer_b.error.contains("changed on disk"), "t76 cas: the conflict is explicit")
+	var winner := writer_b.load_preset("color", "Harmony")
+	check(not winner.is_empty() and is_equal_approx(float(winner.get("default", -1.0)), 0.1),
+		"t76 cas: the published winner is not overwritten")
+	check(stage_files(preset_root.path_join("color")).is_empty(),
+		"t76 cas: a refused publication removes its stage file")
+	check(not DirAccess.dir_exists_absolute(preset_root.path_join(Presets.LOCK_DIR_NAME)),
+		"t76 cas: the lock is released after a refused publication")
+
+	# --- P1 lock ownership: a held lock fails closed, a crashed owner is
+	# recovered, and neither path can leave the library permanently blocked.
+	var lock_root := scratch.path_join("t76-lock")
+	var locked := Presets.new()
+	locked.root = lock_root
+	check(locked.save("color", "Lock Seed", payload), "t76 lock: seed on a free library")
+	var lock_dir := lock_root.path_join(Presets.LOCK_DIR_NAME)
+	check(DirAccess.make_dir_recursive_absolute(lock_dir) == OK, "t76 lock: foreign lock directory created")
+	var held_owner := JSON.stringify({
+		"pid": 999999,
+		"created_unix": int(Time.get_unix_time_from_system()),
+	})
+	check(write_text_file(lock_dir.path_join(Presets.LOCK_OWNER_FILE), held_owner),
+		"t76 lock: live owner record written")
+	var lock_start := Time.get_ticks_msec()
+	check(not locked.save("color", "Lock Seed", payload, "", locked.record_identity("color", "Lock Seed")),
+		"t76 lock: a held lock refuses the publication instead of racing it")
+	check(locked.error.contains("Another editor"),
+		"t76 lock: the refusal names the other writer: " + locked.error)
+	check(Time.get_ticks_msec() - lock_start >= Presets.LOCK_TIMEOUT_MSEC,
+		"t76 lock: the wait is bounded before it fails closed")
+	check(DirAccess.dir_exists_absolute(lock_dir), "t76 lock: a refused writer never steals the lock")
+	var dead_owner := JSON.stringify({
+		"pid": 999999,
+		"created_unix": int(Time.get_unix_time_from_system()) - 120,
+	})
+	check(write_text_file(lock_dir.path_join(Presets.LOCK_OWNER_FILE), dead_owner),
+		"t76 lock: crashed owner record written")
+	var recovery_start := Time.get_ticks_msec()
+	check(locked.save("color", "Lock Seed", payload, "", locked.record_identity("color", "Lock Seed")),
+		"t76 lock: a lock owned by a dead process is recovered (%s)" % locked.error)
+	check(Time.get_ticks_msec() - recovery_start < Presets.LOCK_TIMEOUT_MSEC,
+		"t76 lock: recovery happens before the timeout")
+	check(not DirAccess.dir_exists_absolute(lock_dir),
+		"t76 lock: the recovered lock is released, not leaked")
+
+
+## T-76 P1: absence, corruption and I/O failure are distinct identities, an
+## unreadable record is never overwritten by an unguarded Save, and capacity
+## admission cannot be exceeded by writers that create different names.
+func test_t76_preset_identity_and_capacity(fixture: String) -> void:
+	const Presets := preload("res://core/mask_presets.gd")
+	var doc := fresh_document(fixture, "t76-identity")
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.25),
+		"t76 identity: masked color layer")
+	var payload := doc.copy_mask("color", 0)
+	var preset_root := scratch.path_join("t76-identity-presets")
+	var store := Presets.new()
+	store.root = preset_root
+	DirAccess.make_dir_recursive_absolute(preset_root.path_join("color"))
+
+	check(String(store.record_identity("color", "Never").get("state", "")) == Presets.STATE_ABSENT,
+		"t76 identity: an unused name is absent")
+	var empty_path := Presets.preset_path(preset_root, "color", "Empty")
+	check(write_text_file(empty_path, ""), "t76 identity: zero-byte canonical file written")
+	var empty_identity := store.record_identity("color", "Empty")
+	check(String(empty_identity["state"]) == Presets.STATE_INVALID and not bool(empty_identity["exists"]),
+		"t76 identity: a zero-byte record is present_invalid, not absent")
+	check(not store.save("color", "Empty", payload),
+		"t76 identity: an unguarded Save never overwrites a corrupt record")
+	check(store.error.contains("cannot be read"),
+		"t76 identity: the refusal explains the preservation: " + store.error)
+	check(FileAccess.file_exists(empty_path), "t76 identity: the corrupt record is preserved")
+	check(not store.delete("color", "Empty"), "t76 identity: Delete never removes a corrupt file")
+	check(FileAccess.file_exists(empty_path), "t76 identity: a refused Delete preserves the file")
+	check(store.save("color", "Empty", payload, "", empty_identity),
+		"t76 identity: an explicit Replace is the safe recovery path (%s)" % store.error)
+	check(String(store.record_identity("color", "Empty")["state"]) == Presets.STATE_VALID,
+		"t76 identity: the recovered record is present_valid")
+
+	var broken_path := Presets.preset_path(preset_root, "color", "Broken")
+	check(write_text_file(broken_path, "{not json"), "t76 identity: invalid JSON record written")
+	check(String(store.record_identity("color", "Broken")["state"]) == Presets.STATE_INVALID,
+		"t76 identity: invalid JSON is present_invalid")
+	check(not store.save("color", "Broken", payload), "t76 identity: invalid JSON blocks an unguarded Save")
+	check(FileAccess.get_file_as_bytes(broken_path).get_string_from_utf8() == "{not json",
+		"t76 identity: the invalid record's bytes are untouched")
+	check(not store.rename("color", "Broken", "Broken Renamed"),
+		"t76 identity: a corrupt source cannot be renamed")
+	check(not store.rename("color", "Empty", "Broken"),
+		"t76 identity: a rename never overwrites a corrupt destination")
+	check(store.exists("color", "Empty") and FileAccess.file_exists(broken_path),
+		"t76 identity: the refused rename preserved both sides")
+
+	# A directory squatting on the canonical name is an unreadable record, never
+	# an empty slot a write may claim.
+	var squat_path := Presets.preset_path(preset_root, "color", "Squat")
+	check(DirAccess.make_dir_recursive_absolute(squat_path) == OK, "t76 identity: squatter directory created")
+	var squat_identity := store.record_identity("color", "Squat")
+	check(String(squat_identity["state"]) == Presets.STATE_UNREADABLE and not bool(squat_identity["exists"]),
+		"t76 identity: a directory on the canonical name is present_unreadable")
+	check(not store.save("color", "Squat", payload), "t76 identity: an unreadable record blocks Save")
+	check(DirAccess.dir_exists_absolute(squat_path), "t76 identity: the squatter is preserved")
+
+	# --- P1 capacity: the admission and the publication share one boundary.
+	var capacity_root := scratch.path_join("t76-capacity")
+	var capacity := Presets.new()
+	capacity.root = capacity_root
+	check(seed_preset_library(capacity_root, payload, Presets.MAX_PRESETS - 1),
+		"t76 capacity: seeded %d canonical records" % (Presets.MAX_PRESETS - 1))
+	var creator_a := Presets.new()
+	creator_a.root = capacity_root
+	var creator_b := Presets.new()
+	creator_b.root = capacity_root
+	check(creator_a.save("color", "New A", payload), "t76 capacity: the 512th record is admitted")
+	check(not creator_b.save("color", "New B", payload),
+		"t76 capacity: a parallel create cannot exceed the limit (%s)" % creator_b.error)
+	check(creator_b.error.contains("limit"), "t76 capacity: the refusal names the limit")
+	check(creator_a.list("color").size() == Presets.MAX_PRESETS,
+		"t76 capacity: exactly %d canonical records remain" % Presets.MAX_PRESETS)
+	check(creator_a.exists("color", "New A") and not creator_a.exists("color", "New B"),
+		"t76 capacity: no silent deletion and no phantom success")
+	check(creator_a.save("color", "Cap 1", payload), "t76 capacity: Replace is admitted at capacity")
+	check(creator_a.rename("color", "Cap 2", "Cap 2 Renamed"),
+		"t76 capacity: Rename stays capacity-neutral (%s)" % creator_a.error)
+	check(not creator_a.rename("color", "Cap 3", "New A"),
+		"t76 capacity: Rename onto an occupied slot is refused")
+	check(creator_a.list("color").size() == Presets.MAX_PRESETS, "t76 capacity: the full library is intact")
+	check(creator_b.delete("color", "Cap 4"), "t76 capacity: Delete frees a slot")
+	check(creator_b.save("color", "New B", payload), "t76 capacity: the freed slot admits a create")
+	check(creator_a.list("color").size() == Presets.MAX_PRESETS, "t76 capacity: the library stays full")
+
+
+## T-76 P1: two editor instances share one preset root. A bounded signature
+## probe makes an external create/delete visible without re-enumerating JSON on
+## every refresh, and a stale Apply is refused instead of reusing old bytes.
+func test_t76_preset_multi_instance_refresh(fixture: String) -> void:
+	const Presets := preload("res://core/mask_presets.gd")
+	var doc := fresh_document(fixture, "t76-refresh")
+	check(doc.add_color_layer() == 0 and doc.add_color_mask(0, 0.25),
+		"t76 refresh: masked color layer")
+	var preset_root := scratch.path_join("t76-refresh-presets")
+	var first := Presets.new()
+	first.root = preset_root
+	check(first.save("color", "Local", doc.copy_mask("color", 0)), "t76 refresh: local seed")
+	var panel := LayersPanel.new()
+	root.add_child(panel)
+	panel.bind_document(doc)
+	panel.set_mask_preset_root(preset_root)
+	panel._preset_probe_interval_msec = 0
+	panel._refresh_mask_presets("color")
+	var listed := Presets.list_calls
+	panel._refresh_mask_presets("color")
+	check(Presets.list_calls == listed, "t76 refresh: an unchanged library is not re-enumerated")
+	check(panel._mask_preset_names["color"].size() == 1,
+		"t76 refresh: the local preset is visible (%d)" % panel._mask_preset_names["color"].size())
+
+	# Second editor instance: same root, different process-equivalent store.
+	var second := Presets.new()
+	second.root = preset_root
+	var external := doc.copy_mask("color", 0)
+	external["default"] = 0.75
+	check(second.save("color", "External", external), "t76 refresh: the other instance created a preset")
+	panel._refresh_mask_presets("color")
+	check(Presets.list_calls == listed + 1,
+		"t76 refresh: an external create invalidates the metadata cache once (%d)" % Presets.list_calls)
+	check(panel._mask_preset_names["color"].size() == 2,
+		"t76 refresh: the external preset becomes visible")
+	panel.refresh()
+	panel._on_mask_action("color", 8)
+	check(panel.preset_pick.item_count == 2,
+		"t76 refresh: the production Apply picker knows the external record (%d)" % panel.preset_pick.item_count)
+	check(preset_pick_index(panel, "External") >= 0, "t76 refresh: the external name is selectable")
+	panel._on_preset_cancel()
+	await process_frame
+
+	# The picker entry is a name, not bytes: if the record disappears while the
+	# Apply prompt is open, the action must fail closed with an explicit status.
+	panel.refresh()
+	panel._on_mask_action("color", 8)
+	var external_index := preset_pick_index(panel, "External")
+	check(external_index >= 0, "t76 refresh: Apply lists the external preset")
+	panel.preset_pick.select(maxi(external_index, 0))
+	var history := doc.undo_stack.size()
+	check(second.delete("color", "External"), "t76 refresh: the other instance deleted the preset")
+	panel._on_preset_confirm()
+	await process_frame
+	check(doc.undo_stack.size() == history, "t76 refresh: a vanished preset records no Undo")
+	check(panel.color_status.text.contains("not found"),
+		"t76 refresh: a stale Apply reports the loss: " + panel.color_status.text)
+	panel._refresh_mask_presets("color")
+	check(panel._mask_preset_names["color"].size() == 1,
+		"t76 refresh: an external delete leaves the catalog (%d)" % panel._mask_preset_names["color"].size())
 	panel.queue_free()
 
 

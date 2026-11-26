@@ -96,6 +96,12 @@ var _preset_action_busy := false
 var _mask_thumb_cache: Dictionary = {}
 var _rebuilding := false
 var _preset_metadata_cache: Dictionary = {}
+## Cheap library signature (file count + newest mtime) and the last probe time.
+## The probe never parses JSON, so another editor's change is noticed without a
+## full enumeration on every panel refresh.
+var _preset_signature: Dictionary = {}
+var _preset_probe_at: Dictionary = {}
+var _preset_probe_interval_msec := 250
 var _mask_preset_entries := {"sculpt": [], "color": []}
 var _opacity_gesture_active := false
 var _opacity_gesture_index := -1
@@ -478,14 +484,42 @@ func _handle_mask_rect_action(action: int, domain: String = "sculpt") -> void:
 		mask_selection_status.emit(label)
 
 
-## Preset metadata is cached per domain and invalidated only by a real library
-## mutation. `_rebuilding` guards panel signal recursion only and must never
-## decide cache validity, because refresh() keeps it set for the whole rebuild.
+## Bounded external-change detection: a directory signature, throttled to one
+## stat pass per interval. No JSON is parsed, so two editor instances can share
+## one library without a per-frame enumeration.
+func _preset_library_signature(domain: String) -> String:
+	var directory := mask_presets.root.path_join(domain)
+	var handle := DirAccess.open(directory)
+	if handle == null:
+		return "missing"
+	var count := 0
+	var newest := 0
+	for file in handle.get_files():
+		if not file.ends_with(".json"):
+			continue
+		count += 1
+		newest = maxi(newest, FileAccess.get_modified_time(directory.path_join(file)))
+	return "%d:%d" % [count, newest]
+
+
+## Preset metadata is cached per domain and invalidated by a real library
+## mutation or by an external signature change. `_rebuilding` guards panel
+## signal recursion only and must never decide cache validity, because refresh()
+## keeps it set for the whole rebuild.
 func _refresh_mask_presets(domain: String) -> void:
+	var now := Time.get_ticks_msec()
+	if now - int(_preset_probe_at.get(domain, -1000000)) >= _preset_probe_interval_msec:
+		_preset_probe_at[domain] = now
+		var signature := _preset_library_signature(domain)
+		if _preset_metadata_cache.has(domain) and signature != String(_preset_signature.get(domain, "")):
+			# Another editor changed the library: re-enumerate once, next probe.
+			_preset_metadata_cache.erase(domain)
+		_preset_signature[domain] = signature
 	var entries: Array = _preset_metadata_cache.get(domain, [])
 	if not _preset_metadata_cache.has(domain):
 		entries = mask_presets.list(domain)
 		_preset_metadata_cache[domain] = entries
+		_preset_signature[domain] = _preset_library_signature(domain)
 	var names: Array[String] = []
 	for entry: Dictionary in entries:
 		names.append(String(entry["name"]))
@@ -603,6 +637,8 @@ func set_mask_preset_root(path: String) -> void:
 	_cancel_preset_prompt()
 	mask_presets.root = path
 	_preset_metadata_cache.clear()
+	_preset_signature.clear()
+	_preset_probe_at.clear()
 	_refresh_mask_presets("sculpt")
 	_refresh_mask_presets("color")
 
@@ -669,7 +705,10 @@ func _run_mask_preset_action(action_doc: Document, domain: String, action_uid: i
 			# The confirmation is bound to the exact bytes the user is looking at,
 			# so a record replaced while the prompt is open is never overwritten.
 			var save_expect := mask_presets.record_identity(domain, save_name)
-			if save_expect["exists"] and not await _confirm_preset_replace("Replace preset '%s'?" % save_name):
+			# Any existing file at the canonical path needs an explicit Replace,
+			# including one that cannot be read: a corrupt record is still user data.
+			if String(save_expect.get("state", MaskPresets.STATE_ABSENT)) != MaskPresets.STATE_ABSENT \
+					and not await _confirm_preset_replace("Replace preset '%s'?" % save_name):
 				return
 			save_index = _preset_target_index(action_doc, domain, action_uid)
 			if save_index < 0:
