@@ -2520,7 +2520,7 @@ func _compose_shader_layers() -> Dictionary:
 	if not any_enabled:
 		return {"heights": out_heights, "colors": out_colors, "tiles": out_tiles}
 	var terrain := package.terrain
-	var cache_key := "%d:%d:%d" % [document_id, shader_revision, edit_revision]
+	var cache_key := "%d:%d:%d:%d:%d:%d" % [document_id, shader_revision, edit_revision, sculpt_revision, shape_revision, edits.size()]
 	if _shader_compose_cache_key == cache_key and not _shader_compose_cache.is_empty():
 		return _shader_compose_cache
 	var full := Rect2i(Vector2i.ZERO, terrain.dimensions)
@@ -2912,6 +2912,8 @@ func _apply_shader_layers(state: Array) -> void:
 		if item is Dictionary:
 			shader_layers.append((item as Dictionary).duplicate(true))
 	shader_revision += 1
+	_shader_compose_cache_key = ""
+	_shader_compose_cache.clear()
 	shader_layers_changed.emit()
 
 
@@ -3112,6 +3114,8 @@ func read_shader_layers(raw_layers: Variant, raw_next_uid: Variant) -> bool:
 	shader_layers = loaded
 	next_shader_uid = next_uid
 	shader_revision += 1
+	_shader_compose_cache_key = ""
+	_shader_compose_cache.clear()
 	shader_layers_changed.emit()
 	return true
 
