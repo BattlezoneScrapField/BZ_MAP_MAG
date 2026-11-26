@@ -101,6 +101,9 @@ var object_attributes := ObjectAttributesPanel.new()
 var wire_grid_option := OptionButton.new()
 var close_confirm_dialog := ConfirmationDialog.new()
 var _quit_after_save := false
+## Automation/test seam: when set, a terminal quit request is delivered to this
+## callable instead of the SceneTree. Production leaves it empty.
+var quit_override: Callable = Callable()
 var _steam_autodetect_tried := false
 var center_mode_buttons: Dictionary = {} # int(CenterMode) -> Button
 var viewport_bar := HFlowContainer.new()
@@ -515,6 +518,9 @@ func _ready() -> void:
 
 	workspace_state.load_from_config(settings, get_viewport_rect().size)
 	dock_layout.load_from_config(settings)
+	# Undocked panels are restored only now, after every panel/zone host exists, so no
+	# control or SubViewport is ever duplicated by the persistence path.
+	dock_layout.restore_pending_floats(self, theme, get_viewport_rect().size)
 	_register_editor_commands()
 	command_registry.load_from_file(_palettes_store_path())
 	palette_manager.bind(command_registry)
@@ -1446,7 +1452,7 @@ func _build_allowed_dialogs() -> void:
 		if String(act) == "discard_exit":
 			_quit_after_save = false
 			close_confirm_dialog.hide()
-			get_tree().quit(0))
+			_terminate())
 	close_confirm_dialog.canceled.connect(func(): _quit_after_save = false)
 
 	palette_add_dialog.title = "Add Command to Palette"
@@ -1474,6 +1480,9 @@ func _build_allowed_dialogs() -> void:
 		if String(act) == "save_committed":
 			draft_save_dialog.hide()
 			_open_save_dialog())
+	# Cancelling the draft decision cancels the whole Save & Exit attempt: a later
+	# manual save must never become a surprise exit.
+	draft_save_dialog.canceled.connect(func(): _quit_after_save = false)
 
 	keys_dialog.title = "Editor Hotkeys"
 	keys_dialog.dialog_text = "CAMERA\nW/S/A/D  Move the 3D camera — ground-plane pan, Fly in flight mode\nQ/E  Fly down / up (Fly profile only)\nF  Toggle Fly profile\nRMB drag  Orbit (Alt+RMB when RMB=Background paint is on) · MMB drag  Pan · Wheel  Zoom\nInsert  Reset view: top, map centred\nAlt+B  Back: restore the previous camera view\nF11  Fullscreen Viewport toggle\n\nTERRAIN\nLMB  Foreground paint · RMB  Background paint when 'RMB = Background' is checked\nShift+1–6  Brush size\nShift+Q/W/E/R  Square / Circle / Cone / Bell\nShift+Z/X/C/V  Pressure 10 / 20 / 50 / 100%\nShift+A/S/D/F/G  Paint / Spray / Raise / Blend / Pick\nAlt+H  Terrain Brush\n\nGENERAL\nF5  Playtest\nCtrl+O/S/Z/Y/Q  Open / Save Project / Undo / Redo / Exit\n\nMMB over Slider  Houdini Value Ladder\n\nMove Points tool: Drag point · Shift+click append · Delete remove · Esc cancel\nMove Object tool: Drag object · Ctrl+LMB hold/drag smooth rotate (Ctrl+Shift 90° snap) · Ctrl+click (stationary) multi-select · Alt+LMB smooth rotate · Shift+LMB 90° snap rotate · RMB or Esc cancels · [ / ] 15° rotate · Ctrl+D duplicate · Delete remove\n\nInput ownership: while a text or graph field owns the keyboard, camera movement is off."
@@ -3180,6 +3189,13 @@ func remember_saved_changes() -> void:
 	saved_environment_edits = document.environment_edits.duplicate(true)
 
 
+func _terminate(code: int = 0) -> void:
+	if quit_override.is_valid():
+		quit_override.call(code)
+		return
+	get_tree().quit(code)
+
+
 func request_quit() -> void:
 	finish_stroke()
 	if has_unsaved_changes():
@@ -3190,7 +3206,7 @@ func request_quit() -> void:
 			close_confirm_dialog.dialog_text = "'%s' has unsaved changes.\nSave project before exiting?" % mname
 		close_confirm_dialog.popup_centered()
 	else:
-		get_tree().quit(0)
+		_terminate()
 
 
 func _ensure_game_dir_discovered() -> void:
@@ -3905,7 +3921,7 @@ func save_project(path: String) -> void:
 			report("Saved " + path)
 		if _quit_after_save:
 			_quit_after_save = false
-			get_tree().quit(0)
+			_terminate()
 	else:
 		_quit_after_save = false
 		report(writer.error)

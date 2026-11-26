@@ -56,6 +56,9 @@ var floating_rects: Dictionary = {} # panel_id -> Rect2i
 var _prior_zones: Dictionary = {} # panel_id -> zone_id before floating
 var _zone_hosts: Dictionary = {} # zone_id -> Control
 var _zone_tab_hosts: Dictionary = {} # zone_id -> TabContainer (created dynamically when 2+ panels share a non-TabContainer host)
+## Panels whose serialized zone is `floating`; the owner restores them once the scene
+## tree and panel registry are ready (never inside the layout load itself).
+var _pending_floats: Array[String] = []
 
 
 func register_panel(panel_id: String, title: String, control: Control, default_zone: String) -> void:
@@ -151,7 +154,7 @@ func float_panel(panel_id: String, owner_node: Node, theme_res: Theme = null, in
 		if saved_r.size.x >= 240 and saved_r.size.y >= 180:
 			sz = saved_r.size
 	win.size = sz
-	if initial_rect.position != Vector2i.ZERO:
+	if initial_rect.size.x >= 240 and initial_rect.size.y >= 180:
 		win.position = initial_rect.position
 	elif floating_rects.has(panel_id):
 		win.position = (floating_rects[panel_id] as Rect2i).position
@@ -410,6 +413,7 @@ func reset_to_default() -> void:
 		_detach_from_floating(String(pid_v))
 	floating_rects.clear()
 	_prior_zones.clear()
+	_pending_floats.clear()
 	for zid_v in _zone_tab_hosts.keys():
 		var tc: TabContainer = _zone_tab_hosts[zid_v] as TabContainer
 		if is_instance_valid(tc):
@@ -487,6 +491,11 @@ func deserialize(data: Variant) -> bool:
 	if not is_finite(rr) or not is_finite(lr):
 		reset_to_default()
 		return false
+	# A layout load replaces the live arrangement: close any open floating window so a
+	# preset can never stack duplicate windows over an already-undocked panel.
+	for pid_open in floating_windows.keys():
+		_detach_from_floating(String(pid_open))
+	_pending_floats.clear()
 	placement_2d = p2d
 	right_vsplit_ratio = clampf(rr, 0.25, 0.85)
 	left_vsplit_ratio = clampf(lr, 0.25, 0.85)
@@ -498,16 +507,83 @@ func deserialize(data: Variant) -> bool:
 			if arr is Array and (arr as Array).size() == 4:
 				floating_rects[String(pid_v)] = Rect2i(int(arr[0]), int(arr[1]), int(arr[2]), int(arr[3]))
 	var pzones: Variant = d.get("panel_zones", {})
+	var floats: Array[String] = []
 	if pzones is Dictionary:
 		var pz: Dictionary = pzones
 		for pid: String in panel_order:
-			if not pz.has(pid) or pid == "viewport2d":
+			if not pz.has(pid):
 				continue
 			var z := String(pz[pid])
-			if z in VALID_ZONES and z != ZONE_FLOATING and z != panel_zone(pid):
+			if z == ZONE_FLOATING:
+				floats.append(pid)
+			elif pid != "viewport2d" and z in VALID_ZONES and z != panel_zone(pid):
 				move_panel_to_zone(pid, z)
 	set_2d_placement(placement_2d)
+	# Floating restoration is deliberately deferred: float_panel() needs the owner
+	# node, the theme and the live panel controls, which only the editor has.
+	_pending_floats = floats
 	return true
+
+
+## Restores the floating panels recorded by the last deserialize(). Safe to call only
+## once the panel registry and zone hosts exist (editor `_ready`). Off-screen or corrupt
+## rectangles are clamped onto a live screen; the panels keep their document/SubViewport.
+func restore_pending_floats(owner_node: Node, theme_res: Theme = null, viewport_size: Vector2 = Vector2.ZERO) -> int:
+	if owner_node == null:
+		return 0
+	var restored := 0
+	var ids := _pending_floats.duplicate()
+	_pending_floats.clear()
+	var screens := visible_screen_rects(viewport_size)
+	for pid: String in ids:
+		if not panels.has(pid) or is_panel_floating(pid):
+			continue
+		var rect := clamp_floating_rect(floating_rects.get(pid, Rect2i()), screens)
+		var win := float_panel(pid, owner_node, theme_res, rect)
+		if win != null:
+			restored += 1
+	return restored
+
+
+func pending_float_ids() -> Array[String]:
+	return _pending_floats.duplicate()
+
+
+## Usable desktop rectangles (or the editor viewport when no display server exists).
+static func visible_screen_rects(viewport_size: Vector2 = Vector2.ZERO) -> Array[Rect2i]:
+	var out: Array[Rect2i] = []
+	if DisplayServer.get_name() != "headless":
+		for i in DisplayServer.get_screen_count():
+			out.append(DisplayServer.screen_get_usable_rect(i))
+	if out.is_empty() and viewport_size.x >= 320.0 and viewport_size.y >= 200.0:
+		out.append(Rect2i(Vector2i.ZERO, Vector2i(viewport_size)))
+	if out.is_empty():
+		out.append(Rect2i(0, 0, 1280, 720))
+	return out
+
+
+## Keeps a saved floating rectangle on a live screen: a disconnected monitor must not
+## leave a panel unreachable, and an oversized window is shrunk to the screen.
+static func clamp_floating_rect(rect: Rect2i, screens: Array[Rect2i] = []) -> Rect2i:
+	var live := screens if not screens.is_empty() else visible_screen_rects()
+	var area: Rect2i = live[0]
+	var best := -1
+	for screen_r: Rect2i in live:
+		var overlap := screen_r.intersection(rect)
+		var score := overlap.size.x * overlap.size.y
+		if score > best:
+			best = score
+			area = screen_r
+	if best < 48 * 48:
+		# No usable overlap: park it near the top-left of the primary live screen.
+		rect.position = area.position + Vector2i(96, 72)
+	var size := rect.size
+	size.x = clampi(size.x, 240, maxi(240, area.size.x - 32))
+	size.y = clampi(size.y, 180, maxi(180, area.size.y - 32))
+	var pos := rect.position
+	pos.x = clampi(pos.x, area.position.x - size.x + 96, area.position.x + area.size.x - 96)
+	pos.y = clampi(pos.y, area.position.y, area.position.y + area.size.y - 48)
+	return Rect2i(pos, size)
 
 
 func save_workspace(name: String, extra_state: Dictionary = {}) -> bool:
@@ -520,13 +596,15 @@ func save_workspace(name: String, extra_state: Dictionary = {}) -> bool:
 	return true
 
 
-func load_workspace(name: String) -> Dictionary:
+func load_workspace(name: String, owner_node: Node = null, theme_res: Theme = null, viewport_size: Vector2 = Vector2.ZERO) -> Dictionary:
 	var clean := name.strip_edges()
 	if not saved_workspaces.has(clean):
 		return {}
 	var payload: Dictionary = (saved_workspaces[clean] as Dictionary).duplicate(true)
 	if not deserialize(payload):
 		return {}
+	if owner_node != null:
+		restore_pending_floats(owner_node, theme_res, viewport_size)
 	return payload.get("extra", {})
 
 
