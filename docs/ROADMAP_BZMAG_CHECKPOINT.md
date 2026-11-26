@@ -45,10 +45,10 @@ Updated: 2026-11-26 (night shift, after the W1–W4 milestone). Long form:
 
 ## NEXT EXACT SAFE ACTION
 
-WP-043 and the WP-044 non-destructive Slope/Shape layer slice are delivered. Continue
-with WP-045: Solo preview on the shape/layer stack with an explicit `SOLO PREVIEW`
-banner and export warning, clamped/documented inter-layer ordering, and logical
-terrain-layer group/parent UIDs. Then WP-046: the layer-local history filter
-(read-only first) and dependency-safe local reversal. Keep R05 tiles deferred with its
-concrete blocker (bounded NativeModels thumbnail queue and hash/profile cache policy)
-recorded in `docs/EDITOR_PARITY.md`.
+WP-043, WP-044 and the WP-045 Solo/terrain-layer-group slice are delivered. Continue
+with WP-046: the layer-local history filter (read-only first, annotated by layer UID,
+domain and transaction id) and, only after that, dependency-safe local reversal via a
+compensating transaction. Then extend ordering semantics with clamped/masked
+inter-layer composition and persist expanded/selected group state. Keep R05 tiles
+deferred with its concrete blocker (bounded NativeModels thumbnail queue and
+hash/profile cache policy) recorded in `docs/EDITOR_PARITY.md`.
