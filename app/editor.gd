@@ -3723,6 +3723,16 @@ func poll_playtest() -> void:
 		sync_actions()
 
 
+const PLAYTEST_DISPOSABLE_FILES := ["playtest.json", ".bzmag-run.json"]
+
+
+func _normalize_abs_path(path_str: String) -> String:
+	var norm := path_str.strip_edges().replace("\\", "/")
+	while norm.ends_with("/") and norm.length() > 3:
+		norm = norm.substr(0, norm.length() - 1)
+	return norm.to_lower()
+
+
 func _is_bzmag_run_name(name_str: String) -> bool:
 	if not name_str.begins_with("BZMAG-") or name_str.length() != 38:
 		return false
@@ -3734,6 +3744,33 @@ func _is_bzmag_run_name(name_str: String) -> bool:
 	return true
 
 
+func _read_verified_playtest_marker(dir_path: String) -> Dictionary:
+	var marker_path := dir_path.path_join(".bzmag-run.json")
+	if not FileAccess.file_exists(marker_path):
+		return {}
+	var raw := FileAccess.get_file_as_string(marker_path)
+	if raw.is_empty() or raw.length() > 8192:
+		return {}
+	var jp := JSON.new()
+	if jp.parse(raw.trim_prefix("\uFEFF")) != OK or not (jp.data is Dictionary):
+		return {}
+	var rec: Dictionary = jp.data
+	if int(rec.get("schema", 0)) != 1:
+		return {}
+	var token := dir_path.get_file()
+	if String(rec.get("token", "")) != token:
+		return {}
+	var expected_ws := _normalize_abs_path(tool_root())
+	var rec_ws := _normalize_abs_path(String(rec.get("workspace", "")))
+	if expected_ws.is_empty() or rec_ws != expected_ws:
+		return {}
+	var expected_run := _normalize_abs_path(dir_path)
+	var rec_run := _normalize_abs_path(String(rec.get("run", "")))
+	if rec_run != expected_run:
+		return {}
+	return rec
+
+
 func _cleanup_playtest_run_dir(dir_path: String) -> void:
 	if dir_path.is_empty() or not DirAccess.dir_exists_absolute(dir_path):
 		return
@@ -3742,13 +3779,39 @@ func _cleanup_playtest_run_dir(dir_path: String) -> void:
 	# Never remove while staged game/ runtime (which may contain junctions) is still present.
 	if DirAccess.dir_exists_absolute(dir_path.path_join("game")):
 		return
+	# Require a valid, repository-bound .bzmag-run.json ownership marker before removing any file.
+	var marker := _read_verified_playtest_marker(dir_path)
+	if marker.is_empty():
+		return
+	# Never touch runs whose recorded owned process is still alive or whose completion is unproven.
+	var marker_pid := int(marker.get("process_id", 0))
+	if marker_pid > 0 and OS.is_process_running(marker_pid):
+		return
+	var verdict := String(marker.get("verdict", "UNKNOWN")).to_upper()
+	if verdict != "PASS" and verdict != "FAIL":
+		# Only allow cleanup of an unmarked verdict if a previously recorded owned PID has exited.
+		if marker_pid <= 0:
+			return
+	var pj_path := dir_path.path_join("playtest.json")
+	if FileAccess.file_exists(pj_path):
+		var pj: Variant = JSON.parse_string(FileAccess.get_file_as_string(pj_path).trim_prefix("\uFEFF"))
+		if pj is Dictionary and int((pj as Dictionary).get("ProcessId", 0)) > 0:
+			if OS.is_process_running(int((pj as Dictionary)["ProcessId"])):
+				return
 	var d := DirAccess.open(dir_path)
 	if d == null:
 		return
+	var unknown_files: Array[String] = []
 	for f: String in d.get_files():
-		DirAccess.remove_absolute(dir_path.path_join(f))
-	if d.get_directories().is_empty():
+		if f.to_lower() in PLAYTEST_DISPOSABLE_FILES:
+			DirAccess.remove_absolute(dir_path.path_join(f))
+		else:
+			unknown_files.append(f)
+	var remaining_dirs := d.get_directories()
+	if unknown_files.is_empty() and remaining_dirs.is_empty():
 		DirAccess.remove_absolute(dir_path)
+	elif not unknown_files.is_empty():
+		report("Playtest cleanup preserved %s (%d non-disposable file(s) kept)." % [dir_path.get_file(), unknown_files.size()])
 
 
 func _sweep_stale_playtest_runs(scratch: String) -> void:

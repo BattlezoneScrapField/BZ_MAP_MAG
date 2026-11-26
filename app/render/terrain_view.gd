@@ -114,6 +114,9 @@ var _index_cache := {}
 var _chunk_buffers := {}
 var _cursor_mesh := ImmediateMesh.new()
 var _cursor_material := StandardMaterial3D.new()
+var _last_cursor_point := Vector2(-999999.0, -999999.0)
+var _last_cursor_radius := -1.0
+var _last_cursor_square := false
 var center := Vector3.ZERO
 var yaw := 0.55
 var pitch := 0.78
@@ -1114,14 +1117,18 @@ func sample_at(pixel: Vector2) -> Vector2:
 
 
 func show_cursor(point: Vector2) -> void:
-	if point.x >= 0.0:
-		var moved := brush_focus.x < 0.0 or brush_focus.distance_squared_to(point) >= float(CHUNK * CHUNK) * 0.25
-		brush_focus = point
-		if moved:
-			schedule_lod()
-	marker.visible = point.x >= 0
+	# Passive pointer hover must NOT churn terrain LOD chunk rebuilds (which caused
+	# 100-345 ms frame stalls on pointer sweep). LOD stays camera-centered during hover;
+	# active brush strokes still refine modified regions immediately via refresh(region).
+	marker.visible = point.x >= 0.0
 	if not marker.visible:
+		_last_cursor_point = Vector2(-999999.0, -999999.0)
 		return
+	if _last_cursor_point.distance_squared_to(point) < 0.0001 and is_equal_approx(_last_cursor_radius, radius_m) and _last_cursor_square == square_brush:
+		return
+	_last_cursor_point = point
+	_last_cursor_radius = radius_m
+	_last_cursor_square = square_brush
 	_cursor_material.albedo_color = palette["borderHighlight"]
 	_cursor_mesh.clear_surfaces()
 	_cursor_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP, _cursor_material)

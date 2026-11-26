@@ -39,6 +39,12 @@ $legacy = @(Get-ChildItem -LiteralPath $rootItem.FullName -Directory -Force |
         $_.Name -match '^BZMAG-[0-9a-f]{32}$'
     } | Sort-Object Name)
 
+$knownConfigExtensions = @('.cfg', '.ini', '.log')
+$knownConfigFiles = @('localizationitems.txt', 'userprefs')
+$knownEmptyDirs = @('pilots', 'saved', 'editorsaves', 'cache', 'logs', 'data', 'gamestats', 'screenshots')
+$knownNestedEmptyDirs = @('data/bindata')
+$userDataExtensions = @('.sav', '.plt', '.bzn', '.ter', '.trn', '.wat', '.sky', '.odf', '.lua', '.inf', '.png', '.jpg', '.bmp', '.tga')
+
 $removedCount = 0
 $removedBytes = 0L
 
@@ -51,16 +57,33 @@ foreach ($folder in $legacy) {
     $stack.Push($checked.FullName)
     $hasLink = $false
     $bytes = 0L
+    $fileCount = 0
+    $saveFiles = [System.Collections.Generic.List[string]]::new()
+    $unexpectedFiles = [System.Collections.Generic.List[string]]::new()
     while ($stack.Count -gt 0) {
-        foreach ($entry in Get-ChildItem -LiteralPath $stack.Pop() -Force -ErrorAction SilentlyContinue) {
+        $cur = $stack.Pop()
+        foreach ($entry in Get-ChildItem -LiteralPath $cur -Force -ErrorAction SilentlyContinue) {
             if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
                 $hasLink = $true
                 break
             }
+            $rel = $entry.FullName.Substring($checked.FullName.Length).TrimStart('\', '/')
+            $relNorm = $rel.Replace('\', '/').ToLowerInvariant()
             if ($entry.PSIsContainer) {
+                if (-not ($relNorm -in $knownEmptyDirs) -and -not ($relNorm -in $knownNestedEmptyDirs)) {
+                    $unexpectedFiles.Add($rel + '/')
+                }
                 $stack.Push($entry.FullName)
             } else {
+                $fileCount++
                 $bytes += [long]$entry.Length
+                $ext = $entry.Extension.ToLowerInvariant()
+                $inUserDir = $relNorm.StartsWith('saved/') -or $relNorm.StartsWith('editorsaves/') -or $relNorm.StartsWith('pilots/') -or $relNorm.StartsWith('screenshots/')
+                if ($inUserDir -or ($ext -in $userDataExtensions)) {
+                    $saveFiles.Add($rel)
+                } elseif (-not ($ext -in $knownConfigExtensions) -and -not ($relNorm -in $knownConfigFiles)) {
+                    $unexpectedFiles.Add($rel)
+                }
             }
         }
         if ($hasLink) { break }
@@ -69,7 +92,10 @@ foreach ($folder in $legacy) {
         Write-Warning "Skipping $($checked.Name): contains a reparse point."
         continue
     }
-    if ($Apply -and $PSCmdlet.ShouldProcess($checked.FullName, 'Remove legacy BZMAG Playtest profile folder')) {
+    $safeToRemove = ($saveFiles.Count -eq 0) -and ($unexpectedFiles.Count -eq 0)
+    if (-not $safeToRemove) {
+        Write-Warning "Preserving $($checked.Name): contains user/unexpected content (saves=$($saveFiles.Count), unexpected=$($unexpectedFiles.Count))."
+    } elseif ($Apply -and $PSCmdlet.ShouldProcess($checked.FullName, 'Remove legacy BZMAG Playtest profile folder')) {
         Remove-Item -LiteralPath $checked.FullName -Recurse -Force
         $removedCount++
         $removedBytes += $bytes
@@ -77,6 +103,10 @@ foreach ($folder in $legacy) {
     [pscustomobject]@{
         Profile = $checked.Name
         KiB = [Math]::Round($bytes / 1KB, 1)
+        FileCount = $fileCount
+        SaveFiles = $saveFiles.Count
+        UnexpectedFiles = $unexpectedFiles.Count
+        SafeToRemove = $safeToRemove
         Present = Test-Path -LiteralPath $checked.FullName
     }
 }

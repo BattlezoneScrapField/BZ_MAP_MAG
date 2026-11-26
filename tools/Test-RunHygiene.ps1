@@ -115,8 +115,9 @@ try {
     }
 }
 
-# Verify Clean-PlaytestProfiles.ps1: dry-run removes 0, -Apply removes ONLY legacy
-# BZMAG-<32hex> profile folders while preserving BZMAG_Playtest and user folders.
+# Verify Clean-PlaytestProfiles.ps1: dry-run removes 0, -Apply removes ONLY safe
+# config-only legacy BZMAG-<32hex> profile folders while preserving BZMAG_Playtest,
+# user folders, AND any legacy folder containing saves or unexpected user files.
 $fakeDocs = New-FixtureDirectory (Join-Path $fixture 'my-games-bzcc')
 $keepReuse = New-FixtureDirectory (Join-Path $fakeDocs 'BZMAG_Playtest')
 $keepVrv = New-FixtureDirectory (Join-Path $fakeDocs 'VRV')
@@ -126,13 +127,87 @@ $legacyProfiles = for ($index = 0; $index -lt 3; $index++) {
     [IO.File]::WriteAllText((Join-Path $lp 'render.cfg'), 'test')
     $lp
 }
-$dryProf = @(& $cleanProfiles -DocumentsRoot $fakeDocs)
-Assert-Hygiene ($dryProf.Count -eq 3 -and (@($dryProf | Where-Object Present).Count -eq 3)) 'Profile cleanup dry-run did not report 3 intact legacy folders.'
-$appliedProf = @(& $cleanProfiles -DocumentsRoot $fakeDocs -Apply)
-Assert-Hygiene ($appliedProf.Count -eq 3 -and (@($appliedProf | Where-Object Present).Count -eq 0)) 'Profile cleanup -Apply did not remove all 3 legacy BZMAG-<guid> folders.'
+$legacyWithSave = New-FixtureDirectory (Join-Path $fakeDocs ('BZMAG-' + [guid]::NewGuid().ToString('N')))
+$savedSub = New-FixtureDirectory (Join-Path $legacyWithSave 'saved')
+[IO.File]::WriteAllText((Join-Path $savedSub 'campaign.sav'), 'user save data')
+$legacyWithUnexpected = New-FixtureDirectory (Join-Path $fakeDocs ('BZMAG-' + [guid]::NewGuid().ToString('N')))
+[IO.File]::WriteAllText((Join-Path $legacyWithUnexpected 'user_notes.txt'), 'do not delete')
+
+$dryProf = @(& $cleanProfiles -DocumentsRoot $fakeDocs 3>$null)
+Assert-Hygiene ($dryProf.Count -eq 5 -and (@($dryProf | Where-Object Present).Count -eq 5)) 'Profile cleanup dry-run did not report 5 intact legacy folders.'
+Assert-Hygiene ((@($dryProf | Where-Object SafeToRemove).Count -eq 3) -and (@($dryProf | Where-Object { -not $_.SafeToRemove }).Count -eq 2)) 'Profile inventory did not distinguish safe config-only vs user-data legacy folders.'
+$appliedProf = @(& $cleanProfiles -DocumentsRoot $fakeDocs -Apply 3>$null)
+Assert-Hygiene ((@($appliedProf | Where-Object { -not $_.Present }).Count -eq 3) -and (@($appliedProf | Where-Object Present).Count -eq 2)) 'Profile cleanup -Apply did not remove exactly the 3 safe legacy folders.'
+Assert-Hygiene ((Test-Path -LiteralPath (Join-Path $savedSub 'campaign.sav') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $legacyWithUnexpected 'user_notes.txt') -PathType Leaf)) 'Profile cleanup deleted user save or unexpected file inside legacy folder.'
 foreach ($kept in $keepReuse,$keepVrv,$keepPilots) {
     Assert-Hygiene (Test-Path -LiteralPath $kept -PathType Container) "Profile cleanup touched protected folder $kept."
 }
-Assert-Hygiene (@(& $cleanProfiles -DocumentsRoot $fakeDocs -Apply).Count -eq 0) 'Profile cleanup is not idempotent.'
+Assert-Hygiene ((@(& $cleanProfiles -DocumentsRoot $fakeDocs -Apply 3>$null | Where-Object { -not $_.Present }).Count -eq 0)) 'Profile cleanup is not idempotent.'
 
-"PASS: build, profile, and temp Keep 0/1/2, dry-run, idempotence, ownership, log retention, and PID reuse ($fixture)"
+# Verify Wave F Playtest ownership cleanup & BZMAG_Playtest concurrency lock (Run-Ownership.ps1).
+$lockProfile = New-FixtureDirectory (Join-Path $fixture 'lock-profile')
+$lockA = Acquire-BzmagPlaytestLock $lockProfile 'BZMAG_Playtest' $workspace (Join-Path $build 'BZMAG-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
+$lockRefused = $false
+try {
+    $null = Acquire-BzmagPlaytestLock $lockProfile 'BZMAG_Playtest' $workspace (Join-Path $build 'BZMAG-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')
+} catch {
+    if ($_.Exception.Message -match 'already active') { $lockRefused = $true }
+}
+Assert-Hygiene $lockRefused 'Concurrent BZMAG_Playtest lock acquisition was not refused.'
+# Non-blocking handoff: release file handle while recording a live child PID -> second caller MUST STILL refuse until child exits!
+$lockChild = Start-Process -FilePath $runner -ArgumentList ('-NoProfile -File "{0}" "{1}"' -f $worker, $lockProfile) -WindowStyle Hidden -PassThru
+try {
+    $childStart = $lockChild.StartTime.ToFileTimeUtc().ToString()
+    Update-BzmagPlaytestLock $lockA $lockChild.Id $childStart
+    Release-BzmagPlaytestLock $lockA $false
+    $liveRefused = $false
+    try {
+        $null = Acquire-BzmagPlaytestLock $lockProfile 'BZMAG_Playtest' $workspace (Join-Path $build 'BZMAG-cccccccccccccccccccccccccccccccc')
+    } catch {
+        if ($_.Exception.Message -match "game PID=$($lockChild.Id)") { $liveRefused = $true }
+    }
+    Assert-Hygiene $liveRefused 'BZMAG_Playtest lock did not refuse second launch while recorded game PID was alive.'
+    $lockChild.Kill()
+    [void]$lockChild.WaitForExit(10000)
+    # After crash/exit of recorded PID, lock is cleanly reclaimed for repeated Playtest!
+    $lockB = Acquire-BzmagPlaytestLock $lockProfile 'BZMAG_Playtest' $workspace (Join-Path $build 'BZMAG-dddddddddddddddddddddddddddddddd')
+    Release-BzmagPlaytestLock $lockB $true
+} finally {
+    if ($lockChild -and -not $lockChild.HasExited) { $lockChild.Kill(); [void]$lockChild.WaitForExit(10000) }
+}
+
+# Ownership-safe Clear-BzmagStalePlaytestRuns / Remove-BzmagOwnedPlaytestRun:
+$psCleanWs = New-FixtureDirectory (Join-Path $fixture 'ps-clean-ws')
+$psCleanBuild = New-FixtureDirectory (Join-Path $psCleanWs 'build')
+$extTarget = New-FixtureDirectory (Join-Path $fixture 'ext-junction-target')
+[IO.File]::WriteAllText((Join-Path $extTarget 'precious.dat'), 'must survive')
+$runOwnedClean = New-FixtureDirectory (Join-Path $psCleanBuild 'BZMAG-11111111111111111111111111111111')
+$runOwnedGame = New-FixtureDirectory (Join-Path $runOwnedClean 'game')
+New-Item -ItemType Junction -Path (Join-Path $runOwnedGame 'linked') -Target $extTarget | Out-Null
+$recClean = New-BzmagRunRecord $psCleanWs $runOwnedClean $null
+Complete-BzmagRunRecord $recClean '' $true
+[IO.File]::WriteAllText((Join-Path $runOwnedClean 'playtest.json'), '{}')
+
+$runOwnedUser = New-FixtureDirectory (Join-Path $psCleanBuild 'BZMAG-22222222222222222222222222222222')
+$recUser = New-BzmagRunRecord $psCleanWs $runOwnedUser $null
+Complete-BzmagRunRecord $recUser '' $true
+[IO.File]::WriteAllText((Join-Path $runOwnedUser 'playtest.json'), '{}')
+[IO.File]::WriteAllText((Join-Path $runOwnedUser 'unrelated.txt'), 'keep me')
+
+$runNoMark = New-FixtureDirectory (Join-Path $psCleanBuild 'BZMAG-33333333333333333333333333333333')
+[IO.File]::WriteAllText((Join-Path $runNoMark 'playtest.json'), '{}')
+[IO.File]::WriteAllText((Join-Path $runNoMark 'mystery.bin'), 'unmarked')
+
+$runLive = New-FixtureDirectory (Join-Path $psCleanBuild 'BZMAG-44444444444444444444444444444444')
+$liveSelf = Get-Process -Id $PID
+$null = New-BzmagRunRecord $psCleanWs $runLive $liveSelf
+[IO.File]::WriteAllText((Join-Path $runLive 'playtest.json'), '{}')
+
+Clear-BzmagStalePlaytestRuns $psCleanWs -IgnoreLiveGameCheck 3>$null
+Assert-Hygiene (-not (Test-Path -LiteralPath $runOwnedClean)) 'Owned completed build run with junction was not cleanly removed.'
+Assert-Hygiene (Test-Path -LiteralPath (Join-Path $extTarget 'precious.dat') -PathType Leaf) 'Junction unlink corrupted external junction target!'
+Assert-Hygiene ((Test-Path -LiteralPath (Join-Path $runOwnedUser 'unrelated.txt') -PathType Leaf) -and -not (Test-Path -LiteralPath (Join-Path $runOwnedUser 'playtest.json'))) 'Owned run with unknown file did not preserve unrelated.txt while cleaning playtest.json.'
+Assert-Hygiene ((Test-Path -LiteralPath (Join-Path $runNoMark 'playtest.json') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $runNoMark 'mystery.bin') -PathType Leaf)) 'Unmarked GUID folder was mutated!'
+Assert-Hygiene (Test-Path -LiteralPath (Join-Path $runLive 'playtest.json') -PathType Leaf) 'Active owned PID run was deleted!'
+
+"PASS: build, profile, temp, concurrency lock, and ownership-safe cleanup ($fixture)"

@@ -11,6 +11,7 @@ extends RefCounted
 ## match full-map evaluation bit-for-bit with zero tile seams.
 
 const Terrain := preload("res://formats/terrain_v5.gd")
+const ColorLayers := preload("res://core/color_layers.gd")
 
 const SCHEMA_VERSION := 1
 const MAX_NODES := 64
@@ -326,6 +327,32 @@ static func serialize_graph(graph: Dictionary) -> Dictionary:
 	return graph.duplicate(true)
 
 
+static func _canonicalize_value(val: Variant) -> Variant:
+	if val is Dictionary:
+		var d: Dictionary = val
+		var keys := d.keys()
+		keys.sort_custom(func(a: Variant, b: Variant) -> bool: return str(a) < str(b))
+		var out := {}
+		for k in keys:
+			out[str(k)] = _canonicalize_value(d[k])
+		return out
+	if val is Array:
+		var arr: Array = val
+		var out: Array = []
+		for item in arr:
+			out.append(_canonicalize_value(item))
+		return out
+	return val
+
+
+static func graph_digest(graph: Dictionary) -> String:
+	var ctx := HashingContext.new()
+	if ctx.start(HashingContext.HASH_SHA256) != OK:
+		return ""
+	ctx.update(JSON.stringify(_canonicalize_value(graph)).to_utf8_buffer())
+	return ctx.finish().hex_encode()
+
+
 static func deserialize_graph(raw: Variant) -> Dictionary:
 	if not (raw is Dictionary):
 		return {}
@@ -521,7 +548,8 @@ static func _node_halo(nid: String, nodes_by_id: Dictionary, incoming: Dictionar
 ##   "preview_image": Image (region.size, for OutputColor / OutputShaderPreview / solo_node_id),
 ##   "has_editor_only_output": bool, "native_outputs": Array[String] }
 func evaluate_region(graph: Dictionary, terrain: Terrain, region: Rect2i,
-		solo_node_id: String = "", committed_heights: PackedFloat32Array = PackedFloat32Array()) -> Dictionary:
+		solo_node_id: String = "", committed_heights: PackedFloat32Array = PackedFloat32Array(),
+		baseline_colors: Dictionary = {}, baseline_tiles: Dictionary = {}) -> Dictionary:
 	if not validate_graph(graph):
 		return {"ok": false, "error": error}
 	if terrain == null or terrain.dimensions.x <= 0 or terrain.dimensions.y <= 0:
@@ -563,9 +591,11 @@ func evaluate_region(graph: Dictionary, terrain: Terrain, region: Rect2i,
 		var ntype := String(n["type"])
 		var p: Dictionary = n.get("params", {})
 		var ins: Dictionary = incoming_edges[nid]
-		cache[nid] = _eval_node(ntype, p, ins, cache, terrain, heights_src, eval_rect, dims, origin, spacing, ew, eh, ecount)
+		cache[nid] = _eval_node(ntype, p, ins, cache, terrain, heights_src, baseline_colors, baseline_tiles, eval_rect, dims, origin, spacing, ew, eh, ecount)
 
 	var out_colors := {}
+	var out_color_raw := {}
+	var out_color_masks := {}
 	var out_tiles := {}
 	var out_heights := {}
 	var out_mask := PackedFloat32Array()
@@ -588,6 +618,7 @@ func evaluate_region(graph: Dictionary, terrain: Terrain, region: Rect2i,
 			native_outputs.append("OutputColor")
 			var col_buf: PackedColorArray = _as_color(cache[String(ins[0])], ecount)
 			var mask_buf: PackedFloat32Array = _as_scalar(cache[String(ins[1])], ecount, 1.0) if ins.has(1) else PackedFloat32Array()
+			var has_mask := not mask_buf.is_empty()
 			preview_buf_color = col_buf
 			for z in ch:
 				var tz := clipped.position.y + z
@@ -596,14 +627,19 @@ func evaluate_region(graph: Dictionary, terrain: Terrain, region: Rect2i,
 				for x in cw:
 					var ei := ez + x
 					var c: Color = col_buf[ei]
-					if not mask_buf.is_empty():
+					var idx := trow + clipped.position.x + x
+					var src_word := Terrain.rgb_word(c)
+					if has_mask:
 						var m := clampf(mask_buf[ei], 0.0, 1.0)
 						if m <= 0.001:
 							continue
 						if m < 0.999:
-							var base_c := terrain.color_at(clipped.position.x + x, tz)
-							c = base_c.lerp(c, m)
-					out_colors[trow + clipped.position.x + x] = Terrain.rgb_word(c)
+							out_color_raw[idx] = src_word
+							out_color_masks[idx] = m
+							var base_word := int(baseline_colors[idx]) if baseline_colors.has(idx) else terrain.committed_material_value(Terrain.Layer.COLOR, idx)
+							out_colors[idx] = ColorLayers.blend_word(base_word, src_word, m)
+							continue
+					out_colors[idx] = src_word
 		elif ntype == "OutputTile" and ins.has(0):
 			native_outputs.append("OutputTile")
 			var sel_buf: PackedFloat32Array = _as_scalar(cache[String(ins[0])], ecount, 0.0)
@@ -675,6 +711,8 @@ func evaluate_region(graph: Dictionary, terrain: Terrain, region: Rect2i,
 		"region": clipped,
 		"halo": halo,
 		"colors": out_colors,
+		"color_raw": out_color_raw,
+		"color_masks": out_color_masks,
 		"tiles": out_tiles,
 		"heights": out_heights,
 		"mask": out_mask,
@@ -736,7 +774,7 @@ static func _default_world_coords(eval_rect: Rect2i, origin: Vector2i, spacing: 
 
 
 static func _eval_node(ntype: String, p: Dictionary, ins: Dictionary, cache: Dictionary,
-		terrain: Terrain, heights: PackedFloat32Array, eval_rect: Rect2i,
+		terrain: Terrain, heights: PackedFloat32Array, baseline_colors: Dictionary, baseline_tiles: Dictionary, eval_rect: Rect2i,
 		dims: Vector2i, origin: Vector2i, spacing: float, ew: int, eh: int, count: int) -> Dictionary:
 	var x0 := eval_rect.position.x
 	var z0 := eval_rect.position.y
@@ -818,9 +856,12 @@ static func _eval_node(ntype: String, p: Dictionary, ins: Dictionary, cache: Dic
 			var buf := PackedColorArray(); buf.resize(count)
 			for z in eh:
 				var tz := z0 + z
+				var trow := tz * t_w
 				var row := z * ew
 				for x in ew:
-					buf[row + x] = terrain.color_at(x0 + x, tz)
+					var idx := trow + x0 + x
+					var word := int(baseline_colors[idx]) if baseline_colors.has(idx) else terrain.committed_material_value(Terrain.Layer.COLOR, idx)
+					buf[row + x] = Terrain.word_color(word)
 			return {"color": buf}
 		"ExistingTile":
 			var buf := PackedFloat32Array(); buf.resize(count)
@@ -829,7 +870,8 @@ static func _eval_node(ntype: String, p: Dictionary, ins: Dictionary, cache: Dic
 				var row := z * ew
 				for x in ew:
 					var blk := terrain.block_at(Vector2i(x0 + x, tz))
-					buf[row + x] = float(terrain.material_value(Terrain.Layer.TILES, blk) & 15) / 15.0
+					var word := int(baseline_tiles[blk]) if baseline_tiles.has(blk) else terrain.committed_material_value(Terrain.Layer.TILES, blk)
+					buf[row + x] = float(word & 15) / 15.0
 			return {"scalar": buf}
 		"DomainTransform":
 			var coords: PackedVector2Array = cache[String(ins[0])]["vec2"] if ins.has(0) and cache[String(ins[0])].has("vec2") else _default_world_coords(eval_rect, origin, spacing, ew, eh)

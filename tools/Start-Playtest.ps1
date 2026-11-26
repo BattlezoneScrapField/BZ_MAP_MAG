@@ -24,6 +24,21 @@ $ErrorActionPreference = 'Stop'
 $preparedRuntime = $null
 $junctions = [System.Collections.Generic.List[string]]::new()
 $script:PlaytestProfileName = 'BZMAG_Playtest'
+$script:PlaytestLockHandle = $null
+$script:OwnedRunRecord = $null
+
+function Acquire-BzmagPlaytestProfileLock([string] $ProfileDir, [string] $Workspace, [string] $RunDir) {
+    $script:PlaytestLockHandle = Acquire-BzmagPlaytestLock $ProfileDir $script:PlaytestProfileName $Workspace $RunDir
+}
+
+function Update-BzmagPlaytestProfileLock([int] $GamePid, [string] $GameStartedUtc, [string] $Workspace, [string] $RunDir) {
+    Update-BzmagPlaytestLock $script:PlaytestLockHandle $GamePid $GameStartedUtc
+}
+
+function Release-BzmagPlaytestProfileLock([bool] $ClearFile = $true) {
+    Release-BzmagPlaytestLock $script:PlaytestLockHandle $ClearFile
+    $script:PlaytestLockHandle = $null
+}
 
 function Invoke-BzmagPython([string[]] $PyArgs) {
     if ($env:BZMAG_PYTHON -and (Test-Path -LiteralPath $env:BZMAG_PYTHON -PathType Leaf)) {
@@ -57,55 +72,13 @@ function Invoke-BzmagPython([string[]] $PyArgs) {
     throw 'Python 3 runtime not found on PATH (checked BZMAG_PYTHON, python, python3, py -3, and Python registry). Install Python 3 to convert 1196 BZN maps.'
 }
 
-function Remove-BzmagRunDirectory([string] $RunDir) {
-    if (-not $RunDir) { return }
-    $dir = Get-Item -LiteralPath $RunDir -Force -ErrorAction SilentlyContinue
-    if (-not $dir -or -not $dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
-    if ($dir.Name -notmatch '^BZMAG-[a-f0-9]{32}$') { return }
-    $stack = [System.Collections.Generic.Stack[string]]::new()
-    $stack.Push($dir.FullName)
-    $links = [System.Collections.Generic.List[IO.FileSystemInfo]]::new()
-    while ($stack.Count -gt 0) {
-        foreach ($entry in Get-ChildItem -LiteralPath $stack.Pop() -Force -ErrorAction SilentlyContinue) {
-            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                $links.Add($entry)
-            } elseif ($entry.PSIsContainer) {
-                $stack.Push($entry.FullName)
-            }
-        }
-    }
-    foreach ($link in $links) {
-        if ($link.PSIsContainer) { [IO.Directory]::Delete($link.FullName, $false) }
-        else { [IO.File]::Delete($link.FullName) }
-    }
-    $verify = [System.Collections.Generic.Stack[string]]::new()
-    $verify.Push($dir.FullName)
-    while ($verify.Count -gt 0) {
-        foreach ($entry in Get-ChildItem -LiteralPath $verify.Pop() -Force -ErrorAction SilentlyContinue) {
-            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
-            if ($entry.PSIsContainer) { $verify.Push($entry.FullName) }
-        }
-    }
-    Remove-Item -LiteralPath $dir.FullName -Recurse -Force -ErrorAction SilentlyContinue
+function Remove-BzmagRunDirectory([string] $RunDir, [string] $Workspace = '') {
+    $resolvedWs = if ($Workspace) { $Workspace } else { (Split-Path -Parent $PSScriptRoot) }
+    Remove-BzmagOwnedPlaytestRun $RunDir $resolvedWs
 }
 
 function Clear-StaleBuildPlaytestRuns([string] $RepoRoot) {
-    $buildDir = Join-Path $RepoRoot 'build'
-    if (-not (Test-Path -LiteralPath $buildDir -PathType Container)) { return }
-    $stale = @(Get-ChildItem -LiteralPath $buildDir -Directory -Force -ErrorAction SilentlyContinue |
-        Where-Object {
-            -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
-            $_.Name -match '^BZMAG-[a-f0-9]{32}$'
-        })
-    if ($stale.Count -eq 0) { return }
-    $livePaths = @(Microsoft.PowerShell.Management\Get-Process -ErrorAction SilentlyContinue | ForEach-Object Path | Where-Object { $_ })
-    foreach ($folder in $stale) {
-        $prefix = $folder.FullName + [IO.Path]::DirectorySeparatorChar
-        if (@($livePaths | Where-Object { $_.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) {
-            continue
-        }
-        Remove-BzmagRunDirectory $folder.FullName
-    }
+    Clear-BzmagStalePlaytestRuns $RepoRoot
 }
 
 function Clear-PreparedRuntime {
@@ -217,8 +190,14 @@ trap {
         catch { Write-Warning "Could not write Playtest failure status. $($_.Exception.Message)" }
     }
     if (-not $gameProcess -or $gameProcess.HasExited) {
+        Release-BzmagPlaytestProfileLock $true
+        if ($script:OwnedRunRecord) {
+            try { Complete-BzmagRunRecord $script:OwnedRunRecord '' $false } catch {}
+        }
         Clear-PreparedRuntime
         Clear-OwnedRunIfComplete
+    } else {
+        Release-BzmagPlaytestProfileLock $false
     }
     throw $failure
 }
@@ -324,6 +303,7 @@ if (-not $PreparedRun) {
     Clear-StaleBuildPlaytestRuns $repo
     $session = 'BZMAG-' + [guid]::NewGuid().ToString('N')
     $run = (New-Item -ItemType Directory -Path (Join-Path $repo ('build/' + $session)) -Force).FullName
+    $script:OwnedRunRecord = New-BzmagRunRecord $repo $run $null
     $clone = (New-Item -ItemType Directory -Path (Join-Path $run 'game')).FullName
     $preparedRuntime = $clone
     $pack = (New-Item -ItemType Directory -Path (Join-Path $clone 'snapshot')).FullName
@@ -418,9 +398,14 @@ if ($StartInEditor) { $mode = '/startedit' } else { $mode = '' }
 $scriptMode = if ($WithoutMissionScript) { '/noscript' } else { '' }
 $arguments = "/win /nointro /binarymesh 0 /config bzmag.cfg /logconsole $mode $scriptMode `"$missionName`""
 $profile = Join-Path ([Environment]::GetFolderPath('MyDocuments')) "My Games/Battlezone Combat Commander/$script:PlaytestProfileName"
+$repoRootPath = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
+Acquire-BzmagPlaytestProfileLock $profile $repoRootPath $run
 $gameProcess = Start-Process -FilePath (Join-Path $clone 'battlezone2.exe') -WorkingDirectory $clone -ArgumentList $arguments -WindowStyle Normal -PassThru
+$gameStartUtc = ''
+try { $gameStartUtc = $gameProcess.StartTime.ToFileTimeUtc().ToString() } catch {}
+Update-BzmagPlaytestProfileLock $gameProcess.Id $gameStartUtc $repoRootPath $run
 try {
-    $null = New-BzmagRunRecord (Split-Path -Parent $PSScriptRoot) $run $gameProcess
+    $script:OwnedRunRecord = New-BzmagRunRecord $repoRootPath $run $gameProcess
 } catch {
     Write-Warning "Could not record Playtest process ownership for $session. $($_.Exception.Message)"
 }
@@ -432,10 +417,16 @@ $result
 if ($WaitForGame) {
     $gameProcess.WaitForExit()
     $exitCode = $gameProcess.ExitCode
+    if ($script:OwnedRunRecord) {
+        try { Complete-BzmagRunRecord $script:OwnedRunRecord '' ($exitCode -eq 0) } catch {}
+    }
     Clear-PreparedRuntime
     if ($ResultFile) {
         $result | Add-Member -NotePropertyName ExitCode -NotePropertyValue $exitCode
         Write-BzmagJsonFile $ResultFile $result
     }
+    Release-BzmagPlaytestProfileLock $true
     Clear-OwnedRunIfComplete
+} else {
+    Release-BzmagPlaytestProfileLock $false
 }

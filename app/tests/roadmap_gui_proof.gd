@@ -117,34 +117,52 @@ func _percentile(sorted_vals: Array[float], pct: float) -> float:
 	return sorted_vals[idx]
 
 
-func _bench_scenario(editor: Control, doc: Document, mode_id: int, action: String, frames: int = 18) -> Dictionary:
+func _bench_scenario(editor: Control, doc: Document, mode_id: int, action: String, frames: int = 240, warmup: int = 24) -> Dictionary:
 	editor.set_center_mode(mode_id)
-	for _i in 3:
-		await process_frame
-	var times: Array[float] = []
-	for f in frames:
-		var t0 := Time.get_ticks_usec()
-		match action:
-			"hover":
-				var pt := Vector2(float(20 + (f * 17) % 180), float(20 + (f * 13) % 180))
-				editor.set_cursor(pt)
-			"pan":
-				editor.scene_view.center += Vector3(2.0 if (f % 2 == 0) else -2.0, 0.0, 1.5)
-				editor.scene_view.update_camera()
-			"edit":
-				var idx := (64 + f) * doc.package.terrain.dimensions.x + (64 + f)
-				if idx >= 0 and idx < doc.package.terrain.heights.size():
-					doc.apply({idx: doc.base_heights[idx] + 0.5 * float(f % 4)})
+	var cold_times: Array[float] = []
+	for w in warmup:
+		var wt0 := Time.get_ticks_usec()
+		_step_bench_action(editor, doc, action, w)
 		await process_frame
 		await RenderingServer.frame_post_draw
-		var dt_ms := float(Time.get_ticks_usec() - t0) / 1000.0
-		times.append(dt_ms)
+		cold_times.append(float(Time.get_ticks_usec() - wt0) / 1000.0)
+	var times: Array[float] = []
+	times.resize(frames)
+	for f in frames:
+		var t0 := Time.get_ticks_usec()
+		_step_bench_action(editor, doc, action, warmup + f)
+		await process_frame
+		await RenderingServer.frame_post_draw
+		times[f] = float(Time.get_ticks_usec() - t0) / 1000.0
+	var raw_copy := times.duplicate()
 	times.sort()
+	cold_times.sort()
+	var mem_mib := float(OS.get_static_memory_usage()) / (1024.0 * 1024.0)
 	return {
+		"samples": frames,
+		"warmup": warmup,
 		"p50": _percentile(times, 0.50),
 		"p95": _percentile(times, 0.95),
 		"p99": _percentile(times, 0.99),
+		"max": times[times.size() - 1] if not times.is_empty() else 0.0,
+		"cold_max": cold_times[cold_times.size() - 1] if not cold_times.is_empty() else 0.0,
+		"mem_mib": mem_mib,
+		"raw": raw_copy,
 	}
+
+
+func _step_bench_action(editor: Control, doc: Document, action: String, step: int) -> void:
+	match action:
+		"hover":
+			var pt := Vector2(float(20 + (step * 17) % 180), float(20 + (step * 13) % 180))
+			editor.set_cursor(pt)
+		"pan":
+			editor.scene_view.center += Vector3(2.0 if (step % 2 == 0) else -2.0, 0.0, 1.5 if (step % 4 < 2) else -1.5)
+			editor.scene_view.update_camera()
+		"edit":
+			var idx := (64 + (step % 64)) * doc.package.terrain.dimensions.x + (64 + (step % 64))
+			if idx >= 0 and idx < doc.package.terrain.heights.size():
+				doc.apply({idx: doc.base_heights[idx] + 0.5 * float(step % 4)})
 
 
 func run() -> void:
@@ -395,8 +413,116 @@ func run() -> void:
 	check(editor.scene_view.water_mesh.visible and editor.scene_view.water_mesh.mesh != null,
 		"R17: Real WAT fixture renders textured 3D water mesh with coverage outline")
 
-	# === 10. R12 Real GPU Frame-Time Benchmark CSV ===
-	var csv_lines: PackedStringArray = ["object_count,viewport_mode,scenario,p50_ms,p95_ms,p99_ms"]
+	# === 9b. Interactive DCC Multi-Step GPU Workflow Proofs (SRC-033 §12) ===
+	check(editor.open_map(plgr), "§12 interactive: open Stock plgr.bzn")
+	for _i in 3:
+		await process_frame
+	var idoc: Document = editor.document
+	var iterr := idoc.package.terrain
+	var icenter := 64 * iterr.dimensions.x + 64
+	var ibase_h := idoc.base_heights[icenter]
+	# Interactive Shader Live A/B/A + Editor-Only Bake Refusal + Native Bake + Undo/Redo
+	editor.open_shader_studio(-1)
+	editor.shader_studio.focus = Vector2i(64, 64)
+	editor.shader_studio.eval_radius_m = 64.0
+	editor.shader_studio.graph = {
+		"schema": 1, "name": "LiveHeightABA",
+		"nodes": [
+			ShaderGraph.make_node("k", "ConstantFloat", Vector2(0, 0), {"value": 1.0}),
+			ShaderGraph.make_node("oh", "OutputHeightDelta", Vector2(220, 0), {"scale_m": 10.0}),
+		],
+		"edges": [{"from": "k", "from_port": 0, "to": "oh", "to_port": 0}],
+	}
+	editor.shader_studio.rebuild_graph_ui()
+	editor.shader_studio.evaluate_and_preview()
+	var h_aba_1 := iterr.heights[icenter]
+	editor.shader_studio.graph["nodes"][1]["params"]["scale_m"] = 20.0
+	editor.shader_studio.evaluate_and_preview()
+	var h_aba_2 := iterr.heights[icenter]
+	editor.shader_studio.graph["nodes"][1]["params"]["scale_m"] = 10.0
+	editor.shader_studio.evaluate_and_preview()
+	var h_aba_3 := iterr.heights[icenter]
+	check(is_equal_approx(h_aba_1, ibase_h + 10.0) and is_equal_approx(h_aba_2, ibase_h + 20.0) and is_equal_approx(h_aba_3, ibase_h + 10.0),
+		"§12 GPU Shader Live A/B/A returns exact baseline+10m with zero accumulation (%.2f / %.2f / %.2f)" % [h_aba_1, h_aba_2, h_aba_3])
+	editor.shader_studio.graph = {
+		"schema": 1, "name": "EdOnly",
+		"nodes": [
+			ShaderGraph.make_node("c", "ConstantColor", Vector2(0, 0), {"color": [1.0, 0.2, 0.8]}),
+			ShaderGraph.make_node("p", "OutputShaderPreview", Vector2(220, 0)),
+		],
+		"edges": [{"from": "c", "from_port": 0, "to": "p", "to_port": 0}],
+	}
+	editor.shader_studio.evaluate_and_preview()
+	check(not editor.shader_studio.bake_to_native_ter() and idoc.edits.is_empty(),
+		"§12 GPU Shader Bake refused after switching to editor-only graph")
+	editor.shader_studio.graph = {
+		"schema": 1, "name": "LiveHeightABA",
+		"nodes": [
+			ShaderGraph.make_node("k", "ConstantFloat", Vector2(0, 0), {"value": 1.0}),
+			ShaderGraph.make_node("oh", "OutputHeightDelta", Vector2(220, 0), {"scale_m": 10.0}),
+		],
+		"edges": [{"from": "k", "from_port": 0, "to": "oh", "to_port": 0}],
+	}
+	editor.shader_studio.evaluate_and_preview()
+	check(editor.shader_studio.bake_to_native_ter() and is_equal_approx(iterr.heights[icenter], ibase_h + 10.0),
+		"§12 GPU Shader Bake commits +10m cleanly")
+	await _capture_window(out_dir, "s12-shader-live-baked.png")
+	idoc.undo()
+	check(is_equal_approx(iterr.heights[icenter], ibase_h) and idoc.edits.is_empty(),
+		"§12 GPU Shader Bake 1-Undo restores exact original height")
+	idoc.redo()
+	check(is_equal_approx(iterr.heights[icenter], ibase_h + 10.0),
+		"§12 GPU Shader Bake Redo reapplies exact +10m")
+	idoc.undo()
+
+	# Interactive Color Composition (Red Color Layer + Blue Shader 50% -> 0x800080 -> TER export/reimport)
+	iterr.set_material(Terrain.Layer.COLOR, icenter, 0x000000)
+	var icl := idoc.add_color_layer()
+	idoc.color_layers[icl]["samples"][icenter] = {"rgb": 0xff0000, "coverage": 1.0}
+	idoc.color_revision += 1
+	var ish := idoc.add_shader_layer("BlueHalf", {
+		"schema": 1, "name": "BlueHalf",
+		"nodes": [
+			ShaderGraph.make_node("c", "ConstantColor", Vector2(0, 0), {"color": [0.0, 0.0, 1.0]}),
+			ShaderGraph.make_node("oc", "OutputColor", Vector2(220, 0)),
+		],
+		"edges": [{"from": "c", "from_port": 0, "to": "oc", "to_port": 0}],
+	})
+	idoc.set_shader_layer_opacity(ish, 0.5)
+	check(int(idoc.export_colors().get(icenter, -1)) == 0x800080,
+		"§12 GPU Color+Shader composition yields exact 0x800080 purple")
+	editor.set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
+	editor.set_2d_dock_placement(DockLayout.PLACEMENT_2D_UNDER_ATTRIBUTES)
+	editor._save_workspace_layout()
+	var wcfg := ConfigFile.new()
+	check(wcfg.load(editor.settings_path) == OK, "§12 GPU workspace settings saved cleanly")
+	editor.set_2d_dock_placement(DockLayout.PLACEMENT_2D_CENTER_RIGHT)
+	editor.dock_layout.load_from_config(wcfg)
+	editor.workspace_state.load_from_config(wcfg)
+	editor._apply_workspace_layout()
+	for _i in 2:
+		await process_frame
+	check(editor.top_dock_box.get_parent() == editor.right_bottom_host and editor.scene_view.get_parent() != null,
+		"§12 GPU Docked workflow persists & restores 2D under Attributes with zero duplicate viewports")
+	await _capture_window(out_dir, "s12-docked-restored.png")
+	editor.set_2d_dock_placement(DockLayout.PLACEMENT_2D_CENTER_RIGHT)
+
+	# === 10. R12 Statistically Sound Real GPU Frame-Time Benchmark CSV (>=240 frames/scenario) ===
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var gpu_name := RenderingServer.get_video_adapter_name().replace(",", " ")
+	var renderer_name := RenderingServer.get_current_rendering_method()
+	var res_label := "%dx%d" % [root.size.x, root.size.y]
+	var csv_lines: PackedStringArray = [
+		"object_count,viewport_mode,scenario,samples,warmup,p50_ms,p95_ms,p99_ms,max_ms,cold_max_ms,mem_mib,gpu,renderer,resolution"
+	]
+	var raw_bundle := {
+		"gpu": gpu_name,
+		"renderer": renderer_name,
+		"resolution": res_label,
+		"scenarios": [],
+	}
+	var sample_n := 240
+	var warmup_n := 24
 	for obj_n: int in [0, 100, 500, 2000]:
 		var bdoc := Document.new()
 		bdoc.package = Package.new()
@@ -422,15 +548,82 @@ func run() -> void:
 			[WorkspaceState.CenterMode.VIEW_2D, "2D_only"],
 		]:
 			for scen: String in ["idle", "hover", "pan", "edit"]:
-				var stat := await _bench_scenario(editor, bdoc, int(mspec[0]), scen, 12)
-				csv_lines.append("%d,%s,%s,%.2f,%.2f,%.2f" % [obj_n, String(mspec[1]), scen, float(stat["p50"]), float(stat["p95"]), float(stat["p99"])])
-				if obj_n == 2000 and String(mspec[1]) == "3D+2D" and scen == "hover":
-					check(float(stat["p95"]) < 150.0, "R12: 2000-object 3D+2D hover P95 stays responsive (%.2f ms)" % float(stat["p95"]))
+				var stat := await _bench_scenario(editor, bdoc, int(mspec[0]), scen, sample_n, warmup_n)
+				csv_lines.append("%d,%s,%s,%d,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.1f,%s,%s,%s" % [
+					obj_n, String(mspec[1]), scen, int(stat["samples"]), int(stat["warmup"]),
+					float(stat["p50"]), float(stat["p95"]), float(stat["p99"]), float(stat["max"]),
+					float(stat["cold_max"]), float(stat["mem_mib"]), gpu_name, renderer_name, res_label])
+				(raw_bundle["scenarios"] as Array).append({
+					"object_count": obj_n, "viewport_mode": String(mspec[1]), "scenario": scen,
+					"samples": int(stat["samples"]), "p50_ms": float(stat["p50"]),
+					"p95_ms": float(stat["p95"]), "p99_ms": float(stat["p99"]),
+					"max_ms": float(stat["max"]), "cold_max_ms": float(stat["cold_max"]),
+					"raw_ms": stat["raw"],
+				})
+				if scen == "hover" and String(mspec[1]) in ["3D+2D", "3D_only"]:
+					check(float(stat["p95"]) < 33.4,
+						"R12 steady-state hover P95 < 33.4 ms (%d objs %s: P50=%.2f P95=%.2f P99=%.2f max=%.2f)" % [
+							obj_n, String(mspec[1]), float(stat["p50"]), float(stat["p95"]), float(stat["p99"]), float(stat["max"])])
+
+	# Extra feature-mode scenarios at 2000 objects (wire, dock 2D under Attributes, asset tiles)
+	var extra_doc: Document = editor.document
+	editor.show_wire(true)
+	var wire_stat := await _bench_scenario(editor, extra_doc, WorkspaceState.CenterMode.SPLIT_3D_2D, "hover", sample_n, warmup_n)
+	csv_lines.append("2000,3D+2D_wire,hover,%d,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.1f,%s,%s,%s" % [
+		int(wire_stat["samples"]), int(wire_stat["warmup"]), float(wire_stat["p50"]), float(wire_stat["p95"]),
+		float(wire_stat["p99"]), float(wire_stat["max"]), float(wire_stat["cold_max"]), float(wire_stat["mem_mib"]),
+		gpu_name, renderer_name, res_label])
+	editor.show_wire(false)
+
+	editor.set_2d_dock_placement(DockLayout.PLACEMENT_2D_UNDER_ATTRIBUTES)
+	var dock_stat := await _bench_scenario(editor, extra_doc, WorkspaceState.CenterMode.SPLIT_3D_2D, "hover", sample_n, warmup_n)
+	csv_lines.append("2000,3D+2D_dock_attrs,hover,%d,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.1f,%s,%s,%s" % [
+		int(dock_stat["samples"]), int(dock_stat["warmup"]), float(dock_stat["p50"]), float(dock_stat["p95"]),
+		float(dock_stat["p99"]), float(dock_stat["max"]), float(dock_stat["cold_max"]), float(dock_stat["mem_mib"]),
+		gpu_name, renderer_name, res_label])
+	editor.set_2d_dock_placement(DockLayout.PLACEMENT_2D_CENTER_RIGHT)
+
+	editor.open_object_browser()
+	editor.object_browser.set_view_mode("tiles")
+	var tiles_stat := await _bench_scenario(editor, extra_doc, WorkspaceState.CenterMode.SPLIT_3D_2D, "hover", sample_n, warmup_n)
+	csv_lines.append("2000,3D+2D_asset_tiles,hover,%d,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.1f,%s,%s,%s" % [
+		int(tiles_stat["samples"]), int(tiles_stat["warmup"]), float(tiles_stat["p50"]), float(tiles_stat["p95"]),
+		float(tiles_stat["p99"]), float(tiles_stat["max"]), float(tiles_stat["cold_max"]), float(tiles_stat["mem_mib"]),
+		gpu_name, renderer_name, res_label])
+
+	# Water Preview + Shader Preview active feature benchmarks at 2000 objects
+	editor.scene_view.show_water(true)
+	var water_stat := await _bench_scenario(editor, extra_doc, WorkspaceState.CenterMode.SPLIT_3D_2D, "hover", sample_n, warmup_n)
+	csv_lines.append("2000,3D+2D_water_preview,hover,%d,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.1f,%s,%s,%s" % [
+		int(water_stat["samples"]), int(water_stat["warmup"]), float(water_stat["p50"]), float(water_stat["p95"]),
+		float(water_stat["p99"]), float(water_stat["max"]), float(water_stat["cold_max"]), float(water_stat["mem_mib"]),
+		gpu_name, renderer_name, res_label])
+
+	var bsh := extra_doc.add_shader_layer("BenchTint", {
+		"schema": 1, "name": "BenchTint",
+		"nodes": [
+			ShaderGraph.make_node("c", "ConstantColor", Vector2(0, 0), {"color": [0.2, 0.5, 0.8]}),
+			ShaderGraph.make_node("oc", "OutputColor", Vector2(220, 0)),
+		],
+		"edges": [{"from": "c", "from_port": 0, "to": "oc", "to_port": 0}],
+	})
+	extra_doc.set_shader_layer_opacity(bsh, 0.4)
+	var shader_stat := await _bench_scenario(editor, extra_doc, WorkspaceState.CenterMode.SPLIT_3D_2D, "hover", sample_n, warmup_n)
+	csv_lines.append("2000,3D+2D_shader_preview,hover,%d,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.1f,%s,%s,%s" % [
+		int(shader_stat["samples"]), int(shader_stat["warmup"]), float(shader_stat["p50"]), float(shader_stat["p95"]),
+		float(shader_stat["p99"]), float(shader_stat["max"]), float(shader_stat["cold_max"]), float(shader_stat["mem_mib"]),
+		gpu_name, renderer_name, res_label])
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
+
 	var csv_file := FileAccess.open(metrics_csv, FileAccess.WRITE)
 	check(csv_file != null, "open metrics CSV for writing: " + metrics_csv)
 	if csv_file != null:
 		csv_file.store_string("\n".join(csv_lines) + "\n")
 		csv_file.close()
+	var raw_file := FileAccess.open(out_dir.path_join("benchmark_raw_samples.json"), FileAccess.WRITE)
+	if raw_file != null:
+		raw_file.store_string(JSON.stringify(raw_bundle))
+		raw_file.close()
 
 	print("Roadmap GPU Visual Proof & Benchmark suite complete.")
 	print("FAILURES: %d" % failures)

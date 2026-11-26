@@ -369,18 +369,38 @@ if ((Split-Path -Leaf $launch.Profile) -ne 'BZMAG_Playtest' -or $launch.Profile 
     throw "Playtest profile must be constant BZMAG_Playtest, got: $($launch.Profile)"
 }
 
-# Verify non-PreparedRun -WaitForGame sweeps stale dead build/BZMAG-<guid> dirs,
-# removes its own build/BZMAG-<guid> dir on exit, and reuses the exact same BZMAG_Playtest profile.
-$staleBuildRun = [IO.Directory]::CreateDirectory((Join-Path $parent ('BZMAG-' + [guid]::NewGuid().ToString('N')))).FullName
-[IO.File]::WriteAllText((Join-Path $staleBuildRun 'stale.txt'), 'stale')
-$cliLaunch = & $launcher @common -Mission $mission -WaitForGame -AssetProfile $profile
-if ($cliLaunch.Profile -ne $launch.Profile) {
-    throw "Repeated Playtest runs must reuse the same BZMAG_Playtest profile ($($launch.Profile) vs $($cliLaunch.Profile))."
+# Verify non-PreparedRun -WaitForGame sweeps ONLY verified owned dead build/BZMAG-<guid>
+# leftovers, strictly preserves unmarked/unknown-file folders, removes its own owned
+# build/BZMAG-<guid> dir on exit, and reuses the exact same BZMAG_Playtest profile.
+. (Join-Path $PSScriptRoot 'Run-Ownership.ps1')
+$staleOwnedId = 'BZMAG-' + [guid]::NewGuid().ToString('N')
+$staleOwnedRun = [IO.Directory]::CreateDirectory((Join-Path $parent $staleOwnedId)).FullName
+$staleRec = New-BzmagRunRecord $repo $staleOwnedRun $null
+$staleRec.process_id = 999998
+Complete-BzmagRunRecord $staleRec '' $true
+[IO.File]::WriteAllText((Join-Path $staleOwnedRun 'playtest.json'), '{}')
+
+$staleUnmarkedId = 'BZMAG-' + [guid]::NewGuid().ToString('N')
+$staleUnmarkedRun = [IO.Directory]::CreateDirectory((Join-Path $parent $staleUnmarkedId)).FullName
+[IO.File]::WriteAllText((Join-Path $staleUnmarkedRun 'user_note.txt'), 'preserve-me')
+
+try {
+    $cliLaunch = & $launcher @common -Mission $mission -WaitForGame -AssetProfile $profile
+    if ($cliLaunch.Profile -ne $launch.Profile) {
+        throw "Repeated Playtest runs must reuse the same BZMAG_Playtest profile ($($launch.Profile) vs $($cliLaunch.Profile))."
+    }
+    if (Test-Path -LiteralPath $staleOwnedRun) {
+        throw 'Start-Playtest did not sweep a verified owned completed build/BZMAG-<guid> run.'
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $staleUnmarkedRun 'user_note.txt') -PathType Leaf)) {
+        throw 'Start-Playtest deleted an unmarked build/BZMAG-<guid> folder containing unknown user data.'
+    }
+    if (Test-Path -LiteralPath $cliLaunch.Run) {
+        throw 'Start-Playtest -WaitForGame left its owned build/BZMAG-<guid> directory behind after exit.'
+    }
+} finally {
+    if (Test-Path -LiteralPath $staleUnmarkedRun) {
+        Remove-Item -LiteralPath $staleUnmarkedRun -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
-if (Test-Path -LiteralPath $staleBuildRun) {
-    throw 'Start-Playtest did not sweep stale dead build/BZMAG-<guid> leftovers.'
-}
-if (Test-Path -LiteralPath $cliLaunch.Run) {
-    throw 'Start-Playtest -WaitForGame left its owned build/BZMAG-<guid> directory behind after exit.'
-}
-"PASS: BZN admission, adapter requirements, linked DLL/Lua, constant BZMAG_Playtest profile, automatic run cleanup, and prepared launch through the process boundary ($root)"
+"PASS: BZN admission, adapter requirements, linked DLL/Lua, constant BZMAG_Playtest profile, ownership-safe run cleanup, and prepared launch through the process boundary ($root)"

@@ -7,6 +7,7 @@ extends VBoxContainer
 
 const ShaderGraph := preload("res://nodes/shader_graph.gd")
 const Document := preload("res://core/map_document.gd")
+const ColorLayers := preload("res://core/color_layers.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
 const SliderField := preload("res://themes/slider_field.gd")
 const CollapsibleSection := preload("res://ui/collapsible_section.gd")
@@ -53,6 +54,7 @@ var _palette_types: Array[String] = []
 var _node_counter := 1
 var _rebuilding := false
 var _live_timer := Timer.new()
+var _preview_binding: Dictionary = {}
 
 
 func _ready() -> void:
@@ -204,6 +206,7 @@ func _ready() -> void:
 
 
 func begin(doc: Document, center: Vector2i, layer_uid: int = -1) -> void:
+	_preview_binding.clear()
 	document = doc
 	focus = center
 	if doc != null and layer_uid > 0:
@@ -633,8 +636,79 @@ func _schedule_live() -> void:
 		_live_timer.start()
 
 
+func _capture_preview_binding(region: Rect2i, has_native: bool) -> Dictionary:
+	if document == null or document.package == null or document.package.terrain == null:
+		return {}
+	var terrain := document.package.terrain
+	return {
+		"document_id": document.document_id,
+		"graph_digest": ShaderGraph.graph_digest(graph),
+		"source_revision": document.document_id_source_revision(),
+		"edit_revision": document.edit_revision,
+		"sculpt_revision": document.sculpt_revision,
+		"shape_revision": document.shape_revision,
+		"color_revision": document.color_revision,
+		"shader_revision": document.shader_revision,
+		"undo_size": document.undo_stack.size(),
+		"edits_hash": document.edits.hash(),
+		"color_edits_hash": terrain.color_edits.hash(),
+		"tile_edits_hash": terrain.tile_edits.hash(),
+		"region": region,
+		"focus": focus,
+		"eval_radius_m": eval_radius_m,
+		"active_shader_layer_uid": active_shader_layer_uid,
+		"preview_owner": "shader",
+		"preview_generation": document.preview_generation,
+		"has_native_outputs": has_native,
+	}
+
+
+func _is_preview_binding_current() -> bool:
+	if _preview_binding.is_empty() or document == null or document.package == null or document.package.terrain == null:
+		return false
+	if not bool(_preview_binding.get("has_native_outputs", false)):
+		return false
+	if not document.has_preview() or document.preview_owner != "shader":
+		return false
+	var terrain := document.package.terrain
+	if int(_preview_binding.get("document_id", -1)) != document.document_id:
+		return false
+	if String(_preview_binding.get("graph_digest", "")) != ShaderGraph.graph_digest(graph):
+		return false
+	if String(_preview_binding.get("source_revision", "")) != document.document_id_source_revision():
+		return false
+	if int(_preview_binding.get("edit_revision", -1)) != document.edit_revision:
+		return false
+	if int(_preview_binding.get("sculpt_revision", -1)) != document.sculpt_revision:
+		return false
+	if int(_preview_binding.get("shape_revision", -1)) != document.shape_revision:
+		return false
+	if int(_preview_binding.get("color_revision", -1)) != document.color_revision:
+		return false
+	if int(_preview_binding.get("shader_revision", -1)) != document.shader_revision:
+		return false
+	if int(_preview_binding.get("undo_size", -1)) != document.undo_stack.size():
+		return false
+	if int(_preview_binding.get("edits_hash", -1)) != document.edits.hash():
+		return false
+	if int(_preview_binding.get("color_edits_hash", -1)) != terrain.color_edits.hash():
+		return false
+	if int(_preview_binding.get("tile_edits_hash", -1)) != terrain.tile_edits.hash():
+		return false
+	if Vector2i(_preview_binding.get("focus", Vector2i(-999999, -999999))) != focus:
+		return false
+	if not is_equal_approx(float(_preview_binding.get("eval_radius_m", -1.0)), eval_radius_m):
+		return false
+	if int(_preview_binding.get("active_shader_layer_uid", -999)) != active_shader_layer_uid:
+		return false
+	if int(_preview_binding.get("preview_generation", -1)) != document.preview_generation:
+		return false
+	return true
+
+
 func evaluate_and_preview() -> Dictionary:
 	if document == null or document.package == null or document.package.terrain == null:
+		_preview_binding.clear()
 		status_label.text = "Open a map before evaluating the Shader Graph."
 		return {"ok": false}
 	var terrain := document.package.terrain
@@ -642,9 +716,16 @@ func evaluate_and_preview() -> Dictionary:
 	var region := Rect2i(focus - Vector2i(rad_s, rad_s), Vector2i(rad_s * 2, rad_s * 2)).intersection(Rect2i(Vector2i.ZERO, terrain.dimensions))
 	var runner := ShaderGraph.new()
 	var solo_id := selected_node_id if solo_mode and not selected_node_id.is_empty() else ""
-	var res := runner.evaluate_region(graph, terrain, region, solo_id)
+	# Evaluate shader inputs against the stable committed baseline (Native + Sculpt + Shape heights,
+	# Native + Color Layers RGB, committed tiles), NEVER against transient preview buffers.
+	var eval_heights := document.shader_height_baseline()
+	var eval_colors := ColorLayers.compose_all(terrain, document.color_layers, terrain.color_edits)
+	var eval_tiles := terrain.tile_edits
+	var res := runner.evaluate_region(graph, terrain, region, solo_id, eval_heights, eval_colors, eval_tiles)
 	last_result = res
 	if not bool(res.get("ok", false)):
+		# Preserve any existing visualization per ownership policy, but revoke bake authority.
+		_preview_binding.clear()
 		status_label.text = "[ERR] " + String(res.get("error", "Evaluation failed."))
 		return res
 	var img: Image = res["preview_image"]
@@ -657,20 +738,40 @@ func evaluate_and_preview() -> Dictionary:
 		", ".join(native_outs) if not native_outs.is_empty() else "none",
 		" · [EDITOR-ONLY PREVIEW]" if ed_only else "",
 		region.size.x, region.size.y, int(res.get("halo", 0))]
-	# Show live terrain preview on the 3D/2D viewports when no foreign preview owns it
+	# Show live terrain preview on the 3D/2D viewports when no foreign preview owns it.
+	# Build height candidates from committed native heights (document.edits / base_heights),
+	# never from terrain.heights (which already holds any previous shader preview).
 	if not document.has_active_preview_context() or document.preview_owner == "shader":
 		var heights_preview := {}
 		for idx_v in res["heights"]:
 			var idx := int(idx_v)
-			heights_preview[idx] = terrain.heights[idx] + float(res["heights"][idx_v])
+			if idx < 0 or idx >= document.base_heights.size():
+				continue
+			var native_base := float(document.edits.get(idx, document.base_heights[idx]))
+			heights_preview[idx] = native_base + float(res["heights"][idx_v])
 		var mats := {}
 		if not (res["colors"] as Dictionary).is_empty():
 			mats[Terrain.Layer.COLOR] = res["colors"]
 		if not (res["tiles"] as Dictionary).is_empty():
-			mats[Terrain.Layer.TILES] = res["tiles"]
-		if not heights_preview.is_empty() or not mats.is_empty():
-			document.show_preview(heights_preview, mats, "shader", true)
-			preview_state_changed.emit(true)
+			var tile_words := {}
+			for blk_v in res["tiles"]:
+				var blk := int(blk_v)
+				var base_word := terrain.committed_material_value(Terrain.Layer.TILES, blk)
+				tile_words[blk] = (base_word & 0xfff0) | (int(res["tiles"][blk_v]) & 15)
+			mats[Terrain.Layer.TILES] = tile_words
+		if heights_preview.is_empty() and mats.is_empty():
+			_preview_binding.clear()
+			if document.has_preview() and document.preview_owner == "shader":
+				document.clear_preview()
+				preview_state_changed.emit(false)
+		else:
+			if document.show_preview(heights_preview, mats, "shader", true):
+				_preview_binding = _capture_preview_binding(region, true)
+				preview_state_changed.emit(true)
+			else:
+				_preview_binding.clear()
+	else:
+		_preview_binding.clear()
 	status_label.text = "Evaluated %d RGB · %d Tile · %d Height samples (halo %d)." % [
 		(res["colors"] as Dictionary).size(), (res["tiles"] as Dictionary).size(), (res["heights"] as Dictionary).size(), int(res.get("halo", 0))]
 	return res
@@ -703,15 +804,13 @@ func commit_shader_layer() -> bool:
 func bake_to_native_ter() -> bool:
 	if document == null or document.package == null:
 		return false
-	var res := evaluate_and_preview()
-	if not bool(res.get("ok", false)):
-		return false
-	if not document.has_preview() or document.preview_owner != "shader":
-		status_label.text = "No Tier B native TER outputs (OutputColor / OutputTile / OutputHeightDelta) to bake."
+	if not _is_preview_binding_current():
+		status_label.text = "[ERR] Shader preview is stale or missing Tier B native outputs. Press Preview Shader before baking."
 		return false
 	if not document.bake_preview([], [], "shader"):
 		status_label.text = "[ERR] " + document.error
 		return false
+	_preview_binding.clear()
 	preview_state_changed.emit(false)
 	status_label.text = "[OK] Baked Shader Graph native TER outputs (1 atomic undo step)."
 	updated.emit(status_label.text)

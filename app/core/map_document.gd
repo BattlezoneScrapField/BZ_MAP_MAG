@@ -165,6 +165,7 @@ var preview_after := {}
 var preview_owner := ""
 var preview_source_revision := ""
 var preview_sculpt_revision := -1
+var preview_generation := 0
 var _grayscale_mask_active := false
 var _grayscale_domain := ""
 var _grayscale_uid := -1
@@ -376,6 +377,7 @@ func open(path: String) -> bool:
 	preview_owner = ""
 	preview_source_revision = ""
 	preview_sculpt_revision = -1
+	preview_generation += 1
 	_reset_grayscale_state()
 	sculpt_stroke_active = false
 	sculpt_mask_stroke_active = false
@@ -2030,6 +2032,7 @@ func _clear_sculpt_live_preview() -> void:
 	preview_owner = ""
 	preview_source_revision = ""
 	preview_sculpt_revision = -1
+	preview_generation += 1
 	apply(previous, false)
 
 
@@ -2505,6 +2508,24 @@ func shader_export_error() -> String:
 	return _shader_export_error
 
 
+## Deterministic committed height baseline fed into Shader Graph terrain inputs
+## (TerrainHeight / TerrainSlope / TerrainNormal / TerrainCurvature):
+## Native base + committed edits -> enabled Sculpt Layers -> enabled Shape Layers.
+## Never reads transient preview buffers and never recurses on Shader Layers.
+func shader_height_baseline() -> PackedFloat32Array:
+	var baseline := shape_baseline()
+	if package == null or package.terrain == null or shape_layers.is_empty():
+		return baseline
+	var limit := minf(MAX_EDITOR_ABS_HEIGHT, package.granularity * 32000.0)
+	var composed := ShapeLayers.compose(shape_layers, package.terrain.dimensions, package.terrain.origin, baseline, limit, package.granularity)
+	if not String(composed.get("error", "")).is_empty():
+		_shape_export_error = String(composed["error"])
+		return baseline
+	for index: int in composed["values"]:
+		baseline[index] = composed["values"][index]
+	return baseline
+
+
 func _compose_shader_layers() -> Dictionary:
 	_shader_export_error = ""
 	var out_heights := {}
@@ -2520,9 +2541,20 @@ func _compose_shader_layers() -> Dictionary:
 	if not any_enabled:
 		return {"heights": out_heights, "colors": out_colors, "tiles": out_tiles}
 	var terrain := package.terrain
-	var cache_key := "%d:%d:%d:%d:%d:%d" % [document_id, shader_revision, edit_revision, sculpt_revision, shape_revision, edits.size()]
+	var cache_key := "%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d" % [
+		document_id, shader_revision, edit_revision, sculpt_revision, shape_revision, color_revision,
+		edits.size(), terrain.color_edits.size(), terrain.color_edits.hash(),
+		terrain.tile_edits.size(), terrain.tile_edits.hash(),
+	]
 	if _shader_compose_cache_key == cache_key and not _shader_compose_cache.is_empty():
 		return _shader_compose_cache
+	var height_baseline := shader_height_baseline()
+	if not _shape_export_error.is_empty():
+		_shader_export_error = _shape_export_error
+		return {"heights": {}, "colors": {}, "tiles": {}}
+	# Composition order: Native committed RGB -> enabled Color Layers -> enabled Shader Layers.
+	var accum_colors := ColorLayers.compose_all(terrain, color_layers, terrain.color_edits)
+	var accum_tiles := terrain.tile_edits.duplicate()
 	var full := Rect2i(Vector2i.ZERO, terrain.dimensions)
 	var runner := ShaderGraph.new()
 	for item_v in shader_layers:
@@ -2534,32 +2566,42 @@ func _compose_shader_layers() -> Dictionary:
 		var opacity := clampf(float(item.get("opacity", 1.0)), 0.0, 1.0)
 		if opacity <= 0.0:
 			continue
-		var res := runner.evaluate_region(item.get("graph", {}) as Dictionary, terrain, full, "")
+		var res := runner.evaluate_region(item.get("graph", {}) as Dictionary, terrain, full, "", height_baseline, accum_colors, accum_tiles)
 		if not bool(res.get("ok", false)):
 			_shader_export_error = "Shader layer '%s': %s" % [String(item.get("name", "Shader")), String(res.get("error", "evaluation failed"))]
 			return {"heights": {}, "colors": {}, "tiles": {}}
 		for idx_v in res.get("heights", {}):
 			var idx := int(idx_v)
 			out_heights[idx] = float(out_heights.get(idx, 0.0)) + float(res["heights"][idx_v]) * opacity
-		for idx_v in res.get("colors", {}):
+		var color_raw: Dictionary = res.get("color_raw", {})
+		var color_masks: Dictionary = res.get("color_masks", {})
+		var res_colors: Dictionary = res.get("colors", {})
+		var has_partial_masks := not color_masks.is_empty()
+		for idx_v in res_colors:
 			var idx := int(idx_v)
-			var src_rgb := int(res["colors"][idx_v])
-			if opacity >= 0.999:
-				out_colors[idx] = src_rgb
+			var src_rgb := int(color_raw[idx]) if (has_partial_masks and color_raw.has(idx)) else int(res_colors[idx_v])
+			var mask_val := clampf(float(color_masks[idx]), 0.0, 1.0) if (has_partial_masks and color_masks.has(idx)) else 1.0
+			var eff_alpha := clampf(mask_val * opacity, 0.0, 1.0)
+			if eff_alpha <= 0.001:
+				continue
+			var blended: int
+			if eff_alpha >= 0.999:
+				blended = src_rgb
 			else:
-				var dst_rgb := int(out_colors.get(idx, terrain.committed_material_value(Terrain.Layer.COLOR, idx)))
-				var dr := float((dst_rgb >> 16) & 255)
-				var dg := float((dst_rgb >> 8) & 255)
-				var db := float(dst_rgb & 255)
-				var sr := float((src_rgb >> 16) & 255)
-				var sg := float((src_rgb >> 8) & 255)
-				var sb := float(src_rgb & 255)
-				var rr := clampi(int(round(lerpf(dr, sr, opacity))), 0, 255)
-				var rg := clampi(int(round(lerpf(dg, sg, opacity))), 0, 255)
-				var rb := clampi(int(round(lerpf(db, sb, opacity))), 0, 255)
-				out_colors[idx] = (rr << 16) | (rg << 8) | rb
-		for blk_v in res.get("tiles", {}):
-			out_tiles[int(blk_v)] = int(res["tiles"][blk_v])
+				var dst_rgb := int(accum_colors[idx]) if accum_colors.has(idx) else terrain.committed_material_value(Terrain.Layer.COLOR, idx)
+				blended = ColorLayers.blend_word(dst_rgb, src_rgb, eff_alpha)
+			accum_colors[idx] = blended
+			out_colors[idx] = blended
+		# Discrete tile slot policy: integer tile IDs cannot be continuously blended;
+		# opacity < 0.5 suppresses writes, opacity >= 0.5 assigns the discrete base slot
+		# while preserving upper native tile layer nibbles.
+		if opacity >= 0.5:
+			for blk_v in res.get("tiles", {}):
+				var blk := int(blk_v)
+				var base_word := int(accum_tiles[blk]) if accum_tiles.has(blk) else terrain.committed_material_value(Terrain.Layer.TILES, blk)
+				var next_word := (base_word & 0xfff0) | (int(res["tiles"][blk_v]) & 15)
+				accum_tiles[blk] = next_word
+				out_tiles[blk] = next_word
 	var composed := {"heights": out_heights, "colors": out_colors, "tiles": out_tiles}
 	_shader_compose_cache_key = cache_key
 	_shader_compose_cache = composed
@@ -3810,6 +3852,9 @@ func _prepare_history_preview() -> bool:
 		if _color_live_preview:
 			_clear_color_live_preview()
 		terrain_color_preview_suspend()
+		return true
+	if preview_owner == "shader":
+		clear_preview()
 		return true
 	if preview_owner != "sculpt" and not _sculpt_live_preview and not _sculpt_composition_active:
 		return false
@@ -6568,6 +6613,7 @@ func show_preview(values: Dictionary, materials := {}, owner := "", strict_owner
 	preview_owner = owner
 	preview_source_revision = document_id_source_revision()
 	preview_sculpt_revision = sculpt_revision if owner == "sculpt" else -1
+	preview_generation += 1
 	_grayscale_mask_active = owner == "mask_grayscale"
 	_sculpt_composition_active = owner == "sculpt"
 	var terrain := package.terrain
@@ -6688,6 +6734,7 @@ func bake_preview(staged_layers: Array = [], staged_uids: Array[int] = [], requi
 	preview_owner = ""
 	preview_source_revision = ""
 	preview_sculpt_revision = -1
+	preview_generation += 1
 	push_history(history)
 	apply_channels(after, materials)
 	if commit_layers:
