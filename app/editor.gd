@@ -71,6 +71,7 @@ var left_dock := PanelContainer.new()
 var left_tabs := TabContainer.new()
 var attributes_inspector := AttributesInspector.new()
 var scene_tree := SceneTreePanel.new()
+var layers_scroll := ScrollContainer.new()
 var layers_panel := LayersPanel.new()
 var tools_panel := ToolsPanel.new()
 var object_attributes := ObjectAttributesPanel.new()
@@ -429,7 +430,7 @@ func _ready() -> void:
 	dock_layout.register_zone_host(DockLayout.ZONE_RIGHT_TOP, right_top_wrap)
 	dock_layout.register_zone_host(DockLayout.ZONE_RIGHT_BOTTOM, right_bottom_host)
 	dock_layout.register_panel("scene", "Scene Tree", scene_tree, DockLayout.ZONE_LEFT_TOP)
-	dock_layout.register_panel("layers", "Layers", layers_panel, DockLayout.ZONE_LEFT_TOP)
+	dock_layout.register_panel("layers", "Layers", layers_scroll, DockLayout.ZONE_LEFT_TOP)
 	dock_layout.register_panel("assets", "Object Browser", object_browser, DockLayout.ZONE_LEFT_TOP)
 	dock_layout.register_panel("tools", "Tools", tools_panel, DockLayout.ZONE_LEFT_TOP)
 	dock_layout.register_panel("viewport3d", "3D Viewport", scene_dock_box, DockLayout.ZONE_CENTER_PRIMARY)
@@ -834,8 +835,12 @@ func _build_left_dock() -> void:
 
 	scene_tree.name = "Scene"
 	left_tabs.add_child(scene_tree)
-	layers_panel.name = "Layers"
-	left_tabs.add_child(layers_panel)
+	layers_scroll.name = "Layers"
+	layers_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	layers_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	layers_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layers_scroll.add_child(layers_panel)
+	left_tabs.add_child(layers_scroll)
 	object_browser.name = "Assets"
 	left_tabs.add_child(object_browser)
 	tools_panel.name = "Tools"
