@@ -13,6 +13,9 @@ const Shapes := preload("res://core/slope_shapes.gd")
 const MAX_LAYERS := 32
 const MAX_UID := 2147483647
 const MAX_NAME := 64
+## Ordered composition math per layer. "add" accumulates deltas; "max"/"min" clamp the
+## running result against the layer's shaped absolute values; "replace" overwrites.
+const BLENDS := ["add", "max", "min", "replace"]
 
 
 static func layer(uid: int, name: String = "") -> Dictionary:
@@ -21,6 +24,7 @@ static func layer(uid: int, name: String = "") -> Dictionary:
 		"name": name if not name.strip_edges().is_empty() else "Shape %d" % uid,
 		"enabled": true,
 		"opacity": 1.0,
+		"blend": "add",
 		"params": {},
 		"batch": {},
 	}
@@ -64,6 +68,7 @@ static func normalize(item: Dictionary) -> Dictionary:
 		"name": String(item.get("name", "")).strip_edges(),
 		"enabled": bool(item.get("enabled", true)),
 		"opacity": float(item.get("opacity", 1.0)),
+		"blend": String(item.get("blend", "add")).strip_edges().to_lower(),
 		"params": params,
 		"batch": batch,
 	}
@@ -99,6 +104,9 @@ static func validate_layer(item: Dictionary) -> String:
 	var opacity := float(item.get("opacity", 1.0))
 	if not is_finite(opacity) or opacity < 0.0 or opacity > 1.0:
 		return "Shape layer opacity must be between 0 and 1."
+	var blend := String(item.get("blend", "add")).strip_edges().to_lower()
+	if not (blend in BLENDS):
+		return "Shape layer blend must be add, max, min or replace."
 	var params: Variant = item.get("params", null)
 	if not params is Dictionary or (params as Dictionary).is_empty():
 		return "Shape layer parameters are missing."
@@ -153,11 +161,14 @@ static func evaluate_layer(item: Dictionary, dimensions: Vector2i, origin: Vecto
 	return {"values": deltas, "error": ""}
 
 
-## Composes every enabled layer on top of the provided committed baseline. Addition
-## is order-independent; the caller clamps the final values to the terrain limit.
+## Composes every enabled layer in stable stack order on top of the committed
+## baseline. Each layer is evaluated against that baseline, then combined into the
+## running result with its blend: add accumulates the delta, max/min clamp the running
+## result against the shaped absolute value, replace overwrites. The caller clamps the
+## final values to the terrain limit.
 static func compose(layers: Array, dimensions: Vector2i, origin: Vector2i,
 		baseline: PackedFloat32Array, limit: float) -> Dictionary:
-	var deltas := {}
+	var values := {}
 	for item_v in layers:
 		if not item_v is Dictionary:
 			return {"values": {}, "error": "Invalid shape layer record."}
@@ -167,12 +178,23 @@ static func compose(layers: Array, dimensions: Vector2i, origin: Vector2i,
 		var contribution := evaluate_layer(item, dimensions, origin, baseline, limit)
 		if not String(contribution.get("error", "")).is_empty():
 			return {"values": {}, "error": String(contribution["error"])}
+		var blend := String(item.get("blend", "add")).strip_edges().to_lower()
 		for index: int in contribution["values"]:
-			deltas[index] = float(deltas.get(index, 0.0)) + float(contribution["values"][index])
-	var values := {}
-	for index: int in deltas:
-		var value: float = baseline[index] + float(deltas[index])
+			var base: float = baseline[index]
+			var delta := float(contribution["values"][index])
+			var candidate: float = base + delta
+			var previous: float = float(values.get(index, base))
+			match blend:
+				"max":
+					values[index] = maxf(previous, candidate)
+				"min":
+					values[index] = minf(previous, candidate)
+				"replace":
+					values[index] = candidate
+				_:
+					values[index] = previous + delta
+	for index: int in values:
+		var value := float(values[index])
 		if not is_finite(value) or absf(value) > limit:
 			return {"values": {}, "error": "The shape layer composition exceeds the terrain height range."}
-		values[index] = value
 	return {"values": values, "error": ""}

@@ -2605,6 +2605,21 @@ func set_shape_layer_enabled(uid: int, enabled: bool) -> bool:
 	return true
 
 
+func set_shape_layer_blend(uid: int, blend: String) -> bool:
+	var index := shape_layer_index(uid)
+	if index < 0:
+		return fail("Choose an existing shape layer.")
+	var clean := blend.strip_edges().to_lower()
+	if not (clean in ShapeLayers.BLENDS):
+		return fail("Shape layer blend must be add, max, min or replace.")
+	if String(shape_layers[index].get("blend", "add")) == clean:
+		return true
+	var next := _shape_snapshot()
+	next[index]["blend"] = clean
+	_commit_shape_layers(next, next_shape_uid)
+	return true
+
+
 func set_shape_layer_opacity(uid: int, opacity: float) -> bool:
 	var index := shape_layer_index(uid)
 	if index < 0:

@@ -185,7 +185,9 @@ func run() -> void:
 		second_check.button_pressed = false
 		check(not bool(doc.shape_layers[1]["enabled"]) and bool(doc.shape_layers[0]["enabled"]),
 			"the second row's checkbox toggles only the second layer")
-		second_check.button_pressed = true
+		rows = editor.slope_studio.shape_list.get_children()
+		var second_again: CheckBox = rows[1].get_child(0)
+		second_again.button_pressed = true
 
 	# --- Ownership: a foreign slope preview is refused while layers own it ------
 	check(not doc.preview_slope_shape(_params(Vector2(0, 0), Vector2(32, 0), 130.0), _batch()),

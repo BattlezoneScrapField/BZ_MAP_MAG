@@ -504,6 +504,15 @@ func _refresh_shape_layers() -> void:
 		name_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_button.pressed.connect(_select_shape_layer.bind(uid))
 		row.add_child(name_button)
+		var blend := OptionButton.new()
+		for mode in ["add", "max", "min", "replace"]:
+			blend.add_item(mode)
+		var blend_index := ["add", "max", "min", "replace"].find(String(record.get("blend", "add")))
+		blend.select(maxi(0, blend_index))
+		blend.tooltip_text = "Composition math: add accumulates the delta; max/min clamp against the shaped height; replace overwrites"
+		blend.custom_minimum_size.x = 76
+		blend.item_selected.connect(_on_shape_layer_blend.bind(uid))
+		row.add_child(blend)
 		var opacity := SliderField.new()
 		opacity.min_value = 0.0
 		opacity.max_value = 100.0
@@ -581,6 +590,17 @@ func _on_shape_layer_solo(on: bool, uid: int) -> void:
 func _select_shape_layer(uid: int) -> void:
 	selected_shape_uid = uid
 	_refresh_shape_layers()
+
+
+func _on_shape_layer_blend(index: int, uid: int) -> void:
+	if document == null:
+		return
+	var modes := ["add", "max", "min", "replace"]
+	var blend: String = modes[clampi(index, 0, modes.size() - 1)]
+	if not document.set_shape_layer_blend(uid, blend):
+		message.text = "[ERR] " + document.error
+		return
+	_after_shape_layer_change()
 
 
 func _on_shape_layer_opacity(before: float, after: float, uid: int) -> void:
