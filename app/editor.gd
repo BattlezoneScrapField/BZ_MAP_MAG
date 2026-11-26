@@ -127,12 +127,12 @@ var camera_profile := "orbit"
 var camera_speed := 1.0
 var view_history: Array[Dictionary] = []
 var _view_motion_active := false
-var tool_shelf: HBoxContainer
+var tool_shelf: HFlowContainer
 var tool_shelf_buttons: Dictionary = {}
 # App-owned favorite folders. These are never OS shell entries: the app may add,
 # open and remove them, and Remove only edits this list (no filesystem delete).
 const FAVORITES_MAX := 12
-var favorites_row: HBoxContainer
+var favorites_row: HFlowContainer
 var favorites_option := OptionButton.new()
 var favorites_open_button := Button.new()
 var favorites_remove_button := Button.new()
@@ -507,9 +507,13 @@ func _build_top_bar(parent: Control) -> void:
 ## Tools palette. Every button calls the same editor action and the pressed state is
 ## derived from WorkspaceState.Tool, so there is exactly one tool truth.
 func _build_tool_shelf(parent: Control) -> void:
-	tool_shelf = HBoxContainer.new()
+	tool_shelf = HFlowContainer.new()
 	tool_shelf.name = "PrimaryToolShelf"
 	tool_shelf.add_theme_constant_override("separation", 3)
+	# HFlowContainer wraps the tools onto a second row at narrow widths instead of
+	# clipping or shrinking them into unreadable slivers.
+	tool_shelf.add_theme_constant_override("h_separation", 3)
+	tool_shelf.add_theme_constant_override("v_separation", 3)
 	parent.add_child(tool_shelf)
 	var caption := Label.new()
 	caption.text = "Tools"
@@ -572,9 +576,11 @@ func sync_tool_shelf() -> void:
 ## App-owned favorite folders. Remove edits only this list: there is no filesystem
 ## delete path here, and OS shell favorites are never claimed or modified.
 func _build_favorites_row(parent: Control) -> void:
-	favorites_row = HBoxContainer.new()
+	favorites_row = HFlowContainer.new()
 	favorites_row.name = "FavoriteFolders"
-	favorites_row.add_theme_constant_override("separation", 3)
+	# Same responsive rule as the tool shelf: wrap instead of clipping.
+	favorites_row.add_theme_constant_override("h_separation", 3)
+	favorites_row.add_theme_constant_override("v_separation", 3)
 	parent.add_child(favorites_row)
 	var caption := Label.new()
 	caption.text = "Favorites"

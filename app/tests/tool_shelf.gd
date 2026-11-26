@@ -80,8 +80,9 @@ func run() -> void:
 		await process_frame
 
 	# --- No map: the shelf exists and explains its disabled state ----------------
-	var shelf: HBoxContainer = editor.tool_shelf
-	check(shelf != null and shelf.name == "PrimaryToolShelf", "the primary tool shelf is built in the top workspace")
+	var shelf = editor.tool_shelf
+	check(shelf is HFlowContainer and shelf.name == "PrimaryToolShelf",
+		"the primary tool shelf is a wrapping row in the top workspace")
 	check(editor.tool_shelf_buttons.size() == 7,
 		"the shelf exposes the seven primary tools (got %d)" % editor.tool_shelf_buttons.size())
 	for id: String in ["brush", "shape", "select", "place", "path", "water", "nodes"]:
