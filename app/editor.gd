@@ -129,6 +129,13 @@ var view_history: Array[Dictionary] = []
 var _view_motion_active := false
 var tool_shelf: HBoxContainer
 var tool_shelf_buttons: Dictionary = {}
+# App-owned favorite folders. These are never OS shell entries: the app may add,
+# open and remove them, and Remove only edits this list (no filesystem delete).
+const FAVORITES_MAX := 12
+var favorites_row: HBoxContainer
+var favorites_option := OptionButton.new()
+var favorites_open_button := Button.new()
+var favorites_remove_button := Button.new()
 
 # Autosave & allowed OS/transient dialogs
 const AUTOSAVE_INTERVAL := 180.0
@@ -324,6 +331,7 @@ func _ready() -> void:
 	# 1b. PRIMARY TOOL SHELF: the basic authoring tools are one visible row, driven by
 	# the same WorkspaceState.Tool as the Tools palette, menus and shortcuts.
 	_build_tool_shelf(root_col)
+	_build_favorites_row(root_col)
 
 	# 2. MAIN 3-COLUMN DOCKED WORKSPACE (Left Dock | Center Workspace | Right Attributes)
 	left_split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -559,6 +567,129 @@ func sync_tool_shelf() -> void:
 				button.disabled = not has_water
 			_:
 				button.disabled = not has_doc
+
+
+## App-owned favorite folders. Remove edits only this list: there is no filesystem
+## delete path here, and OS shell favorites are never claimed or modified.
+func _build_favorites_row(parent: Control) -> void:
+	favorites_row = HBoxContainer.new()
+	favorites_row.name = "FavoriteFolders"
+	favorites_row.add_theme_constant_override("separation", 3)
+	parent.add_child(favorites_row)
+	var caption := Label.new()
+	caption.text = "Favorites"
+	caption.tooltip_text = "App-owned favorite folders. Removing one never deletes the folder or any file; OS shell favorites are separate."
+	favorites_row.add_child(caption)
+	favorites_option.fit_to_longest_item = false
+	favorites_option.clip_text = true
+	favorites_option.custom_minimum_size = Vector2(240, 0)
+	favorites_option.size_flags_horizontal = Control.SIZE_FILL
+	favorites_option.tooltip_text = "Folders this app remembers from opened and saved projects"
+	favorites_row.add_child(favorites_option)
+	favorites_open_button.text = "Open"
+	favorites_open_button.tooltip_text = "Open the map/project picker at the selected favorite folder"
+	favorites_open_button.pressed.connect(open_selected_favorite)
+	favorites_row.add_child(favorites_open_button)
+	favorites_remove_button.text = "Remove"
+	favorites_remove_button.tooltip_text = "Remove this folder from the app list only — never deletes the folder"
+	favorites_remove_button.pressed.connect(remove_selected_favorite)
+	favorites_row.add_child(favorites_remove_button)
+	var note := Label.new()
+	note.text = "app list · OS favorites untouched"
+	note.tooltip_text = "Battlezone Map Mag only controls this list; Windows Explorer favorites are not modified."
+	favorites_row.add_child(note)
+	refresh_favorites_ui()
+
+
+func get_favorites() -> Array[String]:
+	var raw = settings_get("favorites", "paths", [])
+	var result: Array[String] = []
+	if raw is Array or raw is PackedStringArray:
+		for entry in raw:
+			var text := String(entry).strip_edges()
+			if not text.is_empty() and not result.has(text):
+				result.append(text)
+	return result
+
+
+func settings_get(section: String, key: String, fallback: Variant) -> Variant:
+	var store := ConfigFile.new()
+	store.load(settings_path)
+	return store.get_value(section, key, fallback)
+
+
+func save_favorites(list: Array[String]) -> void:
+	var store := ConfigFile.new()
+	store.load(settings_path)
+	store.set_value("favorites", "paths", list)
+	store.save(settings_path)
+	refresh_favorites_ui()
+
+
+func add_favorite(folder: String) -> bool:
+	var path := folder.strip_edges().replace("\\", "/")
+	if path.is_empty():
+		return false
+	var list := get_favorites()
+	if list.has(path):
+		return false
+	list.append(path)
+	while list.size() > FAVORITES_MAX:
+		list.pop_front()
+	save_favorites(list)
+	return true
+
+
+func remove_favorite(folder: String) -> bool:
+	var path := folder.strip_edges().replace("\\", "/")
+	var list := get_favorites()
+	if not list.has(path):
+		return false
+	list.erase(path)
+	save_favorites(list)
+	# Explicitly no DirAccess.remove_absolute, no DirAccess.remove, no OS call here.
+	return true
+
+
+func refresh_favorites_ui() -> void:
+	if favorites_option == null:
+		return
+	var list := get_favorites()
+	var selected := favorites_option.selected
+	favorites_option.clear()
+	for path: String in list:
+		favorites_option.add_item(path)
+		favorites_option.set_item_metadata(favorites_option.item_count - 1, path)
+	if favorites_option.item_count > 0:
+		favorites_option.select(clampi(selected, 0, favorites_option.item_count - 1))
+	favorites_option.disabled = list.is_empty()
+	favorites_open_button.disabled = list.is_empty()
+	favorites_remove_button.disabled = list.is_empty()
+
+
+func selected_favorite() -> String:
+	if favorites_option == null or favorites_option.selected < 0 or favorites_option.selected >= favorites_option.item_count:
+		return ""
+	return String(favorites_option.get_item_metadata(favorites_option.selected))
+
+
+func open_selected_favorite() -> void:
+	var path := selected_favorite()
+	if path.is_empty():
+		return
+	if not DirAccess.dir_exists_absolute(path):
+		report("Favorite folder no longer exists: %s (the entry stays until you Remove it)." % path)
+		return
+	open_dialog.current_dir = path
+	open_dialog.popup_centered_ratio(0.72)
+
+
+func remove_selected_favorite() -> void:
+	var path := selected_favorite()
+	if path.is_empty():
+		return
+	if remove_favorite(path):
+		report("Removed favorite folder '%s' from the app list. The folder and its files were not touched." % path)
 
 
 func _add_menu(parent: Control, caption: String, items: Array) -> MenuButton:
@@ -2124,6 +2255,7 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 		if not reasons.is_empty():
 			open_note = " [%s: %s]" % [String(open_compat["validationStatus"]), String(reasons[0])]
 	report("Opened %s [%s / %s]%s" % [document.package.source_path.get_file(), document.mod_profile, document.mission_profile, open_note])
+	add_favorite(document.package.source_path.get_base_dir())
 	return true
 
 
@@ -2580,6 +2712,7 @@ func save_project(path: String) -> void:
 	var writer := Snapshots.new()
 	if writer.save_project(document, path):
 		remember_saved_changes()
+		add_favorite(path.get_base_dir())
 		sync_actions()
 		if studio.document == document and studio.has_uncommitted_draft():
 			report("Saved " + path + " [NOTE: uncommitted Node Graph draft not included; click Keep Layers in Nodes to commit]")
@@ -2594,6 +2727,7 @@ func export_package(folder: String) -> void:
 	var name := document.package.source_path.get_file().get_basename()
 	var target := folder.path_join(name + "-bzmag-" + writer.nonce().left(8))
 	if writer.export_native(document, target):
+		add_favorite(folder)
 		var compat := validate_playtest_profile()
 		var status_tag := String(compat.get("validationStatus", "UNKNOWN"))
 		report("Exported and re-imported %s | Compatibility: %s%s" % [
