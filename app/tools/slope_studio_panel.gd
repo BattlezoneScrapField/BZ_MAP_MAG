@@ -12,6 +12,7 @@ const CollapsibleSection := preload("res://ui/collapsible_section.gd")
 signal updated(message: String)
 signal preview_state_changed(active: bool)
 signal canceled
+signal live_changed(on: bool)
 
 var document: Document
 var anchor := Vector2.INF
@@ -40,6 +41,11 @@ var message := Label.new()
 var preview_button := Button.new()
 var apply_button := Button.new()
 var cancel_button := Button.new()
+# Live is the single obvious preview lifecycle: every parameter change recomputes
+# from committed heights through one bounded debounce, and an invalid edit keeps the
+# last valid preview instead of clearing it.
+var live_check := CheckBox.new()
+var live_timer := Timer.new()
 
 var _target_height_row: Control
 var _angle_row: Control
@@ -120,6 +126,11 @@ func _ready() -> void:
 	actions.add_theme_constant_override("h_separation", 4)
 	actions.add_theme_constant_override("v_separation", 4)
 	add_child(actions)
+	live_check.text = "Live"
+	live_check.tooltip_text = "Recompute the preview from committed heights whenever a shape parameter changes; the last valid preview stays visible on invalid input."
+	live_check.button_pressed = true
+	live_check.toggled.connect(_on_live_toggled)
+	actions.add_child(live_check)
 	preview_button.text = "Preview"
 	preview_button.tooltip_text = "Preview terrain shape in 3D and 2D without committing"
 	preview_button.pressed.connect(preview_shape)
@@ -135,6 +146,10 @@ func _ready() -> void:
 
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(message)
+	live_timer.one_shot = true
+	live_timer.wait_time = 0.12
+	live_timer.timeout.connect(_live_refresh)
+	add_child(live_timer)
 	canceled.connect(clear_preview)
 
 	profile.item_selected.connect(func(_index): mark_dirty())
@@ -152,15 +167,19 @@ func _ready() -> void:
 
 
 func _on_preview_field_changed() -> void:
-	if _preview_armed and document != null:
-		preview_shape()
+	if document == null:
+		return
+	if live_check.button_pressed:
+		_schedule_live()
 	else:
 		mark_dirty()
 
 
 func _on_preview_field_cancelled() -> void:
-	if _preview_armed and document != null:
-		preview_shape()
+	if document == null:
+		return
+	if live_check.button_pressed:
+		_schedule_live()
 	else:
 		mark_dirty()
 
@@ -215,6 +234,7 @@ func add_compact_mask(parent: Control, caption: String, field: LineEdit) -> void
 
 
 func begin(value: Document, world_anchor: Vector2, preserve_params: bool = false) -> void:
+	live_timer.stop()
 	var same_doc := (document == value and _initialized)
 	document = value
 	if document == null:
@@ -258,29 +278,78 @@ func begin(value: Document, world_anchor: Vector2, preserve_params: bool = false
 		batch_spacing.set_value_no_signal(64.0)
 		_preview_armed = false
 		_initialized = true
-		mark_dirty()
+		reset_preview_message()
 	else:
 		_sync_visible_rows()
 
 
+func reset_preview_message() -> void:
+	_sync_visible_rows()
+	if live_check.button_pressed:
+		message.text = "Live preview on: a parameter change recomputes from committed heights. Apply commits one undo step."
+	else:
+		message.text = "Preview unavailable until Live is enabled. Enable Live or press Preview."
+
+
 func mark_dirty() -> void:
+	_sync_visible_rows()
+	if document == null:
+		return
+	if live_check.button_pressed:
+		_schedule_live()
+	else:
+		clear_owned_preview()
+		message.text = "Preview unavailable until Live is enabled. Enable Live or press Preview."
+
+
+## Live recompute is debounced; the last change wins.
+func _schedule_live() -> void:
+	if document == null or not live_check.button_pressed:
+		return
+	live_timer.start()
+
+
+func _on_live_toggled(on: bool) -> void:
+	if on:
+		live_changed.emit(true)
+		_schedule_live()
+	else:
+		live_timer.stop()
+		clear_owned_preview()
+		message.text = "Preview unavailable until Live is enabled. Enable Live or press Preview."
+		live_changed.emit(false)
+
+
+## Cancels the debounce and recomputes now (tests and explicit calls).
+func flush_live_preview() -> bool:
+	live_timer.stop()
+	return _live_refresh()
+
+
+func _live_refresh() -> bool:
+	if document == null or not live_check.button_pressed:
+		return false
+	return preview_shape()
+
+
+func set_live_state(on: bool) -> void:
+	live_check.set_pressed_no_signal(on)
+
+
+func clear_owned_preview() -> void:
+	# Never clear a foreign Sculpt/Color/Grayscale/Node preview: this panel owns the
+	# preview only while the document reports it as the slope preview.
 	var was_armed := _preview_armed
 	_preview_armed = false
-	if document != null:
+	if document != null and document.has_preview() and document.preview_owner == "slope":
 		document.clear_preview()
 	if was_armed:
 		preview_state_changed.emit(false)
-	_sync_visible_rows()
-	message.text = "Configure shape and press Preview. Apply commits one undo step."
 
 
 func clear_preview() -> void:
-	var was_armed := _preview_armed
-	_preview_armed = false
-	if document != null:
-		document.clear_preview()
-	if was_armed:
-		preview_state_changed.emit(false)
+	live_timer.stop()
+	clear_owned_preview()
 
 
 func cancel_shape() -> void:
@@ -290,7 +359,7 @@ func cancel_shape() -> void:
 
 
 func is_preview_active() -> bool:
-	return _preview_armed and document != null and document.has_preview()
+	return _preview_armed and document != null and document.has_preview() and document.preview_owner == "slope"
 
 
 func params() -> Dictionary:
@@ -344,9 +413,12 @@ func preview_shape() -> bool:
 	_sync_visible_rows()
 	mark_dirty_message_free()
 	if not document.preview_slope_shape(params(), batch()):
-		_preview_armed = false
-		preview_state_changed.emit(false)
+		# An invalid edit must not clear a still-valid slope preview.
+		_preview_armed = document.has_preview() and document.preview_owner == "slope"
+		preview_state_changed.emit(_preview_armed)
 		message.text = document.error
+		if _preview_armed:
+			message.text += " The last valid preview is kept."
 		return false
 	_preview_armed = true
 	preview_state_changed.emit(true)
@@ -366,6 +438,7 @@ func mark_dirty_message_free() -> void:
 
 
 func apply_shape() -> void:
+	live_timer.stop()
 	if not preview_shape():
 		return
 	var count: int = document.preview_after.size()

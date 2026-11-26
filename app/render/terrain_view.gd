@@ -11,6 +11,39 @@ const LOD_NEAR_SAMPLES := 160.0
 const LOD_MID_SAMPLES := 384.0
 const LOD_BUDGET_PER_MOVE := 4
 const LOD_BUDGET_PER_FRAME := 4
+# Editor-only approximation of a water surface. It is deliberately world-anchored so
+# adjacent WAT blocks share one continuous wave field, and it never claims native
+# texture parity: export still writes only admitted WAT coverage and height.
+const WATER_SHADER := """
+shader_type spatial;
+render_mode blend_mix, cull_disabled, depth_draw_always, diffuse_burley, specular_schlick_ggx;
+
+uniform vec4 shallow_color : source_color = vec4(0.32, 0.62, 0.66, 0.78);
+uniform vec4 deep_color : source_color = vec4(0.05, 0.18, 0.24, 0.90);
+uniform float wave_scale = 0.045;
+uniform float wave_speed = 0.35;
+
+varying vec3 world_pos;
+
+void vertex() {
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	vec2 uv = world_pos.xz * wave_scale;
+	float a = sin(uv.x * 2.3 + TIME * wave_speed);
+	float b = cos(uv.y * 3.1 - TIME * wave_speed * 0.8);
+	float waves = clamp(a * 0.5 + b * 0.5 + 0.5, 0.0, 1.0);
+	ALBEDO = mix(deep_color.rgb, shallow_color.rgb, waves * 0.65 + 0.15);
+	ALPHA = mix(deep_color.a, shallow_color.a, 0.4);
+	ROUGHNESS = 0.16;
+	METALLIC = 0.0;
+	SPECULAR = 0.45;
+	vec3 n = normalize(vec3(sin(uv.x * 4.0 + TIME * 0.5) * 0.10, 1.0,
+		cos(uv.y * 3.4 - TIME * 0.4) * 0.10));
+	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+}
+"""
 
 var document: Document
 var palette: Dictionary
@@ -20,6 +53,7 @@ var camera := Camera3D.new()
 var world_env := WorldEnvironment.new()
 var sun_light := DirectionalLight3D.new()
 var env_preview_enabled := false
+var _last_valid_fog := {}
 var marker := MeshInstance3D.new()
 var path_mesh := MeshInstance3D.new()
 var object_models := NativeModels.new()
@@ -29,6 +63,10 @@ var anchor_material := StandardMaterial3D.new()
 var placement_ghost := MeshInstance3D.new()
 var placement_material := StandardMaterial3D.new()
 var water_mesh := MeshInstance3D.new()
+var water_material: ShaderMaterial
+## World bounds of the last built water surface (debug/oracle metadata; the panel can
+## use it to state the visible coverage extent).
+var water_mesh_bounds := AABB()
 var use_vertex_colors := false
 var graph_preview_layer := -1
 var path_overlay := {}
@@ -111,6 +149,7 @@ func _ready() -> void:
 	water_mesh.hide()
 	path_mesh.hide()
 	marker.hide()
+	_ensure_water_material()
 	_cursor_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_cursor_material.albedo_color = palette["borderHighlight"]
 	marker.mesh = _cursor_mesh
@@ -165,12 +204,18 @@ func _process(_delta: float) -> void:
 	step_lod_queue(LOD_BUDGET_PER_FRAME)
 
 
-func apply_environment_preview(env_fields: Dictionary, enabled: bool) -> void:
-	env_preview_enabled = enabled and not env_fields.is_empty()
+## Applies the approximate environment preview. Fog is enabled only for a finite
+## Start < End pair; an invalid range keeps the last valid fog range visible instead
+## of silently switching fog off, and the returned status says why. Authored values
+## are never reordered here.
+func apply_environment_preview(env_fields: Dictionary, enabled: bool) -> Dictionary:
+	var result := {"fog": false, "error": "", "applied": false}
 	if world_env.environment == null:
-		return
+		return result
 	var env := world_env.environment
-	if not env_preview_enabled:
+	if not enabled or env_fields.is_empty():
+		env_preview_enabled = false
+		_last_valid_fog.clear()
 		env.background_color = palette["compareBack"]
 		env.ambient_light_color = palette["textPrimary"]
 		env.ambient_light_energy = 0.52
@@ -178,7 +223,9 @@ func apply_environment_preview(env_fields: Dictionary, enabled: bool) -> void:
 		sun_light.light_color = Color.WHITE
 		sun_light.light_energy = 0.85
 		sun_light.rotation_degrees = Vector3(-57, -33, 0)
-		return
+		result["applied"] = true
+		return result
+	env_preview_enabled = true
 	var fc: Array = env_fields.get("fogColor", [0.43, 0.39, 0.31, 1.0])
 	var fog_col := Color(float(fc[0]), float(fc[1]), float(fc[2]), 1.0)
 	env.background_color = fog_col
@@ -190,8 +237,21 @@ func apply_environment_preview(env_fields: Dictionary, enabled: bool) -> void:
 		env.fog_light_color = fog_col
 		env.fog_depth_begin = maxf(0.0, fog_start)
 		env.fog_depth_end = fog_end
+		_last_valid_fog = {"start": maxf(0.0, fog_start), "end": fog_end, "color": fog_col}
+		result["fog"] = true
 	else:
-		env.fog_enabled = false
+		result["error"] = "Fog Start must be below Fog End (%.0f m vs %.0f m)." % [fog_start, fog_end]
+		if not _last_valid_fog.is_empty():
+			# Keep the last admitted preview instead of a silent black-out.
+			env.fog_enabled = true
+			env.fog_mode = Environment.FOG_MODE_DEPTH
+			env.fog_light_color = _last_valid_fog["color"]
+			env.fog_depth_begin = _last_valid_fog["start"]
+			env.fog_depth_end = _last_valid_fog["end"]
+			result["fog"] = true
+			result["error"] += " The preview keeps the last valid range."
+		else:
+			env.fog_enabled = false
 	var ac: Array = env_fields.get("ambientColor", [0.5, 0.5, 0.5, 1.0])
 	env.ambient_light_color = Color(float(ac[0]), float(ac[1]), float(ac[2]), 1.0)
 	env.ambient_light_energy = 0.65
@@ -205,6 +265,8 @@ func apply_environment_preview(env_fields: Dictionary, enabled: bool) -> void:
 	var sun_elev := sin(clampf((day_phase - 0.25) * 2.0, 0.0, 1.0) * PI)
 	var pitch_deg := clampf(-10.0 - sun_elev * 75.0, -85.0, -10.0)
 	sun_light.rotation_degrees = Vector3(pitch_deg, -33.0, 0.0)
+	result["applied"] = true
+	return result
 
 
 func bind(value: Document) -> void:
@@ -218,6 +280,7 @@ func bind(value: Document) -> void:
 	tile_maps.clear()
 	water_mesh.hide()
 	water_mesh.mesh = null
+	water_mesh_bounds = AABB()
 	apply_environment_preview({}, false)
 	for mesh: MeshInstance3D in meshes.values():
 		mesh.hide()
@@ -845,7 +908,13 @@ func refresh_material(region: Rect2i, layer: int) -> void:
 
 func show_water(enabled: bool) -> void:
 	water_mesh.visible = enabled
-	if not enabled or water_mesh.mesh:
+	if not enabled:
+		return
+	if document == null or document.package == null or document.package.water == null:
+		water_mesh.mesh = null
+		water_mesh_bounds = AABB()
+		return
+	if water_mesh.mesh:
 		return
 	var water := document.package.water
 	if not water or water.layers.is_empty():
@@ -862,25 +931,43 @@ func rebuild_water() -> void:
 func build_water_mesh() -> void:
 	var water := document.package.water
 	if not water or document.water_layers_effective().is_empty():
+		water_mesh_bounds = AABB()
 		return
+	var material := _ensure_water_material()
 	var terrain := document.package.terrain
 	var size := terrain.BLOCK * terrain.SPACING
 	var base := Vector2(terrain.origin) * terrain.SPACING
 	var mesh := ImmediateMesh.new()
-	var ink := StandardMaterial3D.new()
-	ink.albedo_color = palette["accentTeal"]
-	ink.cull_mode = BaseMaterial3D.CULL_DISABLED
-	ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, ink)
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, material)
 	mesh.surface_set_normal(Vector3.UP)
+	var bounds := AABB()
+	var first_point := true
 	for layer: Dictionary in document.water_layers_effective():
 		for tile: Vector2 in layer["tiles"]:
 			var origin := base + tile * size
 			for corner: Vector2 in [Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN]:
 				var point := origin + corner * size
-				mesh.surface_add_vertex(Vector3(point.x, layer["height"], point.y))
+				var world := Vector3(point.x, layer["height"], point.y)
+				mesh.surface_add_vertex(world)
+				if first_point:
+					bounds = AABB(world, Vector3.ZERO)
+					first_point = false
+				else:
+					bounds = bounds.expand(world)
 	mesh.surface_end()
+	water_mesh_bounds = bounds
 	water_mesh.mesh = mesh
+
+
+func _ensure_water_material() -> ShaderMaterial:
+	if water_material == null:
+		var shader := Shader.new()
+		shader.code = WATER_SHADER
+		water_material = ShaderMaterial.new()
+		water_material.shader = shader
+		water_material.set_shader_parameter("shallow_color", Color(palette.get("accentTeal", Color(0.32, 0.62, 0.66)), 0.78))
+		water_material.set_shader_parameter("deep_color", Color(0.05, 0.18, 0.24, 0.90))
+	return water_material
 
 
 func pan(relative: Vector2) -> void:

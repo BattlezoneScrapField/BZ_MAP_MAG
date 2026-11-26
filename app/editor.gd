@@ -374,6 +374,7 @@ func _ready() -> void:
 		camera_profile = "orbit"
 	camera_speed = clampf(float(settings.get_value("camera", "speed", 1.0)), 0.25, 4.0)
 	apply_camera_profile(camera_profile, false)
+	slope_studio.set_live_state(bool(settings.get_value("ui", "slope_live", true)))
 	sync_actions()
 	var args := OS.get_cmdline_user_args()
 	if args.size() == 1 and FileAccess.file_exists(args[0]):
@@ -954,10 +955,26 @@ func _wire_workspace_signals() -> void:
 			workspace_state.set_preview_owner("")
 		sync_actions()
 		report("Slope Studio preview cancelled."))
-	environment_studio.updated.connect(func(value: String): sync_actions(); scene_tree.request_rebuild(); report(value))
+	slope_studio.live_changed.connect(func(on: bool):
+		var store := ConfigFile.new()
+		store.load(settings_path)
+		store.set_value("ui", "slope_live", on)
+		store.save(settings_path))
+	environment_studio.updated.connect(func(value: String):
+		sync_actions()
+		scene_tree.request_rebuild()
+		report(value)
+		if environment_studio.preview_check.button_pressed and document != null:
+			scene_view.apply_environment_preview(document.effective_environment(), true))
 	environment_studio.preview_toggled.connect(func(on: bool):
 		if document != null:
 			scene_view.apply_environment_preview(document.effective_environment(), on))
+	# Live fog preview: the panel debounces the sliders and this applies the current
+	# control values. An invalid range keeps the last valid fog on screen and the
+	# panel's inline status carries the exact refusal message.
+	environment_studio.preview_changed.connect(func():
+		if document != null and environment_studio.preview_check.button_pressed:
+			scene_view.apply_environment_preview(environment_studio.preview_environment(), true))
 	sound_editor.updated.connect(func(value: String): sync_actions(); scene_tree.request_rebuild(); report(value))
 	sound_editor.sound_point_selected.connect(select_object_view)
 	object_browser.place_requested.connect(start_place_object)

@@ -34,13 +34,13 @@ slices (see below) which this ledger was created to own.
 | R14 | Remove path from FileDialog Favorites | NOT_STARTED | WP-034 | |
 | R15 | Pages instead of Show More | NOT_STARTED | WP-028 | `PAGE_SIZE`/`visible_limit` still appended |
 | R16 | Human game names with ODF as secondary id | NOT_STARTED | WP-029 | `unitName` fallback exists, policy not finished |
-| R17 | Visible textured 3D water + controls | NOT_STARTED | WP-020/021/022 | flat `accentTeal` material today |
-| R18 | Fog controls visibly affect the viewport | NOT_STARTED | WP-023/024 | silent disable when start >= end |
+| R17 | Visible textured 3D water + controls | IMPLEMENTING | WP-020/021/022 | world-anchored procedural water shader with drifting waves/normal, shared across blocks; panel labels it Approximate editor-only; height changes rebuild live; focused oracle `tests/water_preview.gd`; open: real WAT fixture screenshots, 2D/3D visual comparison, native WAT reimport after coverage edits |
+| R18 | Fog controls visibly affect the viewport | GREEN_FOCUSED | WP-023/024 | invalid Start>=End keeps the last valid depth fog and reports the exact rule; panel inline validation and explicit Swap repair; live preview debounced from control values; focused oracle `tests/fog_preview.gd`; open: same-camera GUI screenshots and native SKY reimport on changed fields |
 | R19 | Palette Manager with user palettes | NOT_STARTED | WP-040/041 | |
 | R20 | Primary tools promoted to the top shelf | NOT_STARTED | WP-031 | |
 | R21 | Terrain shader graph (typed DAG, bake) | NOT_STARTED | WP-048..053 | |
 | R22 | Deep non-destructive procedural layers | NOT_STARTED | WP-042+ | |
-| R23 | Shape preview survives edits; `Live [x]` | NOT_STARTED | WP-025/026/027 | `mark_dirty()` clears preview |
+| R23 | Shape preview survives edits; `Live [x]` | GREEN_FOCUSED | WP-025/026/027 | single Live toggle with 0.12 s debounce, recompute from committed heights, last-valid kept on invalid edit, owned-only clearing, one-Undo Apply, deterministic A→B→A; focused oracle `tests/shape_live.gd`; open: real GUI slider/mask test and Native TER after Apply |
 | R24 | Node Studio understandable first flow | NOT_STARTED | WP-035..037 | |
 | R25 | Capability-aware full object attributes | IMPLEMENTING | WP-013 | X/Y/Z/Yaw exists; floor snap and capability matrix open |
 | R26 | Reliable move gestures, rotate-to-cursor, 90° snap | GREEN_FOCUSED | WP-011/012 | DPI-scaled drag threshold, one-Undo commit, Alt+LMB rotate-to-cursor with seam wrap, Shift+Alt 90° snap, centroid group rotation via `rotate_objects_batch`, cancel on Esc/RMB/focus loss/document switch; `tests/object_gestures.gd`; open: real GUI drag and pitch/roll/scale refusal text |
@@ -63,6 +63,6 @@ slices (see below) which this ledger was created to own.
 2. WP-015/016/017/019 (done, GUI proof open): input matrix, default WASD, RTS profile, Focus/Insert/Back; WP-011/012 move/rotate gestures.
 3. WP-023/024: fog validation and live preview.
 4. WP-025/026/027: Shape `Live [x]` lifecycle.
-5. WP-020/021: water visibility and textured preview.
+5. WP-020/021/022: real WAT fixture water visibility, screenshots and native reimport.
 6. WP-028/029/030/031/032/033/034: browser pagination, names, tiles, tool shelf,
    ladder, favorites.

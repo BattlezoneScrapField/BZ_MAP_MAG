@@ -10,6 +10,8 @@ const CollapsibleSection := preload("res://ui/collapsible_section.gd")
 
 signal updated(message: String)
 signal preview_toggled(enabled: bool)
+## Emitted after a bounded debounce when a control changes while the preview is on.
+signal preview_changed
 
 var document: Document
 var header_label := Label.new()
@@ -26,7 +28,10 @@ var sun_color_picker := ColorPickerButton.new()
 var ambient_color_picker := ColorPickerButton.new()
 var apply_button := Button.new()
 var reset_button := Button.new()
+var swap_button := Button.new()
 var status_label := Label.new()
+var preview_timer := Timer.new()
+var _base_status := ""
 var _rebuilding := false
 
 
@@ -65,9 +70,24 @@ func _ready() -> void:
 	apply_button.text = "Apply to .SKY (Undoable)"
 	apply_button.pressed.connect(apply_edits)
 	btn_row.add_child(apply_button)
+	swap_button.text = "Swap Start/End"
+	swap_button.tooltip_text = "Explicitly swap the authored Fog Start and Fog End values; the editor never reorders them silently."
+	swap_button.disabled = true
+	swap_button.pressed.connect(swap_fog_range)
+	btn_row.add_child(swap_button)
 	reset_button.text = "Reset"
 	reset_button.pressed.connect(reset_edits)
 	btn_row.add_child(reset_button)
+
+	# One bounded debounce for live slider/color drags; the last change wins.
+	preview_timer.one_shot = true
+	preview_timer.wait_time = 0.12
+	preview_timer.timeout.connect(func(): preview_changed.emit())
+	add_child(preview_timer)
+	for field: SliderField in [fog_start_field, fog_end_field, vis_range_field, sun_period_field, sun_angle_field]:
+		field.value_changed.connect(func(_value): _on_form_changed())
+	for picker: ColorPickerButton in [fog_color_picker, sun_color_picker, ambient_color_picker]:
+		picker.color_changed.connect(func(_color): _on_form_changed())
 
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(status_label)
@@ -197,12 +217,73 @@ func refresh_all() -> void:
 		var ac: Array = eff["ambientColor"]
 		ambient_color_picker.color = Color(float(ac[0]), float(ac[1]), float(ac[2]), 1.0)
 	if editable:
-		status_label.text = "Writes exact 1YKS floats to verified '%s' layout on Export Native (3D toggle = Approximate Editor Preview)." % layout_id
+		_base_status = "Writes exact 1YKS floats to verified '%s' layout on Export Native (3D toggle = Approximate Editor Preview)." % layout_id
 	elif readable_sky:
-		status_label.text = "Read-only inspector active: %s" % String(sky_info.get("writeRefusalReason", "unverified SKY layout."))
+		_base_status = "Read-only inspector active: %s" % String(sky_info.get("writeRefusalReason", "unverified SKY layout."))
 	else:
-		status_label.text = "Writable controls disabled: no verified writable .SKY layout present for native export."
+		_base_status = "Writable controls disabled: no verified writable .SKY layout present for native export."
 	_rebuilding = false
+	_update_fog_feedback()
+
+
+## Inline validation for the authored fog pair. The native export validator refuses
+## the same pair, so the panel says it before the user presses Apply.
+func fog_range_error() -> String:
+	var start := fog_start_field.value
+	var end := fog_end_field.value
+	if not is_finite(start) or not is_finite(end):
+		return "Fog Start and Fog End must be finite distances."
+	if start >= end:
+		return "Fog Start must be below Fog End (%.0f m vs %.0f m). Use Swap Start/End to repair the authored values." % [start, end]
+	return ""
+
+
+func _update_fog_feedback() -> void:
+	var err := fog_range_error()
+	swap_button.disabled = err.is_empty() or apply_button.disabled
+	status_label.text = ("[ERR] " + err + "\n" + _base_status) if not err.is_empty() else _base_status
+
+
+func _on_form_changed() -> void:
+	if _rebuilding:
+		return
+	_update_fog_feedback()
+	if preview_check.button_pressed:
+		preview_timer.start()
+
+
+func swap_fog_range() -> void:
+	if _rebuilding or fog_range_error().is_empty():
+		return
+	var start := fog_start_field.value
+	fog_start_field.value = fog_end_field.value
+	fog_end_field.value = start
+	_on_form_changed()
+
+
+## The exact dictionary the live preview renders for the current controls.
+func preview_environment() -> Dictionary:
+	var fc := fog_color_picker.color
+	var sc := sun_color_picker.color
+	var ac := ambient_color_picker.color
+	return {
+		"fogColor": [fc.r, fc.g, fc.b, 1.0],
+		"fogStart": fog_start_field.value,
+		"fogEnd": fog_end_field.value,
+		"visibilityRange": vis_range_field.value,
+		"sunPeriod": sun_period_field.value,
+		"sunAngle": sun_angle_field.value,
+		"sunColor": [sc.r, sc.g, sc.b, 1.0],
+		"ambientColor": [ac.r, ac.g, ac.b, 1.0],
+	}
+
+
+## Collapses the debounce and emits the preview immediately (tests and explicit
+## user actions).
+func flush_preview() -> void:
+	if preview_check.button_pressed:
+		preview_timer.stop()
+		preview_changed.emit()
 
 
 func _collect_form_edits() -> Dictionary:

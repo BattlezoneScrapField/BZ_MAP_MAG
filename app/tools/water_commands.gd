@@ -17,6 +17,7 @@ var radius := SliderField.new()
 var paint_toggle := CheckButton.new()
 var apply_button := Button.new()
 var message := Label.new()
+var preview_note := Label.new()
 
 
 func _ready() -> void:
@@ -57,6 +58,9 @@ func _ready() -> void:
 
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(message)
+	preview_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	preview_note.text = "3D preview: Approximate procedural water surface (editor-only). Export writes WAT coverage and height only."
+	add_child(preview_note)
 
 
 func add_field(parent: Control, caption: String, field: SliderField) -> void:
