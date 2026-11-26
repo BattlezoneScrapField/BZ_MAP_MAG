@@ -385,11 +385,13 @@ func refresh_catalog() -> void:
 	var dep_cycles: Array = active_env.get("dependencyCycles", [])
 	var deps_complete := bool(active_env.get("dependenciesComplete", false))
 	var mod_usable := known_profile and mod_id != "custom:unknown" and mod_installed and disabled_deps.is_empty() and dep_cycles.is_empty()
+	var stock_roots_present := not (active_env.get("nativeRoots", []) as Array).is_empty()
+	var stock_fallback_placeable := (mod_id == "custom:unknown") and stock_roots_present
 	var can_insert_count := Layouts.capability_status(document.package.layout_id, Layouts.EDIT_OBJECT_COUNT) in ["NATIVE", "BAKED"]
 
 	var dep_note := ""
 	if not known_profile or mod_id == "custom:unknown":
-		dep_note = " · [WARN] Unknown Mod"
+		dep_note = " · [WARN] Unknown Mod (Stock assets)" if stock_roots_present else " · [WARN] Unknown Mod"
 	elif not mod_installed:
 		dep_note = " · [WARN] Not Installed"
 	elif not disabled_deps.is_empty():
@@ -411,7 +413,7 @@ func refresh_catalog() -> void:
 		var serialization := SER_NATIVE_WRITER if writer_ok else SER_UNSUPPORTED
 		var asset_avail := (ASSET_AVAILABLE_PACKED if is_packed else ASSET_AVAILABLE) if has_odf else ASSET_MISSING
 		var runtime_st := _compute_runtime_status(asset_avail, serialization, mod_usable, deps_complete)
-		var place_st := PLACE_ENABLED if (serialization == SER_NATIVE_WRITER and asset_avail in [ASSET_AVAILABLE, ASSET_AVAILABLE_PACKED] and mod_usable) else PLACE_DISABLED
+		var place_st := PLACE_ENABLED if (serialization == SER_NATIVE_WRITER and asset_avail in [ASSET_AVAILABLE, ASSET_AVAILABLE_PACKED] and (mod_usable or stock_fallback_placeable)) else PLACE_DISABLED
 		var cap := CAP_NEW_CLASS if place_st == PLACE_ENABLED else (CAP_MISSING_ASSET if asset_avail == ASSET_MISSING else CAP_PREVIEW_ONLY)
 		catalog_entries.append({
 			"odf": String(spec["odf"]),
@@ -449,7 +451,7 @@ func refresh_catalog() -> void:
 		var serialization := SER_TEMPLATE_CLONE if can_insert_count else SER_UNSUPPORTED
 		var asset_avail := (ASSET_AVAILABLE_PACKED if is_packed else ASSET_AVAILABLE) if has_odf else ASSET_MISSING
 		var runtime_st := _compute_runtime_status(asset_avail, serialization, mod_usable, deps_complete)
-		var place_st := PLACE_ENABLED if (serialization == SER_TEMPLATE_CLONE and asset_avail in [ASSET_AVAILABLE, ASSET_AVAILABLE_PACKED] and mod_usable) else PLACE_DISABLED
+		var place_st := PLACE_ENABLED if (serialization == SER_TEMPLATE_CLONE and asset_avail in [ASSET_AVAILABLE, ASSET_AVAILABLE_PACKED] and (mod_usable or stock_fallback_placeable)) else PLACE_DISABLED
 		var cap := CAP_TEMPLATE_CLONE if place_st == PLACE_ENABLED else (CAP_MISSING_ASSET if asset_avail == ASSET_MISSING else CAP_PREVIEW_ONLY)
 		catalog_entries.append({
 			"odf": stem,

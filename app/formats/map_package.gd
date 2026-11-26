@@ -13,6 +13,7 @@ var error := ""
 var source_path := ""
 var files: Dictionary = {}
 var terrain_name := ""
+var trn_name := ""
 var bzn_name := ""
 var terrain: Terrain
 var water: Water
@@ -62,6 +63,7 @@ func open(path: String) -> bool:
 		if not roles.has(role):
 			return fail("Missing same-stem ." + role)
 	bzn_name = roles["bzn"]
+	trn_name = roles["trn"]
 	var bzn_path := folder.path_join(bzn_name)
 	if not read_header(bzn_path):
 		return false

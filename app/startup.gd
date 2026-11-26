@@ -4,6 +4,12 @@ const PlaytestValidation := preload("res://bridge/playtest_validation.gd")
 
 
 func _ready() -> void:
+	if DisplayServer.get_name() != "headless":
+		var icon_tex: Texture2D = load("res://assets/icon.png") as Texture2D
+		if icon_tex != null:
+			var icon_img := icon_tex.get_image()
+			if icon_img != null and not icon_img.is_empty():
+				DisplayServer.set_icon(icon_img)
 	var args := OS.get_cmdline_user_args()
 	if args.is_empty() or args[0] != "--validate-playtest":
 		get_tree().change_scene_to_file.call_deferred("res://editor.tscn")

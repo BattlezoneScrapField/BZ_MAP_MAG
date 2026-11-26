@@ -4,6 +4,8 @@ config_version=5
 config/name="BZ_MAP_MAG"
 run/main_scene="res://startup.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
+config/icon="res://assets/icon.png"
+config/windows_native_icon="res://assets/icon.ico"
 
 [display]
 window/size/viewport_width=1120

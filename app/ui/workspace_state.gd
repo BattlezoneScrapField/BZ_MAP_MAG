@@ -47,6 +47,7 @@ enum LeftTab {
 	LAYERS,
 	ASSETS,
 	TOOLS,
+	TEXTURES,
 }
 
 enum LayoutPreset {
@@ -405,7 +406,7 @@ func load_from_config(cfg: ConfigFile, viewport_size: Vector2 = Vector2(1280, 72
 	right_dock_width = int(cfg.get_value("workspace", "right_width", DEFAULT_RIGHT_WIDTH))
 	viewport_split_ratio = float(cfg.get_value("workspace", "split_ratio", DEFAULT_SPLIT_RATIO))
 	stack_2d_below = bool(cfg.get_value("workspace", "stack_2d_below", false))
-	left_tab = clampi(int(cfg.get_value("workspace", "left_tab", LeftTab.SCENE)), LeftTab.SCENE, LeftTab.TOOLS)
+	left_tab = clampi(int(cfg.get_value("workspace", "left_tab", LeftTab.SCENE)), LeftTab.SCENE, LeftTab.TEXTURES)
 	var saved_mode := int(cfg.get_value("workspace", "center_mode", CenterMode.SPLIT_3D_2D))
 	center_mode = saved_mode if saved_mode in [CenterMode.SPLIT_3D_2D, CenterMode.VIEW_3D, CenterMode.VIEW_2D, CenterMode.NODES] else CenterMode.SPLIT_3D_2D
 	var saved_preset := int(cfg.get_value("workspace", "preset", LayoutPreset.DEFAULT))

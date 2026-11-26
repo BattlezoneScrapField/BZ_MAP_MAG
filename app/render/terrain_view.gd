@@ -72,6 +72,9 @@ var marker := MeshInstance3D.new()
 var path_mesh := MeshInstance3D.new()
 var object_models := NativeModels.new()
 var object_cursor := MeshInstance3D.new()
+var object_selection_outline := MeshInstance3D.new()
+var _selection_outline_mesh := ImmediateMesh.new()
+var _selection_outline_material := StandardMaterial3D.new()
 var object_anchors := MeshInstance3D.new()
 var anchor_material := StandardMaterial3D.new()
 var placement_ghost := MeshInstance3D.new()
@@ -98,6 +101,10 @@ var meshes := {}
 # Terrain wire is an explicit line pass. The engine debug wireframe drew chunks that
 # were rebuilt after bind as filled surfaces, which is the fragmented wire the user saw.
 var wire_enabled := false
+## Static wireframe grid density in terrain samples (spacing = 2 m/sample):
+## 0 = Auto (zoom-adaptive LOD), 1 = 2 m, 2 = 4 m, 4 = 8 m (default static),
+## 8 = 16 m, 16 = 32 m, 32 = 64 m.
+var wire_grid_step := 4
 var wire_meshes := {}
 var wire_material := StandardMaterial3D.new()
 var chunk_steps := {}
@@ -165,6 +172,12 @@ func _ready() -> void:
 	world.add_child(path_mesh)
 	world.add_child(object_models)
 	world.add_child(object_cursor)
+	_selection_outline_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_selection_outline_material.albedo_color = palette.get("borderHighlight", Color("#F0D060"))
+	_selection_outline_material.disable_fog = true
+	object_selection_outline.mesh = _selection_outline_mesh
+	object_selection_outline.hide()
+	world.add_child(object_selection_outline)
 	world.add_child(object_anchors)
 	world.add_child(water_mesh)
 	water_mesh.hide()
@@ -429,9 +442,8 @@ func schedule_lod(force := false) -> int:
 		var wanted := desired_lod_step(start)
 		if int(chunk_steps.get(start, -1)) != wanted:
 			queued.append(start)
-	# Wire density follows the camera distance, so a zoom step rebuilds the line pass
-	# even where the terrain LOD step did not change.
-	if zoomed and wire_enabled and queued.is_empty():
+	# Wire density follows camera distance only in Auto mode (wire_grid_step == 0).
+	if zoomed and wire_enabled and wire_grid_step == 0 and queued.is_empty():
 		for start: Vector2i in meshes:
 			queued.append(start)
 	if queued.is_empty():
@@ -821,7 +833,20 @@ func samples_per_pixel() -> float:
 	return (world_span / maxf(0.01, document.package.terrain.SPACING)) / float(viewport.size.y)
 
 
+func set_wire_grid_step(step: int) -> void:
+	var valid := step if step in [0, 1, 2, 4, 8, 16, 32] else 4
+	if wire_grid_step == valid:
+		return
+	wire_grid_step = valid
+	_last_wire_pitch = -1
+	if wire_enabled and document != null:
+		for start: Vector2i in meshes:
+			build_chunk(start)
+
+
 func wire_world_pitch() -> int:
+	if wire_grid_step > 0:
+		return wire_grid_step
 	var per_pixel := samples_per_pixel()
 	if not is_finite(per_pixel) or per_pixel <= 0.0:
 		return MAX_STEP
@@ -850,36 +875,68 @@ func _update_chunk_wire(start: Vector2i, step: int, points: PackedVector3Array, 
 	if nx < 2 or nz < 2:
 		instance.hide()
 		return
-	_last_wire_pitch = wire_world_pitch()
+	var target_pitch := wire_world_pitch()
+	_last_wire_pitch = target_pitch
+	var wire_points := points
+	var wnx := nx
+	var wnz := nz
 	var stride := wire_decimation(step)
+	# When the user picks a static fine grid (e.g. 2 m or 4 m) finer than the chunk's
+	# LOD step, sample exact terrain heights for that static grid spacing.
+	if wire_grid_step > 0 and wire_grid_step < step and document != null and document.package != null and document.package.terrain != null:
+		var terrain := document.package.terrain
+		var max_coord := terrain.dimensions - Vector2i.ONE
+		var chunk_center := Vector2(start) + Vector2(CHUNK, CHUNK) * 0.5
+		var cam_sample := Vector2(center.x, center.z) / terrain.SPACING - Vector2(terrain.origin)
+		var fine_allowed := (terrain.dimensions.x <= 1024) or (chunk_center.distance_to(cam_sample) <= 512.0)
+		if fine_allowed:
+			var wstep := wire_grid_step
+			var end := (start + Vector2i(CHUNK, CHUNK)).min(max_coord)
+			wnx = ceili(float(end.x - start.x) / wstep) + 1
+			wnz = ceili(float(end.y - start.y) / wstep) + 1
+			wire_points = PackedVector3Array()
+			wire_points.resize(wnx * wnz)
+			var heights := terrain.heights
+			var row := terrain.dimensions.x
+			var spacing := terrain.SPACING
+			var ox := terrain.origin.x
+			var oz := terrain.origin.y
+			for j in wnz:
+				var z := mini(start.y + j * wstep, end.y)
+				var z_row := z * row
+				var zw := float(z + oz) * spacing
+				for i in wnx:
+					var x := mini(start.x + i * wstep, end.x)
+					wire_points[j * wnx + i] = Vector3(float(x + ox) * spacing, heights[z_row + x] + 0.04, zw)
+			stride = 1
 	var rows: Array[int] = []
 	var r := 0
-	while r < nz - 1:
+	while r < wnz - 1:
 		rows.append(r)
-		r = mini(r + stride, nz - 1)
-	rows.append(nz - 1)
+		r = mini(r + stride, wnz - 1)
+	rows.append(wnz - 1)
 	var columns: Array[int] = []
 	var c := 0
-	while c < nx - 1:
+	while c < wnx - 1:
 		columns.append(c)
-		c = mini(c + stride, nx - 1)
-	columns.append(nx - 1)
+		c = mini(c + stride, wnx - 1)
+	columns.append(wnx - 1)
 	var lines := PackedInt32Array()
 	# Horizontal grid lines spaced by `stride` rows, hugging each vertex along the row
 	# so the grid stays clean, uniform across LOD boundaries and follows terrain hills.
 	for row_j: int in rows:
-		var row := row_j * nx
-		for i in range(nx - 1):
+		var row := row_j * wnx
+		for i in range(wnx - 1):
 			lines.append(row + i)
 			lines.append(row + i + 1)
 	# Vertical grid lines spaced by `stride` columns, hugging each vertex along the column.
 	for col_i: int in columns:
-		for j in range(nz - 1):
-			lines.append(j * nx + col_i)
-			lines.append((j + 1) * nx + col_i)
+		for j in range(wnz - 1):
+			lines.append(j * wnx + col_i)
+			lines.append((j + 1) * wnx + col_i)
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = points
+	arrays[Mesh.ARRAY_VERTEX] = wire_points
 	arrays[Mesh.ARRAY_INDEX] = lines
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, arrays)
@@ -922,6 +979,77 @@ func show_object_anchors(points: PackedVector3Array) -> void:
 		mesh.surface_add_vertex(point)
 	mesh.surface_end()
 	object_anchors.mesh = mesh
+
+
+## Renders a crisp golden 3D silhouette outline (inverted-hull material_overlay on
+## loaded meshes) plus a 3D wireframe bounding box and forward heading arrow on every
+## selected object so selection is unmistakable at any camera angle.
+func set_object_selection_outline(views: Array[int], drag_delta: Vector3 = Vector3.ZERO) -> void:
+	var hi: Color = palette.get("borderHighlight", Color("#F0D060"))
+	object_models.set_selected_indices(views, hi)
+	_selection_outline_mesh.clear_surfaces()
+	if document == null or views.is_empty():
+		object_selection_outline.hide()
+		return
+	_selection_outline_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_selection_outline_material.disable_fog = true
+	_selection_outline_material.no_depth_test = true
+	_selection_outline_material.render_priority = 12
+	_selection_outline_material.albedo_color = hi
+	_selection_outline_mesh.surface_begin(Mesh.PRIMITIVE_LINES, _selection_outline_material)
+	var drew := false
+	for v: int in views:
+		if not document.valid_view_object(v):
+			continue
+		var xf := document.object_transform(v)
+		xf.origin += drag_delta
+		var box_xf := xf
+		var lo := Vector3(-2.0, 0.0, -2.0)
+		var hi_v := Vector3(2.0, 4.0, 2.0)
+		var inst: MeshInstance3D = object_models.instances.get(v)
+		if inst != null and is_instance_valid(inst) and inst.is_visible_in_tree():
+			var aabb := inst.get_aabb().grow(0.18)
+			if aabb.size.length_squared() > 0.01:
+				box_xf = inst.transform
+				lo = aabb.position
+				hi_v = aabb.end
+		var corners: Array[Vector3] = [
+			box_xf * Vector3(lo.x, lo.y, lo.z),
+			box_xf * Vector3(hi_v.x, lo.y, lo.z),
+			box_xf * Vector3(hi_v.x, lo.y, hi_v.z),
+			box_xf * Vector3(lo.x, lo.y, hi_v.z),
+			box_xf * Vector3(lo.x, hi_v.y, lo.z),
+			box_xf * Vector3(hi_v.x, hi_v.y, lo.z),
+			box_xf * Vector3(hi_v.x, hi_v.y, hi_v.z),
+			box_xf * Vector3(lo.x, hi_v.y, hi_v.z),
+		]
+		for edge in [
+			[0, 1], [1, 2], [2, 3], [3, 0],
+			[4, 5], [5, 6], [6, 7], [7, 4],
+			[0, 4], [1, 5], [2, 6], [3, 7],
+		]:
+			_selection_outline_mesh.surface_add_vertex(corners[edge[0]])
+			_selection_outline_mesh.surface_add_vertex(corners[edge[1]])
+		# Forward heading arrow (+Z in object basis) so Ctrl+drag rotation is immediately readable
+		var base_c := (corners[0] + corners[1] + corners[2] + corners[3]) * 0.25 + Vector3.UP * 0.35
+		var fwd := xf.basis.z
+		fwd.y = 0.0
+		if fwd.length_squared() < 0.0001:
+			fwd = Vector3.BACK
+		fwd = fwd.normalized()
+		var right_v := Vector3(-fwd.z, 0.0, fwd.x)
+		var arrow_len := maxf(4.0, (hi_v - lo).length() * 0.65)
+		var tip := base_c + fwd * arrow_len
+		_selection_outline_mesh.surface_add_vertex(base_c)
+		_selection_outline_mesh.surface_add_vertex(tip)
+		_selection_outline_mesh.surface_add_vertex(tip)
+		_selection_outline_mesh.surface_add_vertex(tip - fwd * 1.1 + right_v * 0.7)
+		_selection_outline_mesh.surface_add_vertex(tip)
+		_selection_outline_mesh.surface_add_vertex(tip - fwd * 1.1 - right_v * 0.7)
+		drew = true
+	_selection_outline_mesh.surface_end()
+	object_selection_outline.mesh = _selection_outline_mesh
+	object_selection_outline.visible = drew
 
 
 func refresh_material(region: Rect2i, layer: int) -> void:

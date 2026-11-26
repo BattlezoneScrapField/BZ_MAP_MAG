@@ -1,10 +1,13 @@
 extends RefCounted
-## Flexible Single-Window Dock Tree & Workspace Manager (SAIHANDOFF-2 W7: R13).
+## Generalized Cinema 4D / Houdini / Blender-style Dock Tree & Floating Window Manager (T-80 + R13).
 ##
-## Manages live reparenting of registered editor panels across Left, Center, Right,
-## Right-Under-Attributes, Left-Bottom, and Bottom-Drawer zones without ever duplicating
-## SubViewport renderers or recreating live controls. Serializes versioned layout trees
-## and named user workspaces with strict corruption fallback to the Golden Default.
+## Manages live reparenting of ALL registered editor panels across Left Top (Tabs),
+## Left Bottom, Center Primary, Center Secondary, Right Top, Right Bottom, Bottom Drawer,
+## AND independent movable/resizable Floating Windows without ever duplicating
+## SubViewport renderers or recreating live controls. When 2+ panels share a zone
+## (e.g. Right Bottom or Left Bottom), they automatically combine as a TabContainer.
+## Serializes versioned layout trees and named user workspaces with strict corruption
+## fallback to Golden Default.
 
 const SCHEMA_VERSION := 2
 
@@ -15,6 +18,7 @@ const ZONE_CENTER_SECONDARY := "center_secondary"
 const ZONE_RIGHT_TOP := "right_top"
 const ZONE_RIGHT_BOTTOM := "right_bottom"
 const ZONE_BOTTOM := "bottom"
+const ZONE_FLOATING := "floating"
 
 const VALID_ZONES := [
 	ZONE_LEFT_TOP,
@@ -24,6 +28,7 @@ const VALID_ZONES := [
 	ZONE_RIGHT_TOP,
 	ZONE_RIGHT_BOTTOM,
 	ZONE_BOTTOM,
+	ZONE_FLOATING,
 ]
 
 const PLACEMENT_2D_CENTER_RIGHT := "center_right"
@@ -40,23 +45,34 @@ const VALID_2D_PLACEMENTS := [
 
 signal layout_mutated(reason: String)
 
-var panels: Dictionary = {} # panel_id -> {"id", "title", "control", "default_zone", "zone"}
+var panels: Dictionary = {} # panel_id -> {"id", "title", "control", "home_parent", "home_index", "default_zone", "zone"}
+var panel_order: Array[String] = []
 var placement_2d: String = PLACEMENT_2D_CENTER_RIGHT
 var right_vsplit_ratio: float = 0.62
 var left_vsplit_ratio: float = 0.62
 var saved_workspaces: Dictionary = {} # name -> serialized dict
+var floating_windows: Dictionary = {} # panel_id -> Window
+var floating_rects: Dictionary = {} # panel_id -> Rect2i
+var _prior_zones: Dictionary = {} # panel_id -> zone_id before floating
 var _zone_hosts: Dictionary = {} # zone_id -> Control
+var _zone_tab_hosts: Dictionary = {} # zone_id -> TabContainer (created dynamically when 2+ panels share a non-TabContainer host)
 
 
 func register_panel(panel_id: String, title: String, control: Control, default_zone: String) -> void:
 	if panel_id.is_empty() or control == null:
 		return
 	var zone := default_zone if default_zone in VALID_ZONES else ZONE_CENTER_PRIMARY
+	var home := control.get_parent()
+	var home_idx := control.get_index() if home != null else -1
+	if not panels.has(panel_id):
+		panel_order.append(panel_id)
 	panels[panel_id] = {
 		"id": panel_id,
 		"title": title,
 		"control": control,
-		"home_parent": control.get_parent(),
+		"home_parent": home,
+		"home_index": home_idx,
+		"home_name": control.name,
 		"default_zone": zone,
 		"zone": zone,
 	}
@@ -67,25 +83,161 @@ func register_zone_host(zone_id: String, host: Control) -> void:
 		_zone_hosts[zone_id] = host
 
 
+func zone_host(zone_id: String) -> Control:
+	var h: Variant = _zone_hosts.get(zone_id, null)
+	return h as Control if (h is Control and is_instance_valid(h)) else null
+
+
 func panel_zone(panel_id: String) -> String:
 	if not panels.has(panel_id):
 		return ""
 	return String((panels[panel_id] as Dictionary).get("zone", ""))
 
 
-func move_panel_to_zone(panel_id: String, target_zone: String) -> bool:
-	if not panels.has(panel_id) or not (target_zone in VALID_ZONES):
+func is_panel_floating(panel_id: String) -> bool:
+	return floating_windows.has(panel_id) and is_instance_valid(floating_windows[panel_id])
+
+
+func panels_in_zone(zone_id: String) -> Array[String]:
+	var out: Array[String] = []
+	for pid: String in panel_order:
+		if panels.has(pid) and String((panels[pid] as Dictionary).get("zone", "")) == zone_id:
+			out.append(pid)
+	return out
+
+
+func _detach_from_floating(panel_id: String) -> void:
+	if not floating_windows.has(panel_id):
+		return
+	var win: Window = floating_windows[panel_id]
+	floating_windows.erase(panel_id)
+	if is_instance_valid(win):
+		floating_rects[panel_id] = Rect2i(win.position, win.size)
+		if panels.has(panel_id):
+			var ctrl: Control = (panels[panel_id] as Dictionary)["control"]
+			if is_instance_valid(ctrl) and ctrl.get_parent() != null:
+				ctrl.get_parent().remove_child(ctrl)
+		if win.get_parent() != null:
+			win.get_parent().remove_child(win)
+		win.queue_free()
+
+
+func float_panel(panel_id: String, owner_node: Node, theme_res: Theme = null, initial_rect: Rect2i = Rect2i()) -> Window:
+	if not panels.has(panel_id) or owner_node == null:
+		return null
+	if is_panel_floating(panel_id):
+		var existing: Window = floating_windows[panel_id]
+		existing.grab_focus()
+		return existing
+	var rec: Dictionary = panels[panel_id]
+	var ctrl: Control = rec["control"]
+	if not is_instance_valid(ctrl):
+		return null
+	var cur_zone := String(rec.get("zone", rec.get("default_zone", ZONE_CENTER_PRIMARY)))
+	if cur_zone != ZONE_FLOATING:
+		_prior_zones[panel_id] = cur_zone
+
+	var win := Window.new()
+	win.title = String(rec["title"]) + " — BZ_MAP_MAG"
+	win.unresizable = false
+	win.transient = false
+	win.min_size = Vector2i(240, 180)
+	if theme_res != null:
+		win.theme = theme_res
+
+	var sz := initial_rect.size if initial_rect.size.x >= 240 and initial_rect.size.y >= 180 else Vector2i(420, 360)
+	if floating_rects.has(panel_id) and initial_rect.size.x < 240:
+		var saved_r: Rect2i = floating_rects[panel_id]
+		if saved_r.size.x >= 240 and saved_r.size.y >= 180:
+			sz = saved_r.size
+	win.size = sz
+	if initial_rect.position != Vector2i.ZERO:
+		win.position = initial_rect.position
+	elif floating_rects.has(panel_id):
+		win.position = (floating_rects[panel_id] as Rect2i).position
+	else:
+		var offset_idx := floating_windows.size()
+		win.position = Vector2i(140 + offset_idx * 34, 120 + offset_idx * 28)
+
+	var frame := PanelContainer.new()
+	frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	win.add_child(frame)
+
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", 3)
+	frame.add_child(col)
+
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation", 4)
+	col.add_child(bar)
+	var lbl := Label.new()
+	lbl.text = String(rec["title"]) + " (Undocked)"
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.add_child(lbl)
+	var redock_btn := Button.new()
+	redock_btn.text = "Re-Dock"
+	redock_btn.tooltip_text = "Return '%s' back into the main workspace dock" % String(rec["title"])
+	redock_btn.pressed.connect(func(): redock_panel(panel_id))
+	bar.add_child(redock_btn)
+
+	if ctrl.get_parent() != null:
+		ctrl.get_parent().remove_child(ctrl)
+	ctrl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ctrl.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	ctrl.visible = true
+	col.add_child(ctrl)
+
+	win.close_requested.connect(func(): redock_panel(panel_id))
+	owner_node.add_child(win)
+	win.show()
+
+	floating_windows[panel_id] = win
+	rec["zone"] = ZONE_FLOATING
+	panels[panel_id] = rec
+	_reconcile_dynamic_zone_tabs(cur_zone)
+	_refresh_zone_host_visibility()
+	layout_mutated.emit("Undocked '%s' into floating window." % String(rec["title"]))
+	return win
+
+
+func redock_panel(panel_id: String, target_zone: String = "") -> bool:
+	if not panels.has(panel_id):
 		return false
+	var rec: Dictionary = panels[panel_id]
+	var dest := target_zone
+	if dest.is_empty() or dest == ZONE_FLOATING or not (dest in VALID_ZONES):
+		dest = String(_prior_zones.get(panel_id, String(rec.get("default_zone", ZONE_CENTER_PRIMARY))))
+	if dest == ZONE_FLOATING:
+		dest = String(rec.get("default_zone", ZONE_CENTER_PRIMARY))
+	return move_panel_to_zone(panel_id, dest)
+
+
+func move_panel_to_zone(panel_id: String, target_zone: String) -> bool:
+	if not panels.has(panel_id) or not (target_zone in VALID_ZONES) or target_zone == ZONE_FLOATING:
+		return false
+	var prev_zone := panel_zone(panel_id)
+	if is_panel_floating(panel_id):
+		_detach_from_floating(panel_id)
 	if panel_id == "viewport2d":
 		match target_zone:
 			ZONE_RIGHT_BOTTOM:
-				return set_2d_placement(PLACEMENT_2D_UNDER_ATTRIBUTES)
+				var ok_rb := set_2d_placement(PLACEMENT_2D_UNDER_ATTRIBUTES)
+				_reconcile_dynamic_zone_tabs(prev_zone)
+				return ok_rb
 			ZONE_LEFT_BOTTOM:
-				return set_2d_placement(PLACEMENT_2D_UNDER_LEFT)
+				var ok_lb := set_2d_placement(PLACEMENT_2D_UNDER_LEFT)
+				_reconcile_dynamic_zone_tabs(prev_zone)
+				return ok_lb
 			ZONE_CENTER_SECONDARY:
-				return set_2d_placement(PLACEMENT_2D_CENTER_RIGHT)
-			_:
-				return set_2d_placement(PLACEMENT_2D_CENTER_BELOW)
+				var ok_cs := set_2d_placement(PLACEMENT_2D_CENTER_RIGHT)
+				_reconcile_dynamic_zone_tabs(prev_zone)
+				return ok_cs
+			ZONE_CENTER_PRIMARY:
+				var ok_cp := set_2d_placement(PLACEMENT_2D_CENTER_BELOW)
+				_reconcile_dynamic_zone_tabs(prev_zone)
+				return ok_cp
 	var rec: Dictionary = panels[panel_id]
 	var ctrl: Control = rec["control"]
 	var host: Control = _zone_hosts.get(target_zone, null)
@@ -95,19 +247,94 @@ func move_panel_to_zone(panel_id: String, target_zone: String) -> bool:
 			host = home as Control
 	if not is_instance_valid(ctrl) or not is_instance_valid(host):
 		return false
-	if ctrl.get_parent() != host:
-		if ctrl.get_parent() != null:
-			ctrl.get_parent().remove_child(ctrl)
-		host.add_child(ctrl)
+
+	# Detach first so we can cleanly reconcile both previous and destination zones.
+	if ctrl.get_parent() != null:
+		ctrl.get_parent().remove_child(ctrl)
 	rec["zone"] = target_zone
 	panels[panel_id] = rec
+
+	# Multi-panel tab combining for non-TabContainer split hosts (Left Bottom, Right Bottom, Bottom)
+	if target_zone in [ZONE_LEFT_BOTTOM, ZONE_RIGHT_BOTTOM, ZONE_BOTTOM]:
+		ctrl.name = String(rec.get("home_name", rec["title"]))
+		host.add_child(ctrl)
+		ctrl.visible = true
+		_reconcile_dynamic_zone_tabs(target_zone)
+	else:
+		if host is TabContainer:
+			ctrl.name = String(rec.get("home_name", rec["title"]))
+		host.add_child(ctrl)
+		ctrl.visible = true
+		if host is TabContainer:
+			var tc := host as TabContainer
+			tc.current_tab = ctrl.get_index()
+
+	if prev_zone != target_zone:
+		_reconcile_dynamic_zone_tabs(prev_zone)
+	_refresh_zone_host_visibility()
 	layout_mutated.emit("Docked '%s' to %s." % [String(rec["title"]), target_zone])
 	return true
+
+
+## When 2+ panels share a dynamic zone host (e.g. Right Bottom or Left Bottom),
+## combine them cleanly inside a TabContainer; when <= 1 panel remains, keep it
+## directly mounted so existing direct-parent invariants hold.
+func _reconcile_dynamic_zone_tabs(zone_id: String) -> void:
+	if not (zone_id in [ZONE_LEFT_BOTTOM, ZONE_RIGHT_BOTTOM, ZONE_BOTTOM]):
+		return
+	var host: Control = zone_host(zone_id)
+	if host == null:
+		return
+	var members: Array[Control] = []
+	for pid: String in panels_in_zone(zone_id):
+		var c: Control = (panels[pid] as Dictionary)["control"]
+		if is_instance_valid(c):
+			members.append(c)
+	var existing_tc: TabContainer = _zone_tab_hosts.get(zone_id, null) as TabContainer
+	if members.size() >= 2:
+		if existing_tc == null or not is_instance_valid(existing_tc):
+			existing_tc = TabContainer.new()
+			existing_tc.name = "DockTabStack_" + zone_id
+			existing_tc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			existing_tc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			host.add_child(existing_tc)
+			_zone_tab_hosts[zone_id] = existing_tc
+		for c: Control in members:
+			if c.get_parent() != existing_tc:
+				if c.get_parent() != null:
+					c.get_parent().remove_child(c)
+				existing_tc.add_child(c)
+			c.visible = true
+		existing_tc.visible = true
+	else:
+		if existing_tc != null and is_instance_valid(existing_tc):
+			for c: Control in members:
+				if c.get_parent() != host:
+					if c.get_parent() != null:
+						c.get_parent().remove_child(c)
+					host.add_child(c)
+			if existing_tc.get_parent() != null:
+				existing_tc.get_parent().remove_child(existing_tc)
+			existing_tc.queue_free()
+			_zone_tab_hosts.erase(zone_id)
+		elif members.size() == 1 and members[0].get_parent() != host:
+			if members[0].get_parent() != null:
+				members[0].get_parent().remove_child(members[0])
+			host.add_child(members[0])
+
+
+func _refresh_zone_host_visibility() -> void:
+	for zid: String in [ZONE_LEFT_BOTTOM, ZONE_RIGHT_BOTTOM]:
+		var host := zone_host(zid)
+		if host != null:
+			host.visible = _has_visible_child(host)
 
 
 func set_2d_placement(mode: String) -> bool:
 	if not (mode in VALID_2D_PLACEMENTS):
 		return false
+	if is_panel_floating("viewport2d"):
+		_detach_from_floating("viewport2d")
 	placement_2d = mode
 	if panels.has("viewport2d"):
 		var rec: Dictionary = panels["viewport2d"]
@@ -138,20 +365,32 @@ static func placement_label(mode: String) -> String:
 
 
 ## Reparents `top_box` cleanly into the chosen dock container WITHOUT ever recreating
-## TopView or SubViewport nodes. Updates container visibility automatically.
+## TopView or SubViewport nodes. Respects floating state when viewport2d is undocked.
 func apply_2d_host(top_box: Control, views_split: SplitContainer, right_bottom_host: Control, left_bottom_host: Control, show_2d: bool) -> void:
 	if not is_instance_valid(top_box):
 		return
+	if is_panel_floating("viewport2d"):
+		top_box.visible = true
+		_refresh_zone_host_visibility()
+		return
 	var target_parent: Control = views_split
+	var target_zone := ZONE_CENTER_SECONDARY
 	if placement_2d == PLACEMENT_2D_UNDER_ATTRIBUTES and is_instance_valid(right_bottom_host):
 		target_parent = right_bottom_host
+		target_zone = ZONE_RIGHT_BOTTOM
 	elif placement_2d == PLACEMENT_2D_UNDER_LEFT and is_instance_valid(left_bottom_host):
 		target_parent = left_bottom_host
+		target_zone = ZONE_LEFT_BOTTOM
+	var existing_tc: TabContainer = _zone_tab_hosts.get(target_zone, null) as TabContainer
+	if existing_tc != null and is_instance_valid(existing_tc):
+		target_parent = existing_tc
 	if top_box.get_parent() != target_parent:
 		if top_box.get_parent() != null:
 			top_box.get_parent().remove_child(top_box)
 		target_parent.add_child(top_box)
 	top_box.visible = show_2d
+	if target_zone in [ZONE_RIGHT_BOTTOM, ZONE_LEFT_BOTTOM]:
+		_reconcile_dynamic_zone_tabs(target_zone)
 	if is_instance_valid(right_bottom_host):
 		right_bottom_host.visible = _has_visible_child(right_bottom_host)
 	if is_instance_valid(left_bottom_host):
@@ -166,10 +405,26 @@ static func _has_visible_child(container: Control) -> bool:
 
 
 func reset_to_default() -> void:
+	var open_floats := floating_windows.keys()
+	for pid_v in open_floats:
+		_detach_from_floating(String(pid_v))
+	floating_rects.clear()
+	_prior_zones.clear()
+	for zid_v in _zone_tab_hosts.keys():
+		var tc: TabContainer = _zone_tab_hosts[zid_v] as TabContainer
+		if is_instance_valid(tc):
+			for ch in tc.get_children():
+				tc.remove_child(ch)
+			if tc.get_parent() != null:
+				tc.get_parent().remove_child(tc)
+			tc.queue_free()
+	_zone_tab_hosts.clear()
 	placement_2d = PLACEMENT_2D_CENTER_RIGHT
 	right_vsplit_ratio = 0.62
 	left_vsplit_ratio = 0.62
-	for pid: String in panels:
+	for pid: String in panel_order:
+		if not panels.has(pid):
+			continue
 		var rec: Dictionary = panels[pid]
 		var def_zone := String(rec.get("default_zone", ZONE_CENTER_PRIMARY))
 		rec["zone"] = def_zone
@@ -180,23 +435,38 @@ func reset_to_default() -> void:
 			if home is Control and is_instance_valid(home):
 				host = home as Control
 			var ctrl: Control = rec["control"]
-			if is_instance_valid(ctrl) and is_instance_valid(host) and ctrl.get_parent() != host:
-				if ctrl.get_parent() != null:
-					ctrl.get_parent().remove_child(ctrl)
-				host.add_child(ctrl)
+			if is_instance_valid(ctrl) and is_instance_valid(host):
+				if ctrl.get_parent() != host:
+					if ctrl.get_parent() != null:
+						ctrl.get_parent().remove_child(ctrl)
+					host.add_child(ctrl)
+				var h_idx := int(rec.get("home_index", -1))
+				if h_idx >= 0 and h_idx < host.get_child_count():
+					host.move_child(ctrl, h_idx)
+	_refresh_zone_host_visibility()
 	layout_mutated.emit("Dock tree reset to Default.")
 
 
 func serialize() -> Dictionary:
 	var panel_zones := {}
-	for pid: String in panels:
-		panel_zones[pid] = String((panels[pid] as Dictionary).get("zone", ""))
+	for pid: String in panel_order:
+		if panels.has(pid):
+			panel_zones[pid] = String((panels[pid] as Dictionary).get("zone", ""))
+	var f_rects := {}
+	for pid: String in floating_rects:
+		var r: Rect2i = floating_rects[pid]
+		f_rects[pid] = [r.position.x, r.position.y, r.size.x, r.size.y]
+	for pid: String in floating_windows:
+		var w: Window = floating_windows[pid]
+		if is_instance_valid(w):
+			f_rects[pid] = [w.position.x, w.position.y, w.size.x, w.size.y]
 	return {
 		"schema": SCHEMA_VERSION,
 		"placement_2d": placement_2d,
 		"right_vsplit_ratio": clampf(right_vsplit_ratio, 0.25, 0.85),
 		"left_vsplit_ratio": clampf(left_vsplit_ratio, 0.25, 0.85),
 		"panel_zones": panel_zones,
+		"floating_rects": f_rects,
 	}
 
 
@@ -220,12 +490,19 @@ func deserialize(data: Variant) -> bool:
 	placement_2d = p2d
 	right_vsplit_ratio = clampf(rr, 0.25, 0.85)
 	left_vsplit_ratio = clampf(lr, 0.25, 0.85)
+	var frects: Variant = d.get("floating_rects", {})
+	floating_rects.clear()
+	if frects is Dictionary:
+		for pid_v in (frects as Dictionary):
+			var arr: Variant = (frects as Dictionary)[pid_v]
+			if arr is Array and (arr as Array).size() == 4:
+				floating_rects[String(pid_v)] = Rect2i(int(arr[0]), int(arr[1]), int(arr[2]), int(arr[3]))
 	var pzones: Variant = d.get("panel_zones", {})
 	if pzones is Dictionary:
 		for pid_v in (pzones as Dictionary):
 			var pid := String(pid_v)
 			var z := String((pzones as Dictionary)[pid_v])
-			if panels.has(pid) and z in VALID_ZONES and pid != "viewport2d":
+			if panels.has(pid) and z in VALID_ZONES and z != ZONE_FLOATING and pid != "viewport2d":
 				move_panel_to_zone(pid, z)
 	set_2d_placement(placement_2d)
 	return true
@@ -292,7 +569,7 @@ func load_from_config(cfg: ConfigFile) -> bool:
 
 
 ## Invariant verifier: counts live SubViewport instances under `root_node` so docking
-## changes are provably free of duplicated 3D renderers.
+## and floating changes are provably free of duplicated 3D renderers.
 static func count_subviewports(root_node: Node) -> int:
 	var count := 1 if root_node is SubViewport else 0
 	for child in root_node.get_children():

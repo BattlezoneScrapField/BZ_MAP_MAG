@@ -6,7 +6,7 @@ extends RefCounted
 ## render as explicit disabled placeholders and are NEVER executed as code or paths.
 
 const PALETTE_SCHEMA := "bzmag.palettes/1"
-const VALID_DOCKS := ["top", "left", "right", "bottom"]
+const VALID_DOCKS := ["top", "left", "right", "bottom", "float"]
 const VALID_LAYOUTS := ["row", "column", "grid"]
 const VALID_SIZES := ["compact", "normal", "large"]
 const MAX_PALETTES := 16
@@ -19,7 +19,158 @@ signal palettes_changed
 var commands: Dictionary = {} # id -> Dictionary
 var command_order: Array[String] = []
 var palettes: Array[Dictionary] = []
+## Built-in reference-like draggable/editable workspace palettes (separate from `palettes`
+## so existing PaletteManager custom-palette contracts remain clean while Modes & Brush
+## quick groups are directly movable, RMB-configurable and editable out of the box).
+var workspace_palettes: Array[Dictionary] = []
 var error := ""
+
+
+func _init() -> void:
+	workspace_palettes = default_workspace_palettes()
+
+
+static func default_workspace_palettes() -> Array[Dictionary]:
+	return [
+		{
+			"id": "builtin_modes",
+			"name": "Surface",
+			"dock": "top",
+			"layout": "row",
+			"size": "compact",
+			"visible": true,
+			"builtin": true,
+			"commands": ["brush.surface_height", "brush.surface_color", "brush.surface_tile", "terrain.textures", "terrain.shader", "world.environment"],
+		},
+		{
+			"id": "builtin_brush",
+			"name": "Sculpt",
+			"dock": "top",
+			"layout": "row",
+			"size": "compact",
+			"visible": true,
+			"builtin": true,
+			"commands": ["brush.mode_raise", "brush.mode_lower", "brush.mode_blend", "brush.mode_paint", "brush.mode_pick", "objects.floor"],
+		},
+	]
+
+
+func find_any_palette(palette_id: String) -> Dictionary:
+	for p: Dictionary in workspace_palettes:
+		if String(p.get("id", "")) == palette_id:
+			return p
+	for p: Dictionary in palettes:
+		if String(p.get("id", "")) == palette_id:
+			return p
+	return {}
+
+
+func is_workspace_palette(palette_id: String) -> bool:
+	for p: Dictionary in workspace_palettes:
+		if String(p.get("id", "")) == palette_id:
+			return true
+	return false
+
+
+func set_any_palette_style(palette_id: String, dock: String, layout: String = "", size_mode: String = "", visible_flag: Variant = null) -> bool:
+	var p := find_any_palette(palette_id)
+	if p.is_empty():
+		return false
+	if dock in VALID_DOCKS:
+		p["dock"] = dock
+	if layout in VALID_LAYOUTS:
+		p["layout"] = layout
+	if size_mode in VALID_SIZES:
+		p["size"] = size_mode
+	if visible_flag is bool:
+		p["visible"] = bool(visible_flag)
+	palettes_changed.emit()
+	return true
+
+
+func add_command_to_any_palette(palette_id: String, command_id: String, at_index: int = -1) -> bool:
+	var p := find_any_palette(palette_id)
+	if p.is_empty():
+		return false
+	var cid := command_id.strip_edges().to_lower()
+	if cid.is_empty():
+		return false
+	var list: Array = p["commands"]
+	if list.size() >= MAX_COMMANDS_PER_PALETTE:
+		return false
+	if at_index >= 0 and at_index <= list.size():
+		list.insert(at_index, cid)
+	else:
+		list.append(cid)
+	palettes_changed.emit()
+	return true
+
+
+func remove_command_from_any_palette(palette_id: String, slot_index: int) -> bool:
+	var p := find_any_palette(palette_id)
+	if p.is_empty():
+		return false
+	var list: Array = p["commands"]
+	if slot_index < 0 or slot_index >= list.size():
+		return false
+	list.remove_at(slot_index)
+	palettes_changed.emit()
+	return true
+
+
+func move_command_across_palettes(src_palette_id: String, src_slot: int, dst_palette_id: String, dst_slot: int) -> bool:
+	var src_p := find_any_palette(src_palette_id)
+	var dst_p := find_any_palette(dst_palette_id)
+	if src_p.is_empty() or dst_p.is_empty():
+		return false
+	var src_list: Array = src_p["commands"]
+	var dst_list: Array = dst_p["commands"]
+	if src_slot < 0 or src_slot >= src_list.size():
+		return false
+	if src_palette_id == dst_palette_id:
+		var clamped := clampi(dst_slot, 0, src_list.size() - 1)
+		if clamped == src_slot:
+			return false
+		var item: Variant = src_list.pop_at(src_slot)
+		src_list.insert(clamped, item)
+	else:
+		if dst_list.size() >= MAX_COMMANDS_PER_PALETTE:
+			return false
+		var item: Variant = src_list.pop_at(src_slot)
+		var clamped := clampi(dst_slot, 0, dst_list.size())
+		dst_list.insert(clamped, item)
+	palettes_changed.emit()
+	return true
+
+
+func reorder_palette_group(src_palette_id: String, dst_palette_id: String) -> bool:
+	if src_palette_id == dst_palette_id:
+		return false
+	var dst_p := find_any_palette(dst_palette_id)
+	var src_p := find_any_palette(src_palette_id)
+	if src_p.is_empty() or dst_p.is_empty():
+		return false
+	src_p["dock"] = String(dst_p.get("dock", "top"))
+	for arr in [workspace_palettes, palettes]:
+		var si := -1
+		var di := -1
+		for i in arr.size():
+			var pid := String(arr[i].get("id", ""))
+			if pid == src_palette_id:
+				si = i
+			elif pid == dst_palette_id:
+				di = i
+		if si >= 0 and di >= 0 and si != di:
+			var moved: Dictionary = arr.pop_at(si)
+			arr.insert(di, moved)
+			break
+	palettes_changed.emit()
+	return true
+
+
+func reset_workspace_palettes() -> void:
+	workspace_palettes = default_workspace_palettes()
+	palettes_changed.emit()
 
 
 func register_command(id: String, label: String, category: String, tooltip: String,
@@ -274,6 +425,7 @@ func move_command_in_palette(palette_id: String, from_slot: int, to_slot: int) -
 
 func reset_to_defaults() -> void:
 	palettes = default_palettes()
+	workspace_palettes = default_workspace_palettes()
 	palettes_changed.emit()
 
 
@@ -282,6 +434,7 @@ func export_json_string() -> String:
 	return JSON.stringify({
 		"schema": PALETTE_SCHEMA,
 		"palettes": palettes.duplicate(true),
+		"workspace_palettes": workspace_palettes.duplicate(true),
 	}, "  ")
 
 
@@ -358,6 +511,47 @@ func import_json_string(raw: String, merge: bool = false) -> bool:
 			"commands": cmds,
 		})
 	palettes = validated
+	var raw_ws: Variant = root_d.get("workspace_palettes", null)
+	if raw_ws is Array and not (raw_ws as Array).is_empty():
+		var ws_valid: Array[Dictionary] = []
+		var ws_seen := {}
+		for entry_v in (raw_ws as Array):
+			if not (entry_v is Dictionary):
+				continue
+			var e: Dictionary = entry_v
+			var pname := String(e.get("name", "")).strip_edges()
+			var pid := String(e.get("id", "")).strip_edges().to_lower()
+			if pid.is_empty() or ws_seen.has(pid) or not valid_palette_name(pname):
+				continue
+			var dock := String(e.get("dock", "top")).strip_edges().to_lower()
+			if not (dock in VALID_DOCKS):
+				dock = "top"
+			var layout := String(e.get("layout", "row")).strip_edges().to_lower()
+			if not (layout in VALID_LAYOUTS):
+				layout = "row"
+			var size_mode := String(e.get("size", "compact")).strip_edges().to_lower()
+			if not (size_mode in VALID_SIZES):
+				size_mode = "compact"
+			var cmds: Array[String] = []
+			if e.get("commands", []) is Array:
+				for c_v in (e.get("commands", []) as Array):
+					if c_v is String:
+						var cid := String(c_v).strip_edges().to_lower()
+						if not cid.is_empty() and cid.length() <= 64 and not ("/" in cid) and not ("\\" in cid) and not (" " in cid):
+							cmds.append(cid)
+			ws_seen[pid] = true
+			ws_valid.append({
+				"id": pid,
+				"name": pname,
+				"dock": dock,
+				"layout": layout,
+				"size": size_mode,
+				"visible": bool(e.get("visible", true)),
+				"builtin": true,
+				"commands": cmds,
+			})
+		if not ws_valid.is_empty():
+			workspace_palettes = ws_valid
 	palettes_changed.emit()
 	return true
 

@@ -14,6 +14,37 @@ var instances := {}
 var specs := {}
 var specs_by_odf := {}
 var adapter := ""
+var _selected_indices := {}
+var _outline_material: StandardMaterial3D
+
+
+func _ensure_outline_material(color: Color = Color("#FFE066")) -> StandardMaterial3D:
+	if _outline_material == null:
+		_outline_material = StandardMaterial3D.new()
+		_outline_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_outline_material.cull_mode = BaseMaterial3D.CULL_FRONT
+		_outline_material.grow = true
+		_outline_material.grow_amount = 0.28
+		_outline_material.disable_fog = true
+		_outline_material.no_depth_test = false
+	_outline_material.albedo_color = color
+	return _outline_material
+
+
+func set_selected_indices(views: Array[int], color: Color = Color("#F0D060")) -> void:
+	for prev_v: int in _selected_indices:
+		var prev_inst: MeshInstance3D = instances.get(prev_v)
+		if prev_inst != null and is_instance_valid(prev_inst):
+			prev_inst.material_overlay = null
+	_selected_indices.clear()
+	if views.is_empty():
+		return
+	var mat := _ensure_outline_material(color)
+	for v: int in views:
+		_selected_indices[v] = true
+		var inst: MeshInstance3D = instances.get(v)
+		if inst != null and is_instance_valid(inst):
+			inst.material_overlay = mat
 
 
 func display(assets: Dictionary) -> int:
@@ -44,6 +75,8 @@ func display(assets: Dictionary) -> int:
 		var item_odf := String(item.get("odf", "")).to_lower()
 		if not item_odf.is_empty():
 			specs_by_odf[item_odf] = spec_entry
+		if _selected_indices.has(item["index"]):
+			model.material_overlay = _ensure_outline_material()
 		count += 1
 	return count
 
@@ -108,6 +141,11 @@ func rebuild(document) -> void:
 	for key in pool:
 		for node: MeshInstance3D in pool[key]:
 			node.queue_free()
+	var prev_sel: Array[int] = []
+	for k: int in _selected_indices:
+		prev_sel.append(k)
+	if not prev_sel.is_empty():
+		set_selected_indices(prev_sel)
 
 
 func read_mesh(bytes: PackedByteArray, textures: Dictionary) -> ArrayMesh:

@@ -33,6 +33,23 @@ if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $pack -PathType Lea
     throw "Godot could not export the pack. See $log"
 }
 Copy-Item -LiteralPath $WindowsReleaseTemplate -Destination $stageExe -Force
+$iconIco = Join-Path $app 'assets/icon.ico'
+$iconPatcher = Join-Path $PSScriptRoot 'Set-ExeIcon.py'
+if ((Test-Path -LiteralPath $iconIco -PathType Leaf) -and (Test-Path -LiteralPath $iconPatcher -PathType Leaf)) {
+    $pyCmd = Get-Command 'py' -ErrorAction SilentlyContinue
+    $pythonCmd = Get-Command 'python' -ErrorAction SilentlyContinue
+    if ($pyCmd) {
+        & $pyCmd.Source -3.11 $iconPatcher $stageExe $iconIco | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            & $pyCmd.Source -3 $iconPatcher $stageExe $iconIco | Out-Null
+        }
+    } elseif ($pythonCmd) {
+        & $pythonCmd.Source $iconPatcher $stageExe $iconIco | Out-Null
+    }
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to embed Windows PE icon resource into $stageExe (exit $LASTEXITCODE)."
+    }
+}
 $gitHead = try { (& git -C $repo rev-parse HEAD 2>$null | Out-String).Trim() } catch { '' }
 $gitShort = if ($gitHead.Length -ge 7) { $gitHead.Substring(0, 7) } else { 'nogit' }
 $dirtyRaw = try { @(& git -C $repo status --porcelain 2>$null | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) } catch { @() }

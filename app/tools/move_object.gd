@@ -22,6 +22,8 @@ var height_offset := 0.0
 # writes the transform live and commits exactly one history entry on release.
 var rotate_mode := false
 var rotate_force_snap := false
+var rotate_from_ctrl := false
+var rotate_ctrl_pick := -1
 var rotate_views: Array[int] = []
 var rotate_originals := {}
 var rotate_pivot := Vector3.ZERO
@@ -193,10 +195,10 @@ func preview(pixel: Vector2, sample: Vector2, snap: bool) -> void:
 	refresh_marker()
 
 
-## Starts an Alt+LMB (smooth) or Shift+LMB / Shift+Alt+LMB (90° snap) rotation of the
-## current selection around its centroid. The original transforms are captured once so
-## Cancel and document switches restore exactly, and a commit pushes one atomic history entry.
-func start_rotate(panel: Control, pixel: Vector2, force_snap: bool = false) -> bool:
+## Starts an Alt+LMB / Ctrl+LMB drag (smooth) or Shift+LMB / Shift+Alt+LMB / Shift+Ctrl+LMB (90° snap)
+## rotation of the current selection around its centroid. When initiated via Ctrl+LMB (`from_ctrl=true`),
+## releasing without dragging past `drag_threshold` falls back to additive multi-select toggle on `ctrl_pick`.
+func start_rotate(panel: Control, pixel: Vector2, force_snap: bool = false, from_ctrl: bool = false, ctrl_pick: int = -1) -> bool:
 	if document == null or selected < 0 or not document.valid_view_object(selected):
 		return false
 	if rotate_mode:
@@ -223,6 +225,8 @@ func start_rotate(panel: Control, pixel: Vector2, force_snap: bool = false) -> b
 	rotate_delta = 0.0
 	rotate_started = false
 	rotate_force_snap = force_snap
+	rotate_from_ctrl = from_ctrl
+	rotate_ctrl_pick = ctrl_pick
 	grab_pixel = pixel
 	drag_view = panel
 	rotate_mode = true
@@ -277,20 +281,32 @@ func finish_rotate(commit: bool) -> bool:
 	if not rotate_mode:
 		return true
 	var delta := rotate_delta
+	var was_ctrl := rotate_from_ctrl
+	var was_started := rotate_started
+	var ctrl_pick := rotate_ctrl_pick
 	# Restore the baseline before the single atomic commit: the preview used plain
 	# transform writes, so the history entry must be computed from the originals.
 	for v: int in rotate_views:
 		var original: Transform3D = rotate_originals.get(v, Transform3D())
 		document.set_object_transform(v, original)
 	var success := true
-	if commit and absf(delta) > 1e-4:
+	if commit and was_started and absf(delta) > 1e-4:
 		success = document.rotate_objects_batch(rotate_views, rotate_pivot, delta)
+	elif commit and was_ctrl and not was_started and ctrl_pick >= 0 and document.valid_view_object(ctrl_pick):
+		# Stationary Ctrl+LMB click without drag preserves additive multi-select toggle!
+		if selected_views.has(ctrl_pick):
+			selected_views.erase(ctrl_pick)
+			selected = selected_views[selected_views.size() - 1] if not selected_views.is_empty() else -1
+		else:
+			selected_views.append(ctrl_pick)
+			selected = ctrl_pick
 	for v: int in rotate_views:
 		if document.valid_view_object(v):
 			scene.object_models.set_instance_transform(v, document.object_transform(v))
 	drag_view = null
 	clear_rotate_state()
 	refresh_marker()
+	update_anchors()
 	return success
 
 
@@ -306,6 +322,8 @@ func cancel_gesture() -> void:
 func clear_rotate_state() -> void:
 	rotate_mode = false
 	rotate_force_snap = false
+	rotate_from_ctrl = false
+	rotate_ctrl_pick = -1
 	rotate_views.clear()
 	rotate_originals.clear()
 	rotate_pivot = Vector3.ZERO
@@ -347,7 +365,22 @@ func refresh_marker() -> void:
 		top.selected_objects.assign(selected_views)
 	top.object_preview = draft
 	top.queue_redraw()
-	scene.object_cursor.visible = active and selected >= 0 and selected < document.object_count()
+	var active_sel: Array[int] = []
+	if active and document != null:
+		if not selected_views.is_empty():
+			for v: int in selected_views:
+				if document.valid_view_object(v):
+					active_sel.append(v)
+		elif selected >= 0 and document.valid_view_object(selected):
+			active_sel.append(selected)
+	var drag_delta := Vector3.ZERO
+	if active and selected >= 0 and document != null and document.valid_view_object(selected) and draft.is_finite():
+		drag_delta = draft - document.object_position(selected)
+	scene.set_object_selection_outline(active_sel, drag_delta)
+	var has_loaded_mesh := active and selected >= 0 and scene.object_models.instances.has(selected) and (scene.object_models.instances[selected] as MeshInstance3D).is_visible_in_tree()
+	# Keep legacy cursor box visible only when no 3D mesh is loaded for the selected anchor;
+	# loaded meshes get the crisp golden silhouette + wireframe bounding outline instead.
+	scene.object_cursor.visible = active and selected >= 0 and document != null and selected < document.object_count() and not has_loaded_mesh
 	if scene.object_cursor.visible:
 		scene.object_cursor.position = (draft if draft.is_finite() else document.object_position(selected)) + Vector3.UP * 2
 

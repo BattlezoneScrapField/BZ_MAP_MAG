@@ -625,13 +625,16 @@ func resolve_dependency_stack(mod_id: String, game_dir: String = "", vrv_dir: St
 	var known := has_profile(eff_mod)
 	var prof := get_profile(eff_mod)
 	if not known or eff_mod == "custom:unknown":
+		var fallback_stack: Array[Dictionary] = []
+		for nr in native_roots:
+			fallback_stack.append({"id": "stock", "source": "stock", "path": nr, "modType": "base"})
 		return {
 			"modId": eff_mod,
 			"knownProfile": false,
 			"installed": false,
 			"modAssetRoots": [],
 			"nativeRoots": native_roots,
-			"dependencyStack": [],
+			"dependencyStack": fallback_stack,
 			"missingDependencies": [eff_mod],
 			"disabledDependencies": [],
 			"dependencyCycles": [],

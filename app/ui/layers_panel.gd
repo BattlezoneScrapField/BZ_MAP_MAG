@@ -207,16 +207,21 @@ func _ready() -> void:
 	var sculpt_mask_row := HBoxContainer.new()
 	sculpt_mask_row.add_theme_constant_override("separation", 4)
 	_setup_mask_thumbnail(sculpt_mask_thumb, "sculpt")
+	sculpt_mask_thumb.visible = false
 	sculpt_mask_row.add_child(sculpt_mask_thumb)
 	sculpt_mask_btn.text = "+ Mask"
+	sculpt_mask_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	sculpt_mask_btn.pressed.connect(_on_sculpt_mask_toggled)
 	sculpt_mask_row.add_child(sculpt_mask_btn)
 	sculpt_mask_enabled.text = "Mask On"
+	sculpt_mask_enabled.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	sculpt_mask_enabled.toggled.connect(_on_sculpt_mask_enabled_toggled)
 	sculpt_mask_row.add_child(sculpt_mask_enabled)
 	_make_mask_actions(sculpt_mask_actions, "sculpt")
+	sculpt_mask_actions.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	sculpt_mask_row.add_child(sculpt_mask_actions)
 	sculpt_mask_gray.text = "Gray View"
+	sculpt_mask_gray.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	sculpt_mask_gray.tooltip_text = "Show mask strength as grayscale without changing native terrain or layer data."
 	sculpt_mask_gray.toggled.connect(func(on): _on_mask_gray_toggled("sculpt", on))
 	sculpt_mask_row.add_child(sculpt_mask_gray)
@@ -271,16 +276,21 @@ func _ready() -> void:
 	var color_mask_row := HBoxContainer.new()
 	color_mask_row.add_theme_constant_override("separation", 4)
 	_setup_mask_thumbnail(color_mask_thumb, "color")
+	color_mask_thumb.visible = false
 	color_mask_row.add_child(color_mask_thumb)
 	color_mask_btn.text = "+ Mask"
+	color_mask_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	color_mask_btn.pressed.connect(_on_color_mask_toggled)
 	color_mask_row.add_child(color_mask_btn)
 	color_mask_enabled.text = "Mask On"
+	color_mask_enabled.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	color_mask_enabled.toggled.connect(_on_color_mask_enabled_toggled)
 	color_mask_row.add_child(color_mask_enabled)
 	_make_mask_actions(color_mask_actions, "color")
+	color_mask_actions.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	color_mask_row.add_child(color_mask_actions)
 	color_mask_gray.text = "Gray View"
+	color_mask_gray.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	color_mask_gray.tooltip_text = "Show mask strength as grayscale without changing native terrain or layer data."
 	color_mask_gray.toggled.connect(func(on): _on_mask_gray_toggled("color", on))
 	color_mask_row.add_child(color_mask_gray)
@@ -866,10 +876,12 @@ func _prune_mask_thumb_cache() -> void:
 func _update_mask_thumbnail(domain: String, index: int, target: TextureRect) -> void:
 	if document == null or index < 0:
 		target.texture = null
+		target.visible = false
 		return
 	var stack: Array = document.sculpt_layers if domain == "sculpt" else document.color_layers
 	if stack.is_empty():
 		target.texture = null
+		target.visible = false
 		return
 	index = clampi(index, 0, stack.size() - 1)
 	var layer: Dictionary = stack[index]
@@ -880,10 +892,12 @@ func _update_mask_thumbnail(domain: String, index: int, target: TextureRect) -> 
 	if cached is Dictionary and int((cached as Dictionary).get("revision", -1)) == revision:
 		var reuse: Texture2D = (cached as Dictionary).get("texture", null) as Texture2D
 		target.texture = reuse
+		target.visible = (reuse != null)
 		return
 	var texture: Texture2D = MaskThumbnail.build(layer.get("mask", null), document.package.terrain.dimensions)
 	_mask_thumb_cache[key] = {"revision": revision, "texture": texture}
 	target.texture = texture
+	target.visible = (texture != null)
 
 
 func _mask_status(domain: String) -> Label:
@@ -1296,6 +1310,7 @@ func _refresh_sculpt_list() -> void:
 		sculpt_visible.disabled = true
 		sculpt_opacity.editable = false
 		sculpt_mask_thumb.texture = null
+		sculpt_mask_thumb.visible = false
 		return
 	for i in document.sculpt_layers.size():
 		var sc: Dictionary = document.sculpt_layers[i]
@@ -1494,6 +1509,7 @@ func _refresh_color_list() -> void:
 		color_visible.disabled = true
 		color_opacity.editable = false
 		color_mask_thumb.texture = null
+		color_mask_thumb.visible = false
 		return
 	for i in document.color_layers.size():
 		var layer: Dictionary = document.color_layers[i]

@@ -78,7 +78,7 @@ func _ready() -> void:
 	style_grid.add_theme_constant_override("h_separation", 4)
 	style_grid.add_theme_constant_override("v_separation", 3)
 	add_child(style_grid)
-	_add_opt_row(style_grid, "Dock", dock_option, ["top", "left", "right", "bottom"])
+	_add_opt_row(style_grid, "Dock", dock_option, ["top", "left", "right", "bottom", "float"])
 	_add_opt_row(style_grid, "Layout", layout_option, ["row", "column", "grid"])
 	_add_opt_row(style_grid, "Size", size_option, ["compact", "normal", "large"])
 	visible_check.text = "Visible"

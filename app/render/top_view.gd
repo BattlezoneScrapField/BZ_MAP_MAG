@@ -245,8 +245,18 @@ func _draw() -> void:
 			var pixel := path_point_pixel(Vector2(world.x, world.z))
 			if rect.has_point(pixel):
 				var pool := pools.has(_marker_pool_ref[index]) or _marker_pool_hint[index] == 1
-				var radius := 6.0 if selected else (4.0 if pool else 1.5)
-				draw_circle(pixel, radius, palette["accentTeal"] if selected else palette["borderHighlight"], not pool and not selected)
+				if selected:
+					# Crisp double-ring selection outline + heading indicator in 2D view
+					draw_circle(pixel, 7.5, palette["borderHighlight"], false, 2.0)
+					draw_circle(pixel, 4.5, palette["accentTeal"], false, 1.5)
+					var front := document.object_transform(index).basis.z
+					var f2 := Vector2(front.x, front.z)
+					if f2.length_squared() > 0.0001:
+						f2 = f2.normalized()
+						draw_line(pixel, pixel + f2 * 12.0, palette["borderHighlight"], 2.0)
+				else:
+					var radius := 4.0 if pool else 1.5
+					draw_circle(pixel, radius, palette["borderHighlight"], not pool)
 	for secondary: Dictionary in extra_paths:
 		var spts := PackedVector2Array()
 		for pt: Vector2 in secondary["points"]:

@@ -439,6 +439,8 @@ func save_project(document: Document, target: String) -> bool:
 		record["missionDllOverride"] = document.effective_mission_dll()
 	if document.has_environment_edits():
 		record["environmentEdits"] = document.environment_edits.duplicate(true)
+	if document.has_tile_texture_edits():
+		record["tileTextureEdits"] = indexed_record(document.tile_texture_edits)
 	var terrain := document.package.terrain
 	if not terrain.color_edits.is_empty():
 		record["colorEdits"] = indexed_record(terrain.color_edits)
@@ -590,6 +592,11 @@ func export_native(document: Document, target: String) -> bool:
 	var export_colors := document.export_colors()
 	var export_tiles := document.export_tiles()
 	var terrain := package.terrain.encode(export_edits, export_colors, export_tiles)
+	var trn_bytes := PackedByteArray()
+	if document.has_tile_texture_edits() and not package.trn_name.is_empty():
+		var src_trn_path := package.source_path.get_base_dir().path_join(package.trn_name)
+		var rewritten_trn := _rewrite_trn_textures(FileAccess.get_file_as_string(src_trn_path), document.tile_texture_edits)
+		trn_bytes = rewritten_trn.to_utf8_buffer()
 	var names := PackedStringArray(package.files.keys())
 	if not document.shape_export_error().is_empty():
 		return rollback(stage, names, document.shape_export_error())
@@ -613,6 +620,10 @@ func export_native(document: Document, target: String) -> bool:
 			expected = FileAccess.get_sha256(output)
 		elif name == package.sky_name and not sky.is_empty():
 			if not write_bytes(output, sky) or FileAccess.get_file_as_bytes(output) != sky:
+				return rollback(stage, names, "Could not write and verify " + name)
+			expected = FileAccess.get_sha256(output)
+		elif name == package.trn_name and not trn_bytes.is_empty():
+			if not write_bytes(output, trn_bytes) or FileAccess.get_file_as_bytes(output) != trn_bytes:
 				return rollback(stage, names, "Could not write and verify " + name)
 			expected = FileAccess.get_sha256(output)
 		else:
@@ -679,11 +690,78 @@ func export_native(document: Document, target: String) -> bool:
 		for index in reimport.objects.size():
 			if BznObjects.fields(reimport.objects[index]) != expected_object_fields(document, index):
 				return rollback(stage, names, "Modified BZN object did not re-import as edited.")
+	if not trn_bytes.is_empty():
+		var reimp_tex: Dictionary = reimport.metadata.get("trn", {}).get("texture", {})
+		for slot: int in document.tile_texture_edits:
+			var want_t := String(document.tile_texture_edits[slot])
+			var got_t := String(reimp_tex.get("tiletexture%d" % slot, "")).strip_edges().trim_prefix('"').trim_suffix('"')
+			if got_t != want_t:
+				return rollback(stage, names, "Modified .TRN TileTexture%d did not re-import cleanly." % slot)
 	if not package.check_sources():
 		return rollback(stage, names, package.error)
 	if exists(target) or DirAccess.rename_absolute(stage, target) != OK:
 		return rollback(stage, names, "Could not publish export to the new folder.")
 	return true
+
+
+static func _rewrite_trn_textures(content: String, slot_edits: Dictionary) -> String:
+	var lines := content.replace("\r\n", "\n").split("\n")
+	var out: PackedStringArray = []
+	var in_tex := false
+	var saw_tex := false
+	var written_slots := {}
+	for line in lines:
+		var trimmed := line.strip_edges()
+		if trimmed.begins_with("[") and trimmed.ends_with("]"):
+			if in_tex:
+				for slot: int in slot_edits:
+					if not written_slots.has(slot):
+						var v := String(slot_edits[slot]).strip_edges()
+						if not v.is_empty():
+							out.append('TileTexture%d = "%s"' % [slot, v])
+						written_slots[slot] = true
+			in_tex = trimmed.to_lower() == "[texture]"
+			if in_tex:
+				saw_tex = true
+			out.append(line)
+			continue
+		if in_tex and trimmed.contains("="):
+			var key := trimmed.get_slice("=", 0).strip_edges().to_lower()
+			if key.begins_with("tiletexture"):
+				var idx_str := key.substr(11)
+				if idx_str.is_valid_int():
+					var slot := idx_str.to_int()
+					if slot_edits.has(slot):
+						written_slots[slot] = true
+						var v := String(slot_edits[slot]).strip_edges()
+						if not v.is_empty():
+							out.append('TileTexture%d = "%s"' % [slot, v])
+						continue
+		out.append(line)
+	if in_tex:
+		for slot: int in slot_edits:
+			if not written_slots.has(slot):
+				var v := String(slot_edits[slot]).strip_edges()
+				if not v.is_empty():
+					out.append('TileTexture%d = "%s"' % [slot, v])
+				written_slots[slot] = true
+	elif not saw_tex:
+		var any_nonempty := false
+		for slot: int in slot_edits:
+			if not String(slot_edits[slot]).strip_edges().is_empty():
+				any_nonempty = true
+				break
+		if any_nonempty:
+			out.append("")
+			out.append("[Texture]")
+			var sorted_slots := slot_edits.keys()
+			sorted_slots.sort()
+			for slot_v in sorted_slots:
+				var slot := int(slot_v)
+				var v := String(slot_edits[slot]).strip_edges()
+				if not v.is_empty():
+					out.append('TileTexture%d = "%s"' % [slot, v])
+	return "\r\n".join(out)
 
 
 static func allocate_unique_pointer_id(used_ids: Dictionary, start: int = 1, max_probes: int = 65536) -> int:

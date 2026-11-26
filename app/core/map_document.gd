@@ -34,6 +34,7 @@ signal shader_layers_changed
 signal water_changed
 signal profile_changed
 signal environment_changed
+signal tile_textures_changed
 signal layers_changed(selected_index: int)
 
 const WATER_LAYERS := 8
@@ -56,6 +57,7 @@ var detected_profile_info: Dictionary = {}
 var mission_dll_override := ""
 var has_mission_dll_override := false
 var environment_edits: Dictionary = {}
+var tile_texture_edits: Dictionary = {}
 var object_edits := {}
 var object_label_edits := {}
 var object_odf_edits := {}
@@ -337,6 +339,7 @@ func open(path: String) -> bool:
 	mission_dll_override = ""
 	has_mission_dll_override = false
 	environment_edits = {}
+	tile_texture_edits = {}
 	object_edits = {}
 	object_additions = []
 	object_removals = {}
@@ -560,6 +563,15 @@ func open(path: String) -> bool:
 			if not env_err.is_empty():
 				return fail("Invalid project environment edits: " + env_err)
 			environment_edits = (raw_env as Dictionary).duplicate(true)
+		if saved.has("tileTextureEdits"):
+			var raw_tt: Variant = saved["tileTextureEdits"]
+			if raw_tt is Dictionary:
+				for k_v in (raw_tt as Dictionary):
+					var ks := String(k_v).strip_edges()
+					if ks.is_valid_int():
+						var slot := ks.to_int()
+						if slot >= 0 and slot < 16:
+							tile_texture_edits[slot] = String((raw_tt as Dictionary)[k_v]).strip_edges()
 	if not package.check_sources():
 		return fail(package.error)
 	ensure_layer_uids()
@@ -822,6 +834,68 @@ func set_environment_edits(next_edits: Dictionary) -> bool:
 func _apply_environment_edits(state: Dictionary) -> void:
 	environment_edits = state.duplicate(true)
 	environment_changed.emit()
+
+
+func has_tile_texture_edits() -> bool:
+	return not tile_texture_edits.is_empty()
+
+
+func base_tile_texture(slot: int) -> String:
+	if package == null or slot < 0 or slot >= 16:
+		return ""
+	var tex_sec: Dictionary = package.metadata.get("trn", {}).get("texture", {})
+	return String(tex_sec.get("tiletexture%d" % slot, "")).strip_edges().trim_prefix('"').trim_suffix('"')
+
+
+func effective_tile_texture(slot: int) -> String:
+	if slot < 0 or slot >= 16:
+		return ""
+	if tile_texture_edits.has(slot):
+		return String(tile_texture_edits[slot])
+	return base_tile_texture(slot)
+
+
+func effective_tile_textures_dict() -> Dictionary:
+	var out := {}
+	if package != null:
+		var base_sec: Dictionary = package.metadata.get("trn", {}).get("texture", {})
+		for k: String in base_sec:
+			out[k] = base_sec[k]
+	for slot: int in tile_texture_edits:
+		var val := String(tile_texture_edits[slot])
+		var key := "tiletexture%d" % slot
+		if val.is_empty():
+			out.erase(key)
+		else:
+			out[key] = '"%s"' % val
+	return out
+
+
+func set_tile_texture_slot(slot: int, filename: String) -> bool:
+	if package == null or slot < 0 or slot >= 16:
+		return fail("Tile texture slot must be between 0 and 15.")
+	if not _admit_document_mutation("changing terrain tile texture slot"):
+		return false
+	var clean := filename.strip_edges().trim_prefix('"').trim_suffix('"')
+	if clean.length() > 128 or "/" in clean or "\\" in clean or "\n" in clean or "\r" in clean or '"' in clean:
+		return fail("Tile texture filename must be a plain filename without path separators or quotes.")
+	var before := tile_texture_edits.duplicate(true)
+	var after := tile_texture_edits.duplicate(true)
+	var orig := base_tile_texture(slot)
+	if clean == orig:
+		after.erase(slot)
+	else:
+		after[slot] = clean
+	if before == after:
+		return true
+	push_history({"tile_textures": true, "before": before, "after": after.duplicate(true)})
+	_apply_tile_texture_edits(after)
+	return true
+
+
+func _apply_tile_texture_edits(state: Dictionary) -> void:
+	tile_texture_edits = state.duplicate(true)
+	tile_textures_changed.emit()
 
 
 static func _to_int_array(raw: Variant) -> Array[int]:
@@ -4395,6 +4469,8 @@ func apply_history(change: Dictionary, direction: String) -> void:
 		_apply_mission_dll(change[direction])
 	elif change.has("environment"):
 		_apply_environment_edits(change[direction])
+	elif change.has("tile_textures"):
+		_apply_tile_texture_edits(change[direction])
 	elif change.has("profile_conversion"):
 		_apply_profile_conversion(change[direction])
 	elif change.has("layers"):

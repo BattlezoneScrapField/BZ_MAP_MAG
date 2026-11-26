@@ -31,12 +31,17 @@ const SoundEditor := preload("res://tools/sound_editor.gd")
 const AutoSaveStore := preload("res://core/autosave_store.gd")
 const WorkspaceState := preload("res://ui/workspace_state.gd")
 const DockLayout := preload("res://ui/dock_layout.gd")
+const DockDropOverlay := preload("res://ui/dock_drop_overlay.gd")
+const DockPanelBar := preload("res://ui/dock_panel_bar.gd")
 const CommandRegistry := preload("res://ui/command_registry.gd")
 const PaletteManager := preload("res://ui/palette_manager.gd")
+const PaletteStrip := preload("res://ui/palette_strip.gd")
+const PaletteDockZone := preload("res://ui/palette_dock_zone.gd")
 const AttributesInspector := preload("res://ui/attributes_inspector.gd")
 const SceneTreePanel := preload("res://ui/scene_tree.gd")
 const LayersPanel := preload("res://ui/layers_panel.gd")
 const ToolsPanel := preload("res://ui/tools_panel.gd")
+const TexturesPanel := preload("res://tools/textures_panel.gd")
 const ObjectAttributesPanel := preload("res://ui/object_attributes_panel.gd")
 const CollapsibleSection := preload("res://ui/collapsible_section.gd")
 
@@ -45,6 +50,7 @@ const SETTINGS := "user://editor.cfg"
 var document: Document
 var workspace_state := WorkspaceState.new()
 var dock_layout := DockLayout.new()
+var dock_drop_overlay := DockDropOverlay.new()
 var command_registry := CommandRegistry.new()
 var palette_manager := PaletteManager.new()
 var top := TopView.new()
@@ -57,11 +63,27 @@ var left_vsplit := VSplitContainer.new()
 var left_bottom_host := VBoxContainer.new()
 var right_vsplit := VSplitContainer.new()
 var right_bottom_host := VBoxContainer.new()
+var bottom_drawer_host := VBoxContainer.new()
 var custom_palettes_top := VBoxContainer.new()
 var custom_palettes_left := VBoxContainer.new()
 var custom_palettes_right := VBoxContainer.new()
 var custom_palettes_bottom := VBoxContainer.new()
 var custom_palette_buttons: Array[Button] = []
+var workspace_palettes_top := PaletteDockZone.new("top")
+var workspace_palettes_left := PaletteDockZone.new("left")
+var workspace_palettes_right := PaletteDockZone.new("right")
+var workspace_palettes_bottom := PaletteDockZone.new("bottom")
+var workspace_palette_buttons: Array[Button] = []
+var floating_palette_windows: Dictionary = {} # palette_id -> Window
+var palette_edit_mode := false
+var palette_edit_btn := Button.new()
+var palette_edit_banner := PanelContainer.new()
+var palette_add_dialog := ConfirmationDialog.new()
+var palette_add_list := ItemList.new()
+var _palette_add_target_id := ""
+var panel_dock_bars: Dictionary = {} # panel_id -> DockPanelBar
+var left_dock_bar: DockPanelBar
+var _dragging_panel_id := ""
 var top_dock_header := HBoxContainer.new()
 var top_dock_picker := OptionButton.new()
 var views := SplitContainer.new()
@@ -74,7 +96,12 @@ var scene_tree := SceneTreePanel.new()
 var layers_scroll := ScrollContainer.new()
 var layers_panel := LayersPanel.new()
 var tools_panel := ToolsPanel.new()
+var textures_panel := TexturesPanel.new()
 var object_attributes := ObjectAttributesPanel.new()
+var wire_grid_option := OptionButton.new()
+var close_confirm_dialog := ConfirmationDialog.new()
+var _quit_after_save := false
+var _steam_autodetect_tried := false
 var center_mode_buttons: Dictionary = {} # int(CenterMode) -> Button
 var viewport_bar := HFlowContainer.new()
 var preset_select := OptionButton.new()
@@ -242,6 +269,7 @@ var saved_mission_profile := "blank"
 var saved_profile_explicit := false
 var saved_colors := {}
 var saved_tiles := {}
+var saved_tile_texture_edits := {}
 var saved_water_edits := {}
 var saved_water_heights := {}
 var saved_mission_dll := ""
@@ -321,7 +349,14 @@ var _top_grayscale_state := false
 
 func _ready() -> void:
 	_applying_layout = true
+	get_tree().set_auto_accept_quit(false)
 	DisplayServer.window_set_min_size(Vector2i(640, 540))
+	if DisplayServer.get_name() != "headless" and ResourceLoader.exists("res://assets/icon.png"):
+		var icon_tex: Variant = load("res://assets/icon.png")
+		if icon_tex is Texture2D:
+			var icon_img := (icon_tex as Texture2D).get_image()
+			if icon_img != null and not icon_img.is_empty():
+				DisplayServer.set_icon(icon_img)
 	# The terrain wire is an explicit line pass (render/terrain_view.gd), so the engine
 	# no longer has to build a wireframe index buffer for every mesh it creates.
 	var settings := ConfigFile.new()
@@ -354,16 +389,15 @@ func _ready() -> void:
 	root_col.add_theme_constant_override("separation", 4)
 	margin.add_child(root_col)
 
-	# 1. TOP BAR: Menu strip + compact frequent actions + workspace preset + command filter
+	# 1. TOP BAR: Menu strip + compact frequent actions + workspace preset + Edit UI + command filter
 	_build_top_bar(root_col)
 
-	# 1b. PRIMARY TOOL SHELF: the basic authoring tools are one visible row, driven by
-	# the same WorkspaceState.Tool as the Tools palette, menus and shortcuts.
+	# 1b. PRIMARY TOOL SHELF + Instant Mode/Brush Draggable Palettes (Favorites bar moved inside FileDialog!)
 	_build_tool_shelf(root_col)
+	_build_palette_edit_banner(root_col)
 	custom_palettes_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	custom_palettes_top.add_theme_constant_override("separation", 2)
 	root_col.add_child(custom_palettes_top)
-	_build_favorites_row(root_col)
 
 	# 2. MAIN 3-COLUMN DOCKED WORKSPACE (Left Dock | Center Workspace | Right Attributes)
 	# Left and Right columns each use a VSplitContainer so the 2D Top View or any panel
@@ -384,6 +418,8 @@ func _ready() -> void:
 	left_vsplit.add_child(left_top_wrap)
 	left_dock.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_top_wrap.add_child(left_dock)
+	workspace_palettes_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_top_wrap.add_child(workspace_palettes_left)
 	custom_palettes_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_top_wrap.add_child(custom_palettes_left)
 	_build_left_dock()
@@ -413,6 +449,8 @@ func _ready() -> void:
 	right_vsplit.add_child(right_top_wrap)
 	attributes_inspector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_top_wrap.add_child(attributes_inspector)
+	workspace_palettes_right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_top_wrap.add_child(workspace_palettes_right)
 	custom_palettes_right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_top_wrap.add_child(custom_palettes_right)
 	_build_right_inspector()
@@ -423,17 +461,26 @@ func _ready() -> void:
 	right_bottom_host.visible = false
 	right_vsplit.add_child(right_bottom_host)
 
-	# Register panels & dock zones with DockLayout (single source of truth)
+	# 3. BOTTOM STATUS BAR + COLLAPSIBLE DIAGNOSTICS DRAWER + BOTTOM USER PALETTES
+	workspace_palettes_bottom.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root_col.add_child(workspace_palettes_bottom)
+	custom_palettes_bottom.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root_col.add_child(custom_palettes_bottom)
+	_build_bottom_bar(root_col, colors)
+
+	# Register ALL 11 panels & ALL dock zones with DockLayout (single source of truth)
 	dock_layout.register_zone_host(DockLayout.ZONE_LEFT_TOP, left_tabs)
 	dock_layout.register_zone_host(DockLayout.ZONE_LEFT_BOTTOM, left_bottom_host)
 	dock_layout.register_zone_host(DockLayout.ZONE_CENTER_PRIMARY, views)
 	dock_layout.register_zone_host(DockLayout.ZONE_CENTER_SECONDARY, views)
 	dock_layout.register_zone_host(DockLayout.ZONE_RIGHT_TOP, right_top_wrap)
 	dock_layout.register_zone_host(DockLayout.ZONE_RIGHT_BOTTOM, right_bottom_host)
+	dock_layout.register_zone_host(DockLayout.ZONE_BOTTOM, bottom_drawer_host)
 	dock_layout.register_panel("scene", "Scene Tree", scene_tree, DockLayout.ZONE_LEFT_TOP)
 	dock_layout.register_panel("layers", "Layers", layers_scroll, DockLayout.ZONE_LEFT_TOP)
 	dock_layout.register_panel("assets", "Object Browser", object_browser, DockLayout.ZONE_LEFT_TOP)
 	dock_layout.register_panel("tools", "Tools", tools_panel, DockLayout.ZONE_LEFT_TOP)
+	dock_layout.register_panel("textures", "Textures (0–15)", textures_panel, DockLayout.ZONE_LEFT_TOP)
 	dock_layout.register_panel("viewport3d", "3D Viewport", scene_dock_box, DockLayout.ZONE_CENTER_PRIMARY)
 	dock_layout.register_panel("viewport2d", "2D Top View", top_dock_box, DockLayout.ZONE_CENTER_SECONDARY)
 	dock_layout.register_panel("attributes", "Attributes", attributes_inspector, DockLayout.ZONE_RIGHT_TOP)
@@ -441,12 +488,11 @@ func _ready() -> void:
 	dock_layout.register_panel("shader", "Shader Graph", shader_studio, DockLayout.ZONE_CENTER_PRIMARY)
 	dock_layout.register_panel("diagnostics", "Diagnostics", diagnostics_drawer, DockLayout.ZONE_BOTTOM)
 
-	# 3. BOTTOM STATUS BAR + COLLAPSIBLE DIAGNOSTICS DRAWER + BOTTOM USER PALETTES
-	custom_palettes_bottom.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	root_col.add_child(custom_palettes_bottom)
-	_build_bottom_bar(root_col, colors)
+	# Live magnetic drop overlay (topmost non-blocking CanvasItem)
+	dock_drop_overlay.palette = colors
+	add_child(dock_drop_overlay)
 
-	# 4. ALLOWED OS / TRANSIENT DIALOGS (FileDialogs, destructive confirm, autosave recover, hotkeys)
+	# 4. ALLOWED OS / TRANSIENT DIALOGS (FileDialogs, destructive confirm, close confirm, autosave recover, hotkeys)
 	_build_allowed_dialogs()
 
 	# 5. WIRE ALL TOOL SIGNALS & WORKSPACE STATE
@@ -475,9 +521,12 @@ func _ready() -> void:
 	rebuild_custom_palettes()
 	_bind_all_collapsible_sections()
 	_apply_workspace_layout()
+	_sync_left_dock_bar()
 	_applying_layout = false
 	resized.connect(_on_editor_resized)
 
+	var saved_grid_step := int(settings.get_value("view", "wire_grid_step", 4))
+	set_wire_grid_step(saved_grid_step, false)
 	camera_profile = String(settings.get_value("camera", "profile", "orbit"))
 	if not (camera_profile in ["orbit", "rts", "fly"]):
 		camera_profile = "orbit"
@@ -508,6 +557,8 @@ func _build_top_bar(parent: Control) -> void:
 		["---", Callable()],
 		["Target Profile & Mods", func(): open_target_profile(0)],
 		["Settings & Theme", show_playtest_setup],
+		["---", Callable()],
+		["Exit (Ctrl+Q)", request_quit],
 	])
 	_add_menu(bar, "Edit", [
 		["Undo (Ctrl+Z)", func(): if document != null: document.undo(); sync_actions()],
@@ -522,6 +573,12 @@ func _build_top_bar(parent: Control) -> void:
 		["Dock 2D Under Attributes (Right-Bottom)", func(): set_2d_dock_placement(DockLayout.PLACEMENT_2D_UNDER_ATTRIBUTES)],
 		["Dock 2D Under Left Dock", func(): set_2d_dock_placement(DockLayout.PLACEMENT_2D_UNDER_LEFT)],
 		["---", Callable()],
+		["Undock / Float 3D Viewport", func(): float_dock_panel("viewport3d")],
+		["Undock / Float 2D Top View", func(): float_dock_panel("viewport2d")],
+		["Undock / Float Attributes", func(): float_dock_panel("attributes")],
+		["Undock / Float Textures (0–15)", func(): float_dock_panel("textures")],
+		["Undock / Float Diagnostics", func(): float_dock_panel("diagnostics")],
+		["---", Callable()],
 		["3D Viewport Only", func(): set_center_mode(WorkspaceState.CenterMode.VIEW_3D)],
 		["2D Top View Only", func(): set_center_mode(WorkspaceState.CenterMode.VIEW_2D)],
 		["Node Graph Workspace", open_studio],
@@ -531,10 +588,11 @@ func _build_top_bar(parent: Control) -> void:
 		["Toggle Right Inspector (Attributes)", toggle_right_dock],
 		["Toggle Diagnostics Drawer", toggle_diagnostics_drawer],
 		["Fullscreen Viewport (F11)", toggle_fullscreen_viewport],
-		["Reset Workspace Layout", reset_workspace_layout],
+		["Reset All Docks / Workspace Layout", reset_workspace_layout],
 	])
 	_add_menu(bar, "Terrain", [
 		["Terrain Brush (Alt+H)", activate_terrain_brush],
+		["Terrain Textures (0–15)", open_textures_panel],
 		["Slope Studio", open_slope_studio],
 		["Shape Terrain", open_terrain_tools],
 		["Procedural Layers / Nodes", open_studio],
@@ -558,16 +616,22 @@ func _build_top_bar(parent: Control) -> void:
 		["Water Editor", toggle_water_edit],
 	])
 	_add_menu(bar, "Tools", [
+		["Toggle Edit Palettes Mode", func(): set_palette_edit_mode(not palette_edit_mode)],
 		["Palette Manager (Custom Toolbars)", open_palette_manager],
 		["Target Profile & Mods", func(): open_target_profile(0)],
 		["Settings & Wintage Theme", show_playtest_setup],
 		["Hotkeys (F1)", func(): Wintage.popup_fit(keys_dialog, 420)],
 	])
 
+	var spacer_left := Control.new()
+	spacer_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer_left.size_flags_stretch_ratio = 0.6
+	bar.add_child(spacer_left)
+
 	var sep1 := VSeparator.new()
 	bar.add_child(sep1)
 
-	# Frequent actions (always single row)
+	# Frequent actions (evenly centered between Menus and Right Controls)
 	toolbar_buttons.append(add_button(bar, "Open", open_dialog.popup_centered_ratio.bind(0.72), "Open a BZN map or BZMAG project", KEY_O))
 	save_button = add_button(bar, "Save", request_save, "Create a .bzmag project snapshot", KEY_S)
 	toolbar_buttons.append(save_button)
@@ -580,12 +644,13 @@ func _build_top_bar(parent: Control) -> void:
 	playtest_button = add_button(bar, "Playtest", playtest, "Launch Battlezone with the current edits (F5)")
 	toolbar_buttons.append(playtest_button)
 
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bar.add_child(spacer)
+	var spacer_right := Control.new()
+	spacer_right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer_right.size_flags_stretch_ratio = 1.0
+	bar.add_child(spacer_right)
 
-	# Workspace Layout Preset selector
-	preset_select.custom_minimum_size.x = 114
+	# Workspace Layout Preset selector + Palette Edit toggle + Command Search
+	preset_select.custom_minimum_size.x = 110
 	preset_select.tooltip_text = "Switch workspace layout preset"
 	for pid in [
 		WorkspaceState.LayoutPreset.DEFAULT,
@@ -600,6 +665,12 @@ func _build_top_bar(parent: Control) -> void:
 	preset_select.item_selected.connect(_on_preset_dropdown_selected)
 	bar.add_child(preset_select)
 
+	palette_edit_btn.text = "Edit UI"
+	palette_edit_btn.toggle_mode = true
+	palette_edit_btn.tooltip_text = "Cinema 4D Edit Palettes Mode: drag '::' to move strips, drag buttons to reorder, remove/add buttons"
+	palette_edit_btn.toggled.connect(func(on: bool): set_palette_edit_mode(on))
+	bar.add_child(palette_edit_btn)
+
 	tool_search.placeholder_text = "Find tool…"
 	tool_search.custom_minimum_size.x = 96
 	tool_search.tooltip_text = "Filter commands and tools by name or hint (Enter triggers first match)"
@@ -608,29 +679,56 @@ func _build_top_bar(parent: Control) -> void:
 	bar.add_child(tool_search)
 
 
-## Primary tool shelf: the basic authoring tools are visible without opening the
-## Tools palette. Every button calls the same editor action and the pressed state is
-## derived from WorkspaceState.Tool, so there is exactly one tool truth.
+## Primary tool shelf + instant reference-like Surface/Sculpt draggable palettes side-by-side
+## evenly filling the top workspace band. Every button drives the exact same WorkspaceState.Tool.
 func _build_tool_shelf(parent: Control) -> void:
+	var tool_band := HBoxContainer.new()
+	tool_band.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tool_band.add_theme_constant_override("separation", 6)
+	parent.add_child(tool_band)
+
 	tool_shelf = HFlowContainer.new()
 	tool_shelf.name = "PrimaryToolShelf"
+	tool_shelf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tool_shelf.size_flags_stretch_ratio = 1.0
 	tool_shelf.add_theme_constant_override("separation", 3)
-	# HFlowContainer wraps the tools onto a second row at narrow widths instead of
-	# clipping or shrinking them into unreadable slivers.
 	tool_shelf.add_theme_constant_override("h_separation", 3)
-	tool_shelf.add_theme_constant_override("v_separation", 3)
-	parent.add_child(tool_shelf)
+	tool_shelf.add_theme_constant_override("v_separation", 2)
+	tool_band.add_child(tool_shelf)
 	var caption := Label.new()
 	caption.text = "Tools"
 	caption.tooltip_text = "Primary authoring tools — the same WorkspaceState as the Tools palette and menus"
 	tool_shelf.add_child(caption)
 	_add_shelf_tool("brush", "Brush", "Terrain brush: paint height, color or tiles (Alt+H)", activate_terrain_brush)
 	_add_shelf_tool("shape", "Shape", "Slope Studio: exact-angle ramps, terraces and shapes", open_slope_studio)
-	_add_shelf_tool("select", "Sel/Move", "Select and move native objects (Move Obj); Alt+LMB rotates", func(): _toggle_move_objects(true))
+	_add_shelf_tool("select", "Sel/Move", "Select and move native objects (Move Obj); Ctrl+LMB or Alt+LMB rotates", func(): _toggle_move_objects(true))
 	_add_shelf_tool("place", "Place", "Object Browser: click an asset to arm verified native placement", open_object_browser)
 	_add_shelf_tool("path", "Path", "Move AI path points in 2D/3D", func(): _toggle_move_paths(true))
 	_add_shelf_tool("water", "Water", "Paint native water coverage and edit layer elevations", toggle_water_edit)
 	_add_shelf_tool("nodes", "Nodes", "Procedural Node Graph workspace", open_studio)
+
+	workspace_palettes_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	workspace_palettes_top.size_flags_stretch_ratio = 1.45
+	tool_band.add_child(workspace_palettes_top)
+
+
+func _build_palette_edit_banner(parent: Control) -> void:
+	palette_edit_banner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	palette_edit_banner.visible = false
+	var row := HBoxContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 6)
+	palette_edit_banner.add_child(row)
+	var lbl := Label.new()
+	lbl.text = "EDIT PALETTES MODE — Drag '::' to move groups (Top/Left/Right/Bottom), drag buttons to reorder, click 'x' to remove, '+ Add' to insert"
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	row.add_child(lbl)
+	add_button(row, "+ New Palette", _create_quick_custom_palette, "Create a new custom command palette")
+	add_button(row, "Palette Manager", open_palette_manager, "Open full Palette Manager in Attributes")
+	add_button(row, "Reset Palettes", _reset_all_palettes, "Restore built-in and custom palettes to defaults")
+	add_button(row, "Done", func(): set_palette_edit_mode(false), "Exit Edit Palettes Mode")
+	parent.add_child(palette_edit_banner)
 
 
 func _add_shelf_tool(id: String, label: String, tooltip: String, action: Callable) -> void:
@@ -735,10 +833,133 @@ func save_favorites(list: Array[String]) -> void:
 	store.set_value("favorites", "paths", list)
 	store.save(settings_path)
 	refresh_favorites_ui()
+	sync_dialog_favorites(open_dialog)
+	sync_dialog_favorites(save_dialog)
+
+
+func sync_dialog_favorites(dialog: FileDialog) -> void:
+	if dialog == null or dialog.use_native_dialog:
+		return
+	var packed := PackedStringArray()
+	for p: String in get_favorites():
+		packed.append(p)
+	dialog.set_favorite_list(packed)
+
+
+func _find_favorites_header_and_list(node: Node) -> Dictionary:
+	if node is Label and String((node as Label).text).to_lower().begins_with("favorites"):
+		var hdr := node.get_parent()
+		var section := hdr.get_parent() if hdr != null else null
+		var fav_list: ItemList = null
+		if section != null:
+			for sib in section.get_children(true):
+				if sib is ItemList:
+					fav_list = sib as ItemList
+					break
+		return {"header": hdr, "list": fav_list}
+	for ch in node.get_children(true):
+		var found := _find_favorites_header_and_list(ch)
+		if not found.is_empty():
+			return found
+	return {}
+
+
+func _find_favorite_star_button(node: Node) -> Button:
+	if node is Button and String((node as Button).tooltip_text).to_lower().contains("favorite current folder"):
+		return node as Button
+	for ch in node.get_children(true):
+		var found := _find_favorite_star_button(ch)
+		if found != null:
+			return found
+	return null
+
+
+func _enhance_file_dialog_favorites(dialog: FileDialog) -> void:
+	if dialog == null or dialog.use_native_dialog:
+		return
+	if dialog.has_meta("_bzmag_fav_enhanced"):
+		return
+	dialog.set_meta("_bzmag_fav_enhanced", true)
+	dialog.about_to_popup.connect(func(): sync_dialog_favorites(dialog))
+	var star_btn := _find_favorite_star_button(dialog.get_vbox())
+	if star_btn != null:
+		star_btn.pressed.connect(func():
+			var synced: Array[String] = []
+			for entry in dialog.get_favorite_list():
+				var n := _norm_fav_path(String(entry))
+				if not n.is_empty() and not synced.has(n):
+					synced.append(n)
+			while synced.size() > FAVORITES_MAX:
+				synced.pop_front()
+			save_favorites(synced), CONNECT_DEFERRED)
+	var found := _find_favorites_header_and_list(dialog.get_vbox())
+	var hdr: Node = found.get("header", null)
+	var fav_list: ItemList = found.get("list", null) as ItemList
+	var remove_selected_in_dialog := func() -> void:
+		var list_paths := Array(dialog.get_favorite_list())
+		var target := ""
+		if fav_list != null:
+			var sel := fav_list.get_selected_items()
+			if not sel.is_empty():
+				var idx: int = sel[0]
+				if idx >= 0 and idx < list_paths.size():
+					target = String(list_paths[idx])
+				else:
+					target = String(fav_list.get_item_tooltip(idx))
+					if target.is_empty():
+						target = String(fav_list.get_item_text(idx))
+		if target.is_empty():
+			target = selected_favorite()
+		if target.is_empty():
+			return
+		var removed := remove_favorite(target)
+		if not removed:
+			# Also prune directly from Godot's FileDialog list if present there
+			var cleaned := PackedStringArray()
+			var norm_t := _norm_fav_path(target)
+			for entry in dialog.get_favorite_list():
+				if _norm_fav_path(String(entry)) != norm_t:
+					cleaned.append(String(entry))
+			dialog.set_favorite_list(cleaned)
+		report("Removed favorite folder '%s' from list. Folder and files on disk untouched." % target)
+	if hdr is HBoxContainer:
+		var rm_btn := Button.new()
+		rm_btn.name = "RemoveFavoriteButton"
+		rm_btn.text = "×"
+		rm_btn.custom_minimum_size = Vector2(24, 0)
+		rm_btn.tooltip_text = "Remove selected favorite from list (never deletes files on disk)"
+		rm_btn.pressed.connect(remove_selected_in_dialog)
+		(hdr as HBoxContainer).add_child(rm_btn)
+	if fav_list != null:
+		var ctx := PopupMenu.new()
+		ctx.add_item("Remove from Favorites", 1)
+		ctx.id_pressed.connect(func(id: int):
+			if id == 1:
+				remove_selected_in_dialog.call())
+		fav_list.add_child(ctx)
+		fav_list.gui_input.connect(func(ev: InputEvent):
+			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT:
+				var item_idx := fav_list.get_item_at_position(ev.position, true)
+				if item_idx >= 0:
+					fav_list.select(item_idx)
+					ctx.position = DisplayServer.mouse_get_position()
+					ctx.popup()
+					fav_list.accept_event()
+			elif ev is InputEventKey and ev.pressed and ev.keycode == KEY_DELETE:
+				remove_selected_in_dialog.call()
+				fav_list.accept_event())
+	sync_dialog_favorites(dialog)
+
+
+func _norm_fav_path(folder: String) -> String:
+	var p := folder.strip_edges().replace("\\", "/")
+	while p.ends_with("/") and p.length() > 3:
+		p = p.substr(0, p.length() - 1)
+	return p
 
 
 func add_favorite(folder: String) -> bool:
-	var path := folder.strip_edges().replace("\\", "/")
+	var path := _norm_fav_path(folder)
 	if path.is_empty():
 		return false
 	var list := get_favorites()
@@ -752,11 +973,16 @@ func add_favorite(folder: String) -> bool:
 
 
 func remove_favorite(folder: String) -> bool:
-	var path := folder.strip_edges().replace("\\", "/")
+	var path := _norm_fav_path(folder)
 	var list := get_favorites()
-	if not list.has(path):
+	var idx := -1
+	for i in list.size():
+		if _norm_fav_path(list[i]) == path:
+			idx = i
+			break
+	if idx < 0:
 		return false
-	list.erase(path)
+	list.remove_at(idx)
 	save_favorites(list)
 	# Explicitly no DirAccess.remove_absolute, no DirAccess.remove, no OS call here.
 	return true
@@ -829,10 +1055,20 @@ func _build_left_dock() -> void:
 	left_dock.custom_minimum_size.x = 204
 	left_dock.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
+	var left_col := VBoxContainer.new()
+	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_col.add_theme_constant_override("separation", 2)
+	left_dock.add_child(left_col)
+
+	left_dock_bar = DockPanelBar.new("scene", "Scene Tree")
+	_connect_panel_bar(left_dock_bar)
+	left_col.add_child(left_dock_bar)
+
 	left_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left_tabs.tab_changed.connect(_on_left_tab_changed)
-	left_dock.add_child(left_tabs)
+	left_col.add_child(left_tabs)
 
 	scene_tree.name = "Scene"
 	left_tabs.add_child(scene_tree)
@@ -847,6 +1083,8 @@ func _build_left_dock() -> void:
 	tools_panel.name = "Tools"
 	left_tabs.add_child(tools_panel)
 	tools_panel.ensure_built()
+	textures_panel.name = "Textures"
+	left_tabs.add_child(textures_panel)
 
 	# Bind legacy button references to the docked ToolsPanel buttons so existing
 	# callers & filter_toolbar() work seamlessly without modal clutter.
@@ -921,7 +1159,12 @@ func _build_center_workspace(center: VBoxContainer, colors: Dictionary) -> void:
 	scene_dock_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scene_dock_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scene_dock_box.size_flags_stretch_ratio = 2.1
+	scene_dock_box.add_theme_constant_override("separation", 2)
 	views.add_child(scene_dock_box)
+	var vp3d_bar := DockPanelBar.new("viewport3d", "3D Viewport")
+	_connect_panel_bar(vp3d_bar)
+	panel_dock_bars["viewport3d"] = vp3d_bar
+	scene_dock_box.add_child(vp3d_bar)
 	scene_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scene_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scene_dock_box.add_child(scene_view)
@@ -938,15 +1181,16 @@ func _build_center_workspace(center: VBoxContainer, colors: Dictionary) -> void:
 	top_dock_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_dock_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	top_dock_box.size_flags_stretch_ratio = 1.0
+	top_dock_box.add_theme_constant_override("separation", 2)
 	views.add_child(top_dock_box)
-	top_dock_header.add_theme_constant_override("separation", 4)
-	var td_lbl := Label.new()
-	td_lbl.text = "2D View"
-	td_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_dock_header.add_child(td_lbl)
+	top_dock_header.add_theme_constant_override("separation", 3)
+	var vp2d_bar := DockPanelBar.new("viewport2d", "2D View")
+	_connect_panel_bar(vp2d_bar)
+	panel_dock_bars["viewport2d"] = vp2d_bar
+	top_dock_header.add_child(vp2d_bar)
 	top_dock_picker.fit_to_longest_item = false
 	top_dock_picker.clip_text = true
-	top_dock_picker.custom_minimum_size.x = 116
+	top_dock_picker.custom_minimum_size.x = 104
 	top_dock_picker.tooltip_text = "Dock the 2D Top View in the center, below 3D, under Attributes, or under the Left Dock (single window, no viewport duplication)"
 	for spec in [
 		[DockLayout.PLACEMENT_2D_CENTER_RIGHT, "Right of 3D"],
@@ -975,10 +1219,20 @@ func _build_center_workspace(center: VBoxContainer, colors: Dictionary) -> void:
 	# Central Node Graph Workspace (hidden unless CenterMode.NODES)
 	studio.hide()
 	center.add_child(studio)
+	var nodes_bar := DockPanelBar.new("nodes", "Node Graph")
+	_connect_panel_bar(nodes_bar)
+	panel_dock_bars["nodes"] = nodes_bar
+	studio.add_child(nodes_bar)
+	studio.move_child(nodes_bar, 0)
 
 	# Central Procedural Terrain Shader Graph Studio (hidden unless CenterMode.SHADER_GRAPH)
 	shader_studio.hide()
 	center.add_child(shader_studio)
+	var shader_bar := DockPanelBar.new("shader", "Shader Graph")
+	_connect_panel_bar(shader_bar)
+	panel_dock_bars["shader"] = shader_bar
+	shader_studio.add_child(shader_bar)
+	shader_studio.move_child(shader_bar, 0)
 
 	# Embedded New Map Workspace page (hidden unless CenterMode.NEW_MAP)
 	new_map_wizard.hide()
@@ -1091,10 +1345,13 @@ func _build_right_inspector() -> void:
 
 
 func _build_bottom_bar(parent: Control, colors: Dictionary) -> void:
+	bottom_drawer_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom_drawer_host.add_theme_constant_override("separation", 2)
+	parent.add_child(bottom_drawer_host)
 	diagnostics_drawer.custom_minimum_size.y = 88
 	diagnostics_drawer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	diagnostics_drawer.hide()
-	parent.add_child(diagnostics_drawer)
+	bottom_drawer_host.add_child(diagnostics_drawer)
 
 	var bar := HBoxContainer.new()
 	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1130,16 +1387,22 @@ func _build_bottom_bar(parent: Control, colors: Dictionary) -> void:
 
 	diagnostics_button.text = "Log"
 	diagnostics_button.toggle_mode = true
-	diagnostics_button.tooltip_text = "Show/hide collapsible Diagnostics & Log drawer"
+	diagnostics_button.tooltip_text = "Show/hide collapsible Diagnostics & Log drawer (Right-click to undock)"
 	diagnostics_button.toggled.connect(func(on: bool):
 		workspace_state.set_dock_visibility(workspace_state.left_dock_visible, workspace_state.right_dock_visible, on)
 		_save_workspace_layout())
+	diagnostics_button.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT:
+			float_dock_panel("diagnostics")
+			diagnostics_button.accept_event())
 	bar.add_child(diagnostics_button)
 
 
 func _build_allowed_dialogs() -> void:
 	setup_dialog(open_dialog, FileDialog.FILE_MODE_OPEN_FILE, ["*.bzn ; Battlezone mission", "*.bzmag ; BZMAG project"])
 	open_dialog.file_selected.connect(request_open)
+	_build_favorites_row(open_dialog.get_vbox())
+	_enhance_file_dialog_favorites(open_dialog)
 	setup_dialog(blank_dialog, FileDialog.FILE_MODE_OPEN_FILE, ["*.bzn ; Blank Battlezone mission"])
 	blank_dialog.title = "Choose a blank BZN without terrain"
 	blank_dialog.file_selected.connect(choose_blank_mission)
@@ -1151,6 +1414,8 @@ func _build_allowed_dialogs() -> void:
 	flat_output_dialog.dir_selected.connect(create_flat_map)
 	setup_dialog(save_dialog, FileDialog.FILE_MODE_SAVE_FILE, ["*.bzmag ; BZMAG project"])
 	save_dialog.file_selected.connect(save_project)
+	save_dialog.canceled.connect(func(): _quit_after_save = false)
+	_enhance_file_dialog_favorites(save_dialog)
 	setup_dialog(export_dialog, FileDialog.FILE_MODE_OPEN_DIR, [])
 	export_dialog.dir_selected.connect(export_package)
 
@@ -1169,6 +1434,31 @@ func _build_allowed_dialogs() -> void:
 	add_child(confirmation)
 	confirmation.confirmed.connect(func(): open_map(pending_path, recovered_draft))
 
+	close_confirm_dialog.title = "Unsaved Changes"
+	close_confirm_dialog.dialog_text = "You have unsaved changes. Save project before exiting?"
+	close_confirm_dialog.ok_button_text = "Save & Exit"
+	close_confirm_dialog.add_button("Discard & Exit", false, "discard_exit")
+	add_child(close_confirm_dialog)
+	close_confirm_dialog.confirmed.connect(func():
+		_quit_after_save = true
+		request_save())
+	close_confirm_dialog.custom_action.connect(func(act: StringName):
+		if String(act) == "discard_exit":
+			_quit_after_save = false
+			close_confirm_dialog.hide()
+			get_tree().quit(0))
+	close_confirm_dialog.canceled.connect(func(): _quit_after_save = false)
+
+	palette_add_dialog.title = "Add Command to Palette"
+	palette_add_dialog.min_size = Vector2i(360, 320)
+	palette_add_dialog.ok_button_text = "Add Command"
+	palette_add_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	palette_add_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	palette_add_list.item_activated.connect(func(_idx: int): _commit_palette_add_command())
+	palette_add_dialog.add_child(palette_add_list)
+	palette_add_dialog.confirmed.connect(_commit_palette_add_command)
+	add_child(palette_add_dialog)
+
 	draft_save_dialog.title = "Uncommitted Node Graph Draft"
 	draft_save_dialog.dialog_text = "Procedural Node Graph has uncommitted draft edits. Commit them to the layer stack before saving the .bzmag project?"
 	draft_save_dialog.ok_button_text = "Commit Layers & Save"
@@ -1186,7 +1476,7 @@ func _build_allowed_dialogs() -> void:
 			_open_save_dialog())
 
 	keys_dialog.title = "Editor Hotkeys"
-	keys_dialog.dialog_text = "CAMERA\nW/S/A/D  Move the 3D camera — ground-plane pan, Fly in flight mode\nQ/E  Fly down / up (Fly profile only)\nF  Toggle Fly profile\nRMB drag  Orbit (Alt+RMB when RMB=Background paint is on) · MMB drag  Pan · Wheel  Zoom\nInsert  Reset view: top, map centred\nAlt+B  Back: restore the previous camera view\nF11  Fullscreen Viewport toggle\n\nTERRAIN\nLMB  Foreground paint · RMB  Background paint when 'RMB = Background' is checked\nShift+1–6  Brush size\nShift+Q/W/E/R  Square / Circle / Cone / Bell\nShift+Z/X/C/V  Pressure 10 / 20 / 50 / 100%\nShift+A/S/D/F/G  Paint / Spray / Raise / Blend / Pick\nAlt+H  Terrain Brush\n\nGENERAL\nF5  Playtest\nCtrl+O/S/Z/Y  Open / Save Project / Undo / Redo\n\nMMB over Slider  Houdini Value Ladder\n\nMove Points tool: Drag point · Shift+click append · Delete remove · Esc cancel\nMove Object tool: Drag object · Ctrl+click multi-select · Shift+LMB 90° snap rotate · Alt+LMB smooth rotate · Shift+Alt+LMB 90° rotate · RMB or Esc cancels · [ / ] 15° rotate · Ctrl+D duplicate · Delete remove\n\nInput ownership: while a text or graph field owns the keyboard, camera movement is off."
+	keys_dialog.dialog_text = "CAMERA\nW/S/A/D  Move the 3D camera — ground-plane pan, Fly in flight mode\nQ/E  Fly down / up (Fly profile only)\nF  Toggle Fly profile\nRMB drag  Orbit (Alt+RMB when RMB=Background paint is on) · MMB drag  Pan · Wheel  Zoom\nInsert  Reset view: top, map centred\nAlt+B  Back: restore the previous camera view\nF11  Fullscreen Viewport toggle\n\nTERRAIN\nLMB  Foreground paint · RMB  Background paint when 'RMB = Background' is checked\nShift+1–6  Brush size\nShift+Q/W/E/R  Square / Circle / Cone / Bell\nShift+Z/X/C/V  Pressure 10 / 20 / 50 / 100%\nShift+A/S/D/F/G  Paint / Spray / Raise / Blend / Pick\nAlt+H  Terrain Brush\n\nGENERAL\nF5  Playtest\nCtrl+O/S/Z/Y/Q  Open / Save Project / Undo / Redo / Exit\n\nMMB over Slider  Houdini Value Ladder\n\nMove Points tool: Drag point · Shift+click append · Delete remove · Esc cancel\nMove Object tool: Drag object · Ctrl+LMB hold/drag smooth rotate (Ctrl+Shift 90° snap) · Ctrl+click (stationary) multi-select · Alt+LMB smooth rotate · Shift+LMB 90° snap rotate · RMB or Esc cancels · [ / ] 15° rotate · Ctrl+D duplicate · Delete remove\n\nInput ownership: while a text or graph field owns the keyboard, camera movement is off."
 	add_child(keys_dialog)
 
 	recover_dialog.title = "Recover autosave"
@@ -1214,6 +1504,36 @@ func _wire_workspace_signals() -> void:
 	attributes_inspector.close_requested.connect(func():
 		workspace_state.set_dock_visibility(workspace_state.left_dock_visible, false, workspace_state.bottom_log_visible)
 		_save_workspace_layout())
+	attributes_inspector.float_requested.connect(func(): float_dock_panel("attributes"))
+	attributes_inspector.dock_zone_requested.connect(func(z: String): dock_panel_to_zone("attributes", z))
+	attributes_inspector.reset_layout_requested.connect(reset_workspace_layout)
+	attributes_inspector.drag_started.connect(_on_panel_drag_started)
+	attributes_inspector.drag_moved.connect(_on_panel_drag_moved)
+	attributes_inspector.drag_ended.connect(_on_panel_drag_ended)
+
+	for zone_host: PaletteDockZone in [workspace_palettes_top, workspace_palettes_left, workspace_palettes_right, workspace_palettes_bottom]:
+		zone_host.palette_dropped_in_zone.connect(func(pid: String, dz: String):
+			move_any_palette_to_dock(pid, dz))
+
+	dock_layout.layout_mutated.connect(func(msg: String):
+		if not _applying_layout:
+			_apply_workspace_layout()
+			_save_workspace_layout()
+			if not msg.is_empty():
+				report(msg))
+
+	textures_panel.slot_picked.connect(_on_textures_panel_slot_picked)
+	textures_panel.lane_picked.connect(func(lane: int):
+		brush_panel.texture_lane.value = lane
+		brush_panel.update_buttons()
+		textures_panel.sync_brush_state(int(brush_panel.texture_slot.value), int(brush_panel.bg_texture_slot.value), lane))
+	textures_panel.load_textures_requested.connect(func():
+		if document != null:
+			texture_button.set_pressed_no_signal(true)
+			toggle_textures())
+	textures_panel.slot_texture_changed.connect(func(_slot: int, _fname: String):
+		_on_document_tile_textures_changed())
+	textures_panel.status_message.connect(report)
 
 	tools_panel.tool_action_triggered.connect(_on_tool_panel_action)
 	scene_tree.item_selected_kind.connect(_on_scene_tree_selected)
@@ -1620,21 +1940,21 @@ func _on_center_mode_changed(mode_id: int) -> void:
 	var is_vp := mode_id in [WorkspaceState.CenterMode.SPLIT_3D_2D, WorkspaceState.CenterMode.VIEW_3D, WorkspaceState.CenterMode.VIEW_2D]
 	views.visible = is_vp
 	viewport_bar.visible = is_vp
-	scene_dock_box.visible = mode_id in [WorkspaceState.CenterMode.SPLIT_3D_2D, WorkspaceState.CenterMode.VIEW_3D]
+	scene_dock_box.visible = dock_layout.is_panel_floating("viewport3d") or (mode_id in [WorkspaceState.CenterMode.SPLIT_3D_2D, WorkspaceState.CenterMode.VIEW_3D])
 	var show_2d := mode_id in [WorkspaceState.CenterMode.SPLIT_3D_2D, WorkspaceState.CenterMode.VIEW_2D]
-	if mode_id == WorkspaceState.CenterMode.VIEW_2D:
+	if mode_id == WorkspaceState.CenterMode.VIEW_2D and not dock_layout.is_panel_floating("viewport2d"):
 		# 2D-only center mode keeps 2D full-center while preserving the dock preference for SPLIT_3D_2D
 		if top_dock_box.get_parent() != views:
 			if top_dock_box.get_parent() != null:
 				top_dock_box.get_parent().remove_child(top_dock_box)
 			views.add_child(top_dock_box)
 		top_dock_box.visible = true
-		right_bottom_host.visible = false
-		left_bottom_host.visible = false
+		right_bottom_host.visible = DockLayout._has_visible_child(right_bottom_host)
+		left_bottom_host.visible = DockLayout._has_visible_child(left_bottom_host)
 	else:
 		dock_layout.apply_2d_host(top_dock_box, views, right_bottom_host, left_bottom_host, show_2d)
-	studio.visible = (mode_id == WorkspaceState.CenterMode.NODES)
-	shader_studio.visible = (mode_id == WorkspaceState.CenterMode.SHADER_GRAPH)
+	studio.visible = dock_layout.is_panel_floating("nodes") or (mode_id == WorkspaceState.CenterMode.NODES)
+	shader_studio.visible = dock_layout.is_panel_floating("shader") or (mode_id == WorkspaceState.CenterMode.SHADER_GRAPH)
 	new_map_wizard.visible = (mode_id == WorkspaceState.CenterMode.NEW_MAP)
 	playtest_dialog.visible = (mode_id == WorkspaceState.CenterMode.SETTINGS)
 	for mid_v in center_mode_buttons:
@@ -1644,17 +1964,55 @@ func _on_center_mode_changed(mode_id: int) -> void:
 	sync_actions()
 
 
+func _sync_left_dock_bar() -> void:
+	if left_dock_bar == null or left_tabs.get_tab_count() == 0:
+		return
+	var ctrl: Control = left_tabs.get_current_tab_control()
+	var pid := "scene"
+	var ptitle := "Scene Tree"
+	if ctrl == scene_tree:
+		pid = "scene"
+		ptitle = "Scene Tree"
+	elif ctrl == layers_scroll:
+		pid = "layers"
+		ptitle = "Layers"
+	elif ctrl == object_browser:
+		pid = "assets"
+		ptitle = "Object Browser"
+	elif ctrl == tools_panel:
+		pid = "tools"
+		ptitle = "Tools"
+	elif ctrl == textures_panel:
+		pid = "textures"
+		ptitle = "Textures (0–15)"
+	else:
+		for candidate_pid: String in dock_layout.panel_order:
+			var rec: Dictionary = dock_layout.panels[candidate_pid]
+			if rec["control"] == ctrl:
+				pid = candidate_pid
+				ptitle = String(rec["title"])
+				break
+	left_dock_bar.panel_id = pid
+	left_dock_bar.set_title_text(ptitle)
+
+
 func _on_left_tab_changed(tab_idx: int) -> void:
 	if _applying_layout:
 		return
 	workspace_state.set_left_tab(tab_idx, false)
-	if tab_idx == WorkspaceState.LeftTab.ASSETS and document != null:
+	_sync_left_dock_bar()
+	var cur := left_tabs.get_tab_control(tab_idx) if tab_idx >= 0 and tab_idx < left_tabs.get_tab_count() else null
+	if cur == object_browser and document != null:
+		_ensure_game_dir_discovered()
 		var game := game_path.text.strip_edges()
 		var vrv := vrv_path.text.strip_edges()
 		object_browser.begin(document, mod_registry, game, vrv, asset_adapter())
 		workspace_state.set_inspector_context(WorkspaceState.InspectorContext.OBJECT_BROWSER)
-	elif tab_idx == WorkspaceState.LeftTab.LAYERS and document != null:
+	elif cur == layers_scroll and document != null:
 		layers_panel.refresh()
+	elif cur == textures_panel and document != null:
+		_populate_available_textures()
+		textures_panel.refresh()
 	_save_workspace_layout()
 
 
@@ -1663,6 +2021,65 @@ func _on_state_left_tab_changed(tab_idx: int) -> void:
 		_applying_layout = true
 		left_tabs.current_tab = tab_idx
 		_applying_layout = false
+	_sync_left_dock_bar()
+
+
+func open_textures_panel() -> void:
+	if not dock_layout.is_panel_floating("textures"):
+		var t_idx := left_tabs.get_tab_idx_from_control(textures_panel)
+		if t_idx >= 0:
+			workspace_state.set_left_tab(t_idx, true)
+			left_tabs.current_tab = t_idx
+	if document != null:
+		_populate_available_textures()
+		textures_panel.bind_document(document, textures_panel._slot_images)
+		textures_panel.sync_brush_state(int(brush_panel.texture_slot.value), int(brush_panel.bg_texture_slot.value), int(brush_panel.texture_lane.value))
+	_sync_left_dock_bar()
+
+
+func _on_textures_panel_slot_picked(slot: int, background: bool) -> void:
+	if document == null:
+		return
+	brush_panel.surface.select(2)
+	if background:
+		brush_panel.bg_texture_slot.value = slot
+	else:
+		brush_panel.texture_slot.value = slot
+	brush_panel.update_buttons()
+	activate_terrain_brush()
+	textures_panel.sync_brush_state(int(brush_panel.texture_slot.value), int(brush_panel.bg_texture_slot.value), int(brush_panel.texture_lane.value))
+	if not texture_button.button_pressed and FileAccess.file_exists(asset_adapter()) and valid_game(game_path.text.strip_edges()):
+		if not (object_thread != null and object_thread.is_started()):
+			texture_button.set_pressed_no_signal(true)
+			toggle_textures()
+	report("Tile Paint: %s slot #%02d (Lane %d)." % ["BG (RMB)" if background else "FG (LMB)", slot, int(brush_panel.texture_lane.value)])
+
+
+func _populate_available_textures() -> void:
+	if document == null or not textures_panel._available_textures.is_empty():
+		return
+	var game := game_path.text.strip_edges()
+	if not valid_game(game):
+		return
+	var env := mod_registry.resolve_content_environment(document, game, vrv_path.text.strip_edges())
+	var assets := NativeAssets.new()
+	assets.index_game(game, String(env["mapFolder"]), env["linkedFolders"] + env["modAssetRoots"], String(env["modProfile"]))
+	var avail: Array[String] = []
+	for k in assets.index.keys():
+		var name_l := String(k)
+		if name_l.ends_with(".dds") or name_l.ends_with(".tga"):
+			avail.append(name_l)
+	textures_panel.set_available_textures(avail)
+
+
+func _on_document_tile_textures_changed() -> void:
+	if document == null:
+		return
+	textures_panel.refresh()
+	scene_view.tile_material = null
+	if texture_button.button_pressed and not (object_thread != null and object_thread.is_started()):
+		start_asset_scan("textures", texture_button)
+	sync_actions()
 
 
 func _on_preset_dropdown_selected(idx: int) -> void:
@@ -1781,6 +2198,23 @@ func _palettes_store_path() -> String:
 	return settings_path.get_base_dir().path_join("palettes.json")
 
 
+func _select_brush_surface(idx: int) -> void:
+	if document == null:
+		return
+	brush_panel.surface.select(idx)
+	brush_panel.update_buttons()
+	activate_terrain_brush()
+	sync_actions()
+
+
+func _select_brush_mode(mode_idx: int) -> void:
+	if document == null:
+		return
+	brush_panel.set_mode(mode_idx)
+	activate_terrain_brush()
+	sync_actions()
+
+
 func _register_editor_commands() -> void:
 	var has_doc := func() -> bool: return document != null
 	var has_obj := func() -> bool: return document != null and document.object_count() > 0
@@ -1793,18 +2227,27 @@ func _register_editor_commands() -> void:
 	command_registry.register_command("edit.undo", "Undo", "Edit", "Undo last edit", func(): if document != null: document.undo(); sync_actions(), "Ctrl+Z", func() -> bool: return document != null and not document.undo_stack.is_empty())
 	command_registry.register_command("edit.redo", "Redo", "Edit", "Redo last edit", func(): if document != null: document.redo(); sync_actions(), "Ctrl+Y", func() -> bool: return document != null and not document.redo_stack.is_empty())
 	command_registry.register_command("terrain.brush", "Brush", "Terrain", "Terrain Brush (height/color/tile)", activate_terrain_brush, "Alt+H", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.TERRAIN_BRUSH)
+	command_registry.register_command("brush.surface_height", "Height", "Brush", "Paint terrain Height surface directly", _select_brush_surface.bind(0), "", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.TERRAIN_BRUSH and brush_panel.surface.selected == 0)
+	command_registry.register_command("brush.surface_color", "Color", "Brush", "Paint terrain Vertex Color surface directly", _select_brush_surface.bind(1), "", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.TERRAIN_BRUSH and brush_panel.surface.selected == 1)
+	command_registry.register_command("brush.surface_tile", "Tile", "Brush", "Paint terrain Texture Tiles (0–15) directly", _select_brush_surface.bind(2), "", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.TERRAIN_BRUSH and brush_panel.surface.selected == 2)
+	command_registry.register_command("brush.mode_raise", "Raise", "Brush", "Raise terrain height (Shift+D)", _select_brush_mode.bind(BrushPanel.Mode.RAISE), "Shift+D", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.TERRAIN_BRUSH and brush_panel.mode == BrushPanel.Mode.RAISE)
+	command_registry.register_command("brush.mode_lower", "Lower", "Brush", "Lower terrain height", _select_brush_mode.bind(BrushPanel.Mode.LOWER), "", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.TERRAIN_BRUSH and brush_panel.mode == BrushPanel.Mode.LOWER)
+	command_registry.register_command("brush.mode_blend", "Blend", "Brush", "Smooth / blend terrain (Shift+F)", _select_brush_mode.bind(BrushPanel.Mode.BLEND), "Shift+F", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.TERRAIN_BRUSH and brush_panel.mode == BrushPanel.Mode.BLEND)
+	command_registry.register_command("brush.mode_paint", "Paint", "Brush", "Paint exact height/color/tile value (Shift+A)", _select_brush_mode.bind(BrushPanel.Mode.PAINT), "Shift+A", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.TERRAIN_BRUSH and brush_panel.mode == BrushPanel.Mode.PAINT)
+	command_registry.register_command("brush.mode_pick", "Pick", "Brush", "Sample height from terrain (Shift+G)", _select_brush_mode.bind(BrushPanel.Mode.PICK), "Shift+G", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.TERRAIN_BRUSH and brush_panel.mode == BrushPanel.Mode.PICK)
+	command_registry.register_command("terrain.textures", "Tiles 0-15", "Terrain", "Open 16-slot native TRN Textures & Tile Painting panel", open_textures_panel, "", has_doc, func() -> bool: return textures_panel.is_visible_in_tree())
 	command_registry.register_command("terrain.slope", "Slope Studio", "Terrain", "Slope Studio shapes & layers", open_slope_studio, "", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.SLOPE)
 	command_registry.register_command("terrain.shape", "Shape Terrain", "Terrain", "Slope plane, mirror & VRV shape tools", open_terrain_tools, "", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.SHAPE)
 	command_registry.register_command("terrain.nodes", "Node Studio", "Terrain", "Open procedural Node Graph workspace", open_studio, "", has_doc, func() -> bool: return workspace_state.center_mode == WorkspaceState.CenterMode.NODES)
-	command_registry.register_command("terrain.shader", "Shader Graph", "Terrain", "Open Procedural Terrain Shader Graph Studio", func(): open_shader_studio(-1), "", has_doc, func() -> bool: return workspace_state.center_mode == WorkspaceState.CenterMode.SHADER_GRAPH)
+	command_registry.register_command("terrain.shader", "Shader", "Terrain", "Open Procedural Terrain Shader Graph Studio", func(): open_shader_studio(-1), "", has_doc, func() -> bool: return workspace_state.center_mode == WorkspaceState.CenterMode.SHADER_GRAPH)
 	command_registry.register_command("objects.move", "Move Object", "Objects", "Select, move & rotate native objects", func(): _toggle_move_objects(true), "", has_obj, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.OBJECT_MOVE)
 	command_registry.register_command("objects.browser", "Object Browser", "Objects", "Browse & place mod objects", open_object_browser, "", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.OBJECT_PLACE)
-	command_registry.register_command("objects.floor", "Place to Floor", "Objects", "Snap selected object(s) onto terrain surface", func(): object_attributes.place_to_floor(), "", func() -> bool: return document != null and object_tool.selected >= 0)
+	command_registry.register_command("objects.floor", "Floor", "Objects", "Snap selected object(s) onto terrain surface", func(): object_attributes.place_to_floor(), "", func() -> bool: return document != null and object_tool.selected >= 0)
 	command_registry.register_command("objects.sound", "Sound Point", "Objects", "Edit VRV sound points", open_sound_editor, "", has_obj)
 	command_registry.register_command("paths.move", "Move Path", "Paths", "Drag AI path points", func(): _toggle_move_paths(true), "", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.PATH_MOVE)
 	command_registry.register_command("paths.mission", "Mission Studio", "Paths", "Mission profiles & AI path tools", open_mission_studio, "", has_doc)
 	command_registry.register_command("world.water", "Water Editor", "World", "Paint native WAT coverage & height", toggle_water_edit, "", has_wat, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.WATER_PAINT)
-	command_registry.register_command("world.environment", "Environment", "World", "Sky, fog & lighting studio", open_environment_studio, "", has_doc)
+	command_registry.register_command("world.environment", "Env", "World", "Sky, fog & lighting studio", open_environment_studio, "", has_doc)
 	command_registry.register_command("camera.wire", "Wireframe", "Camera", "Toggle terrain wireframe mesh", func(): show_wire(not scene_view.wire_enabled), "", has_doc, func() -> bool: return scene_view.wire_enabled)
 	command_registry.register_command("camera.top", "Top View", "Camera", "Orthographic top camera", view_top, "Insert", has_doc)
 	command_registry.register_command("camera.rts", "RTS Camera", "Camera", "RTS ground-pan camera profile", apply_camera_profile.bind("rts"), "", has_doc, func() -> bool: return camera_profile == "rts")
@@ -1815,16 +2258,179 @@ func _register_editor_commands() -> void:
 	command_registry.register_command("view.2d_under_attr", "2D Under Attributes", "View", "Dock 2D Top View under Attributes Inspector", func(): set_2d_dock_placement(DockLayout.PLACEMENT_2D_UNDER_ATTRIBUTES))
 	command_registry.register_command("view.2d_center", "2D Right of 3D", "View", "Dock 2D Top View beside 3D viewport", func(): set_2d_dock_placement(DockLayout.PLACEMENT_2D_CENTER_RIGHT))
 	command_registry.register_command("view.fullscreen", "Fullscreen Viewport", "View", "Toggle fullscreen viewport", toggle_fullscreen_viewport, "F11")
+	command_registry.register_command("workspace.edit_palettes", "Edit Palettes", "Workspace", "Toggle Cinema 4D Edit Palettes Mode", func(): set_palette_edit_mode(not palette_edit_mode), "", Callable(), func() -> bool: return palette_edit_mode)
 	command_registry.register_command("workspace.palettes", "Palette Manager", "Workspace", "Customize Cinema 4D-style tool palettes", open_palette_manager)
 	command_registry.register_command("workspace.reset", "Reset Layout", "Workspace", "Reset dock layout to Default", reset_workspace_layout)
 
 
+func _connect_palette_strip(strip: PaletteStrip) -> void:
+	strip.edit_mode_toggled.connect(set_palette_edit_mode)
+	strip.palette_moved_to_dock.connect(func(pid: String, dz: String): move_any_palette_to_dock(pid, dz))
+	strip.palette_layout_changed.connect(func(pid: String, lm: String):
+		if command_registry.set_any_palette_style(pid, "", lm):
+			command_registry.save_to_file(_palettes_store_path())
+			rebuild_custom_palettes()
+			palette_manager.refresh())
+	strip.palette_size_changed.connect(func(pid: String, sm: String):
+		if command_registry.set_any_palette_style(pid, "", "", sm):
+			command_registry.save_to_file(_palettes_store_path())
+			rebuild_custom_palettes()
+			palette_manager.refresh())
+	strip.palette_add_command_requested.connect(_open_palette_add_dialog)
+	strip.palette_remove_command_requested.connect(func(pid: String, slot_idx: int):
+		if command_registry.remove_command_from_any_palette(pid, slot_idx):
+			command_registry.save_to_file(_palettes_store_path())
+			rebuild_custom_palettes()
+			palette_manager.refresh())
+	strip.palette_reorder_command_requested.connect(func(spid: String, sslot: int, dpid: String, dslot: int):
+		if command_registry.move_command_across_palettes(spid, sslot, dpid, dslot):
+			command_registry.save_to_file(_palettes_store_path())
+			rebuild_custom_palettes()
+			palette_manager.refresh())
+	strip.palette_group_reordered.connect(func(spid: String, dpid: String):
+		if command_registry.reorder_palette_group(spid, dpid):
+			command_registry.save_to_file(_palettes_store_path())
+			rebuild_custom_palettes()
+			palette_manager.refresh())
+	strip.palette_new_requested.connect(_create_quick_custom_palette)
+	strip.palette_delete_requested.connect(func(pid: String):
+		if command_registry.delete_palette(pid):
+			command_registry.save_to_file(_palettes_store_path())
+			rebuild_custom_palettes()
+			palette_manager.refresh())
+	strip.palette_manager_requested.connect(open_palette_manager)
+	strip.palette_reset_requested.connect(_reset_all_palettes)
+
+
+func set_palette_edit_mode(enabled: bool) -> void:
+	palette_edit_mode = enabled
+	palette_edit_btn.set_pressed_no_signal(enabled)
+	palette_edit_banner.visible = enabled
+	var colors := Wintage.palette(theme_slug)
+	for z: PaletteDockZone in [workspace_palettes_top, workspace_palettes_left, workspace_palettes_right, workspace_palettes_bottom]:
+		z.set_edit_mode(enabled, colors)
+	rebuild_custom_palettes()
+	report("Edit Palettes Mode ON: drag '::' to move strips, drag buttons to reorder, click 'x' or '+ Add'." if enabled else "Edit Palettes Mode OFF.")
+
+
+func move_any_palette_to_dock(palette_id: String, dock_zone: String) -> bool:
+	if not command_registry.set_any_palette_style(palette_id, dock_zone):
+		return false
+	command_registry.save_to_file(_palettes_store_path())
+	rebuild_custom_palettes()
+	palette_manager.refresh()
+	report("Moved palette '%s' to %s." % [palette_id, dock_zone])
+	return true
+
+
+func _create_quick_custom_palette() -> void:
+	var idx := command_registry.palettes.size() + 1
+	var pid := command_registry.create_palette("Custom %d" % idx, "top", "row", "compact")
+	if not pid.is_empty():
+		command_registry.add_command_to_palette(pid, "camera.wire")
+		command_registry.save_to_file(_palettes_store_path())
+		rebuild_custom_palettes()
+		palette_manager.refresh()
+		report("Created custom palette 'Custom %d'. Right-click or use Edit UI to add commands." % idx)
+
+
+func _reset_all_palettes() -> void:
+	command_registry.reset_to_defaults()
+	command_registry.save_to_file(_palettes_store_path())
+	rebuild_custom_palettes()
+	palette_manager.refresh()
+	report("Restored all workspace and custom palettes to defaults.")
+
+
+func _open_palette_add_dialog(palette_id: String) -> void:
+	_palette_add_target_id = palette_id
+	palette_add_list.clear()
+	for rec: Dictionary in command_registry.all_commands():
+		var sc := String(rec.get("shortcut", ""))
+		var txt := "[%s] %s%s" % [String(rec["category"]), String(rec["label"]), (" (%s)" % sc) if not sc.is_empty() else ""]
+		var idx := palette_add_list.add_item(txt)
+		palette_add_list.set_item_metadata(idx, String(rec["id"]))
+	if palette_add_list.item_count > 0:
+		palette_add_list.select(0)
+	Wintage.popup_fit(palette_add_dialog, 380, 320)
+
+
+func _commit_palette_add_command() -> void:
+	if _palette_add_target_id.is_empty():
+		return
+	var sel := palette_add_list.get_selected_items()
+	if sel.is_empty():
+		return
+	var cid := String(palette_add_list.get_item_metadata(sel[0]))
+	if command_registry.add_command_to_any_palette(_palette_add_target_id, cid):
+		command_registry.save_to_file(_palettes_store_path())
+		rebuild_custom_palettes()
+		palette_manager.refresh()
+		palette_add_dialog.hide()
+
+
+func _close_floating_palette_windows() -> void:
+	for pid_v in floating_palette_windows.keys():
+		var w: Window = floating_palette_windows[pid_v]
+		if is_instance_valid(w):
+			if w.get_parent() != null:
+				w.get_parent().remove_child(w)
+			w.queue_free()
+	floating_palette_windows.clear()
+
+
+func _spawn_floating_palette_window(pal: Dictionary, strip: PaletteStrip) -> void:
+	var pid := String(pal.get("id", "custom"))
+	var win := Window.new()
+	win.title = String(pal.get("name", "Palette")) + " — Palette"
+	win.unresizable = false
+	win.min_size = Vector2i(180, 72)
+	win.size = Vector2i(320, 96)
+	win.position = Vector2i(160 + floating_palette_windows.size() * 28, 120 + floating_palette_windows.size() * 28)
+	win.theme = theme
+	var frame := PanelContainer.new()
+	frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	win.add_child(frame)
+	frame.add_child(strip)
+	win.close_requested.connect(func(): move_any_palette_to_dock(pid, "top"))
+	add_child(win)
+	win.show()
+	floating_palette_windows[pid] = win
+
+
 func rebuild_custom_palettes() -> void:
 	custom_palette_buttons.clear()
+	workspace_palette_buttons.clear()
+	_close_floating_palette_windows()
+	var colors := Wintage.palette(theme_slug)
 	for host: Control in [custom_palettes_top, custom_palettes_left, custom_palettes_right, custom_palettes_bottom]:
 		for child in host.get_children():
 			host.remove_child(child)
 			child.queue_free()
+	for z: PaletteDockZone in [workspace_palettes_top, workspace_palettes_left, workspace_palettes_right, workspace_palettes_bottom]:
+		z.clear_strips()
+		z.set_edit_mode(palette_edit_mode, colors)
+
+	var ws_host_map := {
+		"top": workspace_palettes_top,
+		"left": workspace_palettes_left,
+		"right": workspace_palettes_right,
+		"bottom": workspace_palettes_bottom,
+	}
+	for pal: Dictionary in command_registry.workspace_palettes:
+		if not bool(pal.get("visible", true)):
+			continue
+		var dock_zone := String(pal.get("dock", "top"))
+		var strip := PaletteStrip.new()
+		var btns := strip.build(command_registry, pal, palette_edit_mode, true, colors)
+		_connect_palette_strip(strip)
+		if dock_zone == "float":
+			_spawn_floating_palette_window(pal, strip)
+		else:
+			var zone: PaletteDockZone = ws_host_map.get(dock_zone, workspace_palettes_top)
+			zone.add_strip(strip)
+		workspace_palette_buttons.append_array(btns)
+
 	var host_map := {
 		"top": custom_palettes_top,
 		"left": custom_palettes_left,
@@ -1832,25 +2438,124 @@ func rebuild_custom_palettes() -> void:
 		"bottom": custom_palettes_bottom,
 	}
 	for pal: Dictionary in command_registry.palettes:
+		if not bool(pal.get("visible", true)):
+			continue
 		var dock_zone := String(pal.get("dock", "top"))
-		var host: Control = host_map.get(dock_zone, custom_palettes_top)
-		var btns := PaletteManager.build_palette_strip(command_registry, pal, host)
+		var strip := PaletteStrip.new()
+		var btns := strip.build(command_registry, pal, palette_edit_mode, false, colors)
+		_connect_palette_strip(strip)
+		if dock_zone == "float":
+			_spawn_floating_palette_window(pal, strip)
+		else:
+			var host: Control = host_map.get(dock_zone, custom_palettes_top)
+			host.add_child(strip)
 		custom_palette_buttons.append_array(btns)
 	for host: Control in [custom_palettes_top, custom_palettes_left, custom_palettes_right, custom_palettes_bottom]:
 		host.visible = host.get_child_count() > 0
 
 
 func sync_custom_palettes() -> void:
-	for btn: Button in custom_palette_buttons:
-		if not is_instance_valid(btn):
-			continue
-		var cid := String(btn.get_meta("command_id", ""))
-		if not command_registry.has_command(cid):
-			btn.disabled = true
-			continue
-		btn.disabled = not command_registry.is_command_enabled(cid)
-		if btn.toggle_mode:
-			btn.set_pressed_no_signal(command_registry.is_command_active(cid))
+	for btn_list in [custom_palette_buttons, workspace_palette_buttons]:
+		for btn: Button in btn_list:
+			if not is_instance_valid(btn):
+				continue
+			var cid := String(btn.get_meta("command_id", ""))
+			if not command_registry.has_command(cid):
+				btn.disabled = true
+				continue
+			btn.disabled = (not palette_edit_mode) and (not command_registry.is_command_enabled(cid))
+			if btn.toggle_mode:
+				btn.set_pressed_no_signal(command_registry.is_command_active(cid))
+
+
+func _connect_panel_bar(bar: DockPanelBar) -> void:
+	bar.float_requested.connect(float_dock_panel)
+	bar.dock_zone_requested.connect(dock_panel_to_zone)
+	bar.reset_layout_requested.connect(reset_workspace_layout)
+	bar.drag_started.connect(_on_panel_drag_started)
+	bar.drag_moved.connect(_on_panel_drag_moved)
+	bar.drag_ended.connect(_on_panel_drag_ended)
+
+
+func float_dock_panel(panel_id: String) -> bool:
+	var win := dock_layout.float_panel(panel_id, self, theme)
+	if win == null:
+		return false
+	_apply_workspace_layout()
+	_sync_left_dock_bar()
+	_save_workspace_layout()
+	return true
+
+
+func redock_dock_panel(panel_id: String, target_zone: String = "") -> bool:
+	var ok := dock_layout.redock_panel(panel_id, target_zone)
+	if ok:
+		_apply_workspace_layout()
+		_sync_left_dock_bar()
+		_save_workspace_layout()
+	return ok
+
+
+func dock_panel_to_zone(panel_id: String, zone_id: String) -> bool:
+	if zone_id == DockLayout.ZONE_FLOATING:
+		return float_dock_panel(panel_id)
+	var ok := dock_layout.move_panel_to_zone(panel_id, zone_id)
+	if ok:
+		if zone_id in [DockLayout.ZONE_RIGHT_TOP, DockLayout.ZONE_RIGHT_BOTTOM]:
+			workspace_state.right_dock_visible = true
+		elif zone_id in [DockLayout.ZONE_LEFT_TOP, DockLayout.ZONE_LEFT_BOTTOM]:
+			workspace_state.left_dock_visible = true
+		elif zone_id == DockLayout.ZONE_BOTTOM:
+			workspace_state.bottom_log_visible = true
+		_apply_workspace_layout()
+		_sync_left_dock_bar()
+		_save_workspace_layout()
+	return ok
+
+
+func _build_magnetic_drop_targets() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var origin := global_position
+	var sz := size if size.x >= 320.0 else Vector2(1280.0, 720.0)
+	var left_r := left_dock.get_global_rect() if left_dock.visible and left_dock.size.x > 20.0 else Rect2(origin + Vector2(6, 76), Vector2(210, sz.y * 0.5))
+	var right_r := attributes_inspector.get_global_rect() if attributes_inspector.visible and attributes_inspector.size.x > 20.0 else Rect2(origin + Vector2(sz.x - 240, 76), Vector2(230, sz.y * 0.5))
+	var center_r := views.get_global_rect() if views.visible and views.size.x > 40.0 else Rect2(origin + Vector2(224, 76), Vector2(maxf(320.0, sz.x - 470.0), sz.y - 160.0))
+	left_r.position -= origin
+	right_r.position -= origin
+	center_r.position -= origin
+	out.append({"zone": DockLayout.ZONE_LEFT_TOP, "label": "Left Dock (Tab)", "rect": Rect2(left_r.position, Vector2(left_r.size.x, left_r.size.y * 0.62)), "mode": "tab"})
+	out.append({"zone": DockLayout.ZONE_LEFT_BOTTOM, "label": "Left Bottom (Split / Tab)", "rect": Rect2(left_r.position + Vector2(0, left_r.size.y * 0.64), Vector2(left_r.size.x, maxf(100.0, sz.y - (left_r.position.y + left_r.size.y * 0.64) - 80.0))), "mode": "dock"})
+	out.append({"zone": DockLayout.ZONE_CENTER_PRIMARY, "label": "Center Primary", "rect": Rect2(center_r.position, Vector2(center_r.size.x * 0.55, center_r.size.y)), "mode": "dock"})
+	out.append({"zone": DockLayout.ZONE_CENTER_SECONDARY, "label": "Center Secondary", "rect": Rect2(center_r.position + Vector2(center_r.size.x * 0.56, 0), Vector2(center_r.size.x * 0.44, center_r.size.y)), "mode": "dock"})
+	out.append({"zone": DockLayout.ZONE_RIGHT_TOP, "label": "Right Top", "rect": Rect2(right_r.position, Vector2(right_r.size.x, right_r.size.y * 0.62)), "mode": "dock"})
+	out.append({"zone": DockLayout.ZONE_RIGHT_BOTTOM, "label": "Right Bottom (Split / Tab)", "rect": Rect2(right_r.position + Vector2(0, right_r.size.y * 0.64), Vector2(right_r.size.x, maxf(100.0, sz.y - (right_r.position.y + right_r.size.y * 0.64) - 80.0))), "mode": "dock"})
+	out.append({"zone": DockLayout.ZONE_BOTTOM, "label": "Bottom Drawer", "rect": Rect2(Vector2(6, sz.y - 84), Vector2(sz.x - 12, 76)), "mode": "dock"})
+	return out
+
+
+func _on_panel_drag_started(panel_id: String, panel_title: String, global_pos: Vector2) -> void:
+	_dragging_panel_id = panel_id
+	dock_drop_overlay.palette = Wintage.palette(theme_slug)
+	dock_drop_overlay.begin_drag(panel_title, _build_magnetic_drop_targets())
+	dock_drop_overlay.update_pointer(global_pos)
+
+
+func _on_panel_drag_moved(_panel_id: String, global_pos: Vector2) -> void:
+	if dock_drop_overlay.active:
+		dock_drop_overlay.update_pointer(global_pos)
+
+
+func _on_panel_drag_ended(panel_id: String, global_pos: Vector2) -> void:
+	if not dock_drop_overlay.active:
+		return
+	var target: Dictionary = dock_drop_overlay.update_pointer(global_pos)
+	dock_drop_overlay.end_drag()
+	_dragging_panel_id = ""
+	var z := String(target.get("zone", DockLayout.ZONE_FLOATING))
+	if z == DockLayout.ZONE_FLOATING or z.is_empty():
+		float_dock_panel(panel_id)
+	else:
+		dock_panel_to_zone(panel_id, z)
 
 
 func _bind_all_collapsible_sections(root_node: Node = self) -> void:
@@ -1865,6 +2570,7 @@ func reset_workspace_layout() -> void:
 	dock_layout.reset_to_default()
 	workspace_state.reset_layout(get_viewport_rect().size)
 	_apply_workspace_layout()
+	_sync_left_dock_bar()
 	_save_workspace_layout()
 	report("Workspace layout reset to Default.")
 
@@ -1880,14 +2586,20 @@ func _apply_workspace_layout() -> void:
 	if vp_sz.x < 320.0:
 		vp_sz = Vector2(1280, 720)
 	workspace_state.clamp_to_viewport(vp_sz)
-	left_dock.visible = workspace_state.left_dock_visible
-	var show_left_2d := dock_layout.placement_2d == DockLayout.PLACEMENT_2D_UNDER_LEFT and workspace_state.center_mode == WorkspaceState.CenterMode.SPLIT_3D_2D
-	left_vsplit.visible = workspace_state.left_dock_visible or show_left_2d
-	attributes_inspector.visible = workspace_state.right_dock_visible
-	var show_right_2d := dock_layout.placement_2d == DockLayout.PLACEMENT_2D_UNDER_ATTRIBUTES and workspace_state.center_mode == WorkspaceState.CenterMode.SPLIT_3D_2D
-	right_vsplit.visible = workspace_state.right_dock_visible or show_right_2d
-	diagnostics_drawer.visible = workspace_state.bottom_log_visible
-	diagnostics_button.set_pressed_no_signal(workspace_state.bottom_log_visible)
+	left_dock.visible = workspace_state.left_dock_visible and left_tabs.get_tab_count() > 0
+	var show_left_2d := dock_layout.placement_2d == DockLayout.PLACEMENT_2D_UNDER_LEFT and workspace_state.center_mode == WorkspaceState.CenterMode.SPLIT_3D_2D and not dock_layout.is_panel_floating("viewport2d")
+	var has_left_bottom := show_left_2d or DockLayout._has_visible_child(left_bottom_host)
+	left_bottom_host.visible = has_left_bottom
+	left_vsplit.visible = left_dock.visible or has_left_bottom or workspace_palettes_left.visible or custom_palettes_left.visible
+	var attr_floating := dock_layout.is_panel_floating("attributes")
+	attributes_inspector.visible = true if attr_floating else workspace_state.right_dock_visible
+	var show_right_2d := dock_layout.placement_2d == DockLayout.PLACEMENT_2D_UNDER_ATTRIBUTES and workspace_state.center_mode == WorkspaceState.CenterMode.SPLIT_3D_2D and not dock_layout.is_panel_floating("viewport2d")
+	var has_right_bottom := show_right_2d or DockLayout._has_visible_child(right_bottom_host)
+	right_bottom_host.visible = has_right_bottom
+	right_vsplit.visible = (workspace_state.right_dock_visible and not attr_floating) or has_right_bottom or workspace_palettes_right.visible or custom_palettes_right.visible
+	diagnostics_drawer.visible = true if dock_layout.is_panel_floating("diagnostics") else workspace_state.bottom_log_visible
+	bottom_drawer_host.visible = DockLayout._has_visible_child(bottom_drawer_host)
+	diagnostics_button.set_pressed_no_signal(workspace_state.bottom_log_visible or dock_layout.is_panel_floating("diagnostics"))
 	if left_tabs.current_tab != workspace_state.left_tab and workspace_state.left_tab < left_tabs.get_tab_count():
 		left_tabs.current_tab = workspace_state.left_tab
 	if left_vsplit.visible:
@@ -2034,6 +2746,26 @@ func add_camera_toolbar(parent: Control) -> void:
 	for button in [solid_button, wire_button]:
 		button.toggle_mode = true
 	show_wire(false)
+	wire_grid_option.fit_to_longest_item = false
+	wire_grid_option.clip_text = true
+	wire_grid_option.custom_minimum_size = Vector2(76, 0)
+	wire_grid_option.tooltip_text = "Static terrain wireframe grid density (stays fixed across zoom unless Auto is chosen)"
+	for spec in [
+		[1, "Grid 2m"],
+		[2, "Grid 4m"],
+		[4, "Grid 8m"],
+		[8, "Grid 16m"],
+		[16, "Grid 32m"],
+		[32, "Grid 64m"],
+		[0, "Grid Auto"],
+	]:
+		wire_grid_option.add_item(String(spec[1]))
+		wire_grid_option.set_item_metadata(wire_grid_option.item_count - 1, int(spec[0]))
+	wire_grid_option.select(2) # 8m default static grid
+	wire_grid_option.item_selected.connect(func(idx: int):
+		if idx >= 0 and idx < wire_grid_option.item_count:
+			set_wire_grid_step(int(wire_grid_option.get_item_metadata(idx)), true))
+	parent.add_child(wire_grid_option)
 	camera_buttons.append(add_button(parent, "Top", view_top, "Orthographic top view (Insert resets here)"))
 	camera_buttons.append(add_button(parent, "Orbit", apply_camera_profile.bind("orbit"), "Perspective orbit view (RMB orbit, MMB pan, wheel zoom)"))
 	rts_button = add_button(parent, "RTS", apply_camera_profile.bind("rts"), "RTS camera: WASD pans along the ground, wheel zooms")
@@ -2090,6 +2822,24 @@ func show_wire(enabled: bool) -> void:
 	scene_view.set_wireframe(enabled)
 	solid_button.set_pressed_no_signal(not enabled)
 	wire_button.set_pressed_no_signal(enabled)
+
+
+func set_wire_grid_step(step: int, persist: bool = true) -> void:
+	var valid := step if step in [0, 1, 2, 4, 8, 16, 32] else 4
+	scene_view.set_wire_grid_step(valid)
+	for i in wire_grid_option.item_count:
+		if int(wire_grid_option.get_item_metadata(i)) == valid:
+			wire_grid_option.select(i)
+			break
+	if persist:
+		var store := ConfigFile.new()
+		store.load(settings_path)
+		store.set_value("view", "wire_grid_step", valid)
+		store.save(settings_path)
+	if valid == 0:
+		report("Wireframe grid density: Auto (camera-distance LOD).")
+	else:
+		report("Wireframe grid density: static %d m (fixed across zoom)." % (valid * 2))
 
 
 func add_folder_field(parent: Node, field: LineEdit, picker: FileDialog, caption: String) -> void:
@@ -2157,6 +2907,7 @@ func update_brush_cursor() -> void:
 	scene_view.square_brush = top.square_brush
 	top.show_material(layer, lane)
 	show_vertex_colors()
+	textures_panel.sync_brush_state(int(brush_panel.texture_slot.value), int(brush_panel.bg_texture_slot.value), lane)
 	set_cursor(cursor)
 
 
@@ -2183,6 +2934,10 @@ func _shortcut_input(event: InputEvent) -> void:
 		return
 	var focused := get_viewport().gui_get_focus_owner()
 	if focused is LineEdit or focused is TextEdit:
+		return
+	if event.keycode == KEY_Q and event.ctrl_pressed and not event.alt_pressed and not event.shift_pressed:
+		request_quit()
+		get_viewport().set_input_as_handled()
 		return
 	if event.keycode == KEY_F11 and not event.ctrl_pressed and not event.alt_pressed:
 		toggle_fullscreen_viewport()
@@ -2357,8 +3112,15 @@ func sync_actions() -> void:
 			document.package.mission_name, dirty, document.mod_profile, document.mission_profile,
 			document.package.bzn_version, terrain.dimensions.x * 2, terrain.dimensions.y * 2]
 		title.tooltip_text = title.text
+		var win_title := "BZ_MAP_MAG — %s%s" % [document.package.mission_name, dirty]
+		DisplayServer.window_set_title(win_title)
+		if get_window() != null:
+			get_window().title = win_title
 	else:
 		title.text = "No map loaded"
+		DisplayServer.window_set_title("BZ_MAP_MAG")
+		if get_window() != null:
+			get_window().title = "BZ_MAP_MAG"
 	if empty_state_hint != null:
 		empty_state_hint.visible = (document == null)
 	update_focus_label()
@@ -2383,6 +3145,7 @@ func has_unsaved_changes() -> bool:
 		or document.object_additions != saved_object_additions
 		or document.object_removals != saved_object_removals
 		or document.package.terrain.color_edits != saved_colors or document.package.terrain.tile_edits != saved_tiles
+		or document.tile_texture_edits != saved_tile_texture_edits
 		or document.water_edits != saved_water_edits or document.water_heights != saved_water_heights
 		or document.effective_mission_dll() != saved_mission_dll
 		or document.environment_edits != saved_environment_edits)
@@ -2409,11 +3172,37 @@ func remember_saved_changes() -> void:
 	saved_profile_explicit = document.profile_explicit
 	saved_colors = document.package.terrain.color_edits.duplicate()
 	saved_tiles = document.package.terrain.tile_edits.duplicate()
+	saved_tile_texture_edits = document.tile_texture_edits.duplicate()
 	saved_water_edits = document.water_edits.duplicate(true)
 	autosave_seconds = 0.0
 	saved_water_heights = document.water_heights.duplicate()
 	saved_mission_dll = document.effective_mission_dll()
 	saved_environment_edits = document.environment_edits.duplicate(true)
+
+
+func request_quit() -> void:
+	finish_stroke()
+	if has_unsaved_changes():
+		var mname := document.package.mission_name if document != null and document.package != null else "current project"
+		if studio.document == document and studio.has_uncommitted_draft():
+			close_confirm_dialog.dialog_text = "'%s' has unsaved edits (including uncommitted Node Graph draft).\nSave project before exiting?" % mname
+		else:
+			close_confirm_dialog.dialog_text = "'%s' has unsaved changes.\nSave project before exiting?" % mname
+		close_confirm_dialog.popup_centered()
+	else:
+		get_tree().quit(0)
+
+
+func _ensure_game_dir_discovered() -> void:
+	if valid_game(game_path.text.strip_edges()):
+		if mod_registry.last_game_dir != game_path.text.strip_edges():
+			mod_registry.discover_installed(game_path.text.strip_edges(), vrv_path.text.strip_edges())
+		return
+	if _steam_autodetect_tried:
+		return
+	_steam_autodetect_tried = true
+	if find_steam_game():
+		mod_registry.discover_installed(game_path.text.strip_edges(), vrv_path.text.strip_edges())
 
 
 func request_open(path: String) -> void:
@@ -2533,6 +3322,8 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 			document.shape_layers_changed.disconnect(_on_document_structure_changed)
 		if document.shader_layers_changed.is_connected(_on_document_structure_changed):
 			document.shader_layers_changed.disconnect(_on_document_structure_changed)
+		if document.tile_textures_changed.is_connected(_on_document_tile_textures_changed):
+			document.tile_textures_changed.disconnect(_on_document_tile_textures_changed)
 		if document.preview_state_changed.is_connected(_on_document_preview_state_changed):
 			document.preview_state_changed.disconnect(_on_document_preview_state_changed)
 
@@ -2586,6 +3377,7 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	document.object_groups_changed.connect(_on_document_structure_changed)
 	document.shape_layers_changed.connect(_on_document_structure_changed)
 	document.shader_layers_changed.connect(_on_document_structure_changed)
+	document.tile_textures_changed.connect(_on_document_tile_textures_changed)
 	document.preview_state_changed.connect(_on_document_preview_state_changed)
 	workspace_state.select_objects()
 	top.bind(document)
@@ -2594,6 +3386,7 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	object_tool.bind(document, top, scene_view)
 	refresh_path_list(true)
 	set_cursor(Vector2(-1, -1))
+	_ensure_game_dir_discovered()
 	var cur_game := game_path.text.strip_edges()
 	var cur_vrv := vrv_path.text.strip_edges()
 	if mod_registry.last_game_dir != cur_game:
@@ -2622,11 +3415,16 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	scene_tree.bind_document(document)
 	scene_tree.sync_visibility_buttons(false, true, false)
 	layers_panel.bind_document(document, 0)
+	textures_panel.set_available_textures([])
+	textures_panel.bind_document(document, [])
+	textures_panel.sync_brush_state(int(brush_panel.texture_slot.value), int(brush_panel.bg_texture_slot.value), int(brush_panel.texture_lane.value))
 	_offer_recovered_draft(draft_payload)
 	if workspace_state.center_mode in [WorkspaceState.CenterMode.NODES, WorkspaceState.CenterMode.SHADER_GRAPH, WorkspaceState.CenterMode.NEW_MAP, WorkspaceState.CenterMode.SETTINGS]:
 		set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
 	if workspace_state.left_tab == WorkspaceState.LeftTab.ASSETS:
 		object_browser.begin(document, mod_registry, cur_game, cur_vrv)
+	elif workspace_state.left_tab == WorkspaceState.LeftTab.TEXTURES:
+		_populate_available_textures()
 	if workspace_state.active_inspector_context == WorkspaceState.InspectorContext.SLOPE:
 		slope_studio.begin(document, _world_anchor(), false)
 	elif workspace_state.active_inspector_context == WorkspaceState.InspectorContext.MISSION:
@@ -3105,7 +3903,11 @@ func save_project(path: String) -> void:
 			report("Saved " + path + " [NOTE: uncommitted Node Graph draft not included; click Keep Layers in Nodes to commit]")
 		else:
 			report("Saved " + path)
+		if _quit_after_save:
+			_quit_after_save = false
+			get_tree().quit(0)
 	else:
+		_quit_after_save = false
 		report(writer.error)
 
 
@@ -3214,7 +4016,7 @@ func start_asset_scan(kind: String, button: Button) -> void:
 		task = asset_worker.load_objects.bind(game, folder, adapter, scan_objects, extra_roots, active_mod)
 	else:
 		tile_worker = TerrainTextures.new()
-		task = tile_worker.load_native.bind(game, folder, adapter, document.package.terrain, document.package.metadata["trn"].get("texture", {}), extra_roots, active_mod)
+		task = tile_worker.load_native.bind(game, folder, adapter, document.package.terrain, document.effective_tile_textures_dict(), extra_roots, active_mod)
 	if object_thread.start(task) == OK:
 		report("Loading native meshes and materials…" if kind == "objects" else "Loading native terrain textures…")
 	else:
@@ -3242,6 +4044,16 @@ func poll_objects() -> void:
 			count, document.object_count(), result["pools"], result["missing"].size()])
 	elif document == active_object_scan and result is Dictionary and asset_kind == "textures":
 		if not result.is_empty():
+			var decoded_imgs: Array[Image] = []
+			for img_v in result.get("textures", []):
+				if img_v is Image:
+					decoded_imgs.append(img_v as Image)
+			textures_panel.set_decoded_textures(decoded_imgs)
+			var avail_list: Array[String] = []
+			for a_v in result.get("available_textures", []):
+				avail_list.append(String(a_v))
+			if not avail_list.is_empty():
+				textures_panel.set_available_textures(avail_list)
 			scene_view.tile_material = tile_worker.material(result, document.package.terrain)
 		if scene_view.tile_material:
 			scene_view.tile_maps = {"slots": result["slots"], "colors": result["colors"]}
@@ -3353,12 +4165,19 @@ func store_playtest_settings() -> void:
 
 
 func all_dialogs() -> Array[Window]:
-	return [
+	var wins: Array[Window] = [
 		open_dialog, blank_dialog, flat_template_dialog, flat_output_dialog, save_dialog, export_dialog,
-		confirmation, draft_save_dialog, keys_dialog, recover_dialog, game_picker, vrv_picker, autosave_picker,
-		asset_profile_picker, new_map_wizard.source_picker, new_map_wizard.ter_picker,
-		new_map_wizard.output_picker, target_profile_dialog.custom_dir_picker,
+		confirmation, close_confirm_dialog, palette_add_dialog, draft_save_dialog, keys_dialog, recover_dialog,
+		game_picker, vrv_picker, autosave_picker, asset_profile_picker, new_map_wizard.source_picker,
+		new_map_wizard.ter_picker, new_map_wizard.output_picker, target_profile_dialog.custom_dir_picker,
 	]
+	for w_v in dock_layout.floating_windows.values():
+		if w_v is Window and is_instance_valid(w_v):
+			wins.append(w_v as Window)
+	for w_v in floating_palette_windows.values():
+		if w_v is Window and is_instance_valid(w_v):
+			wins.append(w_v as Window)
+	return wins
 
 
 func sync_theme_controls() -> void:
@@ -3379,9 +4198,11 @@ func set_wintage_theme(slug: String, compact: bool, persist: bool = true) -> voi
 	tool_badge.add_theme_color_override("font_color", colors["borderHighlight"])
 	top.palette = colors
 	scene_view.palette = colors
+	dock_drop_overlay.palette = colors
 	top.queue_redraw()
 	for window in all_dialogs():
 		window.theme = theme
+	rebuild_custom_palettes()
 	sync_theme_controls()
 	if persist:
 		var settings := ConfigFile.new()
@@ -3466,6 +4287,7 @@ func open_sound_editor() -> void:
 func open_object_browser() -> void:
 	if document == null:
 		return
+	_ensure_game_dir_discovered()
 	var game := game_path.text.strip_edges()
 	var vrv := vrv_path.text.strip_edges()
 	if mod_registry.last_game_dir != game:
@@ -3835,8 +4657,12 @@ func mark_material_refresh(region: Rect2i, layer: int) -> void:
 
 
 ## Losing window focus mid-gesture cancels the preview and restores the original
-## transform instead of committing an accidental drag.
+## transform instead of committing an accidental drag. Closing the window runs the
+## unsaved-changes confirmation guard instead of silently losing work.
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		request_quit()
+		return
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		if object_tool.drag_view != null:
 			finish_object_drag(false)
@@ -4527,6 +5353,12 @@ func view_input(event: InputEvent, panel: Control) -> void:
 					else:
 						report("Select a placed object with a plain click before Alt+LMB rotate.")
 					return
+				if event.pressed and event.ctrl_pressed and not event.alt_pressed and object_tool.selected >= 0 and object_tool.drag_view == null:
+					var ctrl_pick := object_tool.pick_object_at(panel, event.position)
+					if object_tool.start_rotate(panel, event.position, event.shift_pressed, true, ctrl_pick):
+						report(object_tool.description())
+						sync_actions()
+						return
 				if event.pressed and event.shift_pressed and not event.ctrl_pressed and object_tool.selected >= 0 and object_tool.drag_view == null:
 					if object_tool.start_rotate(panel, event.position, true):
 						report(object_tool.description())
@@ -4612,7 +5444,7 @@ func object_tool_changed() -> void:
 			attr_views.append(object_tool.selected)
 		object_attributes.refresh_selection(document, attr_views)
 		workspace_state.set_inspector_context(WorkspaceState.InspectorContext.OBJECT, not workspace_state.pinned_inspector)
-		report("Drag an object in either view. Ctrl+click multi-selects. Shift snaps to terrain grid. Esc cancels.")
+		report("Drag an object in either view. Ctrl+LMB drag rotates (Ctrl+click multi-selects). Shift snaps. Esc cancels.")
 	else:
 		leave_object_tool()
 		workspace_state.set_tool(WorkspaceState.Tool.TERRAIN_BRUSH)
@@ -4632,9 +5464,13 @@ func leave_object_tool() -> void:
 func finish_object_drag(commit: bool) -> void:
 	var applied := object_tool.finish(commit)
 	if not object_tool.selected_views.is_empty():
+		workspace_state.select_objects(object_tool.selected_views, object_tool.selected)
 		object_attributes.refresh_selection(document, object_tool.selected_views)
+		scene_tree.select_objects(object_tool.selected_views)
 	elif object_tool.selected >= 0:
+		workspace_state.select_object(object_tool.selected)
 		object_attributes.refresh(document, object_tool.selected)
+		scene_tree.select_entry("object", object_tool.selected)
 	report(object_tool.description() if applied else document.error)
 	sync_actions()
 

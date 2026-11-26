@@ -28,11 +28,18 @@ func layers(terrain: Terrain, settings: Dictionary, index: Dictionary, adapter: 
 			image.fill(Color(1, 1, 1, 0))
 		image.generate_mipmaps()
 		textures.append(image)
+	var available: Array[String] = []
+	for k: String in index:
+		var ext := k.get_extension().to_lower()
+		if ext == "dds" or ext == "tga":
+			available.append(k)
+	available.sort()
 	if loaded == 0:
-		return {}
+		return {"available_textures": available, "loaded": 0, "textures": textures}
 	var maps := terrain.material_maps(false)
 	maps["textures"] = textures
 	maps["loaded"] = loaded
+	maps["available_textures"] = available
 	return maps
 
 
