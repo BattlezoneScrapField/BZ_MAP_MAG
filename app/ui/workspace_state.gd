@@ -28,6 +28,8 @@ enum InspectorContext {
 	SOUND,
 	PROJECT,
 	SETTINGS,
+	PALETTE_MANAGER,
+	SHADER_GRAPH,
 }
 
 enum CenterMode {
@@ -37,6 +39,7 @@ enum CenterMode {
 	NODES,
 	NEW_MAP,
 	SETTINGS,
+	SHADER_GRAPH,
 }
 
 enum LeftTab {
@@ -79,6 +82,8 @@ const CONTEXT_LABELS := {
 	InspectorContext.SOUND: "Sound Point",
 	InspectorContext.PROJECT: "Target Profile & Mods",
 	InspectorContext.SETTINGS: "Workspace & Setup",
+	InspectorContext.PALETTE_MANAGER: "Palette Manager",
+	InspectorContext.SHADER_GRAPH: "Shader Graph",
 }
 
 const TOOL_LABELS := {

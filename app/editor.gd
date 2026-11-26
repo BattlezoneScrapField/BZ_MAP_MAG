@@ -29,6 +29,9 @@ const EnvironmentStudio := preload("res://tools/environment_studio.gd")
 const SoundEditor := preload("res://tools/sound_editor.gd")
 const AutoSaveStore := preload("res://core/autosave_store.gd")
 const WorkspaceState := preload("res://ui/workspace_state.gd")
+const DockLayout := preload("res://ui/dock_layout.gd")
+const CommandRegistry := preload("res://ui/command_registry.gd")
+const PaletteManager := preload("res://ui/palette_manager.gd")
 const AttributesInspector := preload("res://ui/attributes_inspector.gd")
 const SceneTreePanel := preload("res://ui/scene_tree.gd")
 const LayersPanel := preload("res://ui/layers_panel.gd")
@@ -40,12 +43,26 @@ const SETTINGS := "user://editor.cfg"
 
 var document: Document
 var workspace_state := WorkspaceState.new()
+var dock_layout := DockLayout.new()
+var command_registry := CommandRegistry.new()
+var palette_manager := PaletteManager.new()
 var top := TopView.new()
 var scene_view := TerrainView.new()
 
 # Unified DCC workspace containers
 var left_split := HSplitContainer.new()
 var right_split := HSplitContainer.new()
+var left_vsplit := VSplitContainer.new()
+var left_bottom_host := VBoxContainer.new()
+var right_vsplit := VSplitContainer.new()
+var right_bottom_host := VBoxContainer.new()
+var custom_palettes_top := VBoxContainer.new()
+var custom_palettes_left := VBoxContainer.new()
+var custom_palettes_right := VBoxContainer.new()
+var custom_palettes_bottom := VBoxContainer.new()
+var custom_palette_buttons: Array[Button] = []
+var top_dock_header := HBoxContainer.new()
+var top_dock_picker := OptionButton.new()
 var views := SplitContainer.new()
 var scene_dock_box := VBoxContainer.new()
 var top_dock_box := VBoxContainer.new()
@@ -337,16 +354,38 @@ func _ready() -> void:
 	# 1b. PRIMARY TOOL SHELF: the basic authoring tools are one visible row, driven by
 	# the same WorkspaceState.Tool as the Tools palette, menus and shortcuts.
 	_build_tool_shelf(root_col)
+	custom_palettes_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	custom_palettes_top.add_theme_constant_override("separation", 2)
+	root_col.add_child(custom_palettes_top)
 	_build_favorites_row(root_col)
 
 	# 2. MAIN 3-COLUMN DOCKED WORKSPACE (Left Dock | Center Workspace | Right Attributes)
+	# Left and Right columns each use a VSplitContainer so the 2D Top View or any panel
+	# can dock under Attributes (Right-Bottom) or under Scene/Tools (Left-Bottom) cleanly
+	# inside the single main window without duplicating viewports.
 	left_split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left_split.dragged.connect(_on_left_split_dragged)
 	root_col.add_child(left_split)
 
-	left_split.add_child(left_dock)
+	left_vsplit.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_vsplit.custom_minimum_size.x = 180
+	left_split.add_child(left_vsplit)
+	var left_top_wrap := VBoxContainer.new()
+	left_top_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_top_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_top_wrap.add_theme_constant_override("separation", 2)
+	left_vsplit.add_child(left_top_wrap)
+	left_dock.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_top_wrap.add_child(left_dock)
+	custom_palettes_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_top_wrap.add_child(custom_palettes_left)
 	_build_left_dock()
+	left_bottom_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_bottom_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_bottom_host.custom_minimum_size.y = 140
+	left_bottom_host.visible = false
+	left_vsplit.add_child(left_bottom_host)
 
 	right_split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -357,10 +396,47 @@ func _ready() -> void:
 	right_split.add_child(center_col)
 	_build_center_workspace(center_col, colors)
 
-	right_split.add_child(attributes_inspector)
+	right_vsplit.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_vsplit.custom_minimum_size.x = 228
+	right_split.add_child(right_vsplit)
+	var right_top_wrap := VBoxContainer.new()
+	right_top_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_top_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_top_wrap.size_flags_stretch_ratio = 1.6
+	right_top_wrap.add_theme_constant_override("separation", 2)
+	right_vsplit.add_child(right_top_wrap)
+	attributes_inspector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_top_wrap.add_child(attributes_inspector)
+	custom_palettes_right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_top_wrap.add_child(custom_palettes_right)
 	_build_right_inspector()
+	right_bottom_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_bottom_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_bottom_host.size_flags_stretch_ratio = 1.0
+	right_bottom_host.custom_minimum_size.y = 160
+	right_bottom_host.visible = false
+	right_vsplit.add_child(right_bottom_host)
 
-	# 3. BOTTOM STATUS BAR + COLLAPSIBLE DIAGNOSTICS DRAWER
+	# Register panels & dock zones with DockLayout (single source of truth)
+	dock_layout.register_zone_host(DockLayout.ZONE_LEFT_TOP, left_top_wrap)
+	dock_layout.register_zone_host(DockLayout.ZONE_LEFT_BOTTOM, left_bottom_host)
+	dock_layout.register_zone_host(DockLayout.ZONE_CENTER_PRIMARY, views)
+	dock_layout.register_zone_host(DockLayout.ZONE_CENTER_SECONDARY, views)
+	dock_layout.register_zone_host(DockLayout.ZONE_RIGHT_TOP, right_top_wrap)
+	dock_layout.register_zone_host(DockLayout.ZONE_RIGHT_BOTTOM, right_bottom_host)
+	dock_layout.register_panel("scene", "Scene Tree", scene_tree, DockLayout.ZONE_LEFT_TOP)
+	dock_layout.register_panel("layers", "Layers", layers_panel, DockLayout.ZONE_LEFT_TOP)
+	dock_layout.register_panel("assets", "Object Browser", object_browser, DockLayout.ZONE_LEFT_TOP)
+	dock_layout.register_panel("tools", "Tools", tools_panel, DockLayout.ZONE_LEFT_TOP)
+	dock_layout.register_panel("viewport3d", "3D Viewport", scene_dock_box, DockLayout.ZONE_CENTER_PRIMARY)
+	dock_layout.register_panel("viewport2d", "2D Top View", top_dock_box, DockLayout.ZONE_CENTER_SECONDARY)
+	dock_layout.register_panel("attributes", "Attributes", attributes_inspector, DockLayout.ZONE_RIGHT_TOP)
+	dock_layout.register_panel("nodes", "Node Graph", studio, DockLayout.ZONE_CENTER_PRIMARY)
+	dock_layout.register_panel("diagnostics", "Diagnostics", diagnostics_drawer, DockLayout.ZONE_BOTTOM)
+
+	# 3. BOTTOM STATUS BAR + COLLAPSIBLE DIAGNOSTICS DRAWER + BOTTOM USER PALETTES
+	custom_palettes_bottom.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root_col.add_child(custom_palettes_bottom)
 	_build_bottom_bar(root_col, colors)
 
 	# 4. ALLOWED OS / TRANSIENT DIALOGS (FileDialogs, destructive confirm, autosave recover, hotkeys)
@@ -385,6 +461,11 @@ func _ready() -> void:
 		window.theme = theme
 
 	workspace_state.load_from_config(settings, get_viewport_rect().size)
+	dock_layout.load_from_config(settings)
+	_register_editor_commands()
+	command_registry.load_from_file(_palettes_store_path())
+	palette_manager.bind(command_registry)
+	rebuild_custom_palettes()
 	_bind_all_collapsible_sections()
 	_apply_workspace_layout()
 	resized.connect(_on_editor_resized)
@@ -428,6 +509,11 @@ func _build_top_bar(parent: Control) -> void:
 	_add_menu(bar, "View", [
 		["Split 3D + 2D", func(): set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)],
 		["Toggle 2D Stacked Below 3D", toggle_views_vertical],
+		["Dock 2D Right of 3D (Default)", func(): set_2d_dock_placement(DockLayout.PLACEMENT_2D_CENTER_RIGHT)],
+		["Dock 2D Below 3D", func(): set_2d_dock_placement(DockLayout.PLACEMENT_2D_CENTER_BELOW)],
+		["Dock 2D Under Attributes (Right-Bottom)", func(): set_2d_dock_placement(DockLayout.PLACEMENT_2D_UNDER_ATTRIBUTES)],
+		["Dock 2D Under Left Dock", func(): set_2d_dock_placement(DockLayout.PLACEMENT_2D_UNDER_LEFT)],
+		["---", Callable()],
 		["3D Viewport Only", func(): set_center_mode(WorkspaceState.CenterMode.VIEW_3D)],
 		["2D Top View Only", func(): set_center_mode(WorkspaceState.CenterMode.VIEW_2D)],
 		["Node Graph Workspace", open_studio],
@@ -462,6 +548,7 @@ func _build_top_bar(parent: Control) -> void:
 		["Water Editor", toggle_water_edit],
 	])
 	_add_menu(bar, "Tools", [
+		["Palette Manager (Custom Toolbars)", open_palette_manager],
 		["Target Profile & Mods", func(): open_target_profile(0)],
 		["Settings & Wintage Theme", show_playtest_setup],
 		["Hotkeys (F1)", func(): Wintage.popup_fit(keys_dialog, 420)],
@@ -837,6 +924,28 @@ func _build_center_workspace(center: VBoxContainer, colors: Dictionary) -> void:
 	top_dock_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	top_dock_box.size_flags_stretch_ratio = 1.0
 	views.add_child(top_dock_box)
+	top_dock_header.add_theme_constant_override("separation", 4)
+	var td_lbl := Label.new()
+	td_lbl.text = "2D View"
+	td_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_dock_header.add_child(td_lbl)
+	top_dock_picker.fit_to_longest_item = false
+	top_dock_picker.clip_text = true
+	top_dock_picker.custom_minimum_size.x = 116
+	top_dock_picker.tooltip_text = "Dock the 2D Top View in the center, below 3D, under Attributes, or under the Left Dock (single window, no viewport duplication)"
+	for spec in [
+		[DockLayout.PLACEMENT_2D_CENTER_RIGHT, "Right of 3D"],
+		[DockLayout.PLACEMENT_2D_CENTER_BELOW, "Below 3D"],
+		[DockLayout.PLACEMENT_2D_UNDER_ATTRIBUTES, "Under Attributes"],
+		[DockLayout.PLACEMENT_2D_UNDER_LEFT, "Left Bottom"],
+	]:
+		top_dock_picker.add_item(String(spec[1]))
+		top_dock_picker.set_item_metadata(top_dock_picker.item_count - 1, String(spec[0]))
+	top_dock_picker.item_selected.connect(func(idx: int):
+		if not _applying_layout and idx >= 0 and idx < top_dock_picker.item_count:
+			set_2d_dock_placement(String(top_dock_picker.get_item_metadata(idx))))
+	top_dock_header.add_child(top_dock_picker)
+	top_dock_box.add_child(top_dock_header)
 	top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	top_dock_box.add_child(top)
@@ -954,6 +1063,11 @@ func _build_right_inspector() -> void:
 	attributes_inspector.register_panel(WorkspaceState.InspectorContext.NODE, studio.attributes_panel)
 	attributes_inspector.register_panel(WorkspaceState.InspectorContext.SOUND, sound_editor)
 	attributes_inspector.register_panel(WorkspaceState.InspectorContext.PROJECT, target_profile_dialog)
+	attributes_inspector.register_panel(WorkspaceState.InspectorContext.PALETTE_MANAGER, palette_manager)
+	palette_manager.palettes_updated.connect(func():
+		command_registry.save_to_file(_palettes_store_path())
+		rebuild_custom_palettes())
+	palette_manager.status_message.connect(report)
 
 
 func _build_bottom_bar(parent: Control, colors: Dictionary) -> void:
@@ -1433,7 +1547,18 @@ func _on_center_mode_changed(mode_id: int) -> void:
 	views.visible = is_vp
 	viewport_bar.visible = is_vp
 	scene_dock_box.visible = mode_id in [WorkspaceState.CenterMode.SPLIT_3D_2D, WorkspaceState.CenterMode.VIEW_3D]
-	top_dock_box.visible = mode_id in [WorkspaceState.CenterMode.SPLIT_3D_2D, WorkspaceState.CenterMode.VIEW_2D]
+	var show_2d := mode_id in [WorkspaceState.CenterMode.SPLIT_3D_2D, WorkspaceState.CenterMode.VIEW_2D]
+	if mode_id == WorkspaceState.CenterMode.VIEW_2D:
+		# 2D-only center mode keeps 2D full-center while preserving the dock preference for SPLIT_3D_2D
+		if top_dock_box.get_parent() != views:
+			if top_dock_box.get_parent() != null:
+				top_dock_box.get_parent().remove_child(top_dock_box)
+			views.add_child(top_dock_box)
+		top_dock_box.visible = true
+		right_bottom_host.visible = false
+		left_bottom_host.visible = false
+	else:
+		dock_layout.apply_2d_host(top_dock_box, views, right_bottom_host, left_bottom_host, show_2d)
 	studio.visible = (mode_id == WorkspaceState.CenterMode.NODES)
 	new_map_wizard.visible = (mode_id == WorkspaceState.CenterMode.NEW_MAP)
 	playtest_dialog.visible = (mode_id == WorkspaceState.CenterMode.SETTINGS)
@@ -1553,10 +1678,103 @@ func toggle_fullscreen_viewport() -> void:
 
 
 func toggle_views_vertical() -> void:
-	workspace_state.stack_2d_below = not workspace_state.stack_2d_below
+	if dock_layout.placement_2d == DockLayout.PLACEMENT_2D_CENTER_BELOW:
+		set_2d_dock_placement(DockLayout.PLACEMENT_2D_CENTER_RIGHT)
+	else:
+		set_2d_dock_placement(DockLayout.PLACEMENT_2D_CENTER_BELOW)
+
+
+func set_2d_dock_placement(mode: String) -> void:
+	if not dock_layout.set_2d_placement(mode):
+		return
+	workspace_state.stack_2d_below = (mode == DockLayout.PLACEMENT_2D_CENTER_BELOW)
+	if mode == DockLayout.PLACEMENT_2D_UNDER_ATTRIBUTES and not workspace_state.right_dock_visible:
+		workspace_state.right_dock_visible = true
+	elif mode == DockLayout.PLACEMENT_2D_UNDER_LEFT and not workspace_state.left_dock_visible:
+		workspace_state.left_dock_visible = true
 	_apply_workspace_layout()
 	_save_workspace_layout()
-	report("2D Top View stacked below 3D viewport." if workspace_state.stack_2d_below else "3D and 2D viewports side-by-side.")
+	report("2D Top View docked: %s." % DockLayout.placement_label(mode))
+
+
+func open_palette_manager() -> void:
+	palette_manager.refresh()
+	workspace_state.set_inspector_context(WorkspaceState.InspectorContext.PALETTE_MANAGER, true)
+
+
+func _palettes_store_path() -> String:
+	return settings_path.get_base_dir().path_join("palettes.json")
+
+
+func _register_editor_commands() -> void:
+	var has_doc := func() -> bool: return document != null
+	var has_obj := func() -> bool: return document != null and document.object_count() > 0
+	var has_wat := func() -> bool: return document != null and document.package != null and document.package.water != null
+	command_registry.register_command("file.open", "Open", "File", "Open a BZN map or BZMAG project", func(): open_dialog.popup_centered_ratio(0.72), "Ctrl+O")
+	command_registry.register_command("file.new", "New Map", "File", "Create a new native map", open_new_map_wizard)
+	command_registry.register_command("file.save", "Save", "File", "Save .bzmag project snapshot", request_save, "Ctrl+S", has_doc)
+	command_registry.register_command("file.export", "Export", "File", "Export and verify native map folder", request_export, "", has_doc)
+	command_registry.register_command("file.playtest", "Playtest", "File", "Launch BZCC with current edits", playtest, "F5", has_doc)
+	command_registry.register_command("edit.undo", "Undo", "Edit", "Undo last edit", func(): if document != null: document.undo(); sync_actions(), "Ctrl+Z", func() -> bool: return document != null and not document.undo_stack.is_empty())
+	command_registry.register_command("edit.redo", "Redo", "Edit", "Redo last edit", func(): if document != null: document.redo(); sync_actions(), "Ctrl+Y", func() -> bool: return document != null and not document.redo_stack.is_empty())
+	command_registry.register_command("terrain.brush", "Brush", "Terrain", "Terrain Brush (height/color/tile)", activate_terrain_brush, "Alt+H", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.TERRAIN_BRUSH)
+	command_registry.register_command("terrain.slope", "Slope Studio", "Terrain", "Slope Studio shapes & layers", open_slope_studio, "", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.SLOPE)
+	command_registry.register_command("terrain.shape", "Shape Terrain", "Terrain", "Slope plane, mirror & VRV shape tools", open_terrain_tools, "", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.SHAPE)
+	command_registry.register_command("terrain.nodes", "Node Studio", "Terrain", "Open procedural Node Graph workspace", open_studio, "", has_doc, func() -> bool: return workspace_state.center_mode == WorkspaceState.CenterMode.NODES)
+	command_registry.register_command("objects.move", "Move Object", "Objects", "Select, move & rotate native objects", func(): _toggle_move_objects(true), "", has_obj, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.OBJECT_MOVE)
+	command_registry.register_command("objects.browser", "Object Browser", "Objects", "Browse & place mod objects", open_object_browser, "", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.OBJECT_PLACE)
+	command_registry.register_command("objects.floor", "Place to Floor", "Objects", "Snap selected object(s) onto terrain surface", func(): object_attributes.place_to_floor(), "", func() -> bool: return document != null and object_tool.selected >= 0)
+	command_registry.register_command("objects.sound", "Sound Point", "Objects", "Edit VRV sound points", open_sound_editor, "", has_obj)
+	command_registry.register_command("paths.move", "Move Path", "Paths", "Drag AI path points", func(): _toggle_move_paths(true), "", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.PATH_MOVE)
+	command_registry.register_command("paths.mission", "Mission Studio", "Paths", "Mission profiles & AI path tools", open_mission_studio, "", has_doc)
+	command_registry.register_command("world.water", "Water Editor", "World", "Paint native WAT coverage & height", toggle_water_edit, "", has_wat, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.WATER_PAINT)
+	command_registry.register_command("world.environment", "Environment", "World", "Sky, fog & lighting studio", open_environment_studio, "", has_doc)
+	command_registry.register_command("camera.wire", "Wireframe", "Camera", "Toggle terrain wireframe mesh", func(): show_wire(not scene_view.wire_enabled), "", has_doc, func() -> bool: return scene_view.wire_enabled)
+	command_registry.register_command("camera.top", "Top View", "Camera", "Orthographic top camera", view_top, "Insert", has_doc)
+	command_registry.register_command("camera.rts", "RTS Camera", "Camera", "RTS ground-pan camera profile", apply_camera_profile.bind("rts"), "", has_doc, func() -> bool: return camera_profile == "rts")
+	command_registry.register_command("camera.orbit", "Orbit Camera", "Camera", "Perspective orbit camera profile", apply_camera_profile.bind("orbit"), "", has_doc, func() -> bool: return camera_profile == "orbit")
+	command_registry.register_command("camera.fly", "Fly Camera", "Camera", "Free-flight camera", func(): fly_button.set_pressed_no_signal(not fly_button.button_pressed); toggle_fly(), "F", has_doc, func() -> bool: return scene_view.fly)
+	command_registry.register_command("camera.focus", "Focus", "Camera", "Focus camera on selection or cursor", focus_terrain, "", has_doc)
+	command_registry.register_command("camera.back", "Back View", "Camera", "Restore previous camera view", back_view, "Alt+B", func() -> bool: return not view_history.is_empty())
+	command_registry.register_command("view.2d_under_attr", "2D Under Attributes", "View", "Dock 2D Top View under Attributes Inspector", func(): set_2d_dock_placement(DockLayout.PLACEMENT_2D_UNDER_ATTRIBUTES))
+	command_registry.register_command("view.2d_center", "2D Right of 3D", "View", "Dock 2D Top View beside 3D viewport", func(): set_2d_dock_placement(DockLayout.PLACEMENT_2D_CENTER_RIGHT))
+	command_registry.register_command("view.fullscreen", "Fullscreen Viewport", "View", "Toggle fullscreen viewport", toggle_fullscreen_viewport, "F11")
+	command_registry.register_command("workspace.palettes", "Palette Manager", "Workspace", "Customize Cinema 4D-style tool palettes", open_palette_manager)
+	command_registry.register_command("workspace.reset", "Reset Layout", "Workspace", "Reset dock layout to Default", reset_workspace_layout)
+
+
+func rebuild_custom_palettes() -> void:
+	custom_palette_buttons.clear()
+	for host: Control in [custom_palettes_top, custom_palettes_left, custom_palettes_right, custom_palettes_bottom]:
+		for child in host.get_children():
+			host.remove_child(child)
+			child.queue_free()
+	var host_map := {
+		"top": custom_palettes_top,
+		"left": custom_palettes_left,
+		"right": custom_palettes_right,
+		"bottom": custom_palettes_bottom,
+	}
+	for pal: Dictionary in command_registry.palettes:
+		var dock_zone := String(pal.get("dock", "top"))
+		var host: Control = host_map.get(dock_zone, custom_palettes_top)
+		var btns := PaletteManager.build_palette_strip(command_registry, pal, host)
+		custom_palette_buttons.append_array(btns)
+	for host: Control in [custom_palettes_top, custom_palettes_left, custom_palettes_right, custom_palettes_bottom]:
+		host.visible = host.get_child_count() > 0
+
+
+func sync_custom_palettes() -> void:
+	for btn: Button in custom_palette_buttons:
+		if not is_instance_valid(btn):
+			continue
+		var cid := String(btn.get_meta("command_id", ""))
+		if not command_registry.has_command(cid):
+			btn.disabled = true
+			continue
+		btn.disabled = not command_registry.is_command_enabled(cid)
+		if btn.toggle_mode:
+			btn.set_pressed_no_signal(command_registry.is_command_active(cid))
 
 
 func _bind_all_collapsible_sections(root_node: Node = self) -> void:
@@ -1568,7 +1786,9 @@ func _bind_all_collapsible_sections(root_node: Node = self) -> void:
 
 func reset_workspace_layout() -> void:
 	cancel_all_slider_gestures()
+	dock_layout.reset_to_default()
 	workspace_state.reset_layout(get_viewport_rect().size)
+	_apply_workspace_layout()
 	_save_workspace_layout()
 	report("Workspace layout reset to Default.")
 
@@ -1585,20 +1805,30 @@ func _apply_workspace_layout() -> void:
 		vp_sz = Vector2(1280, 720)
 	workspace_state.clamp_to_viewport(vp_sz)
 	left_dock.visible = workspace_state.left_dock_visible
+	var show_left_2d := dock_layout.placement_2d == DockLayout.PLACEMENT_2D_UNDER_LEFT and workspace_state.center_mode == WorkspaceState.CenterMode.SPLIT_3D_2D
+	left_vsplit.visible = workspace_state.left_dock_visible or show_left_2d
 	attributes_inspector.visible = workspace_state.right_dock_visible
+	var show_right_2d := dock_layout.placement_2d == DockLayout.PLACEMENT_2D_UNDER_ATTRIBUTES and workspace_state.center_mode == WorkspaceState.CenterMode.SPLIT_3D_2D
+	right_vsplit.visible = workspace_state.right_dock_visible or show_right_2d
 	diagnostics_drawer.visible = workspace_state.bottom_log_visible
 	diagnostics_button.set_pressed_no_signal(workspace_state.bottom_log_visible)
 	if left_tabs.current_tab != workspace_state.left_tab and workspace_state.left_tab < left_tabs.get_tab_count():
 		left_tabs.current_tab = workspace_state.left_tab
-	if left_dock.visible:
+	if left_vsplit.visible:
+		left_vsplit.custom_minimum_size.x = 180
 		left_dock.custom_minimum_size.x = 180
 		left_split.split_offset = maxi(0, workspace_state.left_dock_width - 180)
-	if attributes_inspector.visible:
+	if right_vsplit.visible:
+		right_vsplit.custom_minimum_size.x = 228
 		attributes_inspector.custom_minimum_size.x = 228
 		right_split.split_offset = -maxi(0, workspace_state.right_dock_width - 228)
 		right_split.dragger_visibility = SplitContainer.DRAGGER_VISIBLE
-	var est_center_w := vp_sz.x - (float(workspace_state.left_dock_width) if left_dock.visible else 0.0) - (float(workspace_state.right_dock_width) if attributes_inspector.visible else 0.0) - 24.0
-	views.vertical = workspace_state.stack_2d_below or est_center_w < 360.0
+	var est_center_w := vp_sz.x - (float(workspace_state.left_dock_width) if left_vsplit.visible else 0.0) - (float(workspace_state.right_dock_width) if right_vsplit.visible else 0.0) - 24.0
+	views.vertical = (dock_layout.placement_2d == DockLayout.PLACEMENT_2D_CENTER_BELOW) or workspace_state.stack_2d_below or est_center_w < 360.0
+	for i in top_dock_picker.item_count:
+		if String(top_dock_picker.get_item_metadata(i)) == dock_layout.placement_2d:
+			top_dock_picker.select(i)
+			break
 	_on_center_mode_changed(workspace_state.center_mode)
 	_on_state_preset_changed(workspace_state.active_preset)
 	_applying_layout = false
@@ -1640,6 +1870,7 @@ func _save_workspace_layout() -> void:
 	var settings := ConfigFile.new()
 	settings.load(settings_path)
 	workspace_state.save_to_config(settings)
+	dock_layout.save_to_config(settings)
 	settings.save(settings_path)
 
 
@@ -2054,6 +2285,7 @@ func sync_actions() -> void:
 		empty_state_hint.visible = (document == null)
 	update_focus_label()
 	sync_tool_shelf()
+	sync_custom_palettes()
 	_update_tool_badge()
 
 
