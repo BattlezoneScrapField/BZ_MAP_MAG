@@ -1047,3 +1047,35 @@ Both runtime checks and all refusal probes ran on clean commit `4b1b494ce3a035c8
   - `tools/Test-RunHygiene.ps1`: PASS (verifies `Clean-PlaytestProfiles.ps1` dry-run 0 deletes, `-Apply` deletes only 3 legacy `BZMAG-<32hex>` dirs, preserves `BZMAG_Playtest`/`VRV`/`pilots`, idempotent repeat).
   - `tools/Test-PlaytestAssets.ps1`: PASS (verifies `bzmag.cfg` writes `AppendToMyDocs("BZMAG_Playtest");` with zero per-run GUIDs, repeated runs reuse identical `BZMAG_Playtest` profile, stale dead `build/BZMAG-*` swept automatically, owned `build/BZMAG-*` deleted on `-WaitForGame` exit).
   - `app/tests/tool_shelf.gd`: PASS (`editor.gd` parse & runtime smoke).
+
+
+## T-79 — Post-Roadmap Forensic Audit, Shader Graph Integrity, Safe Playtest Cleanup, 240-Frame GPU Benchmark & Exact-Source RELEASE+GAME (2026-11-26)
+
+- **Product & test commits**:
+  - `f11648e` — P0/P1 fixes (`app/nodes/shader_graph.gd`, `app/nodes/shader_graph_studio.gd`, `app/core/map_document.gd`, `app/editor.gd`, `app/render/terrain_view.gd`, `app/tests/shader_composition_audit.gd` + `.uid`, `app/tests/playtest_cleanup_safety.gd` + `.uid`, `app/tests/roadmap_gui_proof.gd`, `tools/Run-Ownership.ps1`, `tools/Start-Playtest.ps1`, `tools/Clean-PlaytestProfiles.ps1`, `tools/Test-PlaytestAssets.ps1`, `tools/Test-RunHygiene.ps1`).
+  - `de2eb1a` — `docs/LAYER_CAPABILITY_MATRIX.md` (explicit Shader input baseline, post-Color-Layer RGB composition, discrete OutputTile `opacity >= 0.5`, strict `_preview_binding` bake identity) and `docs/ROADMAP_BZMAG_METRICS.csv` (53 rows × 240 measured + 24 warmup frames on RTX 3060).
+  - `1f78b0c` — Acceptance test isolation fix (`editor.settings_path` assigned before `root.add_child(editor)` in `perf_and_ui_battery.gd`, `compatibility_truth.gd`, `env_and_mission.gd`, `mask_continuity.gd`, `draft_safety.gd`).
+- **P0 Shader Preview idempotence, Stale Bake identity, Post-Color-Layer RGB & Height Baseline (RED -> GREEN)**:
+  - RED (pre-fix): `app/tests/shader_composition_audit.gd` reported **`FAILURES: 37`**, exit=1, zero parse errors (`V:/_TEMP_/bzmag-t79-red-shader/godot.log`, SHA-256 `99C890F57A23B39B100E731026D8E8B07B8FCAAFBEF4900119AAA1FF9F053C7F`).
+  - GREEN (fixed): same oracle reported **`FAILURES: 0`**, exit=0 (`V:/_TEMP_/bzmag-t79-green-shader2/godot.log`, SHA-256 `487833050E494572D9174364AB7BDDCCA09316F2C8F`).
+  - Adjacent regression `app/tests/shader_graph.gd`: **`FAILURES: 0`** (`V:/_TEMP_/bzmag-t79-shader-reg2/godot.log`, SHA-256 `2F0CBD6E4432F352707D5DC0668E0E743912B55A6D493239473A09B57DB53D31`).
+  - Adjacent headless suites: `shape_layers` (`EAB996AF...`), `shape_blend` (`0C27626C...`), `layer_history` (`2531E1EC...`), `layer_reversal` (`1F8BAACC...`), `draft_safety` (`73EF0EC0...`), `mask_continuity` (`31522708...`), `top_view_perf` (`13FE9F1C...`) — all `FAILURES: 0`.
+- **P1 Ownership-Verified Playtest Cleanup & Single-Session `BZMAG_Playtest` Lock (RED -> GREEN)**:
+  - RED (pre-fix): `app/tests/playtest_cleanup_safety.gd` reported **`FAILURES: 8`**, exit=1 (`V:/_TEMP_/bzmag-t79-red-cleanup/godot.log`, SHA-256 `62F031EA9B185830F63424179B299A1FA6463C181A9ECC693EEBA60677E9C555`).
+  - GREEN (fixed): **`FAILURES: 0`**, 0 errors, exit=0 (`V:/_TEMP_/bzmag-t79-green-cleanup2/godot.log`, SHA-256 `6A2DACD42B23D02CD65B245C3BBA65D83EBBF77A245B7EA12F9E8EC26F1D9BFE`).
+  - `tools/Test-RunHygiene.ps1`: PASS (exit=0). `tools/Test-PlaytestAssets.ps1`: PASS (exit=0; verifies owned completed `build/BZMAG-*` swept AND unmarked `BZMAG-*` with `user_note.txt` preserved).
+  - Real Documents dry-run inventory (`Clean-PlaytestProfiles.ps1` without `-Apply`): `total=85, safe=76, unsafe=9` (9 real folders containing saves/pilots strictly protected; 0 bytes deleted).
+- **P1 240-Frame Real-GPU Benchmark & Hover-LOD Stall Fix**:
+  - `app/render/terrain_view.gd` stopped passive pointer hover from churning camera-unrelated LOD rebuilds; hover P95 dropped `228.82 ms -> 2.77 ms` (82×, 0 obj 3D+2D), `345.67 ms -> 2.48 ms` (139×, 0 obj 3D-only), `98.68 ms -> 17.15 ms` (5.7×, 2000 obj 3D+2D).
+  - Real NVIDIA GeForce RTX 3060 `gl_compatibility` `1280×720` `app/tests/roadmap_gui_proof.gd` (240 measured + 24 warmup frames, VSync disabled during measurement, 15 GPU PNGs, raw JSON `benchmark_raw_samples.json`): **`FAILURES: 0`**, exit=0 (`V:/_TEMP_/bzmag-t79-gpu-proof-24e25325/godot.log`, SHA-256 `D7C1438066926BC58A21E0980E0E5248FA13E0B66669CAF62A6E24102ABBD93C`).
+- **Clean Exact-Source Desktop Build (`1f78b0c-7c80c1ddd296-clean`, `gitDirty: false`)**:
+  - `sourceDigest`: `7c80c1ddd2963abb951f4aba45551fa79c07c6fb6e037c38ce4e85c9b3ecce3b`
+  - `pckSha256`: `f5e040dc37750da548ef103771d3f7365a24fffb4de1f14746937f2b948487a0`
+  - `exeSha256`: `d34d36f3be1a6c49c56525ae86469b92e4f417ddf0b43cf00dd80c385c4b0562`
+- **Canonical `tools/Test-Terrain.ps1`** (3× chained `FAILURES: 0`):
+  - `bzmag-terrain-08791340fbc04aa2bf417a958b7752cd` `godot.log` SHA-256 `AAE360A3683FA3CEAC6BAEABCD0CF5FCEEE4716317364AB7BDDCCA09316F2C8F`
+  - `bzmag-layout-ac91e2ab66bf42a7865077e0a494dd16` `godot.log` SHA-256 `A6EE4FDFE9F42D6AF90F8F2DA3BCF9D9006ABA02ABB26FC0DEE2984EC960E19B`
+  - `bzmag-autosave-734a6ff4a942453b8cc09baaa2751690` `godot.log` SHA-256 `843D2694F85754239883A71B7BD6BE1EA24A36E3EA656288482036E55515E4DF`
+- **Canonical 14-Stage `tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu -IncludeGame -StageTimeoutMs 420000` on Clean `1f78b0c`**:
+  - Run `V:/_TEMP_/bzmag-accept-d263517db25c43d6b4acdc2794726175`, **`VERDICT=READY_FOR_RELEASE PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0`**, master `godot.log` SHA-256 `3BB12BC7D02EEE9634A771B21A624B6731D1A33CDF8F2D757619E27342C5392E`.
+  - **Live BZCC 2.0.185 `game-playtest` PASS**: `colorLayerRgb=FF8080` at sample `102600`, log `Battlezone 2026-11-26 15.30.00.3546.log` (SHA-256 `a14c694666785374040a4f5a4833e5cec472be9b11f60c0c5edbb14b7620c857`), `reachedRun=True`, `normalExit=True`, zero `SAVEGAME CORRUPT`.

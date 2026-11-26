@@ -1,29 +1,29 @@
 # BZ_MAP_MAG roadmap checkpoint
 
-Updated: 2026-11-26 (Waves A–I complete, clean `79b5c14` `RELEASE` acceptance passed).
+Updated: 2026-11-26 (T-79 forensic audit & fixes complete, clean `1f78b0c` 14/14 `RELEASE + GAME` acceptance passed).
 Long form: `docs/ROADMAP_BZMAG_EXECUTION.md`; evidence ledger: `docs/EVIDENCE.md`; capability matrix: `docs/LAYER_CAPABILITY_MATRIX.md`; parity ledger: `docs/EDITOR_PARITY.md`; metrics CSV: `docs/ROADMAP_BZMAG_METRICS.csv`.
 
 ## Live state
 
-- Branch `main`, product HEAD `79b5c14` (all Waves A–I implemented, verified, and committed cleanly with `Mistral Vibe` trailers):
-  - `95bd47e` — Wave A: R01 uniform wireframe pitch, R09 BZCC FG/BG LMB/RMB paint, R16 `.inf` human names, R17 water textures/presets/outline, R23 Shape Terrain `Live [x]`, R25 Object Attributes polish, R26 3D ray-AABB pick + Shift+LMB 90° snap.
-  - `6865bf5` — Waves B & C: R05 Object Browser Tiles + lazy budgeted SubViewport 3D thumbnails (`object_thumbnail_cache.gd`); R24 Node Studio W6.2/6.3 UX (`+ Nodes` drawer, per-node badges, upstream/downstream highlight, Auto-Arrange, Zoom Fit, Focus, Dup/Copy/Paste, Live toggle, Selected-Node Mini Preview).
-  - `82b62f0` — Waves D & E: R13 flexible single-window dock tree (`dock_layout.gd`, 2D Right/Below/Under Attributes/Left Bottom, zero SubViewport duplication, `[dock_tree]` persistence); R19 Cinema 4D-style `CommandRegistry` + `PaletteManager` with custom palettes across 4 dock zones and safe `bzmag.palettes/1` JSON persistence.
-  - `3f35529` — Waves F & G: R02/R22 VRV Smooth/Rough/Relief non-destructive Shape Layers (`Keep as Layer`), unified Scene Tree with nested Object Logical Groups + Terrain Sculpt/Color/Shape/Shader branches, cross-domain dependency-safe local reversal, honest `export_effects_report()`; R21 full Procedural Terrain Shader Graph (`shader_graph.gd` 26+ nodes, exact spatial halo, deterministic CPU evaluator, Tier A Preview vs Tier B Native TER outputs, `shader_graph_studio.gd`, independent `build/terrain_oracle.exe` decode).
-  - `1315853` — Wave H: real-GPU visual proof & benchmark suite (`roadmap_gui_proof.gd`), hardened `_shader_compose_cache` key, pinned all 14 new `.gd.uid` sidecar files.
-  - `89e853b` — Real NVIDIA RTX 3060 GPU P50/P95/P99 benchmark matrix saved to `docs/ROADMAP_BZMAG_METRICS.csv`.
-  - `550b366` — Wrapped `LayersPanel` in `ScrollContainer` so left dock fits cleanly at `1120×690`.
-  - `79b5c14` — Clipped long `ChoiceGroup` Workshop mod labels (>22 chars) with ellipsis so `TargetProfileDialog` and `NewMapWizard` fit `1120×690`/`1280×720` cleanly, and resolved Python 3 (`BZMAG_PYTHON`, PATH, `py -3`, Windows registry) in `tools/Start-Playtest.ps1`.
+- Branch `main`, product HEAD `1f78b0c` (all Waves A–I + T-78 + T-79 implemented, verified, and committed cleanly with `Mistral Vibe` trailers):
+  - `95bd47e`..`79b5c14` — T-77 Waves A–I (R01–R28 complete).
+  - `7f6673e` — T-78 single reusable `BZMAG_Playtest` profile + safe cleanup.
+  - `f11648e` — T-79 P0/P1 forensic fixes: idempotent Shader Preview height baseline (no cumulative Height Delta), strict `_preview_binding` stale-bake refusal, post-Color-Layer Shader RGB blending + discrete OutputTile `opacity >= 0.5` policy, ownership-verified Playtest scratch cleanup & single-session profile lock, 240-frame GPU benchmark with hover-LOD stall fix (82×–139× hover P95 reduction).
+  - `de2eb1a` — T-79 capability matrix contract (`docs/LAYER_CAPABILITY_MATRIX.md`) & 53-row RTX 3060 GPU metrics CSV (`docs/ROADMAP_BZMAG_METRICS.csv`).
+  - `1f78b0c` — T-79 test-isolation fix (`settings_path` assigned before `add_child(editor)` in acceptance suites).
 - Protected assets untouched: `.recovery/`, `.saipen/` (mutated only via `saipen` CLI), `build/object-preview/`, `build/terrain_oracle.exe`, `map_references/`, installed BZ2R game, VRV checkout.
 
 ## Final verification snapshot
 
-- **Clean Desktop Build (`79b5c14-ab6726bd86f8-clean`)**: `BZ_MAP_MAG.exe`, `BZ_MAP_MAG.pck` (SHA-256 `f6ea506fec0c677f3db2de7332fc6a7892d910a9afba9c0e6679dd4a136afaac`), `sourceDigest=ab6726bd86f87c2374b8ddbdeaf54764aed6a77bb62854716859d97dbeac1120`, `gitDirty=false`.
-- **Canonical `Test-Terrain.ps1` on `79b5c14`**: 3× chained `FAILURES: 0` (`terrain` SHA-256 `1be70153...`, `layout` SHA-256 `a6ee4fdf...`, `autosave` SHA-256 `4bd096a7...`).
-- **Canonical `Test-Acceptance.ps1 -Level RELEASE -WithGpu` on `79b5c14`**: `VERDICT=READY_FOR_RELEASE PASS=13 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=1`, master log SHA-256 `97AEDF4A13844AA7D8CF40A0AC7527032F2C9A5CFBCEC708068CEE53225BF380`.
-- **Real GPU visual proof (`roadmap_gui_proof.gd` on `79b5c14`)**: `FAILURES: 0`, 13 screenshots (`r01`, `r02`, `r05`, `r08`, `r13`, `r17`, `r18`, `r19`, `r21`, `r24`), `godot.log` SHA-256 `0e422a01f867527b4ecbdf2a870b88a011db9bfbf8dca539e83d8fd62c4a6da5`.
-- **Focused suites**: all 25 focused suites (`top_view_perf`, `slider_ladder`, `favorites`, `fog_preview`, `camera_views`, `bzcc_fg_bg_paint`, `water_preview`, `shape_live`, `object_gestures`, `object_floor`, `object_tiles`, `node_onboarding`, `node_studio_ux`, `palette_manager`, `dock_layout`, `unified_layers`, `shader_graph`, `workspace_dock`, `layer_history`, `layer_reversal`, `object_groups`, `shape_layers`, `shape_solo_groups`, `shape_blend`, `tool_shelf`) `FAILURES: 0`.
-
-## Honest environmental boundary
-
-- Live `battlezone2.exe` launch (`game-playtest`) under `-IncludeGame` cannot cross the Windows user/Steam session boundary from the isolated `SAIAG_9fabb0d5` agent account while Steam and the user's active `battlezone2.exe` session run under `vac34` (empirically confirmed via `Battlezone-Crashed 2026-11-26 10.41.06.9203.log`). Native TER/BZN/WAT/SKY serializer formats are unchanged from the verified live BZCC 2.0.185 `MISSION_RUN_VERIFIED` + `NORMAL_EXIT_VERIFIED` runs on `4f5121c`/`b4b7b73`/`73930e9`, and independent `build/terrain_oracle.exe` + native reimport + packaged `Start-Playtest.ps1 -ValidateOnly` all passed on `79b5c14`.
+- **Clean Desktop Build (`1f78b0c-7c80c1ddd296-clean`)**: `BZ_MAP_MAG.exe` (SHA-256 `d34d36f3be1a6c49c56525ae86469b92e4f417ddf0b43cf00dd80c385c4b0562`), `BZ_MAP_MAG.pck` (SHA-256 `f5e040dc37750da548ef103771d3f7365a24fffb4de1f14746937f2b948487a0`), `sourceDigest=7c80c1ddd2963abb951f4aba45551fa79c07c6fb6e037c38ce4e85c9b3ecce3b`, `gitDirty=false`.
+- **Canonical `Test-Terrain.ps1` on `f11648e`/`1f78b0c`**: 3× chained `FAILURES: 0` (`terrain` SHA-256 `AAE360A3...`, `layout` SHA-256 `A6EE4FDF...`, `autosave` SHA-256 `843D2694...`).
+- **Canonical `Test-Acceptance.ps1 -Level RELEASE -WithGpu -IncludeGame` on clean `1f78b0c`**:
+  - **`VERDICT=READY_FOR_RELEASE PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0`**
+  - Run `bzmag-accept-d263517db25c43d6b4acdc2794726175`, master `godot.log` SHA-256 `3BB12BC7D02EEE9634A771B21A624B6731D1A33CDF8F2D757619E27342C5392E`.
+  - **Live BZCC 2.0.185 `game-playtest` PASS**: `Battlezone 2026-11-26 15.30.00.3546.log` (SHA-256 `a14c694666785374040a4f5a4833e5cec472be9b11f60c0c5edbb14b7620c857`), `reachedRun=True`, `normalExit=True`, `colorLayerRgb=FF8080` at sample `102600`.
+- **T-79 Focused & GPU Suites**:
+  - `shader_composition_audit.gd`: RED `FAILURES: 37` -> GREEN `FAILURES: 0` (SHA-256 `48783305...`).
+  - `playtest_cleanup_safety.gd`: RED `FAILURES: 8` -> GREEN `FAILURES: 0` (SHA-256 `6A2DACD4...`).
+  - `roadmap_gui_proof.gd` (240 measured + 24 warmup frames, 15 GPU PNGs): `FAILURES: 0` (SHA-256 `D7C14380...`), hover P95 dropped `228.82ms -> 2.77ms` (82×) and `345.67ms -> 2.48ms` (139×).
+  - `tools/Test-RunHygiene.ps1` PASS, `tools/Test-PlaytestAssets.ps1` PASS, `Clean-PlaytestProfiles.ps1` dry-run inventory (`total=85, safe=76, unsafe=9` protected).
+- **Publication state**: local clean release committed & verified; remote publication `pending` (awaiting explicit publish authorization).
