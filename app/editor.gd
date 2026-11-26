@@ -309,6 +309,8 @@ func _ready() -> void:
 	ui_compact = bool(settings.get_value("ui", "compact", false))
 	ui_font_size = clampi(int(settings.get_value("ui", "font_size", 12)), 10, 24)
 	object_browser.place_on_select = bool(settings.get_value("ui", "place_on_select", true))
+	object_browser.view_mode = String(settings.get_value("ui", "browser_view_mode", "list"))
+	object_browser.adapter_path = asset_adapter()
 	var colors := Wintage.palette(theme_slug)
 	theme = Wintage.make(colors, ui_font_size, ui_compact)
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -1215,6 +1217,11 @@ func _wire_workspace_signals() -> void:
 		store.load(settings_path)
 		store.set_value("ui", "place_on_select", on)
 		store.save(settings_path))
+	object_browser.view_mode_changed.connect(func(mode: String):
+		var store := ConfigFile.new()
+		store.load(settings_path)
+		store.set_value("ui", "browser_view_mode", mode)
+		store.save(settings_path))
 	object_attributes.name_resolver = object_browser.human_name_for_odf
 	object_attributes.odf_inspector = object_browser.inspect_odf_properties
 	object_attributes.updated.connect(func(msg: String):
@@ -1444,7 +1451,7 @@ func _on_left_tab_changed(tab_idx: int) -> void:
 	if tab_idx == WorkspaceState.LeftTab.ASSETS and document != null:
 		var game := game_path.text.strip_edges()
 		var vrv := vrv_path.text.strip_edges()
-		object_browser.begin(document, mod_registry, game, vrv)
+		object_browser.begin(document, mod_registry, game, vrv, asset_adapter())
 		workspace_state.set_inspector_context(WorkspaceState.InspectorContext.OBJECT_BROWSER)
 	elif tab_idx == WorkspaceState.LeftTab.LAYERS and document != null:
 		layers_panel.refresh()
@@ -3138,7 +3145,7 @@ func open_object_browser() -> void:
 	var vrv := vrv_path.text.strip_edges()
 	if mod_registry.last_game_dir != game:
 		mod_registry.discover_installed(game, vrv)
-	object_browser.begin(document, mod_registry, game, vrv)
+	object_browser.begin(document, mod_registry, game, vrv, asset_adapter())
 	workspace_state.set_left_tab(WorkspaceState.LeftTab.ASSETS, true)
 	workspace_state.set_inspector_context(WorkspaceState.InspectorContext.OBJECT_BROWSER, true)
 

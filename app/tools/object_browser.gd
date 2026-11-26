@@ -11,6 +11,7 @@ const Layouts := preload("res://formats/bzn_layouts.gd")
 const ChoiceGroup := preload("res://themes/choice_group.gd")
 const SliderField := preload("res://themes/slider_field.gd")
 const CollapsibleSection := preload("res://ui/collapsible_section.gd")
+const ThumbCache := preload("res://render/object_thumbnail_cache.gd")
 
 const CAP_NEW_CLASS := "VERIFIED_NEW_CLASS"
 const CAP_TEMPLATE_CLONE := "TEMPLATE_CLONE_ONLY"
@@ -48,11 +49,17 @@ signal place_at_cursor_requested(odf: String, team: int, template_view: int, is_
 signal status_message(text: String)
 signal entry_selected(entry: Dictionary)
 signal place_on_select_changed(enabled: bool)
+signal view_mode_changed(mode: String)
 
 var document: Document
 var registry: ModRegistry
 var game_dir := ""
 var vrv_dir := ""
+var adapter_path := ""
+var view_mode := "list"
+var thumb_cache := ThumbCache.new()
+var view_mode_group := ChoiceGroup.new(2, true)
+var _row_by_thumb_key: Dictionary = {}
 var active_env: Dictionary = {}
 var layered_index: Dictionary = {}
 var catalog_stamp := ""
@@ -121,6 +128,22 @@ func _ready() -> void:
 	refresh_button.tooltip_text = "Re-scan active mod asset roots and update availability"
 	refresh_button.pressed.connect(func(): refresh_catalog())
 	filter_row.add_child(refresh_button)
+
+	add_child(thumb_cache)
+	thumb_cache.thumbnail_ready.connect(_on_thumbnail_ready)
+
+	var mode_row := HBoxContainer.new()
+	mode_row.add_theme_constant_override("separation", 4)
+	add_child(mode_row)
+	var mode_lbl := Label.new()
+	mode_lbl.text = "View:"
+	mode_row.add_child(mode_lbl)
+	view_mode_group.add_item("List")
+	view_mode_group.add_item("Tiles")
+	view_mode_group.select(1 if view_mode == "tiles" else 0)
+	view_mode_group.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	view_mode_group.item_selected.connect(func(idx: int): set_view_mode("tiles" if idx == 1 else "list", true))
+	mode_row.add_child(view_mode_group)
 
 	var filters_sec := CollapsibleSection.new("Filters", "obj_browser_filters", true)
 	add_child(filters_sec)
@@ -233,7 +256,9 @@ func _ready() -> void:
 	dep_sec.add_content(detail_deps)
 
 
-func begin(doc: Document, reg: ModRegistry, game: String, vrv: String) -> void:
+func begin(doc: Document, reg: ModRegistry, game: String, vrv: String, adapter: String = "") -> void:
+	if not adapter.is_empty():
+		adapter_path = adapter
 	var same_env := (document == doc and registry == reg and game_dir == game and vrv_dir == vrv
 		and doc != null and catalog_mod_profile == doc.mod_profile and not catalog_entries.is_empty())
 	document = doc
@@ -245,7 +270,46 @@ func begin(doc: Document, reg: ModRegistry, game: String, vrv: String) -> void:
 			update_selection_detail()
 		return
 	page_index = 0
+	thumb_cache.cancel_pending()
 	refresh_catalog()
+
+
+func set_view_mode(mode: String, emit: bool = true) -> void:
+	var clean := "tiles" if mode.strip_edges().to_lower() == "tiles" else "list"
+	var changed := (view_mode != clean)
+	view_mode = clean
+	if view_mode_group.item_count >= 2:
+		view_mode_group.select(1 if view_mode == "tiles" else 0)
+	_apply_list_view_mode()
+	if not _rebuilding:
+		rebuild_list()
+	if emit and changed:
+		view_mode_changed.emit(view_mode)
+
+
+func _apply_list_view_mode() -> void:
+	if view_mode == "tiles":
+		item_list.icon_mode = ItemList.ICON_MODE_TOP
+		item_list.max_columns = 0
+		item_list.same_column_width = true
+		item_list.fixed_column_width = 96
+		item_list.fixed_icon_size = Vector2i(ThumbCache.THUMB_SIZE, ThumbCache.THUMB_SIZE)
+		item_list.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	else:
+		thumb_cache.cancel_pending()
+		item_list.icon_mode = ItemList.ICON_MODE_LEFT
+		item_list.max_columns = 1
+		item_list.same_column_width = false
+		item_list.fixed_column_width = 0
+		item_list.fixed_icon_size = Vector2i(0, 0)
+
+
+func _on_thumbnail_ready(cache_key: String, texture: Texture2D, _state: String) -> void:
+	if view_mode != "tiles" or not _row_by_thumb_key.has(cache_key):
+		return
+	var row := int(_row_by_thumb_key[cache_key])
+	if row >= 0 and row < item_list.item_count and texture != null:
+		item_list.set_item_icon(row, texture)
 
 
 func _compute_live_env_stamp() -> String:
@@ -560,6 +624,9 @@ func rebuild_list() -> void:
 		filtered_entries.append(entry)
 
 	item_list.clear()
+	thumb_cache.cancel_pending()
+	_row_by_thumb_key.clear()
+	_apply_list_view_mode()
 	var pages := page_count()
 	page_index = clampi(page_index, 0, pages - 1)
 	var page_start := page_index * page_size
@@ -575,16 +642,42 @@ func rebuild_list() -> void:
 		var human := display_name_for(entry)
 		if not human.is_empty():
 			name_counts[human] = int(name_counts.get(human, 0)) + 1
+	var map_folder := String(active_env.get("mapFolder", ""))
+	var extra_roots: Array = active_env.get("linkedFolders", []) + active_env.get("modAssetRoots", [])
+	var mod_prof := String(active_env.get("modProfile", document.mod_profile if document != null else "stock"))
 	var selected_row := -1
 	for i in range(page_start, page_end):
 		var e: Dictionary = filtered_entries[i]
 		var cap := String(e["capability"])
 		var tag := "[NEW]" if cap == CAP_NEW_CLASS else ("[CLONE]" if cap == CAP_TEMPLATE_CLONE else ("[MISS]" if cap == CAP_MISSING_ASSET else "[VIEW]"))
-		item_list.add_item(row_text(e, name_counts, tag))
-		var row := item_list.item_count - 1
-		item_list.set_item_metadata(row, i)
-		if not selected_key.is_empty() and _entry_key(e) == selected_key:
-			selected_row = row
+		if view_mode == "tiles":
+			var human := display_name_for(e)
+			var odf := String(e["odf"])
+			var tile_lbl := "%s\n%s %s" % [human if not human.is_empty() else odf, tag, odf if not human.is_empty() else String(e.get("category", ""))]
+			var ckey := ThumbCache.make_cache_key(odf, mod_prof, catalog_stamp)
+			var thumb_res := thumb_cache.request_thumbnail({
+				"cache_key": ckey,
+				"odf": odf,
+				"category": String(e.get("category", "Prop")),
+				"adapter": adapter_path,
+				"game_dir": game_dir,
+				"map_folder": map_folder,
+				"extra_roots": extra_roots,
+				"mod_profile": mod_prof,
+			})
+			item_list.add_item(tile_lbl, thumb_res["tex"] as Texture2D)
+			var row := item_list.item_count - 1
+			item_list.set_item_tooltip(row, row_text(e, name_counts, tag))
+			item_list.set_item_metadata(row, i)
+			_row_by_thumb_key[ckey] = row
+			if not selected_key.is_empty() and _entry_key(e) == selected_key:
+				selected_row = row
+		else:
+			item_list.add_item(row_text(e, name_counts, tag))
+			var row := item_list.item_count - 1
+			item_list.set_item_metadata(row, i)
+			if not selected_key.is_empty() and _entry_key(e) == selected_key:
+				selected_row = row
 
 	count_label.text = "Page %d / %d · %d per page · %d filtered / %d total" % [
 		page_index + 1, pages, page_size, filtered_entries.size(), catalog_entries.size()]

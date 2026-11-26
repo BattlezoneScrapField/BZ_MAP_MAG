@@ -58,6 +58,21 @@ var viewport_button: Button
 var examples_button: Button
 var problems_button: Button
 var reset_button: Button
+var add_node_button: Button
+var auto_arrange_button: Button
+var zoom_fit_button: Button
+var live_check := CheckBox.new()
+var live_timer := Timer.new()
+var node_drawer := VBoxContainer.new()
+var node_search_edit := LineEdit.new()
+var node_catalog_list := ItemList.new()
+var mini_preview_rect := TextureRect.new()
+var mini_preview_label := Label.new()
+var _node_badges: Dictionary = {} # node_name -> Label
+var _selected_nodes: Array[String] = []
+var _highlighted_nodes: Array[String] = []
+var _catalog_entries: Array[Dictionary] = []
+var _copied_layer: Dictionary = {}
 var problems_box := VBoxContainer.new()
 var problems_label := Label.new()
 var preview_channel := ChoiceGroup.new(0)
@@ -79,12 +94,20 @@ func _ready() -> void:
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_theme_constant_override("separation", 4)
 
-	# Compact single-row top action strip for the central Node Graph canvas
-	var actions := HBoxContainer.new()
+	# Compact wrapping top action strip for the central Node Graph canvas
+	var actions := HFlowContainer.new()
 	actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_theme_constant_override("separation", 4)
+	actions.add_theme_constant_override("h_separation", 4)
+	actions.add_theme_constant_override("v_separation", 3)
 	add_child(actions)
 	preview_button = button(actions, "Preview", preview)
+	live_check.text = "Live"
+	live_check.tooltip_text = "Automatically re-evaluate preview after edits (debounced 0.25 s)"
+	live_check.button_pressed = false
+	live_check.toggled.connect(func(on: bool):
+		if on and document != null:
+			_schedule_live_preview())
+	actions.add_child(live_check)
 	bake_button = button(actions, "Bake to Terrain", bake)
 	keep_button = button(actions, "Keep Layers", keep_layers)
 	discard_button = button(actions, "Discard Draft", discard_draft)
@@ -93,16 +116,26 @@ func _ready() -> void:
 	examples_button = button(actions, "Examples", load_example)
 	problems_button = button(actions, "Problems", show_problems)
 	reset_button = button(actions, "Reset Layer", reset_selected_layer)
+	add_node_button = button(actions, "+ Nodes", toggle_node_drawer)
+	auto_arrange_button = button(actions, "Auto-Arrange", auto_arrange)
+	zoom_fit_button = button(actions, "Zoom Fit", zoom_to_fit)
 	examples_button.tooltip_text = "Load a known-good Noise → Height/RGB/Tile chain into the selected layer"
 	problems_button.tooltip_text = "List actionable problems: unconnected outputs, invalid parameters, stack errors"
 	reset_button.tooltip_text = "Reset the selected layer to the default chain"
+	add_node_button.tooltip_text = "Search and jump to any node or auto-wire its chain (Space / Tab / Right-click canvas)"
+	auto_arrange_button.tooltip_text = "Arrange all nodes cleanly by topological column depth"
+	zoom_fit_button.tooltip_text = "Frame the entire node graph inside the canvas"
 	for b in [preview_button, bake_button, keep_button, discard_button, viewport_button]:
 		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_child(spacer)
 	draft_badge.text = "[COMMITTED]"
 	actions.add_child(draft_badge)
+
+	live_timer.one_shot = true
+	live_timer.wait_time = 0.25
+	live_timer.timeout.connect(func():
+		if live_check.button_pressed and is_visible_in_tree() and document != null:
+			preview())
+	add_child(live_timer)
 
 	# Inline non-modal conflict resolution bar (shown only on true stack conflict)
 	conflict_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -132,6 +165,26 @@ func _ready() -> void:
 	output_hint.text = "Outputs: Height (green) · RGB · Base Tile. Ports show typed sockets; select a node to edit it in Attributes."
 	add_child(output_hint)
 
+	# Searchable docked Add / Jump-to-Node drawer (toggled via "+ Nodes", Space, Tab or RMB on canvas)
+	node_drawer.visible = false
+	node_drawer.add_theme_constant_override("separation", 3)
+	add_child(node_drawer)
+	var drawer_row := HBoxContainer.new()
+	drawer_row.add_theme_constant_override("separation", 4)
+	node_drawer.add_child(drawer_row)
+	node_search_edit.placeholder_text = "Search node (Noise, Slope, Color Ramp, Tile, Output…)"
+	node_search_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	node_search_edit.text_changed.connect(func(_t: String): _rebuild_node_catalog())
+	node_search_edit.text_submitted.connect(func(_t: String): _activate_first_catalog_node())
+	drawer_row.add_child(node_search_edit)
+	button(drawer_row, "Focus", _activate_selected_catalog_node)
+	button(drawer_row, "Close", func(): node_drawer.visible = false)
+	node_catalog_list.custom_minimum_size.y = 84
+	node_catalog_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	node_catalog_list.item_activated.connect(func(_idx: int): _activate_selected_catalog_node())
+	node_drawer.add_child(node_catalog_list)
+	_rebuild_node_catalog()
+
 	# Full central GraphEdit
 	nodes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	nodes.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -143,6 +196,9 @@ func _ready() -> void:
 	make_graph()
 	nodes.connection_request.connect(connect_nodes)
 	nodes.disconnection_request.connect(disconnect_nodes)
+	nodes.node_selected.connect(_on_graph_node_selected)
+	nodes.node_deselected.connect(_on_graph_node_deselected)
+	nodes.gui_input.connect(_on_graph_gui_input)
 
 	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	message.text = "Connect Height, Color or Base Tile output. Preview around the terrain cursor."
@@ -164,12 +220,29 @@ func _ready() -> void:
 	lbtns.add_theme_constant_override("h_separation", 3)
 	layer_sec.add_content(lbtns)
 	button(lbtns, "+ Add", add_layer)
+	button(lbtns, "Dup", duplicate_layer)
+	button(lbtns, "Copy", copy_layer)
+	button(lbtns, "Paste", paste_layer)
 	button(lbtns, "− Del", remove_layer)
 	button(lbtns, "▲ Up", move_layer.bind(-1))
 	button(lbtns, "▼ Dn", move_layer.bind(1))
 	enabled.text = "Layer Enabled"
 	enabled.toggled.connect(func(on): set_parameter("enabled", on))
 	layer_sec.add_content(enabled)
+
+	var prev_sec := CollapsibleSection.new("Selected Node Mini Preview", "node_mini_preview", false)
+	attributes_panel.add_child(prev_sec)
+	var prev_row := HBoxContainer.new()
+	prev_row.add_theme_constant_override("separation", 6)
+	prev_sec.add_content(prev_row)
+	mini_preview_rect.custom_minimum_size = Vector2(64, 64)
+	mini_preview_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	mini_preview_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	prev_row.add_child(mini_preview_rect)
+	mini_preview_label.text = "Select a node to inspect its 2D output swatch around the cursor."
+	mini_preview_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	mini_preview_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	prev_row.add_child(mini_preview_label)
 
 	var noise_sec := CollapsibleSection.new("Noise & Height Range", "node_noise", false)
 	attributes_panel.add_child(noise_sec)
@@ -708,7 +781,342 @@ func make_graph() -> void:
 				description += " → " + types[output]
 			label(node, description)
 			node.set_slot(row, not inputs.is_empty(), input_type, inks[input_type], has_output, output, inks[output])
+		var badge := Label.new()
+		badge.text = "[OK]"
+		badge.add_theme_font_size_override("font_size", 10)
+		node.add_child(badge)
+		_node_badges[name] = badge
 		nodes.add_child(node)
+	_refresh_node_diagnostics()
+
+
+const NODE_CATALOG_META := {
+	Graph.INPUT: ["Inputs", "Committed terrain height (m)"],
+	Graph.NOISE: ["Generators", "Simplex height delta (Seed / Scale / Noise)"],
+	Graph.EXISTING_COLOR: ["Inputs", "Committed TER vertex color RGB"],
+	Graph.EXISTING_TILE: ["Inputs", "Committed TER base tile slot 0–15"],
+	Graph.SLOPE: ["Inputs", "Terrain slope angle in degrees"],
+	Graph.MASK: ["Inputs", "Constant layer mask weight"],
+	Graph.BLEND: ["Terrain", "Adds Noise Δ onto Height"],
+	Graph.CLAMP: ["Terrain", "Clamps height to [Min H, Max H]"],
+	Graph.COLOR_RAMP: ["Color", "Maps height into RGB low → RGB high"],
+	Graph.COLOR_BLEND: ["Color", "Blends Base RGB & Paint RGB by Mask"],
+	Graph.HEIGHT_MASK: ["Masks", "Soft height-band mask [Min H, Max H]"],
+	Graph.SLOPE_MASK: ["Masks", "Soft slope-angle mask [Slope min, Slope max]"],
+	Graph.THRESHOLD: ["Masks", "Binary mask at Tile height threshold"],
+	Graph.TILE_SELECT: ["Tiles", "Selects Tile below/above from height & mask"],
+	Graph.OUTPUT: ["Outputs", "Writes Height channel (Native TER)"],
+	Graph.COLOR_OUTPUT: ["Outputs", "Writes Vertex Color RGB (Native TER)"],
+	Graph.TILE_OUTPUT: ["Outputs", "Writes Base Tile ID 0–15 (Native TER)"],
+}
+
+
+func toggle_node_drawer() -> void:
+	node_drawer.visible = not node_drawer.visible
+	if node_drawer.visible:
+		_rebuild_node_catalog()
+		node_search_edit.grab_focus()
+		node_search_edit.select_all()
+
+
+func _rebuild_node_catalog() -> void:
+	var q := node_search_edit.text.strip_edges().to_lower()
+	_catalog_entries.clear()
+	node_catalog_list.clear()
+	for name: String in Graph.NODE_NAMES:
+		var meta: Array = NODE_CATALOG_META.get(name, ["Node", ""])
+		var cat := String(meta[0])
+		var desc := String(meta[1])
+		var hay := ("%s %s %s" % [name, cat, desc]).to_lower()
+		if not q.is_empty() and not hay.contains(q):
+			continue
+		_catalog_entries.append({"name": name, "category": cat, "desc": desc})
+		node_catalog_list.add_item("[%s] %s — %s" % [cat, name, desc])
+	if node_catalog_list.item_count > 0:
+		node_catalog_list.select(0)
+
+
+func _activate_first_catalog_node() -> void:
+	if _catalog_entries.is_empty():
+		return
+	focus_node(String(_catalog_entries[0]["name"]))
+	node_drawer.visible = false
+
+
+func _activate_selected_catalog_node() -> void:
+	var sel := node_catalog_list.get_selected_items()
+	var idx := sel[0] if not sel.is_empty() else 0
+	if idx >= 0 and idx < _catalog_entries.size():
+		focus_node(String(_catalog_entries[idx]["name"]))
+		node_drawer.visible = false
+
+
+func focus_node(node_name: String) -> bool:
+	var target: GraphNode = nodes.get_node_or_null(NodePath(node_name)) as GraphNode
+	if target == null:
+		return false
+	for child in nodes.get_children():
+		if child is GraphNode:
+			(child as GraphNode).selected = (child == target)
+	_selected_nodes = [node_name]
+	_update_connection_highlights()
+	_update_mini_preview(node_name)
+	var half := nodes.size * 0.5
+	nodes.scroll_offset = target.position_offset * nodes.zoom - half + target.size * 0.5
+	set_message("Focused node '%s' (%s)." % [node_name, String(NODE_CATALOG_META.get(node_name, ["", ""])[1])])
+	return true
+
+
+func focus_selected_node() -> bool:
+	if _selected_nodes.is_empty():
+		return false
+	return focus_node(_selected_nodes[_selected_nodes.size() - 1])
+
+
+func auto_arrange() -> void:
+	var columns := {
+		0: [Graph.INPUT, Graph.NOISE, Graph.EXISTING_COLOR, Graph.SLOPE, Graph.MASK, Graph.EXISTING_TILE],
+		1: [Graph.BLEND, Graph.COLOR_RAMP, Graph.SLOPE_MASK, Graph.HEIGHT_MASK, Graph.THRESHOLD],
+		2: [Graph.CLAMP, Graph.COLOR_BLEND, Graph.TILE_SELECT],
+		3: [Graph.OUTPUT, Graph.COLOR_OUTPUT, Graph.TILE_OUTPUT],
+	}
+	for col: int in columns:
+		var list: Array = columns[col]
+		for row in list.size():
+			var gn := nodes.get_node_or_null(NodePath(String(list[row]))) as GraphNode
+			if gn != null:
+				gn.position_offset = Vector2(36.0 + float(col) * 200.0, 28.0 + float(row) * 108.0)
+	set_message("Auto-arranged %d nodes into 4 topological columns." % Graph.NODE_NAMES.size())
+
+
+func zoom_to_fit() -> void:
+	var min_pt := Vector2(INF, INF)
+	var max_pt := Vector2(-INF, -INF)
+	for child in nodes.get_children():
+		if child is GraphNode:
+			var gn: GraphNode = child
+			min_pt = min_pt.min(gn.position_offset)
+			max_pt = max_pt.max(gn.position_offset + gn.size.max(Vector2(120, 72)))
+	if not min_pt.is_finite() or not max_pt.is_finite():
+		return
+	var span := (max_pt - min_pt).max(Vector2(200, 150)) + Vector2(60, 60)
+	var avail := nodes.size.max(Vector2(320, 240))
+	nodes.zoom = clampf(minf(avail.x / span.x, avail.y / span.y), 0.35, 1.25)
+	nodes.scroll_offset = (min_pt - Vector2(24, 24)) * nodes.zoom
+	set_message("Framed full node graph (zoom %.0f%%)." % (nodes.zoom * 100.0))
+
+
+func _on_graph_gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+		toggle_node_drawer()
+		nodes.accept_event()
+	elif event is InputEventKey and event.pressed and not event.echo:
+		var k := (event as InputEventKey).keycode
+		if k == KEY_SPACE or k == KEY_TAB:
+			toggle_node_drawer()
+			nodes.accept_event()
+		elif k == KEY_F and not event.ctrl_pressed and not event.alt_pressed:
+			if not focus_selected_node():
+				zoom_to_fit()
+			nodes.accept_event()
+
+
+func _on_graph_node_selected(node: Node) -> void:
+	if node is GraphNode:
+		var nm := String(node.name)
+		if not _selected_nodes.has(nm):
+			_selected_nodes.append(nm)
+		_update_connection_highlights()
+		_update_mini_preview(nm)
+
+
+func _on_graph_node_deselected(node: Node) -> void:
+	if node is GraphNode:
+		_selected_nodes.erase(String(node.name))
+		_update_connection_highlights()
+		if not _selected_nodes.is_empty():
+			_update_mini_preview(_selected_nodes[_selected_nodes.size() - 1])
+
+
+func _update_connection_highlights() -> void:
+	_highlighted_nodes.clear()
+	if _selected_nodes.is_empty() or working.is_empty():
+		for child in nodes.get_children():
+			if child is GraphNode:
+				(child as GraphNode).modulate = Color(1, 1, 1, 1)
+		return
+	var links: Dictionary = working[selected].get("links", {})
+	var related := {}
+	for sel_name: String in _selected_nodes:
+		related[sel_name] = true
+		# Walk upstream
+		var up_q: Array[String] = [sel_name]
+		while not up_q.is_empty():
+			var cur: String = up_q.pop_back()
+			for src_v in links.get(cur, []):
+				var src := String(src_v)
+				if not src.is_empty() and not related.has(src):
+					related[src] = true
+					up_q.append(src)
+		# Walk downstream
+		var dn_q: Array[String] = [sel_name]
+		while not dn_q.is_empty():
+			var cur: String = dn_q.pop_back()
+			for to_k: String in links:
+				if (links[to_k] as Array).has(cur) and not related.has(to_k):
+					related[to_k] = true
+					dn_q.append(to_k)
+	for k: String in related:
+		_highlighted_nodes.append(k)
+	for child in nodes.get_children():
+		if child is GraphNode:
+			var gn: GraphNode = child
+			gn.modulate = Color(1.0, 1.0, 1.0, 1.0) if related.has(String(gn.name)) else Color(0.68, 0.68, 0.68, 0.72)
+
+
+func _refresh_node_diagnostics() -> void:
+	if working.is_empty() or selected < 0 or selected >= working.size():
+		return
+	var item: Dictionary = working[selected]
+	var links: Dictionary = item.get("links", {})
+	var clamp_bad := float(item.get("low", 0.0)) > float(item.get("high", 0.0))
+	var scale_bad := float(item.get("scale", 28.0)) <= 0.0
+	var slope_bad := float(item.get("slope_low", 5.0)) > float(item.get("slope_high", 30.0))
+	for name: String in Graph.NODE_NAMES:
+		var lbl: Label = _node_badges.get(name, null)
+		if lbl == null:
+			continue
+		var status_txt := "[OK]"
+		var tint := Color(0.75, 0.92, 0.75)
+		if name == Graph.CLAMP and clamp_bad:
+			status_txt = "[ERR: Min H > Max H]"
+			tint = Color(1.0, 0.45, 0.35)
+		elif name == Graph.NOISE and scale_bad:
+			status_txt = "[ERR: Scale <= 0]"
+			tint = Color(1.0, 0.45, 0.35)
+		elif name == Graph.SLOPE_MASK and slope_bad:
+			status_txt = "[ERR: Slope Min > Max]"
+			tint = Color(1.0, 0.45, 0.35)
+		elif name in Graph.OUTPUT_NODES:
+			var row: Array = links.get(name, [])
+			if row.is_empty() or String(row[0]).is_empty():
+				status_txt = "[UNCONNECTED]"
+				tint = Color(0.95, 0.78, 0.35)
+			else:
+				status_txt = "[ACTIVE]"
+				tint = Color(0.55, 0.95, 0.65)
+		else:
+			var inputs: Array = Graph.PORTS[name]
+			if not inputs.is_empty():
+				var row: Array = links.get(name, [])
+				var missing := 0
+				for v in row:
+					if String(v).is_empty():
+						missing += 1
+				if missing == row.size():
+					status_txt = "[IDLE]"
+					tint = Color(0.72, 0.72, 0.66)
+				elif missing > 0 and name != Graph.TILE_SELECT:
+					status_txt = "[INCOMPLETE]"
+					tint = Color(0.95, 0.72, 0.32)
+		lbl.text = status_txt
+		lbl.add_theme_color_override("font_color", tint)
+
+
+func _update_mini_preview(node_name: String) -> void:
+	if document == null or document.package == null or document.package.terrain == null or working.is_empty():
+		return
+	var terrain := document.package.terrain
+	var item: Dictionary = working[selected]
+	var sz := 48
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var noise := FastNoiseLite.new()
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
+	noise.fractal_type = FastNoiseLite.FRACTAL_NONE
+	noise.seed = int(item.get("seed", 42))
+	noise.frequency = 1.0 / maxf(1.0, float(item.get("scale", 28.0)))
+	var c_lo := Terrain.word_color(int(item.get("color_low", 0x665841)))
+	var c_hi := Terrain.word_color(int(item.get("color_high", 0xe2d4aa)))
+	var h_lo := float(item.get("low", -200.0))
+	var h_hi := maxf(h_lo + 1.0, float(item.get("high", 250.0)))
+	var rad_s := maxi(8, int(round(range_field.value / terrain.SPACING)))
+	var min_x := clampi(focus.x - rad_s, 0, terrain.dimensions.x - 1)
+	var min_z := clampi(focus.y - rad_s, 0, terrain.dimensions.y - 1)
+	var span_x := maxi(1, mini(focus.x + rad_s, terrain.dimensions.x - 1) - min_x)
+	var span_z := maxi(1, mini(focus.y + rad_s, terrain.dimensions.y - 1) - min_z)
+	for py in sz:
+		var tz := min_z + int((float(py) / float(sz - 1)) * float(span_z))
+		var row := tz * terrain.dimensions.x
+		for px in sz:
+			var tx := min_x + int((float(px) / float(sz - 1)) * float(span_x))
+			var wx := float(tx + terrain.origin.x) * terrain.SPACING
+			var wz := float(tz + terrain.origin.y) * terrain.SPACING
+			var h := terrain.heights[row + tx]
+			var col := Color.GRAY
+			match node_name:
+				Graph.NOISE:
+					var nv := clampf(noise.get_noise_2d(wx, wz) * 0.5 + 0.5, 0.0, 1.0)
+					col = Color(nv, nv, nv, 1.0)
+				Graph.COLOR_RAMP, Graph.COLOR_BLEND, Graph.COLOR_OUTPUT:
+					var t := clampf((h - h_lo) / (h_hi - h_lo), 0.0, 1.0)
+					col = c_lo.lerp(c_hi, t)
+				Graph.EXISTING_COLOR:
+					col = terrain.color_at(tx, tz)
+				Graph.SLOPE, Graph.SLOPE_MASK:
+					var xm := maxi(0, tx - 1)
+					var xp := mini(terrain.dimensions.x - 1, tx + 1)
+					var zm := maxi(0, tz - 1) * terrain.dimensions.x
+					var zp := mini(terrain.dimensions.y - 1, tz + 1) * terrain.dimensions.x
+					var gx := (terrain.heights[row + xp] - terrain.heights[row + xm]) / (2.0 * terrain.SPACING)
+					var gz := (terrain.heights[zp + tx] - terrain.heights[zm + tx]) / (2.0 * terrain.SPACING)
+					var deg := rad_to_deg(atan(sqrt(gx * gx + gz * gz)))
+					var st := clampf(deg / 45.0, 0.0, 1.0)
+					col = Color(st * 0.6, st * 0.9, st * 0.85, 1.0)
+				Graph.TILE_SELECT, Graph.TILE_OUTPUT, Graph.EXISTING_TILE:
+					var thr := float(item.get("tile_height", 100.0))
+					var tid := int(item.get("tile_high", 1)) if h >= thr else int(item.get("tile_low", 0))
+					var tt := float(tid) / 15.0
+					col = Color(0.25 + 0.65 * tt, 0.28 + 0.55 * tt, 0.20 + 0.45 * tt, 1.0)
+				_:
+					var ht := clampf((h - terrain.min_height) / maxf(1.0, terrain.max_height - terrain.min_height), 0.0, 1.0)
+					col = Color(ht * 0.95, ht * 0.86, ht * 0.52, 1.0)
+			img.set_pixel(px, py, col)
+	mini_preview_rect.texture = ImageTexture.create_from_image(img)
+	mini_preview_label.text = "%s · %s\n%s" % [node_name, String(_node_badges.get(node_name).text if _node_badges.has(node_name) else ""), String(NODE_CATALOG_META.get(node_name, ["", ""])[1])]
+
+
+func _schedule_live_preview() -> void:
+	if live_check.button_pressed and document != null:
+		live_timer.start()
+
+
+func duplicate_layer() -> void:
+	if working.is_empty() or working.size() >= Graph.MAX_LAYERS:
+		return
+	var copy: Dictionary = (working[selected] as Dictionary).duplicate(true)
+	working.insert(selected + 1, copy)
+	working_uids.insert(selected + 1, _next_draft_uid)
+	_next_draft_uid -= 1
+	_load_layer_ui(selected + 1, false)
+	_mark_draft_mutated()
+	set_message("Duplicated Layer %d as Layer %d." % [selected, selected + 1])
+
+
+func copy_layer() -> void:
+	if working.is_empty():
+		return
+	_copied_layer = (working[selected] as Dictionary).duplicate(true)
+	set_message("Copied Layer %d parameters and links." % (selected + 1))
+
+
+func paste_layer() -> void:
+	if _copied_layer.is_empty() or working.is_empty():
+		set_message("Copy a layer first before pasting.")
+		return
+	working[selected] = _copied_layer.duplicate(true)
+	_load_layer_ui(selected, false)
+	_mark_draft_mutated()
+	set_message("Pasted layer parameters and links into Layer %d." % (selected + 1))
 
 
 ## One-click guided example: a complete, valid Height + RGB + Base Tile chain with
@@ -814,6 +1222,10 @@ func _load_layer_ui(index: int, clear_preview_flag: bool = false) -> void:
 	for key: String in color_parameters:
 		color_parameters[key].color = Terrain.word_color(int(item[key]))
 	render_connections()
+	_refresh_node_diagnostics()
+	_update_connection_highlights()
+	if not _selected_nodes.is_empty():
+		_update_mini_preview(_selected_nodes[_selected_nodes.size() - 1])
 	loading = false
 
 
@@ -821,7 +1233,12 @@ func _mark_draft_mutated() -> void:
 	draft_revision += 1
 	draft_state = DraftState.DRAFT if has_uncommitted_draft() else DraftState.COMMITTED
 	invalidate()
+	_refresh_node_diagnostics()
+	_update_connection_highlights()
+	if not _selected_nodes.is_empty():
+		_update_mini_preview(_selected_nodes[_selected_nodes.size() - 1])
 	_sync_draft_ui()
+	_schedule_live_preview()
 
 
 func render_connections() -> void:
