@@ -127,6 +127,8 @@ var camera_profile := "orbit"
 var camera_speed := 1.0
 var view_history: Array[Dictionary] = []
 var _view_motion_active := false
+var tool_shelf: HBoxContainer
+var tool_shelf_buttons: Dictionary = {}
 
 # Autosave & allowed OS/transient dialogs
 const AUTOSAVE_INTERVAL := 180.0
@@ -319,6 +321,10 @@ func _ready() -> void:
 	# 1. TOP BAR: Menu strip + compact frequent actions + workspace preset + command filter
 	_build_top_bar(root_col)
 
+	# 1b. PRIMARY TOOL SHELF: the basic authoring tools are one visible row, driven by
+	# the same WorkspaceState.Tool as the Tools palette, menus and shortcuts.
+	_build_tool_shelf(root_col)
+
 	# 2. MAIN 3-COLUMN DOCKED WORKSPACE (Left Dock | Center Workspace | Right Attributes)
 	left_split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -487,6 +493,72 @@ func _build_top_bar(parent: Control) -> void:
 	tool_search.text_changed.connect(filter_toolbar)
 	tool_search.text_submitted.connect(_on_tool_search_submitted)
 	bar.add_child(tool_search)
+
+
+## Primary tool shelf: the basic authoring tools are visible without opening the
+## Tools palette. Every button calls the same editor action and the pressed state is
+## derived from WorkspaceState.Tool, so there is exactly one tool truth.
+func _build_tool_shelf(parent: Control) -> void:
+	tool_shelf = HBoxContainer.new()
+	tool_shelf.name = "PrimaryToolShelf"
+	tool_shelf.add_theme_constant_override("separation", 3)
+	parent.add_child(tool_shelf)
+	var caption := Label.new()
+	caption.text = "Tools"
+	caption.tooltip_text = "Primary authoring tools — the same WorkspaceState as the Tools palette and menus"
+	tool_shelf.add_child(caption)
+	_add_shelf_tool("brush", "Brush", "Terrain brush: paint height, color or tiles (Alt+H)", activate_terrain_brush)
+	_add_shelf_tool("shape", "Shape", "Slope Studio: exact-angle ramps, terraces and shapes", open_slope_studio)
+	_add_shelf_tool("select", "Sel/Move", "Select and move native objects (Move Obj); Alt+LMB rotates", func(): _toggle_move_objects(true))
+	_add_shelf_tool("place", "Place", "Object Browser: click an asset to arm verified native placement", open_object_browser)
+	_add_shelf_tool("path", "Path", "Move AI path points in 2D/3D", func(): _toggle_move_paths(true))
+	_add_shelf_tool("water", "Water", "Paint native water coverage and edit layer elevations", toggle_water_edit)
+	_add_shelf_tool("nodes", "Nodes", "Procedural Node Graph workspace", open_studio)
+
+
+func _add_shelf_tool(id: String, label: String, tooltip: String, action: Callable) -> void:
+	var button := Button.new()
+	button.text = label
+	button.tooltip_text = tooltip
+	button.toggle_mode = true
+	button.pressed.connect(action)
+	tool_shelf.add_child(button)
+	tool_shelf_buttons[id] = button
+
+
+func sync_tool_shelf() -> void:
+	if tool_shelf_buttons.is_empty():
+		return
+	var active := ""
+	match workspace_state.active_tool:
+		WorkspaceState.Tool.TERRAIN_BRUSH:
+			active = "brush"
+		WorkspaceState.Tool.SLOPE:
+			active = "shape"
+		WorkspaceState.Tool.OBJECT_MOVE:
+			active = "select"
+		WorkspaceState.Tool.OBJECT_PLACE:
+			active = "place"
+		WorkspaceState.Tool.PATH_MOVE:
+			active = "path"
+		WorkspaceState.Tool.WATER_PAINT:
+			active = "water"
+	if workspace_state.center_mode == WorkspaceState.CenterMode.NODES:
+		active = "nodes"
+	for id: String in tool_shelf_buttons:
+		(tool_shelf_buttons[id] as Button).set_pressed_no_signal(id == active)
+	var has_doc := document != null and document.package != null
+	var has_objects := has_doc and document.object_count() > 0
+	var has_water := has_doc and document.package.water != null
+	for id: String in tool_shelf_buttons:
+		var button: Button = tool_shelf_buttons[id]
+		match id:
+			"select":
+				button.disabled = not has_objects
+			"water":
+				button.disabled = not has_water
+			_:
+				button.disabled = not has_doc
 
 
 func _add_menu(parent: Control, caption: String, items: Array) -> MenuButton:
@@ -1795,6 +1867,7 @@ func sync_actions() -> void:
 	if empty_state_hint != null:
 		empty_state_hint.visible = (document == null)
 	update_focus_label()
+	sync_tool_shelf()
 	_update_tool_badge()
 
 
