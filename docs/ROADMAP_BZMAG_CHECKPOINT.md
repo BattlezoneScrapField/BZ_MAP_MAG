@@ -45,10 +45,10 @@ Updated: 2026-11-26 (night shift, after the W1–W4 milestone). Long form:
 
 ## NEXT EXACT SAFE ACTION
 
-WP-043/044/045 and the WP-046 history filter plus dependency-safe local reversal are
-delivered. Continue with the remaining W8 semantics: clamped/masked inter-layer
-composition (documented math and bounds), expanded/selected group state in the
-workspace file, and then move to W6 Node Studio onboarding or W7 docking/palettes as
-the next dependency-ready epics. Keep R05 tiles deferred with its concrete blocker
-(bounded NativeModels thumbnail queue and hash/profile cache policy) recorded in
+WP-043/044/045, the WP-046 history filter and local reversal, and ordered
+add/max/min/replace layer blend math are delivered. Next: persist expanded/selected
+group state in the workspace file, then start W6 Node Studio onboarding
+(Add Node / Connect / Live / Apply / Examples / Problems with a guided chain) and
+W7 docking/palettes. Keep R05 tiles deferred with its concrete blocker (bounded
+NativeModels thumbnail queue and hash/profile cache policy) recorded in
 `docs/EDITOR_PARITY.md`.
