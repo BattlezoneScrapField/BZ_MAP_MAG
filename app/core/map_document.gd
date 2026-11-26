@@ -3991,6 +3991,33 @@ func move_objects_batch(views: Array[int], delta: Vector3) -> bool:
 	return true
 
 
+## Applies one explicit transform per selected object as a single atomic history
+## entry. Used by tools that need a per-object result (e.g. Place to Floor on a
+## sloped terrain) but must still undo as one operation.
+func set_object_transforms_batch(views: Array[int], transforms: Array[Transform3D]) -> bool:
+	if not _admit_document_mutation("transforming objects"):
+		return false
+	if views.is_empty() or views.size() != transforms.size():
+		return fail("Select one object per requested transform.")
+	var batch: Array[Dictionary] = []
+	for index in views.size():
+		var v := views[index]
+		var after: Transform3D = transforms[index]
+		if not valid_view_object(v):
+			return fail("Selection contains an invalid object index.")
+		if not after.basis.is_finite() or not valid_object_position(after.origin):
+			return fail("Object #%d would move outside the supported terrain bounds." % v)
+		var before := object_transform(v)
+		if before != after:
+			batch.append({"key": object_history_key(v), "before": before, "after": after})
+	if batch.is_empty():
+		return true
+	push_history({"object_batch": batch})
+	for item: Dictionary in batch:
+		apply_object_transform(item["key"], item["after"])
+	return true
+
+
 func rotate_object(view: int, radians: float) -> bool:
 	if not _admit_document_mutation("rotating objects"):
 		return false

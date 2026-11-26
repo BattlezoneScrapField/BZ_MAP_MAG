@@ -27,6 +27,9 @@ var pos_z := SliderField.new()
 var yaw_deg := SliderField.new()
 var apply_xform_btn := Button.new()
 var focus_btn := Button.new()
+var floor_offset := SliderField.new()
+var free_y := CheckBox.new()
+var floor_btn := Button.new()
 var label_field := LineEdit.new()
 var apply_label_btn := Button.new()
 var dup_btn := Button.new()
@@ -53,6 +56,18 @@ func _ready() -> void:
 	_add_coord_row(xform_sec.body, "Y (m)", pos_y, -10000.0, 10000.0, 0.1, "m")
 	_add_coord_row(xform_sec.body, "Z (m)", pos_z, -65536.0, 65536.0, 0.5, "m")
 	_add_coord_row(xform_sec.body, "Yaw (°)", yaw_deg, -180.0, 180.0, 1.0, "°")
+	_add_coord_row(xform_sec.body, "Floor +m", floor_offset, -50.0, 50.0, 0.1, "m")
+	var floor_row := HFlowContainer.new()
+	floor_row.add_theme_constant_override("h_separation", 4)
+	floor_row.add_theme_constant_override("v_separation", 3)
+	xform_sec.add_content(floor_row)
+	floor_btn.text = "Place to Floor"
+	floor_btn.tooltip_text = "Snap the selected object(s) onto the terrain surface plus the floor offset, as one undo step."
+	floor_btn.pressed.connect(place_to_floor)
+	floor_row.add_child(floor_btn)
+	free_y.text = "Free Y (airborne)"
+	free_y.tooltip_text = "Author Y freely for airborne or bridge objects. Place to Floor refuses instead of snapping them into the ground; no verified per-class airborne flag exists, so the choice stays explicit."
+	floor_row.add_child(free_y)
 	var xform_btns := HFlowContainer.new()
 	xform_btns.add_theme_constant_override("h_separation", 4)
 	xform_sec.add_content(xform_btns)
@@ -161,6 +176,9 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 	apply_xform_btn.disabled = not valid
 	apply_xform_btn.text = "Apply Group Move" if is_multi else "Apply Transform"
 	focus_btn.disabled = not valid
+	floor_btn.disabled = not valid
+	floor_offset.editable = valid
+	free_y.disabled = not valid
 	for btn in [apply_label_btn, dup_btn, remove_btn]:
 		(btn as Button).disabled = not valid or is_multi
 	select_team_btn.disabled = not valid
@@ -237,6 +255,7 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 			String(spec.get("binaryMatch", "")), String(spec.get("engineLoad", "")), String(spec.get("gameplayBehavior", ""))])
 	else:
 		cap_lines.append("Serialization: In-map native record (Move/Rotate/Label/Clone supported)")
+	cap_lines.append("Transform fields: X/Y/Z/Yaw writable · Pitch/Roll/Scale read-only (the verified native writer stores origin and yaw only)")
 	meta_label.text = "\n".join(cap_lines)
 	status_label.text = ""
 	_rebuilding = false
@@ -279,6 +298,53 @@ func apply_transform() -> void:
 		updated.emit("Updated object #%d (%s) transform." % [selected_view, document.object_odf(selected_view)])
 	else:
 		status_label.text = "Transform unchanged."
+
+
+## Snaps each selected object onto the terrain surface (bilinear at its XZ) plus the
+## explicit floor offset. Free Y refuses instead of silently burying an airborne or
+## bridge object; the whole selection commits as one history entry.
+func place_to_floor() -> void:
+	if _rebuilding or document == null or selected_views.is_empty():
+		return
+	if free_y.button_pressed:
+		status_label.text = "Free Y is on: disable it to snap the selection to the floor."
+		return
+	var transforms: Array[Transform3D] = []
+	var changed := false
+	for v in selected_views:
+		var xform := document.object_transform(v)
+		var floor_y := terrain_height_at(xform.origin.x, xform.origin.z)
+		var snapped := Transform3D(xform.basis, Vector3(xform.origin.x, floor_y + floor_offset.value, xform.origin.z))
+		transforms.append(snapped)
+		if snapped != xform:
+			changed = true
+	if not changed:
+		status_label.text = "Selection is already on the floor (offset %.1f m)." % floor_offset.value
+		return
+	if not document.set_object_transforms_batch(selected_views, transforms):
+		status_label.text = "[ERR] " + document.error
+		return
+	refresh_selection(document, selected_views)
+	status_label.text = "[OK] Placed %d object(s) on the floor (1 undo step)." % selected_views.size()
+	updated.emit("Placed %d object(s) on the terrain floor (1 undo step)." % selected_views.size())
+
+
+## Bilinear terrain height in world meters at a world XZ position, using the same
+## composed heights the viewport renders.
+func terrain_height_at(world_x: float, world_z: float) -> float:
+	var terrain := document.package.terrain
+	var sample := Vector2(world_x, world_z) / terrain.SPACING - Vector2(terrain.origin)
+	var lo := Vector2i(int(floorf(sample.x)), int(floorf(sample.y)))
+	lo = lo.clamp(Vector2i.ZERO, terrain.dimensions - Vector2i.ONE)
+	var hi := (lo + Vector2i.ONE).min(terrain.dimensions - Vector2i.ONE)
+	var tx := clampf(sample.x - float(lo.x), 0.0, 1.0)
+	var tz := clampf(sample.y - float(lo.y), 0.0, 1.0)
+	var row := terrain.dimensions.x
+	var h00 := terrain.heights[lo.y * row + lo.x]
+	var h10 := terrain.heights[lo.y * row + hi.x]
+	var h01 := terrain.heights[hi.y * row + lo.x]
+	var h11 := terrain.heights[hi.y * row + hi.x]
+	return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz)
 
 
 func apply_label() -> void:
