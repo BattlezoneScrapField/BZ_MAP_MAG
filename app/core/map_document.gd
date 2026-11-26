@@ -4008,6 +4008,43 @@ func rotate_object(view: int, radians: float) -> bool:
 	return true
 
 
+## Group rotation around an explicit pivot: one atomic history entry, relative
+## offsets preserved, every result position validated before any write.
+func rotate_objects_batch(views: Array[int], pivot: Vector3, radians: float) -> bool:
+	if not _admit_document_mutation("rotating objects"):
+		return false
+	if views.is_empty() or not pivot.is_finite() or not is_finite(radians):
+		return fail("Select one or more objects, a finite pivot and a finite rotation.")
+	var unique_views: Array[int] = []
+	var seen := {}
+	for v in views:
+		if seen.has(v):
+			continue
+		if not valid_view_object(v):
+			return fail("Selection contains an invalid object index.")
+		seen[v] = true
+		unique_views.append(v)
+	if unique_views.is_empty():
+		return fail("Select one or more valid objects.")
+	var batch: Array[Dictionary] = []
+	for v in unique_views:
+		var before := object_transform(v)
+		if not before.basis.is_finite():
+			return fail("The object basis is not finite.")
+		var offset := before.origin - pivot
+		var after := Transform3D(before.basis.rotated(Vector3.UP, radians), pivot + offset.rotated(Vector3.UP, radians))
+		if not valid_object_position(after.origin):
+			return fail("Group rotation places object #%d outside the supported terrain bounds." % v)
+		if before != after:
+			batch.append({"key": object_history_key(v), "before": before, "after": after})
+	if batch.is_empty():
+		return true
+	push_history({"object_batch": batch})
+	for item: Dictionary in batch:
+		apply_object_transform(item["key"], item["after"])
+	return true
+
+
 func sequence_taken(sequence: int) -> bool:
 	for entry in package.objects:
 		if int(entry["sequence"]) == sequence:

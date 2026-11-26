@@ -26,6 +26,8 @@ var object_models := NativeModels.new()
 var object_cursor := MeshInstance3D.new()
 var object_anchors := MeshInstance3D.new()
 var anchor_material := StandardMaterial3D.new()
+var placement_ghost := MeshInstance3D.new()
+var placement_material := StandardMaterial3D.new()
 var water_mesh := MeshInstance3D.new()
 var use_vertex_colors := false
 var graph_preview_layer := -1
@@ -124,7 +126,35 @@ func _ready() -> void:
 	accent.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	outline.material = accent
 	object_cursor.mesh = outline
+	# Placement ghost: a translucent box at the hovered terrain sample so the user
+	# sees exactly where the pending object will stand before clicking.
+	var ghost_box := BoxMesh.new()
+	ghost_box.size = Vector3(4, 4, 4)
+	placement_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	placement_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	placement_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	placement_material.albedo_color = Color(palette["accentTeal"], 0.35)
+	ghost_box.material = placement_material
+	placement_ghost.mesh = ghost_box
+	placement_ghost.hide()
+	world.add_child(placement_ghost)
 	set_process(false)
+
+
+## Shows the pending-placement ghost at a world sample; an invalid target hides it
+## rather than drawing a misleading marker.
+func show_placement_ghost(position: Vector3, valid: bool) -> void:
+	if not position.is_finite():
+		placement_ghost.hide()
+		return
+	placement_ghost.position = position + Vector3.UP * 2.0
+	var tint: Color = palette.get("accentTeal", Color.WHITE)
+	placement_material.albedo_color = Color(tint, 0.35) if valid else Color(1.0, 0.35, 0.25, 0.6)
+	placement_ghost.show()
+
+
+func hide_placement_ghost() -> void:
+	placement_ghost.hide()
 
 
 func _process(_delta: float) -> void:

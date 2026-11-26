@@ -4,6 +4,8 @@ const Document := preload("res://core/map_document.gd")
 const TopView := preload("res://render/top_view.gd")
 const TerrainView := preload("res://render/terrain_view.gd")
 
+const DRAG_THRESHOLD_PX := 4.0
+
 var document: Document
 var top: TopView
 var scene: TerrainView
@@ -15,6 +17,17 @@ var draft := Vector3.INF
 var grab_pixel := Vector2.ZERO
 var grab_offset := Vector2.ZERO
 var height_offset := 0.0
+# Alt+LMB rotates the selection toward the cursor; Shift+Alt+LMB snaps the target
+# heading to 90° steps. The preview writes the transform live and commits exactly one
+# history entry on release.
+var rotate_mode := false
+var rotate_views: Array[int] = []
+var rotate_originals := {}
+var rotate_pivot := Vector3.ZERO
+var rotate_base_basis := Basis()
+var rotate_delta := 0.0
+var rotate_started := false
+var drag_threshold := DRAG_THRESHOLD_PX
 
 
 func bind(value: Document, map: TopView, view: TerrainView) -> void:
@@ -25,6 +38,8 @@ func bind(value: Document, map: TopView, view: TerrainView) -> void:
 	selected_views.clear()
 	drag_view = null
 	draft = Vector3.INF
+	drag_threshold = DRAG_THRESHOLD_PX * maxf(1.0, DisplayServer.screen_get_scale())
+	clear_rotate_state()
 	set_active(false)
 
 
@@ -47,6 +62,8 @@ func set_selection(views: Array[int] = [], primary: int = -1) -> void:
 
 
 func set_active(value: bool) -> void:
+	if not value:
+		cancel_gesture()
 	active = value
 	top.move_objects = value
 	refresh_marker()
@@ -54,6 +71,8 @@ func set_active(value: bool) -> void:
 
 
 func start(panel: Control, pixel: Vector2, additive: bool = false) -> void:
+	if rotate_mode:
+		finish_rotate(false)
 	var picked := -1
 	var distance := 14.0
 	for i in document.object_count():
@@ -90,9 +109,18 @@ func start(panel: Control, pixel: Vector2, additive: bool = false) -> void:
 	selected = picked
 	refresh_marker()
 	update_anchors()
+	begin_move(panel, pixel)
+
+
+## Starts a translation drag for the already-selected object(s) at the given pixel.
+## Kept separate from hit testing so focus-loss/cancel paths and oracles never need a
+## synthetic scene pick.
+func begin_move(panel: Control, pixel: Vector2) -> bool:
+	if document == null or selected < 0 or not document.valid_view_object(selected):
+		return false
 	var sample: Vector2 = panel.sample_at(pixel)
 	if sample.x < 0:
-		return
+		return false
 	var original := document.object_position(selected)
 	var terrain := document.package.terrain
 	var sample_of_object := Vector2(original.x, original.z) / terrain.SPACING - Vector2(terrain.origin)
@@ -100,10 +128,14 @@ func start(panel: Control, pixel: Vector2, additive: bool = false) -> void:
 	height_offset = original.y - scene.point_world(sample_of_object).y
 	grab_pixel = pixel
 	drag_view = panel
+	return true
 
 
 func preview(pixel: Vector2, sample: Vector2, snap: bool) -> void:
-	if sample.x < 0 or (not draft.is_finite() and pixel.distance_to(grab_pixel) < 3):
+	if rotate_mode:
+		preview_rotate(pixel, sample, snap)
+		return
+	if sample.x < 0 or (not draft.is_finite() and pixel.distance_to(grab_pixel) < drag_threshold):
 		return
 	if selected < 0 or selected >= document.object_count():
 		return
@@ -124,7 +156,65 @@ func preview(pixel: Vector2, sample: Vector2, snap: bool) -> void:
 	refresh_marker()
 
 
+## Starts an Alt+LMB rotation of the current selection around its centroid. The
+## original transforms are captured once so Cancel and document switches restore
+## exactly, and a commit pushes one atomic history entry.
+func start_rotate(panel: Control, pixel: Vector2) -> bool:
+	if document == null or selected < 0 or not document.valid_view_object(selected):
+		return false
+	if rotate_mode:
+		finish_rotate(false)
+	draft = Vector3.INF
+	rotate_views.clear()
+	rotate_originals.clear()
+	if selected_views.size() > 1 and selected_views.has(selected):
+		for v in selected_views:
+			if document.valid_view_object(v):
+				rotate_views.append(v)
+	else:
+		rotate_views.append(selected)
+	if rotate_views.is_empty():
+		return false
+	var sum := Vector3.ZERO
+	for v in rotate_views:
+		var original := document.object_transform(v)
+		rotate_originals[v] = original
+		sum += original.origin
+	rotate_pivot = sum / float(rotate_views.size())
+	var anchor_original: Transform3D = rotate_originals[selected]
+	rotate_base_basis = anchor_original.basis
+	rotate_delta = 0.0
+	rotate_started = false
+	grab_pixel = pixel
+	drag_view = panel
+	rotate_mode = true
+	refresh_marker()
+	return true
+
+
+func preview_rotate(pixel: Vector2, sample: Vector2, snap: bool) -> void:
+	if sample.x < 0 or not rotate_mode:
+		return
+	if not rotate_started:
+		if pixel.distance_to(grab_pixel) < drag_threshold:
+			return
+		rotate_started = true
+	var target := scene.point_world(sample)
+	var delta := rotation_delta_for(rotate_pivot, target, rotate_base_basis, snap)
+	rotate_delta = delta
+	for v: int in rotate_views:
+		var original: Transform3D = rotate_originals.get(v, Transform3D())
+		var offset := original.origin - rotate_pivot
+		var moved := Transform3D(original.basis.rotated(Vector3.UP, delta),
+			rotate_pivot + offset.rotated(Vector3.UP, delta))
+		document.set_object_transform(v, moved)
+		scene.object_models.set_instance_transform(v, moved)
+	refresh_marker()
+
+
 func finish(commit: bool) -> bool:
+	if rotate_mode:
+		return finish_rotate(commit)
 	var position := draft
 	drag_view = null
 	draft = Vector3.INF
@@ -143,6 +233,46 @@ func finish(commit: bool) -> bool:
 		scene.object_models.set_instance_transform(selected, document.object_transform(selected))
 	refresh_marker()
 	return success
+
+
+func finish_rotate(commit: bool) -> bool:
+	if not rotate_mode:
+		return true
+	var delta := rotate_delta
+	# Restore the baseline before the single atomic commit: the preview used plain
+	# transform writes, so the history entry must be computed from the originals.
+	for v: int in rotate_views:
+		var original: Transform3D = rotate_originals.get(v, Transform3D())
+		document.set_object_transform(v, original)
+	var success := true
+	if commit and absf(delta) > 1e-4:
+		success = document.rotate_objects_batch(rotate_views, rotate_pivot, delta)
+	for v: int in rotate_views:
+		if document.valid_view_object(v):
+			scene.object_models.set_instance_transform(v, document.object_transform(v))
+	drag_view = null
+	clear_rotate_state()
+	refresh_marker()
+	return success
+
+
+func cancel_gesture() -> void:
+	if rotate_mode:
+		finish_rotate(false)
+	if drag_view != null:
+		drag_view = null
+		draft = Vector3.INF
+		refresh_marker()
+
+
+func clear_rotate_state() -> void:
+	rotate_mode = false
+	rotate_views.clear()
+	rotate_originals.clear()
+	rotate_pivot = Vector3.ZERO
+	rotate_base_basis = Basis()
+	rotate_delta = 0.0
+	rotate_started = false
 
 
 func position_changed(index: int) -> void:
@@ -186,6 +316,10 @@ func refresh_marker() -> void:
 func description() -> String:
 	if selected < 0 or selected >= document.object_count():
 		return "Select an object in either view."
+	if rotate_mode:
+		return "Rotate %s · %d object(s) · %.1f° · release commits one Undo, Esc cancels%s" % [
+			document.object_odf(selected), rotate_views.size(), rad_to_deg(rotate_delta),
+			" · Shift snaps to 90°" if not rotate_started else ""]
 	if selected_views.size() > 1 and selected_views.has(selected):
 		var pos := draft if draft.is_finite() else document.object_position(selected)
 		return "Group (%d objects) · Anchor #%d %s · X %.1f · Y %.1f · Z %.1f" % [
@@ -210,3 +344,16 @@ static func heading(basis: Basis) -> float:
 	# Facing angle of the engine's front axis, degrees counter-clockwise from +Z in the Godot preview.
 	var front := basis.z
 	return atan2(front.x, front.z)
+
+
+## Heading the cursor implies for the selection, wrapped into (-PI, PI] so a drag
+## across the 0/360 seam never jumps a full turn. Snap rounds the desired heading to
+## the nearest 90° step before subtracting the original heading.
+static func rotation_delta_for(pivot: Vector3, target: Vector3, base_basis: Basis, snap: bool) -> float:
+	var offset := Vector2(target.x - pivot.x, target.z - pivot.z)
+	if offset.length() < 0.01:
+		return 0.0
+	var desired := atan2(offset.x, offset.y)
+	if snap:
+		desired = roundf(desired / (PI * 0.5)) * (PI * 0.5)
+	return wrapf(desired - heading(base_basis), -PI, PI)

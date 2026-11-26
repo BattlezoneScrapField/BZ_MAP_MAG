@@ -834,7 +834,7 @@ func _build_allowed_dialogs() -> void:
 			_open_save_dialog())
 
 	keys_dialog.title = "Editor Hotkeys"
-	keys_dialog.dialog_text = "CAMERA\nW/S/A/D  Move the 3D camera — ground-plane pan, Fly in flight mode\nQ/E  Fly down / up (Fly profile only)\nF  Toggle Fly profile\nRMB drag  Orbit · MMB drag  Pan · Wheel  Zoom\nInsert  Reset view: top, map centred\nAlt+B  Back: restore the previous camera view\nF11  Fullscreen Viewport toggle\n\nTERRAIN\nShift+1–6  Brush size\nShift+Q/W/E/R  Square / Circle / Cone / Bell\nShift+Z/X/C/V  Pressure 10 / 20 / 50 / 100%\nShift+A/S/D/F/G  Paint / Spray / Raise / Blend / Pick\nAlt+H  Terrain Brush\n\nGENERAL\nF5  Playtest\nCtrl+O/S/Z/Y  Open / Save Project / Undo / Redo\n\nMMB over Slider  Houdini Value Ladder\n\nMove Points tool: Drag point · Shift+click append · Delete remove · Esc cancel\nMove Object tool: Drag object · Shift snap · [ / ] rotate · Ctrl+D duplicate · Delete remove\n\nInput ownership: while a text or graph field owns the keyboard, camera movement is off."
+	keys_dialog.dialog_text = "CAMERA\nW/S/A/D  Move the 3D camera — ground-plane pan, Fly in flight mode\nQ/E  Fly down / up (Fly profile only)\nF  Toggle Fly profile\nRMB drag  Orbit · MMB drag  Pan · Wheel  Zoom\nInsert  Reset view: top, map centred\nAlt+B  Back: restore the previous camera view\nF11  Fullscreen Viewport toggle\n\nTERRAIN\nShift+1–6  Brush size\nShift+Q/W/E/R  Square / Circle / Cone / Bell\nShift+Z/X/C/V  Pressure 10 / 20 / 50 / 100%\nShift+A/S/D/F/G  Paint / Spray / Raise / Blend / Pick\nAlt+H  Terrain Brush\n\nGENERAL\nF5  Playtest\nCtrl+O/S/Z/Y  Open / Save Project / Undo / Redo\n\nMMB over Slider  Houdini Value Ladder\n\nMove Points tool: Drag point · Shift+click append · Delete remove · Esc cancel\nMove Object tool: Drag object · Shift snap translate · Alt+LMB rotate to cursor · Shift+Alt+LMB 90° rotate · RMB or Esc cancels · [ / ] 15° rotate · Ctrl+D duplicate · Delete remove\n\nInput ownership: while a text or graph field owns the keyboard, camera movement is off."
 	add_child(keys_dialog)
 
 	recover_dialog.title = "Recover autosave"
@@ -1898,6 +1898,12 @@ func cancel_all_slider_gestures(root_node: Node = self) -> void:
 
 func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	cancel_all_slider_gestures()
+	# A document switch must not leave a half-previewed transform behind: cancel the
+	# in-flight object/path gesture and restore the current document's originals.
+	if object_tool.drag_view != null:
+		finish_object_drag(false)
+	if path_drag_view != null:
+		finish_point_drag(false)
 	if not path.is_absolute_path():
 		path = OS.get_executable_path().get_base_dir().path_join(path) if not OS.has_feature("editor") else ProjectSettings.globalize_path("res://").path_join(path)
 	var next := Document.new()
@@ -2864,6 +2870,7 @@ func start_place_object(odf: String, team: int, template_view: int, is_native_ne
 	clear_incompatible_preview("place")
 	leave_object_tool()
 	leave_water_paint()
+	scene_view.hide_placement_ghost()
 	if path_drag_view != null:
 		finish_point_drag(false)
 	move_path_button.set_pressed_no_signal(false)
@@ -2884,6 +2891,7 @@ func cancel_place_object(announce: bool = false) -> void:
 	if pending_place_spec.is_empty():
 		return
 	pending_place_spec.clear()
+	scene_view.hide_placement_ghost()
 	if workspace_state.active_tool == WorkspaceState.Tool.OBJECT_PLACE:
 		workspace_state.set_tool(WorkspaceState.Tool.TERRAIN_BRUSH)
 	if announce:
@@ -3107,6 +3115,16 @@ func mark_refresh(region: Rect2i) -> void:
 func mark_material_refresh(region: Rect2i, layer: int) -> void:
 	var prior: Rect2i = pending_materials.get(layer, Rect2i())
 	pending_materials[layer] = prior.merge(region) if prior.has_area() else region
+
+
+## Losing window focus mid-gesture cancels the preview and restores the original
+## transform instead of committing an accidental drag.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		if object_tool.drag_view != null:
+			finish_object_drag(false)
+		elif path_drag_view != null:
+			finish_point_drag(false)
 
 
 func _process(time: float) -> void:
@@ -3570,6 +3588,15 @@ func view_input(event: InputEvent, panel: Control) -> void:
 			scene_view.set_mask_selection(rect)
 			top.queue_redraw()
 		set_cursor(point)
+		# The placement ghost follows the hovered terrain sample; an out-of-map
+		# pointer hides it instead of showing a false landable target.
+		if not pending_place_spec.is_empty():
+			if point.x >= 0.0:
+				scene_view.show_placement_ghost(scene_view.point_world(point), true)
+			else:
+				scene_view.hide_placement_ghost()
+		elif scene_view.placement_ghost.visible:
+			scene_view.hide_placement_ghost()
 		if object_tool.drag_view == panel:
 			object_tool.preview(event.position, point, event.shift_pressed)
 			report(object_tool.description())
@@ -3587,6 +3614,11 @@ func view_input(event: InputEvent, panel: Control) -> void:
 			set_cursor(scene_view.sample_at(event.position))
 		# Explicit camera gestures record one history step on press, so Back restores
 		# the pose before the whole drag instead of a per-frame intermediate.
+		# RMB cancels an in-flight Alt+LMB rotation before it can also orbit or push
+		# a camera history entry.
+		if panel == scene_view and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT and object_tool.rotate_mode:
+			finish_object_drag(false)
+			return
 		if panel == scene_view and event.pressed and event.button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 			push_view_history()
 		if event.button_index == MOUSE_BUTTON_LEFT:
@@ -3643,10 +3675,18 @@ func view_input(event: InputEvent, panel: Control) -> void:
 						place_object_at_sample(place_pt)
 						if not event.shift_pressed:
 							pending_place_spec.clear()
+							scene_view.hide_placement_ghost()
 							workspace_state.set_tool(WorkspaceState.Tool.TERRAIN_BRUSH)
 							sync_actions()
 				return
 			if object_tool.active:
+				if event.pressed and event.alt_pressed and object_tool.selected >= 0:
+					if object_tool.start_rotate(panel, event.position):
+						report(object_tool.description())
+						sync_actions()
+					else:
+						report("Select a placed object with a plain click before Alt+LMB rotate.")
+					return
 				if event.pressed and object_tool.drag_view == null:
 					object_tool.start(panel, event.position, event.ctrl_pressed or event.shift_pressed)
 					if not object_tool.selected_views.is_empty():
