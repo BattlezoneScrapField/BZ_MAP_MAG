@@ -13,11 +13,15 @@ signal preview_changed(value: float)
 signal value_committed(initial_value: float, final_value: float)
 signal gesture_cancelled(restored_value: float)
 signal gesture_ended(committed: bool)
+signal ladder_rung_changed(index: int, step: float)
 
 enum Role { PURE_PARAMETER, PREVIEW_PARAMETER, DIRECT_DOCUMENT_EDIT }
 
 const LADDER_STEP_PIXELS_Y := 18.0
 const LADDER_TICK_PIXELS_X := 8.0
+# A rung changes only after a deliberate vertical move past the current rung's
+# threshold; the dead band keeps a slightly diagonal drag on one precision.
+const LADDER_RUNG_ENGAGE_PX := 13.0
 
 var slider := HSlider.new()
 var readout := LineEdit.new()
@@ -48,6 +52,7 @@ var _ladder_steps: Array[float] = []
 var _ladder_custom_steps: Array[float] = []
 var _ladder_index := 0
 var _ladder_start_index := 0
+var _ladder_rung_steps := 0
 var _ladder_anchor_pos := Vector2.ZERO
 var _ladder_accum_x := 0.0
 var _ladder_layer: CanvasLayer
@@ -306,6 +311,7 @@ func begin_ladder(screen_pos: Vector2) -> void:
 	_ladder_steps = get_ladder_steps()
 	_ladder_start_index = _default_ladder_index(_ladder_steps)
 	_ladder_index = _ladder_start_index
+	_ladder_rung_steps = 0
 	_ladder_anchor_pos = screen_pos
 	_ladder_accum_x = 0.0
 	_ladder_active = true
@@ -317,13 +323,23 @@ func begin_ladder(screen_pos: Vector2) -> void:
 func update_ladder(screen_pos: Vector2, delta_x: float, shift_held: bool = false, ctrl_held: bool = false) -> void:
 	if not _ladder_active or not _editable:
 		return
+	# Deliberate-rung transition with hysteresis: the rung moves only after the
+	# pointer passes 13 px beyond the current rung's nominal line, and returning to
+	# the band does not re-evaluate it every frame.
 	var dy := screen_pos.y - _ladder_anchor_pos.y
-	var rung_shift := int(round(dy / LADDER_STEP_PIXELS_Y))
-	var next_index := clampi(_ladder_start_index + rung_shift, 0, maxi(0, _ladder_steps.size() - 1))
-	if next_index != _ladder_index:
-		_ladder_index = next_index
+	var rung := _ladder_rung_steps
+	while dy > float(rung) * LADDER_STEP_PIXELS_Y + LADDER_RUNG_ENGAGE_PX:
+		rung += 1
+	while dy < float(rung) * LADDER_STEP_PIXELS_Y - LADDER_RUNG_ENGAGE_PX:
+		rung -= 1
+	var max_rung := maxi(0, _ladder_steps.size() - 1) - _ladder_start_index
+	rung = clampi(rung, -_ladder_start_index, max_rung)
+	if rung != _ladder_rung_steps:
+		_ladder_rung_steps = rung
+		_ladder_index = clampi(_ladder_start_index + rung, 0, maxi(0, _ladder_steps.size() - 1))
 		_ladder_accum_x = 0.0
 		_refresh_ladder_overlay()
+		ladder_rung_changed.emit(_ladder_index, active_ladder_step())
 		return
 	var step_mag := active_ladder_step()
 	var mod_scale := 1.0
@@ -621,7 +637,7 @@ func _refresh_ladder_overlay() -> void:
 		return
 	var colors := Wintage.palette()
 	var suffix_str := (" " + _unit_suffix) if not _unit_suffix.is_empty() else ""
-	_ladder_header.text = _format_value(_value) + suffix_str
+	_ladder_header.text = "%s%s · step ±%s" % [_format_value(_value), suffix_str, _format_step(active_ladder_step())]
 	for i in _ladder_row_panels.size():
 		var active := (i == _ladder_index)
 		var rpanel := _ladder_row_panels[i]
