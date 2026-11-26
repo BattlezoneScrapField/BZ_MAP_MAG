@@ -82,6 +82,9 @@ func run() -> void:
 	editor.request_quit()
 	await process_frame
 	check(editor.close_confirm_dialog.visible, "A: close request raises the Save/Discard/Cancel dialog")
+	# The real OK button hides the dialog before the confirmed handler opens the next
+	# one; emitting the signal directly must reproduce that order.
+	editor.close_confirm_dialog.hide()
 	editor.close_confirm_dialog.confirmed.emit()
 	await process_frame
 	check(editor._quit_after_save, "A: Save & Exit arms quit-after-save")
@@ -105,6 +108,7 @@ func run() -> void:
 	var quits_before_fail := quits.size()
 	editor.request_quit()
 	await process_frame
+	editor.close_confirm_dialog.hide()
 	editor.close_confirm_dialog.confirmed.emit()
 	await process_frame
 	editor.save_dialog.hide()
@@ -127,6 +131,7 @@ func run() -> void:
 	await process_frame
 	check(editor.close_confirm_dialog.visible, "C: close request raises the dialog")
 	editor.close_confirm_dialog.canceled.emit()
+	editor.close_confirm_dialog.hide()
 	await process_frame
 	check(quits.size() == quits_before_fail, "C: Cancel never quits the application")
 	check(not editor._quit_after_save, "C: Cancel clears quit-after-save")
@@ -158,11 +163,13 @@ func run() -> void:
 	await process_frame
 	check(editor.close_confirm_dialog.visible and editor.close_confirm_dialog.dialog_text.contains("Node Graph draft"),
 		"E: close confirmation names the uncommitted Node Graph draft")
+	editor.close_confirm_dialog.hide()
 	editor.close_confirm_dialog.confirmed.emit()
 	await process_frame
 	check(editor.draft_save_dialog.visible, "E: Save & Exit with a draft opens the draft commit dialog")
 	check(not editor.save_dialog.visible, "E: the plain save dialog does not open before the draft decision")
 	editor.draft_save_dialog.canceled.emit()
+	editor.draft_save_dialog.hide()
 	await process_frame
 	check(not editor._quit_after_save,
 		"E: cancelling the draft dialog disarms quit-after-save (no later surprise exit)")
@@ -187,6 +194,7 @@ func run() -> void:
 	check(editor.close_confirm_dialog.visible, "F: the close confirmation still runs after the stroke finishes")
 	check(quits.size() == quits_before_draft, "F: an active gesture never forces an unconditional quit")
 	editor.close_confirm_dialog.canceled.emit()
+	editor.close_confirm_dialog.hide()
 	await process_frame
 
 	editor.free()
