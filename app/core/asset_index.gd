@@ -81,6 +81,7 @@ const MISSION_CANONICAL_DLL := {
 ## Process-local per-root cache keyed by "normalized_path|recurse" -> {stamp, files, odfs, pakMeta, ...}
 static var _root_cache: Dictionary = {}
 static var _pak_dir_cache: Dictionary = {}
+static var _loc_inf_cache: Dictionary = {}
 static var _cache_hits: int = 0
 static var _cache_misses: int = 0
 
@@ -88,8 +89,59 @@ static var _cache_misses: int = 0
 static func clear_cache() -> void:
 	_root_cache.clear()
 	_pak_dir_cache.clear()
+	_loc_inf_cache.clear()
 	_cache_hits = 0
 	_cache_misses = 0
+
+
+## Reads verified official BZCC in-game unit/building titles from `<game_dir>/bz2r_loc/bz2r_en/*.inf`
+## (line 1 of each `.inf` file, e.g. `ivtank.inf` -> `"ISDF SABRE TANK"`). Never invents names;
+## cached per game directory and cleared alongside the root index cache.
+static func index_loc_inf_names(game_dir: String) -> Dictionary:
+	var clean := game_dir.strip_edges().simplify_path()
+	if clean.is_empty():
+		return {}
+	var key := clean.to_lower()
+	if _loc_inf_cache.has(key):
+		return _loc_inf_cache[key]
+	var result := {}
+	var loc_dir := clean.path_join("bz2r_loc/bz2r_en")
+	if not DirAccess.dir_exists_absolute(loc_dir):
+		var loc_root := clean.path_join("bz2r_loc")
+		if DirAccess.dir_exists_absolute(loc_root):
+			var droot := DirAccess.open(loc_root)
+			if droot != null:
+				for sub_v in droot.get_directories():
+					var sub := String(sub_v)
+					if sub.to_lower().begins_with("bz2r_"):
+						loc_dir = loc_root.path_join(sub)
+						break
+	if DirAccess.dir_exists_absolute(loc_dir):
+		var dir := DirAccess.open(loc_dir)
+		if dir != null:
+			for fname_v in dir.get_files():
+				var fname := String(fname_v)
+				if not fname.to_lower().ends_with(".inf"):
+					continue
+				var stem := fname.get_basename().to_lower()
+				if stem.is_empty():
+					continue
+				var full := loc_dir.path_join(fname)
+				var f := FileAccess.open(full, FileAccess.READ)
+				if f == null:
+					continue
+				var length := mini(f.get_length(), 4096)
+				var buf := f.get_buffer(length)
+				f.close()
+				var raw := buf.get_string_from_ascii()
+				for line in raw.replace("\r\n", "\n").split("\n"):
+					var trimmed := line.strip_edges()
+					if not trimmed.is_empty():
+						if trimmed.to_lower() != stem:
+							result[stem] = trimmed
+						break
+	_loc_inf_cache[key] = result
+	return result
 
 
 static func invalidate_root(root: String) -> void:

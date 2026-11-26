@@ -8,6 +8,7 @@ const SliderField := preload("res://themes/slider_field.gd")
 
 signal updated(message: String)
 signal preview_state_changed(active: bool)
+signal live_changed(on: bool)
 
 var document: Document
 var center: Vector2i
@@ -30,9 +31,13 @@ var vrv_symmetry := ChoiceGroup.new(4, true)
 var vrv_grain_row: HBoxContainer
 var vrv_noise_rows: Array[Control] = []
 var message := Label.new()
+var live_check := CheckBox.new()
+var live_timer := Timer.new()
 var preview_button := Button.new()
 var apply_button := Button.new()
 var cancel_button := Button.new()
+var _preview_armed := false
+var _rebuilding := false
 
 
 func _ready() -> void:
@@ -59,7 +64,7 @@ func _ready() -> void:
 	add_child(vrv_fields)
 	for scope_label in ["Around cursor", "Whole map"]:
 		vrv_scope.add_item(scope_label)
-	vrv_scope.item_selected.connect(func(_idx): clear_preview())
+	vrv_scope.item_selected.connect(func(_idx): mark_dirty())
 	vrv_fields.add_child(vrv_scope)
 	add_spin_row(vrv_fields, "Strength (%)", vrv_strength, 0.0, 100.0, 1.0, 35.0, "%")
 	vrv_grain_row = add_spin_row(vrv_fields, "Grain (m)", vrv_grain, 2.0, 64.0, 2.0, 16.0, "m")
@@ -74,15 +79,22 @@ func _ready() -> void:
 	for sym_name in ["None", "X", "Z", "XZ"]:
 		vrv_symmetry.add_item(sym_name)
 	vrv_symmetry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vrv_symmetry.item_selected.connect(func(_idx): clear_preview())
+	vrv_symmetry.item_selected.connect(func(_idx): mark_dirty())
 	sym_row.add_child(vrv_symmetry)
 	vrv_fields.add_child(sym_row)
 	vrv_noise_rows.append(sym_row)
 
 	var actions := HFlowContainer.new()
 	actions.add_theme_constant_override("h_separation", 4)
+	actions.add_theme_constant_override("v_separation", 4)
 	add_child(actions)
+	live_check.text = "Live"
+	live_check.tooltip_text = "Recompute Shape Terrain preview live from committed heights on every parameter change; the last valid preview stays visible on invalid input."
+	live_check.button_pressed = true
+	live_check.toggled.connect(_on_live_toggled)
+	actions.add_child(live_check)
 	preview_button.text = "Preview"
+	preview_button.tooltip_text = "Recompute preview now without committing"
 	preview_button.pressed.connect(preview_plane)
 	actions.add_child(preview_button)
 	apply_button.text = "Apply"
@@ -94,6 +106,10 @@ func _ready() -> void:
 
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(message)
+	live_timer.one_shot = true
+	live_timer.wait_time = 0.12
+	live_timer.timeout.connect(_on_live_timer_timeout)
+	add_child(live_timer)
 	choose_operation(0)
 
 
@@ -113,7 +129,9 @@ func add_number(parent: Control, caption: String, field: SliderField, limit: flo
 		field.set_unit_suffix(unit)
 	field.set_readout_width(48.0)
 	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	field.value_changed.connect(func(_value): clear_preview())
+	field.set_field_role(SliderField.Role.PREVIEW_PARAMETER)
+	field.value_changed.connect(func(_value): mark_dirty())
+	field.gesture_cancelled.connect(func(_restored): mark_dirty())
 	row.add_child(field)
 
 
@@ -135,12 +153,16 @@ func add_spin_row(parent: Control, caption: String, field: SliderField, lo: floa
 	field.set_readout_width(48.0)
 	field.value = initial
 	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	field.value_changed.connect(func(_value): clear_preview())
+	field.set_field_role(SliderField.Role.PREVIEW_PARAMETER)
+	field.value_changed.connect(func(_value): mark_dirty())
+	field.gesture_cancelled.connect(func(_restored): mark_dirty())
 	row.add_child(field)
 	return row
 
 
 func begin(value: Document, anchor: Vector2i, radius: float) -> void:
+	live_timer.stop()
+	_rebuilding = true
 	document = value
 	center = anchor
 	radius_m = radius
@@ -149,11 +171,71 @@ func begin(value: Document, anchor: Vector2i, radius: float) -> void:
 	var current_h := terrain.heights[center.y * terrain.dimensions.x + center.x]
 	height.set_slider_range(terrain.min_height - 50.0, terrain.max_height + 100.0)
 	height.set_value_no_signal(current_h)
+	_rebuilding = false
 	choose_operation(operation.selected)
 
 
+func set_live_state(on: bool) -> void:
+	live_check.set_pressed_no_signal(on)
+
+
+func is_preview_active() -> bool:
+	return _preview_armed and document != null and document.has_preview() and document.preview_owner in ["slope", "vrv", "shape"]
+
+
+func _on_live_toggled(on: bool) -> void:
+	if _rebuilding:
+		return
+	if on:
+		live_changed.emit(true)
+		if operation.selected != 1:
+			_schedule_live()
+	else:
+		live_timer.stop()
+		clear_owned_preview()
+		message.text = "Preview unavailable until Live is enabled. Enable Live or press Preview."
+		live_changed.emit(false)
+
+
+func mark_dirty() -> void:
+	if _rebuilding or document == null:
+		return
+	if operation.selected == 1:
+		clear_owned_preview()
+		return
+	if live_check.button_pressed:
+		_schedule_live()
+	else:
+		clear_owned_preview()
+		message.text = "Preview unavailable until Live is enabled. Enable Live or press Preview."
+
+
+func _schedule_live() -> void:
+	if document == null or not live_check.button_pressed or operation.selected == 1:
+		return
+	live_timer.start()
+
+
+func flush_live_preview() -> bool:
+	live_timer.stop()
+	return _live_refresh()
+
+
+func _live_refresh() -> bool:
+	if document == null or not live_check.button_pressed or operation.selected == 1:
+		return false
+	return preview_plane()
+
+
+func _on_live_timer_timeout() -> void:
+	if not is_visible_in_tree():
+		return
+	_live_refresh()
+
+
 func choose_operation(index: int) -> void:
-	clear_preview()
+	live_timer.stop()
+	clear_owned_preview()
 	slope_fields.visible = index == 0
 	mirror_fields.visible = index == 1
 	vrv_fields.visible = index >= 2
@@ -162,12 +244,15 @@ func choose_operation(index: int) -> void:
 	for node in vrv_noise_rows:
 		node.visible = show_noise
 	preview_button.disabled = index == 1
+	live_check.disabled = index == 1
 	if index == 0:
 		message.text = "Plane at terrain cursor (%.0f m brush radius)." % radius_m
 	elif index == 1:
 		message.text = "Copy one half of the map into the opposite half."
 	else:
 		message.text = "VRV shape filter on cursor region (%.0f m) or whole map." % radius_m
+	if document != null and index != 1 and live_check.button_pressed and not _rebuilding:
+		_schedule_live()
 
 
 func vrv_op_name(index: int) -> String:
@@ -205,29 +290,42 @@ func vrv_params() -> Dictionary:
 
 
 func preview_plane() -> bool:
-	if document == null:
+	if document == null or operation.selected == 1:
+		return false
+	# Keep any foreign preview (Sculpt/Color/Grayscale/Node) intact; only replace our own.
+	var had_own := is_preview_active()
+	if document.has_preview() and not (document.preview_owner in ["slope", "vrv", "shape"]):
+		message.text = "A %s preview is active; cancel or finish it before Shape Terrain." % document.preview_owner
 		return false
 	if operation.selected == 0:
+		# If switching from VRV preview owned by this panel, clear first so owner "slope" is admitted cleanly.
+		if document.has_preview() and document.preview_owner == "vrv":
+			document.clear_preview()
 		if not document.preview_slope_plane(center, radius_m, height.value, Vector2(grade_x.value, grade_z.value) / 100.0):
-			message.text = document.error
+			message.text = document.error + (" The last valid preview is kept." if had_own and is_preview_active() else "")
 			return false
+		_preview_armed = true
 		preview_state_changed.emit(true)
-		message.text = "Previewing %d height samples. Apply to keep." % document.preview_after.size()
+		message.text = "Live previewing %d height samples. Apply to keep." % document.preview_after.size()
 		return true
 	var op := vrv_op_name(operation.selected)
 	if op.is_empty():
 		return false
+	if document.has_preview() and document.preview_owner == "slope":
+		document.clear_preview()
 	if not document.preview_vrv_shape(op, vrv_params(), vrv_region()):
-		message.text = document.error
+		message.text = document.error + (" The last valid preview is kept." if had_own and is_preview_active() else "")
 		return false
+	_preview_armed = true
 	preview_state_changed.emit(true)
-	message.text = "Previewing %d height samples (%s). Apply to keep." % [document.preview_after.size(), operation.get_item_text(operation.selected)]
+	message.text = "Live previewing %d height samples (%s). Apply to keep." % [document.preview_after.size(), operation.get_item_text(operation.selected)]
 	return true
 
 
 func apply_terrain() -> void:
 	if document == null:
 		return
+	live_timer.stop()
 	var count: int
 	if operation.selected == 1:
 		count = document.mirror_heights(direction.selected)
@@ -235,17 +333,26 @@ func apply_terrain() -> void:
 			message.text = document.error
 			return
 	else:
-		if not document.has_preview() and not preview_plane():
+		if not is_preview_active() and not preview_plane():
 			return
 		count = document.preview_after.size()
 		document.bake_preview()
+		_preview_armed = false
 		preview_state_changed.emit(false)
 	var text := "Shaped %d height samples." % count if count else "The terrain already matches the selected shape."
 	message.text = text
 	updated.emit(text)
 
 
-func clear_preview() -> void:
-	if document != null and document.has_preview():
+func clear_owned_preview() -> void:
+	var was_armed := _preview_armed
+	_preview_armed = false
+	if document != null and document.has_preview() and document.preview_owner in ["slope", "vrv", "shape"]:
 		document.clear_preview()
+	if was_armed:
 		preview_state_changed.emit(false)
+
+
+func clear_preview() -> void:
+	live_timer.stop()
+	clear_owned_preview()

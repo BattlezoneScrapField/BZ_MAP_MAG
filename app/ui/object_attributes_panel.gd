@@ -19,6 +19,8 @@ signal group_selection_requested(views: Array[int])
 var document: Document
 var selected_view := -1
 var selected_views: Array[int] = []
+var name_resolver: Callable = Callable()
+var odf_inspector: Callable = Callable()
 var _group_centroid := Vector3.ZERO
 var _group_centroid_exact := Vector3.ZERO
 var header_label := Label.new()
@@ -26,6 +28,12 @@ var pos_x := SliderField.new()
 var pos_y := SliderField.new()
 var pos_z := SliderField.new()
 var yaw_deg := SliderField.new()
+var orientation_readonly_label := Label.new()
+var grid_snap_check := CheckBox.new()
+var rot_m90_btn := Button.new()
+var rot_m15_btn := Button.new()
+var rot_p15_btn := Button.new()
+var rot_p90_btn := Button.new()
 var group_pick := OptionButton.new()
 var group_name := LineEdit.new()
 var group_new_btn := Button.new()
@@ -48,6 +56,7 @@ var sound_btn := Button.new()
 var select_team_btn := Button.new()
 var select_class_btn := Button.new()
 var meta_label := Label.new()
+var odf_props_label := Label.new()
 var status_label := Label.new()
 var _rebuilding := false
 
@@ -66,6 +75,22 @@ func _ready() -> void:
 	_add_coord_row(xform_sec.body, "Y (m)", pos_y, -10000.0, 10000.0, 0.1, "m")
 	_add_coord_row(xform_sec.body, "Z (m)", pos_z, -65536.0, 65536.0, 0.5, "m")
 	_add_coord_row(xform_sec.body, "Yaw (°)", yaw_deg, -180.0, 180.0, 1.0, "°")
+	var rot_row := HFlowContainer.new()
+	rot_row.add_theme_constant_override("h_separation", 4)
+	rot_row.add_theme_constant_override("v_separation", 3)
+	xform_sec.add_content(rot_row)
+	for spec in [[rot_m90_btn, "-90°", -90.0], [rot_m15_btn, "-15°", -15.0], [rot_p15_btn, "+15°", 15.0], [rot_p90_btn, "+90°", 90.0]]:
+		var rbtn: Button = spec[0]
+		rbtn.text = String(spec[1])
+		rbtn.tooltip_text = "Rotate selected object(s) by %s (1 undo step)" % String(spec[1])
+		rbtn.pressed.connect(quick_rotate_selected.bind(float(spec[2])))
+		rot_row.add_child(rbtn)
+	orientation_readonly_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	orientation_readonly_label.text = "Pitch / Roll / Scale: read-only (native BZN writer stores origin & yaw)"
+	xform_sec.add_content(orientation_readonly_label)
+	grid_snap_check.text = "Snap X/Z to 2 m Terrain Grid on Apply"
+	grid_snap_check.tooltip_text = "Snaps applied X/Z coordinates to exact 2 m native terrain sample increments."
+	xform_sec.add_content(grid_snap_check)
 	_add_coord_row(xform_sec.body, "Floor +m", floor_offset, -50.0, 50.0, 0.1, "m")
 	var floor_row := HFlowContainer.new()
 	floor_row.add_theme_constant_override("h_separation", 4)
@@ -187,6 +212,11 @@ func _ready() -> void:
 	meta_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	cap_sec.add_content(meta_label)
 
+	var odf_sec := CollapsibleSection.new("ODF Properties (Read-only)", "obj_odf_props", true)
+	add_child(odf_sec)
+	odf_props_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	odf_sec.add_content(odf_props_label)
+
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(status_label)
 	refresh(null, -1)
@@ -232,22 +262,28 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 	for ctrl in [pos_x, pos_y, pos_z]:
 		(ctrl as SliderField).editable = valid
 	yaw_deg.editable = valid and not is_multi
+	for rbtn in [rot_m90_btn, rot_m15_btn, rot_p15_btn, rot_p90_btn]:
+		(rbtn as Button).disabled = not valid
+	grid_snap_check.disabled = not valid
 	apply_xform_btn.disabled = not valid
 	apply_xform_btn.text = "Apply Group Move" if is_multi else "Apply Transform"
 	focus_btn.disabled = not valid
 	floor_btn.disabled = not valid
 	floor_offset.editable = valid
 	free_y.disabled = not valid
-	for btn in [apply_label_btn, dup_btn, remove_btn]:
-		(btn as Button).disabled = not valid or is_multi
+	apply_label_btn.disabled = not valid or is_multi
+	dup_btn.disabled = not valid
+	remove_btn.disabled = not valid
 	select_team_btn.disabled = not valid
 	select_class_btn.disabled = not valid
 	label_field.editable = valid and not is_multi
 	group_new_btn.disabled = document == null
 	if not valid:
 		header_label.text = "No object selected. Pick an object in Scene Tree or viewport (Move Object)."
+		orientation_readonly_label.text = "Pitch / Roll / Scale: read-only (no object selected)"
 		label_field.text = ""
 		meta_label.text = ""
+		odf_props_label.text = ""
 		sound_btn.disabled = true
 		sound_btn.visible = false
 		status_label.text = ""
@@ -290,12 +326,14 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 		# displayed delta is exactly the offset applied to every object.
 		_group_centroid = Vector3(pos_x.value, pos_y.value, pos_z.value)
 		yaw_deg.set_value_no_signal(0.0)
+		orientation_readonly_label.text = "Multi-select: Quick Rotate buttons rotate group around centroid (1 undo). Pitch/Roll/Scale read-only."
 		label_field.text = ""
 		sound_btn.visible = false
 		sound_btn.disabled = true
-		header_label.text = "Multi-Selection: %d objects (Group Move = 1 Undo)" % selected_views.size()
-		meta_label.text = "Selected: %d objects · %d team(s) · %d ODF class(es)\nEdit centroid X/Y/Z and click Apply Group Move to shift all selected objects atomically." % [
+		header_label.text = "Multi-Selection: %d objects (Group Move/Rotate/Dup/Remove)" % selected_views.size()
+		meta_label.text = "Selected: %d objects · %d team(s) · %d ODF class(es)\nEdit centroid X/Y/Z and click Apply Group Move, or use Quick Rotate / Place to Floor / Duplicate / Remove." % [
 			selected_views.size(), teams.size(), classes.size()]
+		odf_props_label.text = "Select a single object to inspect read-only ODF properties."
 		status_label.text = ""
 		_bind_group_signal()
 		_refresh_group_choices()
@@ -306,20 +344,31 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 	var team := document.object_team(selected_view)
 	var xform := document.object_transform(selected_view)
 	var lbl := document.object_label(selected_view)
+	var euler := xform.basis.get_euler()
+	var sc := xform.basis.get_scale()
 	pos_x.set_value_no_signal(xform.origin.x)
 	pos_y.set_value_no_signal(xform.origin.y)
 	pos_z.set_value_no_signal(xform.origin.z)
-	yaw_deg.set_value_no_signal(rad_to_deg(xform.basis.get_euler().y))
+	yaw_deg.set_value_no_signal(rad_to_deg(euler.y))
+	orientation_readonly_label.text = "Pitch %.1f° · Roll %.1f° · Scale %.2f, %.2f, %.2f (read-only: native BZN writer stores origin & yaw)" % [
+		rad_to_deg(euler.x), rad_to_deg(euler.z), sc.x, sc.y, sc.z]
 	label_field.text = lbl
 
-	header_label.text = "Object #%d  |  %s  |  Team %d" % [selected_view, odf, team]
+	var human_name := ""
+	if name_resolver.is_valid():
+		human_name = String(name_resolver.call(odf)).strip_edges()
+	var uid_str := document.object_stable_key(selected_view)
+	if not human_name.is_empty():
+		header_label.text = "%s (%s)  |  #%d  |  Team %d  |  %s" % [human_name, odf, selected_view, team, uid_str]
+	else:
+		header_label.text = "Object #%d  |  %s  |  Team %d  |  %s" % [selected_view, odf, team, uid_str]
 	var is_snd := Document.is_sound_point_odf(odf)
 	sound_btn.visible = is_snd
 	sound_btn.disabled = not is_snd
 
 	var stem := odf.get_basename().to_lower()
 	var cap_lines: Array[String] = [
-		"ODF: %s | Mod Profile: %s | BZN %d" % [odf, document.mod_profile, document.package.bzn_version],
+		"ODF: %s | Mod Profile: %s | BZN %d | UID: %s" % [odf, document.mod_profile, document.package.bzn_version, uid_str],
 	]
 	if BznObjects.VERIFIED_NATIVE_CLASSES.has(stem):
 		var spec: Dictionary = BznObjects.VERIFIED_NATIVE_CLASSES[stem]
@@ -330,6 +379,32 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 		cap_lines.append("Serialization: In-map native record (Move/Rotate/Label/Clone supported)")
 	cap_lines.append("Transform fields: X/Y/Z/Yaw writable · Pitch/Roll/Scale read-only (the verified native writer stores origin and yaw only)")
 	meta_label.text = "\n".join(cap_lines)
+
+	var odf_lines: Array[String] = []
+	if odf_inspector.is_valid():
+		var props: Dictionary = odf_inspector.call(odf)
+		if bool(props.get("found", false)):
+			for key_spec in [
+				["humanName", "Game Name"],
+				["unitName", "unitName"],
+				["classLabel", "classLabel"],
+				["geometryName", "geometryName"],
+				["scrapCost", "scrapCost"],
+				["maxHealth", "maxHealth"],
+				["maxAmmo", "maxAmmo"],
+				["assetPath", "Source"],
+			]:
+				var raw_v: Variant = props.get(String(key_spec[0]), null)
+				if raw_v == null:
+					continue
+				var val := str(raw_v).strip_edges()
+				if not val.is_empty():
+					odf_lines.append("%s: %s" % [String(key_spec[1]), val])
+		else:
+			odf_lines.append("ODF '%s' not indexed in current content roots (open Assets or set game path in Settings)." % odf)
+	else:
+		odf_lines.append("ODF inspection unavailable.")
+	odf_props_label.text = "\n".join(odf_lines)
 	status_label.text = ""
 	_rebuilding = false
 
@@ -475,10 +550,40 @@ func _on_group_visible_toggled(on: bool) -> void:
 	status_label.text = "[OK] Group markers %s (editor-only; native export unchanged)." % ("shown" if on else "hidden")
 
 
+func quick_rotate_selected(delta_deg: float) -> void:
+	if _rebuilding or document == null or selected_views.is_empty():
+		return
+	var radians := deg_to_rad(delta_deg)
+	if selected_views.size() > 1:
+		var sum := Vector3.ZERO
+		for v in selected_views:
+			sum += document.object_position(v)
+		var pivot := sum / float(selected_views.size())
+		if not document.rotate_objects_batch(selected_views, pivot, radians):
+			status_label.text = "[ERR] " + document.error
+			return
+		refresh_selection(document, selected_views)
+		status_label.text = "[OK] Rotated %d objects by %+.0f° (1 undo step)." % [selected_views.size(), delta_deg]
+		updated.emit("Rotated %d selected objects by %+.0f° (1 undo step)." % [selected_views.size(), delta_deg])
+		return
+	if not document.valid_view_object(selected_view):
+		return
+	if not document.rotate_object(selected_view, radians):
+		status_label.text = "[ERR] " + document.error
+		return
+	refresh(document, selected_view)
+	status_label.text = "[OK] Rotated object #%d by %+.0f°." % [selected_view, delta_deg]
+	updated.emit("Rotated object #%d (%s) by %+.0f°." % [selected_view, document.object_odf(selected_view), delta_deg])
+
+
 func apply_transform() -> void:
 	if _rebuilding or document == null or selected_view < 0:
 		return
 	var target_pos := Vector3(pos_x.value, pos_y.value, pos_z.value)
+	if grid_snap_check.button_pressed:
+		var spacing := document.package.terrain.SPACING if document.package != null and document.package.terrain != null else 2.0
+		target_pos.x = snappedf(target_pos.x, spacing)
+		target_pos.z = snappedf(target_pos.z, spacing)
 	if selected_views.size() > 1:
 		var delta := target_pos - _group_centroid
 		if delta.length() <= 0.001:
@@ -508,6 +613,7 @@ func apply_transform() -> void:
 			return
 		moved = true
 	if moved:
+		refresh(document, selected_view)
 		status_label.text = "[OK] Updated object #%d transform." % selected_view
 		updated.emit("Updated object #%d (%s) transform." % [selected_view, document.object_odf(selected_view)])
 	else:
@@ -573,7 +679,25 @@ func apply_label() -> void:
 
 
 func duplicate_selected() -> void:
-	if document == null or not document.valid_view_object(selected_view):
+	if document == null or selected_views.is_empty():
+		return
+	if selected_views.size() > 1:
+		var created: Array[int] = []
+		for v in selected_views:
+			if not document.valid_view_object(v):
+				continue
+			var origin := document.object_position(v)
+			var dup := document.duplicate_object(v, origin + Vector3(4.0, 0.0, 4.0))
+			if dup >= 0:
+				created.append(dup)
+		if created.is_empty():
+			status_label.text = "[ERR] " + document.error
+			return
+		group_selection_requested.emit(created)
+		status_label.text = "[OK] Duplicated %d object(s)." % created.size()
+		updated.emit("Duplicated %d selected object(s)." % created.size())
+		return
+	if not document.valid_view_object(selected_view):
 		return
 	var origin := document.object_position(selected_view)
 	var dup := document.duplicate_object(selected_view, origin + Vector3(4.0, 0.0, 4.0))
@@ -585,7 +709,24 @@ func duplicate_selected() -> void:
 
 
 func remove_selected() -> void:
-	if document == null or not document.valid_view_object(selected_view):
+	if document == null or selected_views.is_empty():
+		return
+	if selected_views.size() > 1:
+		var ordered := selected_views.duplicate()
+		ordered.sort()
+		ordered.reverse()
+		var removed := 0
+		for v in ordered:
+			if document.valid_view_object(v) and document.remove_object(v):
+				removed += 1
+		if removed == 0:
+			status_label.text = "[ERR] " + document.error
+			return
+		refresh(document, -1)
+		selection_cleared.emit()
+		updated.emit("Removed %d object(s). Undo restores them." % removed)
+		return
+	if not document.valid_view_object(selected_view):
 		return
 	var removed_odf := document.object_odf(selected_view)
 	if not document.remove_object(selected_view):

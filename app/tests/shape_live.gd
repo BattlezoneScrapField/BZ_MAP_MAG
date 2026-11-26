@@ -154,6 +154,33 @@ func run() -> void:
 		"a slope Live refresh is refused while a foreign preview owns the document")
 	doc.clear_preview()
 
+	# --- R23: Shape Terrain (terrain_commands.gd) also has Live [x] parity -----
+	var shape_panel = editor.terrain_tools
+	shape_panel.begin(doc, Vector2i(256, 256), 32.0)
+	check(shape_panel.live_check.button_pressed,
+		"R23: Shape Terrain defaults to Live preview on")
+	shape_panel.height.value = 125.0
+	shape_panel.grade_x.value = 10.0
+	shape_panel.mark_dirty()
+	check(shape_panel.flush_live_preview() and shape_panel.is_preview_active() and not doc.preview_after.is_empty(),
+		"R23: Shape Terrain Live updates preview on parameter change without extra clicks")
+	var sh_a: Dictionary = doc.preview_after.duplicate()
+	shape_panel.height.value = 145.0
+	shape_panel.mark_dirty()
+	check(shape_panel.flush_live_preview() and doc.preview_after != sh_a,
+		"R23: Shape Terrain Live recomputes immediately from committed heights")
+	shape_panel.height.value = 125.0
+	shape_panel.mark_dirty()
+	check(shape_panel.flush_live_preview() and doc.preview_after == sh_a,
+		"R23: Shape Terrain Live A -> B -> A is deterministic with zero drift")
+	shape_panel.live_check.set_pressed_no_signal(false)
+	shape_panel._on_live_toggled(false)
+	check(not shape_panel.is_preview_active() and shape_panel.message.text.contains("Preview unavailable until Live is enabled"),
+		"R23: Shape Terrain Live off clears its preview and states why")
+	shape_panel.live_check.set_pressed_no_signal(true)
+	shape_panel._on_live_toggled(true)
+	shape_panel.clear_preview()
+
 	print("Shape Live suite complete.")
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

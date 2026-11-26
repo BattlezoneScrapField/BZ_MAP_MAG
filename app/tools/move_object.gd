@@ -17,10 +17,11 @@ var draft := Vector3.INF
 var grab_pixel := Vector2.ZERO
 var grab_offset := Vector2.ZERO
 var height_offset := 0.0
-# Alt+LMB rotates the selection toward the cursor; Shift+Alt+LMB snaps the target
-# heading to 90° steps. The preview writes the transform live and commits exactly one
-# history entry on release.
+# Alt+LMB rotates the selection toward the cursor; Shift+LMB (in Move mode with an
+# active selection) or Shift+Alt+LMB snaps the target heading to 90° steps. The preview
+# writes the transform live and commits exactly one history entry on release.
 var rotate_mode := false
+var rotate_force_snap := false
 var rotate_views: Array[int] = []
 var rotate_originals := {}
 var rotate_pivot := Vector3.ZERO
@@ -70,11 +71,40 @@ func set_active(value: bool) -> void:
 	update_anchors()
 
 
-func start(panel: Control, pixel: Vector2, additive: bool = false) -> void:
-	if rotate_mode:
-		finish_rotate(false)
+## Robust object picking in 2D and 3D. In 3D, visible native meshes are tested with a
+## camera ray against their padded local AABB first (closest hit wins), so clicking
+## anywhere on a rock, building or craft selects it on the first try; a DPI-scaled
+## screen-space anchor fallback covers unloaded or tiny markers.
+func pick_object_at(panel: Control, pixel: Vector2) -> int:
+	if document == null:
+		return -1
+	var ui_scale := maxf(1.0, DisplayServer.screen_get_scale())
+	if panel == scene:
+		var ray_origin := scene.camera.project_ray_origin(pixel)
+		var ray_dir := scene.camera.project_ray_normal(pixel)
+		var best_t := INF
+		var ray_hit := -1
+		for i in document.object_count():
+			var model: MeshInstance3D = scene.object_models.instances.get(i)
+			if model == null or not model.is_visible_in_tree():
+				continue
+			var aabb := model.get_aabb().grow(0.35)
+			var inv := model.global_transform.affine_inverse()
+			var local_origin := inv * ray_origin
+			var local_dir := (inv.basis * ray_dir)
+			if local_dir.length_squared() <= 1e-12:
+				continue
+			var hit: Variant = aabb.intersects_ray(local_origin, local_dir.normalized())
+			if hit != null:
+				var world_hit := model.global_transform * (hit as Vector3)
+				var t := (world_hit - ray_origin).dot(ray_dir)
+				if t >= 0.0 and t < best_t:
+					best_t = t
+					ray_hit = i
+		if ray_hit >= 0:
+			return ray_hit
 	var picked := -1
-	var distance := 14.0
+	var distance := (22.0 if panel == scene else 18.0) * ui_scale
 	for i in document.object_count():
 		var position := document.object_position(i)
 		var anchor := top.path_point_pixel(Vector2(position.x, position.z))
@@ -87,6 +117,13 @@ func start(panel: Control, pixel: Vector2, additive: bool = false) -> void:
 		if current < distance:
 			distance = current
 			picked = i
+	return picked
+
+
+func start(panel: Control, pixel: Vector2, additive: bool = false) -> void:
+	if rotate_mode:
+		finish_rotate(false)
+	var picked := pick_object_at(panel, pixel)
 	if additive and picked >= 0:
 		if selected_views.has(picked):
 			selected_views.erase(picked)
@@ -156,10 +193,10 @@ func preview(pixel: Vector2, sample: Vector2, snap: bool) -> void:
 	refresh_marker()
 
 
-## Starts an Alt+LMB rotation of the current selection around its centroid. The
-## original transforms are captured once so Cancel and document switches restore
-## exactly, and a commit pushes one atomic history entry.
-func start_rotate(panel: Control, pixel: Vector2) -> bool:
+## Starts an Alt+LMB (smooth) or Shift+LMB / Shift+Alt+LMB (90° snap) rotation of the
+## current selection around its centroid. The original transforms are captured once so
+## Cancel and document switches restore exactly, and a commit pushes one atomic history entry.
+func start_rotate(panel: Control, pixel: Vector2, force_snap: bool = false) -> bool:
 	if document == null or selected < 0 or not document.valid_view_object(selected):
 		return false
 	if rotate_mode:
@@ -185,6 +222,7 @@ func start_rotate(panel: Control, pixel: Vector2) -> bool:
 	rotate_base_basis = anchor_original.basis
 	rotate_delta = 0.0
 	rotate_started = false
+	rotate_force_snap = force_snap
 	grab_pixel = pixel
 	drag_view = panel
 	rotate_mode = true
@@ -200,7 +238,7 @@ func preview_rotate(pixel: Vector2, sample: Vector2, snap: bool) -> void:
 			return
 		rotate_started = true
 	var target := scene.point_world(sample)
-	var delta := rotation_delta_for(rotate_pivot, target, rotate_base_basis, snap)
+	var delta := rotation_delta_for(rotate_pivot, target, rotate_base_basis, snap or rotate_force_snap)
 	rotate_delta = delta
 	for v: int in rotate_views:
 		var original: Transform3D = rotate_originals.get(v, Transform3D())
@@ -267,6 +305,7 @@ func cancel_gesture() -> void:
 
 func clear_rotate_state() -> void:
 	rotate_mode = false
+	rotate_force_snap = false
 	rotate_views.clear()
 	rotate_originals.clear()
 	rotate_pivot = Vector3.ZERO
@@ -317,9 +356,9 @@ func description() -> String:
 	if selected < 0 or selected >= document.object_count():
 		return "Select an object in either view."
 	if rotate_mode:
+		var snap_note := " · 90° snap" if rotate_force_snap else (" · Shift snaps to 90°" if not rotate_started else "")
 		return "Rotate %s · %d object(s) · %.1f° · release commits one Undo, Esc cancels%s" % [
-			document.object_odf(selected), rotate_views.size(), rad_to_deg(rotate_delta),
-			" · Shift snaps to 90°" if not rotate_started else ""]
+			document.object_odf(selected), rotate_views.size(), rad_to_deg(rotate_delta), snap_note]
 	if selected_views.size() > 1 and selected_views.has(selected):
 		var pos := draft if draft.is_finite() else document.object_position(selected)
 		return "Group (%d objects) · Anchor #%d %s · X %.1f · Y %.1f · Z %.1f" % [

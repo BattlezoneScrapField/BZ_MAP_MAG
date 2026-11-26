@@ -22,6 +22,10 @@ uniform vec4 shallow_color : source_color = vec4(0.32, 0.62, 0.66, 0.78);
 uniform vec4 deep_color : source_color = vec4(0.05, 0.18, 0.24, 0.90);
 uniform float wave_scale = 0.045;
 uniform float wave_speed = 0.35;
+uniform float uv_scale = 0.03125;
+uniform float opacity_mul = 1.0;
+uniform bool use_texture = false;
+uniform sampler2D surface_tex : source_color, repeat_enable, filter_linear_mipmap;
 
 varying vec3 world_pos;
 
@@ -34,8 +38,18 @@ void fragment() {
 	float a = sin(uv.x * 2.3 + TIME * wave_speed);
 	float b = cos(uv.y * 3.1 - TIME * wave_speed * 0.8);
 	float waves = clamp(a * 0.5 + b * 0.5 + 0.5, 0.0, 1.0);
-	ALBEDO = mix(deep_color.rgb, shallow_color.rgb, waves * 0.65 + 0.15);
-	ALPHA = mix(deep_color.a, shallow_color.a, 0.4);
+	vec3 base_col = mix(deep_color.rgb, shallow_color.rgb, waves * 0.65 + 0.15);
+	float base_alpha = mix(deep_color.a, shallow_color.a, 0.4);
+	if (use_texture) {
+		vec2 tuv = world_pos.xz * uv_scale + vec2(TIME * wave_speed * 0.06, -TIME * wave_speed * 0.045);
+		vec4 tex = texture(surface_tex, tuv);
+		vec4 tex2 = texture(surface_tex, tuv * 0.63 + vec2(-TIME * wave_speed * 0.035, TIME * wave_speed * 0.04));
+		vec3 blended_tex = mix(tex.rgb, tex2.rgb, 0.35);
+		base_col = mix(base_col, blended_tex * mix(vec3(1.0), shallow_color.rgb * 1.45, 0.35), 0.78);
+		base_alpha = clamp(base_alpha * mix(0.85, 1.0, tex.a), 0.15, 0.98);
+	}
+	ALBEDO = base_col;
+	ALPHA = clamp(base_alpha * opacity_mul, 0.05, 0.98);
 	ROUGHNESS = 0.16;
 	METALLIC = 0.0;
 	SPECULAR = 0.45;
@@ -63,10 +77,14 @@ var anchor_material := StandardMaterial3D.new()
 var placement_ghost := MeshInstance3D.new()
 var placement_material := StandardMaterial3D.new()
 var water_mesh := MeshInstance3D.new()
+var water_outline_mesh := MeshInstance3D.new()
+var water_outline_material := StandardMaterial3D.new()
+var water_show_outline := true
 var water_material: ShaderMaterial
 ## World bounds of the last built water surface (debug/oracle metadata; the panel can
 ## use it to state the visible coverage extent).
 var water_mesh_bounds := AABB()
+var _last_wire_pitch := -1
 var use_vertex_colors := false
 var graph_preview_layer := -1
 var path_overlay := {}
@@ -147,6 +165,12 @@ func _ready() -> void:
 	world.add_child(object_anchors)
 	world.add_child(water_mesh)
 	water_mesh.hide()
+	water_outline_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	water_outline_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	water_outline_material.disable_fog = true
+	water_outline_material.albedo_color = palette.get("accentTeal", Color(0.25, 0.85, 0.92))
+	world.add_child(water_outline_mesh)
+	water_outline_mesh.hide()
 	path_mesh.hide()
 	marker.hide()
 	_ensure_water_material()
@@ -636,6 +660,12 @@ func update_camera() -> void:
 	camera.position = center + offset * distance
 	camera.look_at(center)
 	schedule_lod()
+	if wire_enabled and document != null:
+		var next_pitch := wire_world_pitch()
+		if next_pitch != _last_wire_pitch:
+			_last_wire_pitch = next_pitch
+			for start: Vector2i in meshes:
+				build_chunk(start)
 
 
 func orbit(relative: Vector2) -> void:
@@ -788,15 +818,24 @@ func samples_per_pixel() -> float:
 	return (world_span / maxf(0.01, document.package.terrain.SPACING)) / float(viewport.size.y)
 
 
+func wire_world_pitch() -> int:
+	var per_pixel := samples_per_pixel()
+	if not is_finite(per_pixel) or per_pixel <= 0.0:
+		return MAX_STEP
+	var target_samples := 4.0 * per_pixel
+	# Align to MAX_STEP whenever zoomed out past close-up detail so LOD 1, 2 and 4
+	# chunks share one uniform world-grid spacing with zero dense center patch.
+	if target_samples >= 1.5:
+		return clampi(int(ceil(target_samples / float(MAX_STEP))) * MAX_STEP, MAX_STEP, 64)
+	if target_samples >= 0.75:
+		return 2
+	return 1
+
+
 func wire_decimation(step: int) -> int:
 	if step <= 0:
 		return 1
-	var per_pixel := samples_per_pixel()
-	if not is_finite(per_pixel) or per_pixel <= 0.0:
-		return 1
-	# A ~4 px pitch reads as a grid at every zoom and LOD; a 2 px pitch of one-pixel
-	# lines merges into a solid sheet on a fine chunk.
-	return clampi(int(ceil((4.0 * per_pixel) / float(step))), 1, 16)
+	return clampi(maxi(1, wire_world_pitch() / step), 1, 64)
 
 
 func _update_chunk_wire(start: Vector2i, step: int, points: PackedVector3Array, nx: int, nz: int) -> void:
@@ -808,33 +847,33 @@ func _update_chunk_wire(start: Vector2i, step: int, points: PackedVector3Array, 
 	if nx < 2 or nz < 2:
 		instance.hide()
 		return
+	_last_wire_pitch = wire_world_pitch()
 	var stride := wire_decimation(step)
-	var lines := PackedInt32Array()
-	# Horizontal grid lines, decimated so neighbours stay about four pixels apart.
-	for j in nz:
-		var row := j * nx
-		var i := 0
-		while i < nx - 1:
-			var step_to := mini(i + stride, nx - 1)
-			lines.append(row + i)
-			lines.append(row + step_to)
-			i = step_to
-	# Vertical grid lines on the same decimated columns.
+	var rows: Array[int] = []
+	var r := 0
+	while r < nz - 1:
+		rows.append(r)
+		r = mini(r + stride, nz - 1)
+	rows.append(nz - 1)
 	var columns: Array[int] = []
-	var column := 0
-	while column < nx - 1:
-		columns.append(column)
-		column = mini(column + stride, nx - 1)
+	var c := 0
+	while c < nx - 1:
+		columns.append(c)
+		c = mini(c + stride, nx - 1)
 	columns.append(nx - 1)
-	for j in nz:
-		var row := j * nx
-		var below_row := mini(j + stride, nz - 1)
-		if below_row == j:
-			continue
-		var below := below_row * nx
-		for column_index: int in columns:
-			lines.append(row + column_index)
-			lines.append(below + column_index)
+	var lines := PackedInt32Array()
+	# Horizontal grid lines spaced by `stride` rows, hugging each vertex along the row
+	# so the grid stays clean, uniform across LOD boundaries and follows terrain hills.
+	for row_j: int in rows:
+		var row := row_j * nx
+		for i in range(nx - 1):
+			lines.append(row + i)
+			lines.append(row + i + 1)
+	# Vertical grid lines spaced by `stride` columns, hugging each vertex along the column.
+	for col_i: int in columns:
+		for j in range(nz - 1):
+			lines.append(j * nx + col_i)
+			lines.append((j + 1) * nx + col_i)
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = points
@@ -908,30 +947,60 @@ func refresh_material(region: Rect2i, layer: int) -> void:
 
 func show_water(enabled: bool) -> void:
 	water_mesh.visible = enabled
+	water_outline_mesh.visible = enabled and water_show_outline
 	if not enabled:
 		return
 	if document == null or document.package == null or document.package.water == null:
 		water_mesh.mesh = null
+		water_outline_mesh.mesh = null
 		water_mesh_bounds = AABB()
 		return
 	if water_mesh.mesh:
 		return
-	var water := document.package.water
-	if not water or water.layers.is_empty():
+	if document.water_layers_effective().is_empty():
 		return
 	build_water_mesh()
 
 
 func rebuild_water() -> void:
 	water_mesh.mesh = null
+	water_outline_mesh.mesh = null
 	if water_mesh.visible:
 		build_water_mesh()
 
 
+func apply_water_appearance(settings: Dictionary) -> void:
+	var material := _ensure_water_material()
+	if settings.has("shallow"):
+		material.set_shader_parameter("shallow_color", settings["shallow"])
+	if settings.has("deep"):
+		material.set_shader_parameter("deep_color", settings["deep"])
+	if settings.has("uv_scale"):
+		material.set_shader_parameter("uv_scale", float(settings["uv_scale"]))
+	if settings.has("opacity"):
+		material.set_shader_parameter("opacity_mul", float(settings["opacity"]))
+	if settings.has("wave_speed"):
+		material.set_shader_parameter("wave_speed", float(settings["wave_speed"]))
+	var tex: Variant = settings.get("texture", null)
+	if tex is Texture2D:
+		material.set_shader_parameter("surface_tex", tex)
+		material.set_shader_parameter("use_texture", true)
+	else:
+		material.set_shader_parameter("use_texture", false)
+	water_show_outline = bool(settings.get("show_outline", true))
+	water_outline_mesh.visible = water_mesh.visible and water_show_outline
+	if settings.has("shallow"):
+		var s: Color = settings["shallow"]
+		water_outline_material.albedo_color = Color(clampf(s.r + 0.2, 0.0, 1.0), clampf(s.g + 0.2, 0.0, 1.0), clampf(s.b + 0.2, 0.0, 1.0), 1.0)
+
+
 func build_water_mesh() -> void:
 	var water := document.package.water
-	if not water or document.water_layers_effective().is_empty():
+	var effective := document.water_layers_effective() if water != null else []
+	if not water or effective.is_empty():
 		water_mesh_bounds = AABB()
+		water_mesh.mesh = null
+		water_outline_mesh.mesh = null
 		return
 	var material := _ensure_water_material()
 	var terrain := document.package.terrain
@@ -940,23 +1009,41 @@ func build_water_mesh() -> void:
 	var mesh := ImmediateMesh.new()
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, material)
 	mesh.surface_set_normal(Vector3.UP)
+	var outline := ImmediateMesh.new()
+	outline.surface_begin(Mesh.PRIMITIVE_LINES, water_outline_material)
 	var bounds := AABB()
 	var first_point := true
-	for layer: Dictionary in document.water_layers_effective():
+	var row := terrain.dimensions.x
+	for layer: Dictionary in effective:
+		var layer_h := float(layer["height"])
 		for tile: Vector2 in layer["tiles"]:
 			var origin := base + tile * size
 			for corner: Vector2 in [Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN]:
 				var point := origin + corner * size
-				var world := Vector3(point.x, layer["height"], point.y)
-				mesh.surface_add_vertex(world)
+				var world_pt := Vector3(point.x, layer_h, point.y)
+				mesh.surface_add_vertex(world_pt)
 				if first_point:
-					bounds = AABB(world, Vector3.ZERO)
+					bounds = AABB(world_pt, Vector3.ZERO)
 					first_point = false
 				else:
-					bounds = bounds.expand(world)
+					bounds = bounds.expand(world_pt)
+			# Draw a raised coverage outline above terrain so painted water blocks stay
+			# visible even when their WAT elevation sits below high terrain.
+			var sx := clampi(int(tile.x) * terrain.BLOCK + terrain.BLOCK / 2, 0, terrain.dimensions.x - 1)
+			var sz := clampi(int(tile.y) * terrain.BLOCK + terrain.BLOCK / 2, 0, terrain.dimensions.y - 1)
+			var guide_y := maxf(layer_h + 0.2, terrain.heights[sz * row + sx] + 0.65)
+			var c0 := Vector3(origin.x, guide_y, origin.y)
+			var c1 := Vector3(origin.x + size, guide_y, origin.y)
+			var c2 := Vector3(origin.x + size, guide_y, origin.y + size)
+			var c3 := Vector3(origin.x, guide_y, origin.y + size)
+			for seg: Vector3 in [c0, c1, c1, c2, c2, c3, c3, c0]:
+				outline.surface_add_vertex(seg)
 	mesh.surface_end()
+	outline.surface_end()
 	water_mesh_bounds = bounds
 	water_mesh.mesh = mesh
+	water_outline_mesh.mesh = outline
+	water_outline_mesh.visible = water_mesh.visible and water_show_outline
 
 
 func _ensure_water_material() -> ShaderMaterial:

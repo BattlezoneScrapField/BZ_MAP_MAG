@@ -63,6 +63,7 @@ var catalog_entries: Array[Dictionary] = []
 var filtered_entries: Array[Dictionary] = []
 var parsed_cache: Dictionary = {}
 var dep_cache: Dictionary = {}
+var loc_names: Dictionary = {}
 # Page model: a bounded page of rows is built from the full filtered list, so memory
 # and UI latency scale with the page, not with the catalog size. Selection survives a
 # page change through a stable odf+mod key instead of a reused row index.
@@ -286,6 +287,7 @@ func refresh_catalog() -> void:
 
 	if not game_dir.strip_edges().is_empty() and registry.last_game_dir != game_dir.strip_edges():
 		registry.discover_installed(game_dir, vrv_dir)
+	loc_names = AssetIndex.index_loc_inf_names(game_dir)
 
 	for view in document.object_count():
 		var stem := _stem(document.object_odf(view))
@@ -417,10 +419,12 @@ func refresh_catalog() -> void:
 		var rec: Dictionary = all_odfs[odf_key]
 		var is_packed := bool(rec.get("packed", false))
 		var asset_avail := ASSET_AVAILABLE_PACKED if is_packed else ASSET_AVAILABLE
+		var loc_title := String(loc_names.get(stem, "")).strip_edges()
 		catalog_entries.append({
 			"odf": stem,
 			"stem": stem,
-			"displayName": stem,
+			"displayName": loc_title if not loc_title.is_empty() else stem,
+			"nameSource": "loc_inf" if not loc_title.is_empty() else "",
 			"classLabel": "",
 			"category": _guess_category_from_stem(stem),
 			"faction": _guess_faction_from_stem(stem),
@@ -562,6 +566,10 @@ func rebuild_list() -> void:
 	var page_end := mini(page_start + page_size, filtered_entries.size())
 	if page_start > page_end:
 		page_start = page_end
+	# Lazily resolve ODF unitName / classLabel for every entry on the visible page
+	# so real human game names appear immediately without paying a startup parse storm.
+	for i in range(page_start, page_end):
+		_ensure_entry_display_name(filtered_entries[i])
 	var name_counts := {}
 	for entry: Dictionary in filtered_entries:
 		var human := display_name_for(entry)
@@ -812,6 +820,73 @@ func request_place_at_cursor() -> void:
 	place_at_cursor_requested.emit(String(entry["odf"]), int(team_field.value), tpl, is_new)
 
 
+func _ensure_entry_display_name(entry: Dictionary) -> void:
+	if bool(entry.get("_nameResolved", false)):
+		return
+	entry["_nameResolved"] = true
+	var stem := String(entry.get("stem", ""))
+	if stem.is_empty():
+		return
+	var cur := String(entry.get("displayName", "")).strip_edges()
+	var path := String(entry.get("assetPath", ""))
+	if not path.is_empty():
+		var parsed := _parse_odf_light(stem, {"path": path, "packed": bool(entry.get("packed", false))})
+		var odf_name := String(parsed.get("displayName", "")).strip_edges()
+		if not odf_name.is_empty() and odf_name.to_lower() != stem.to_lower():
+			entry["displayName"] = odf_name
+			entry["nameSource"] = "odf"
+		if String(entry.get("classLabel", "")).is_empty():
+			entry["classLabel"] = String(parsed.get("classLabel", ""))
+			if not String(entry["classLabel"]).is_empty():
+				entry["category"] = String(parsed.get("category", entry.get("category", "Prop")))
+	if display_name_for(entry).is_empty() and loc_names.has(stem):
+		entry["displayName"] = String(loc_names[stem])
+		entry["nameSource"] = "loc_inf"
+	elif display_name_for(entry).is_empty() and not cur.is_empty() and cur.to_lower() != stem.to_lower():
+		entry["displayName"] = cur
+
+
+## Resolves the verified human game name for an ODF stem using the catalog, ODF unitName,
+## or official bz2r_loc/*.inf title. Returns "" if no verified human name exists.
+func human_name_for_odf(odf: String) -> String:
+	var stem := _stem(odf)
+	if stem.is_empty():
+		return ""
+	for entry: Dictionary in catalog_entries:
+		if String(entry.get("stem", "")) == stem:
+			_ensure_entry_display_name(entry)
+			return display_name_for(entry)
+	var odf_key := stem + ".odf"
+	var first_hits: Dictionary = layered_index.get("firstHit", {})
+	if first_hits.has(odf_key):
+		var pstr := String(first_hits[odf_key])
+		var parsed := _parse_odf_light(stem, {"path": pstr, "packed": "::" in pstr})
+		var un := String(parsed.get("displayName", "")).strip_edges()
+		if not un.is_empty() and un.to_lower() != stem.to_lower():
+			return un
+	if loc_names.is_empty() and not game_dir.strip_edges().is_empty():
+		loc_names = AssetIndex.index_loc_inf_names(game_dir)
+	return String(loc_names.get(stem, ""))
+
+
+## Returns inspectable read-only ODF properties for the Attributes panel.
+func inspect_odf_properties(odf: String) -> Dictionary:
+	var stem := _stem(odf)
+	if stem.is_empty():
+		return {}
+	var odf_key := stem + ".odf"
+	var first_hits: Dictionary = layered_index.get("firstHit", {})
+	var pstr := String(first_hits.get(odf_key, ""))
+	if pstr.is_empty():
+		return {"found": false, "odf": odf_key, "humanName": human_name_for_odf(odf)}
+	var parsed := AssetIndex.parse_odf_file(pstr)
+	parsed["found"] = bool(parsed.get("ok", false))
+	parsed["odf"] = odf_key
+	parsed["assetPath"] = pstr
+	parsed["humanName"] = human_name_for_odf(odf)
+	return parsed
+
+
 func _parse_odf_light(stem: String, rec: Dictionary) -> Dictionary:
 	var cache_key := "%s|%s" % [stem, catalog_stamp]
 	if parsed_cache.has(cache_key):
@@ -834,6 +909,8 @@ func _parse_odf_light(stem: String, rec: Dictionary) -> Dictionary:
 			info["classLabel"] = cl
 			info["geometryName"] = String(p.get("geometryName", "")).strip_edges()
 			info["category"] = _category_for_class(cl, stem)
+	if String(info["displayName"]).to_lower() == stem.to_lower() and loc_names.has(stem):
+		info["displayName"] = String(loc_names[stem])
 	parsed_cache[cache_key] = info
 	return info
 

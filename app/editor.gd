@@ -232,6 +232,8 @@ var cursor := Vector2(-1, -1)
 var last_cursor := Vector2(-1, -1)
 var anchor := Vector2(-1, -1)
 var paint_view: Control
+var paint_button := MOUSE_BUTTON_LEFT
+var paint_background := false
 var paint_hold_elapsed := 0.0
 var mask_selecting := false
 var mask_select_anchor := Vector2(-1, -1)
@@ -391,6 +393,8 @@ func _ready() -> void:
 	camera_speed = clampf(float(settings.get_value("camera", "speed", 1.0)), 0.25, 4.0)
 	apply_camera_profile(camera_profile, false)
 	slope_studio.set_live_state(bool(settings.get_value("ui", "slope_live", true)))
+	terrain_tools.set_live_state(bool(settings.get_value("ui", "terrain_shape_live", true)))
+	brush_panel.set_rmb_background_paint(bool(settings.get_value("ui", "rmb_background_paint", false)), false)
 	sync_actions()
 	var args := OS.get_cmdline_user_args()
 	if args.size() == 1 and FileAccess.file_exists(args[0]):
@@ -1046,7 +1050,7 @@ func _build_allowed_dialogs() -> void:
 			_open_save_dialog())
 
 	keys_dialog.title = "Editor Hotkeys"
-	keys_dialog.dialog_text = "CAMERA\nW/S/A/D  Move the 3D camera — ground-plane pan, Fly in flight mode\nQ/E  Fly down / up (Fly profile only)\nF  Toggle Fly profile\nRMB drag  Orbit · MMB drag  Pan · Wheel  Zoom\nInsert  Reset view: top, map centred\nAlt+B  Back: restore the previous camera view\nF11  Fullscreen Viewport toggle\n\nTERRAIN\nShift+1–6  Brush size\nShift+Q/W/E/R  Square / Circle / Cone / Bell\nShift+Z/X/C/V  Pressure 10 / 20 / 50 / 100%\nShift+A/S/D/F/G  Paint / Spray / Raise / Blend / Pick\nAlt+H  Terrain Brush\n\nGENERAL\nF5  Playtest\nCtrl+O/S/Z/Y  Open / Save Project / Undo / Redo\n\nMMB over Slider  Houdini Value Ladder\n\nMove Points tool: Drag point · Shift+click append · Delete remove · Esc cancel\nMove Object tool: Drag object · Shift snap translate · Alt+LMB rotate to cursor · Shift+Alt+LMB 90° rotate · RMB or Esc cancels · [ / ] 15° rotate · Ctrl+D duplicate · Delete remove\n\nInput ownership: while a text or graph field owns the keyboard, camera movement is off."
+	keys_dialog.dialog_text = "CAMERA\nW/S/A/D  Move the 3D camera — ground-plane pan, Fly in flight mode\nQ/E  Fly down / up (Fly profile only)\nF  Toggle Fly profile\nRMB drag  Orbit (Alt+RMB when RMB=Background paint is on) · MMB drag  Pan · Wheel  Zoom\nInsert  Reset view: top, map centred\nAlt+B  Back: restore the previous camera view\nF11  Fullscreen Viewport toggle\n\nTERRAIN\nLMB  Foreground paint · RMB  Background paint when 'RMB = Background' is checked\nShift+1–6  Brush size\nShift+Q/W/E/R  Square / Circle / Cone / Bell\nShift+Z/X/C/V  Pressure 10 / 20 / 50 / 100%\nShift+A/S/D/F/G  Paint / Spray / Raise / Blend / Pick\nAlt+H  Terrain Brush\n\nGENERAL\nF5  Playtest\nCtrl+O/S/Z/Y  Open / Save Project / Undo / Redo\n\nMMB over Slider  Houdini Value Ladder\n\nMove Points tool: Drag point · Shift+click append · Delete remove · Esc cancel\nMove Object tool: Drag object · Ctrl+click multi-select · Shift+LMB 90° snap rotate · Alt+LMB smooth rotate · Shift+Alt+LMB 90° rotate · RMB or Esc cancels · [ / ] 15° rotate · Ctrl+D duplicate · Delete remove\n\nInput ownership: while a text or graph field owns the keyboard, camera movement is off."
 	add_child(keys_dialog)
 
 	recover_dialog.title = "Recover autosave"
@@ -1121,6 +1125,13 @@ func _wire_workspace_signals() -> void:
 			report("Baked sculpt layers into native terrain (one undo step)."))
 
 	brush_panel.brush_changed.connect(update_brush_cursor)
+	brush_panel.rmb_background_changed.connect(func(on: bool):
+		var store := ConfigFile.new()
+		store.load(settings_path)
+		store.set_value("ui", "rmb_background_paint", on)
+		store.save(settings_path)
+		set_cursor(cursor)
+		report("BZCC RMB Background paint ON (Alt+RMB orbits)." if on else "RMB orbits 3D camera."))
 	new_map_wizard.map_created.connect(_on_wizard_map_created)
 	new_map_wizard.cancel_requested.connect(func(): set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D))
 	target_profile_dialog.profile_applied.connect(func(msg: String): sync_actions(); scene_tree.request_rebuild(); report(msg))
@@ -1148,6 +1159,11 @@ func _wire_workspace_signals() -> void:
 		scene_tree.request_rebuild())
 	studio.viewport_requested.connect(func(): set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D))
 	terrain_tools.updated.connect(func(value: String): sync_actions(); scene_tree.request_rebuild(); report(value))
+	terrain_tools.live_changed.connect(func(on: bool):
+		var store := ConfigFile.new()
+		store.load(settings_path)
+		store.set_value("ui", "terrain_shape_live", on)
+		store.save(settings_path))
 	terrain_tools.preview_state_changed.connect(func(on: bool):
 		if on:
 			workspace_state.set_preview_owner("shape")
@@ -1199,6 +1215,8 @@ func _wire_workspace_signals() -> void:
 		store.load(settings_path)
 		store.set_value("ui", "place_on_select", on)
 		store.save(settings_path))
+	object_attributes.name_resolver = object_browser.human_name_for_odf
+	object_attributes.odf_inspector = object_browser.inspect_odf_properties
 	object_attributes.updated.connect(func(msg: String):
 		scene_tree.request_rebuild()
 		sync_actions()
@@ -1237,6 +1255,7 @@ func _wire_workspace_signals() -> void:
 		sync_actions())
 	water_tools.updated.connect(func(value: String): sync_actions(); scene_tree.request_rebuild(); report(value))
 	water_tools.painting_changed.connect(update_water_painting)
+	water_tools.appearance_changed.connect(scene_view.apply_water_appearance)
 
 
 func _on_tool_panel_action(action_id: String) -> void:
@@ -1307,7 +1326,7 @@ func _on_scene_tree_selected(kind: String, index: int) -> void:
 			mission_studio.begin(document, _world_anchor())
 			workspace_state.set_inspector_context(WorkspaceState.InspectorContext.MISSION)
 		"water":
-			water_tools.begin(document)
+			_water_begin()
 			workspace_state.set_inspector_context(WorkspaceState.InspectorContext.WATER)
 		"environment":
 			environment_studio.begin(document, scene_view.env_preview_enabled)
@@ -1623,7 +1642,11 @@ func clear_active_preview(announce_msg: String = "") -> void:
 	cancel_all_slider_gestures()
 	if slope_studio.is_preview_active():
 		slope_studio.clear_preview()
-	if terrain_tools.document == document and workspace_state.active_preview_owner == "shape":
+	elif slope_studio.live_timer != null:
+		slope_studio.live_timer.stop()
+	if terrain_tools.live_timer != null:
+		terrain_tools.live_timer.stop()
+	if terrain_tools.document == document and (workspace_state.active_preview_owner == "shape" or terrain_tools.is_preview_active()):
 		terrain_tools.clear_preview()
 	if studio.document == document and (workspace_state.active_preview_owner == "node" or studio.draft_state == NodeStudio.DraftState.PREVIEW or studio.worker.is_started()):
 		studio.clear_preview_only()
@@ -1734,6 +1757,8 @@ func toggle_water() -> void:
 		return
 	top.water_visible = water_button.button_pressed
 	top.queue_redraw()
+	if top.water_visible:
+		scene_view.apply_water_appearance(water_tools.current_appearance())
 	scene_view.show_water(top.water_visible)
 	workspace_state.set_editor_visibility("water", top.water_visible)
 	scene_tree.sync_visibility_buttons(objects_button.button_pressed, bool(workspace_state.editor_visibility.get("paths", true)), water_button.button_pressed)
@@ -2252,10 +2277,14 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 		remember_saved_changes()
 
 	# Rebind all docked workspace panels safely (no stale references!)
+	if slope_studio.live_timer != null:
+		slope_studio.live_timer.stop()
+	if terrain_tools.live_timer != null:
+		terrain_tools.live_timer.stop()
 	slope_studio.document = null
 	slope_studio._initialized = false
 	terrain_tools.document = document
-	water_tools.begin(document)
+	_water_begin()
 	environment_studio.begin(document, scene_view.env_preview_enabled)
 	object_attributes.refresh(document, -1)
 	scene_tree.bind_document(document)
@@ -3411,7 +3440,7 @@ func _process(time: float) -> void:
 		document.cancel_sculpt_mask_stroke()
 		paint_view = null
 	if paint_view != null:
-		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		if not Input.is_mouse_button_pressed(paint_button):
 			if document.water_stroke_active:
 				finish_water_stroke()
 			else:
@@ -3464,7 +3493,7 @@ func step_hold_paint(delta: float, fly_moved: bool = false) -> bool:
 	var ticks := 0
 	while paint_hold_elapsed >= HOLD_STEP_SECONDS and ticks < 5:
 		paint_hold_elapsed -= HOLD_STEP_SECONDS
-		brush_panel.apply_dab(document, anchor, HOLD_DAB_SCALE, true)
+		brush_panel.apply_dab(document, anchor, HOLD_DAB_SCALE, true, paint_background)
 		ticks += 1
 	if ticks > 0:
 		set_cursor(anchor)
@@ -3819,16 +3848,107 @@ func set_cursor(point: Vector2) -> void:
 		else:
 			coordinates.text = "X %.1f m  Z %.1f m  Y %.2f m" % [world.x, world.z, world.y]
 	else:
-		coordinates.text = "LMB paint · RMB orbit · MMB pan · Wheel zoom"
+		coordinates.text = "LMB FG paint · RMB BG paint · Alt+RMB orbit · MMB pan · Wheel zoom" if brush_panel.rmb_background_paint else "LMB paint · RMB orbit · MMB pan · Wheel zoom"
+
+
+func bzcc_rmb_paint_active(panel: Control) -> bool:
+	if document == null or not brush_panel.rmb_background_paint:
+		return false
+	if workspace_state.active_tool != WorkspaceState.Tool.TERRAIN_BRUSH:
+		return false
+	if mask_select_tool or painting_water_active() or object_tool.active or move_path_button.button_pressed or not pending_place_spec.is_empty():
+		return false
+	if workspace_state.active_tool == WorkspaceState.Tool.SLOPE and slope_studio.is_preview_active():
+		return false
+	return panel == scene_view or panel == top
+
+
+func _start_brush_stroke(panel: Control, position: Vector2, button_index: int, background: bool) -> void:
+	if workspace_state.active_tool == WorkspaceState.Tool.SLOPE and slope_studio.is_preview_active():
+		# Keep Slope Studio preview active while inspecting viewport unless explicitly painting
+		return
+	var point: Vector2 = panel.sample_at(position)
+	if point.x < 0:
+		return
+	var layer := brush_panel.paint_layer()
+	if layer == Terrain.Layer.COLOR:
+		if background and not brush_panel.valid_bg_rgb():
+			report("Enter a Background RGB color as #RRGGBB.")
+			return
+		if not background and not brush_panel.valid_rgb():
+			report("Enter a native RGB color as #RRGGBB.")
+			return
+	if layer == Terrain.Layer.HEIGHT and brush_panel.mode == BrushPanel.Mode.PICK:
+		var h := scene_view.point_world(point).y
+		if background:
+			brush_panel.use_picked_bg_height(h)
+			report("Picked Background height %.2f m" % h)
+		else:
+			brush_panel.use_picked_height(h)
+			report("Picked paint height %.2f m" % h)
+		return
+	var painting_mask := layer == Terrain.Layer.COLOR and brush_panel.mask_target.button_pressed
+	var painting_color_layer := layer == Terrain.Layer.COLOR and brush_panel.color_layer_target.button_pressed
+	var painting_sculpt_mask := brush_panel.sculpt_mask_active()
+	if painting_sculpt_mask:
+		# A Sculpt Mask is an operation on the shared Sculpt
+		# composition, so keep the sculpt-owned preview alive.
+		clear_incompatible_preview("sculpt")
+	elif not painting_color_layer and not painting_mask:
+		clear_incompatible_preview("brush")
+	if (painting_color_layer or painting_mask) and document.active_color_uid < 0:
+		report("Create or activate a Color Layer first.")
+		return
+	if painting_sculpt_mask and document.active_sculpt_uid < 0:
+		report("Create or activate a Sculpt Layer first. Add a Sculpt Mask to paint it.")
+		return
+	if painting_sculpt_mask:
+		var mask_index := document.sculpt_index_by_uid(document.active_sculpt_uid)
+		if mask_index < 0 or (document.sculpt_layers[mask_index] as Dictionary).get("mask", null) == null:
+			report("Add a Sculpt Mask first. Sculpt Mask brush needs an attached mask.")
+			return
+	paint_view = panel
+	paint_button = button_index
+	paint_background = background
+	anchor = Vector2(-1, -1)
+	paint_hold_elapsed = 0.0
+	if painting_mask:
+		if not document.begin_color_mask_stroke():
+			report(document.error)
+			paint_view = null
+			return
+	elif painting_color_layer:
+		if not document.begin_color_stroke():
+			report(document.error)
+			paint_view = null
+			return
+	elif painting_sculpt_mask:
+		if not document.begin_sculpt_mask_stroke():
+			report(document.error)
+			paint_view = null
+			return
+	elif document.active_sculpt_uid < 0 or layer != Terrain.Layer.HEIGHT or not brush_panel.mode in [BrushPanel.Mode.RAISE, BrushPanel.Mode.LOWER]:
+		if not document.begin_stroke(layer):
+			report(document.error)
+			paint_view = null
+			return
+	elif not document.begin_sculpt_stroke():
+		report(document.error)
+		paint_view = null
+		return
+	paint(point)
+	set_cursor(point)
+	sync_actions()
 
 
 func view_input(event: InputEvent, panel: Control) -> void:
 	if document == null:
 		return
 	if event is InputEventMouseMotion:
-		if panel == scene_view and event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+		var allow_rmb_orbit: bool = panel == scene_view and (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0 and paint_view == null and (not bzcc_rmb_paint_active(panel) or event.alt_pressed)
+		if allow_rmb_orbit:
 			scene_view.orbit(event.relative)
-		elif panel == scene_view and event.button_mask & MOUSE_BUTTON_MASK_MIDDLE:
+		elif panel == scene_view and (event.button_mask & MOUSE_BUTTON_MASK_MIDDLE) != 0:
 			scene_view.pan(event.relative)
 		var point: Vector2 = panel.sample_at(event.position)
 		if mask_selecting and point.x >= 0:
@@ -3862,14 +3982,22 @@ func view_input(event: InputEvent, panel: Control) -> void:
 			push_view_history()
 			scene_view.zoom(0.87 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.15)
 			set_cursor(scene_view.sample_at(event.position))
-		# Explicit camera gestures record one history step on press, so Back restores
-		# the pose before the whole drag instead of a per-frame intermediate.
-		# RMB cancels an in-flight Alt+LMB rotation before it can also orbit or push
+		# RMB cancels an in-flight object rotation before it can also orbit or push
 		# a camera history entry.
-		if panel == scene_view and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT and object_tool.rotate_mode:
+		if event.pressed and event.button_index == MOUSE_BUTTON_RIGHT and object_tool.rotate_mode:
 			finish_object_drag(false)
 			return
-		if panel == scene_view and event.pressed and event.button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
+		if event.button_index == MOUSE_BUTTON_RIGHT:
+			if not event.pressed and paint_view != null and paint_button == MOUSE_BUTTON_RIGHT:
+				finish_stroke()
+				return
+			if event.pressed and paint_view == null and bzcc_rmb_paint_active(panel) and not event.alt_pressed:
+				_start_brush_stroke(panel, event.position, MOUSE_BUTTON_RIGHT, true)
+				return
+			if panel == scene_view and event.pressed:
+				push_view_history()
+			return
+		if panel == scene_view and event.pressed and event.button_index == MOUSE_BUTTON_MIDDLE:
 			push_view_history()
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if not event.pressed and paint_view != null and document.water_stroke_active:
@@ -3884,6 +4012,8 @@ func view_input(event: InputEvent, panel: Control) -> void:
 						document.begin_water_stroke()
 						if document.water_stroke_active:
 							paint_view = panel
+							paint_button = MOUSE_BUTTON_LEFT
+							paint_background = false
 							anchor = Vector2(-1, -1)
 							water_paint(water_point)
 							set_cursor(water_point)
@@ -3931,14 +4061,19 @@ func view_input(event: InputEvent, panel: Control) -> void:
 				return
 			if object_tool.active:
 				if event.pressed and event.alt_pressed and object_tool.selected >= 0:
-					if object_tool.start_rotate(panel, event.position):
+					if object_tool.start_rotate(panel, event.position, event.shift_pressed):
 						report(object_tool.description())
 						sync_actions()
 					else:
 						report("Select a placed object with a plain click before Alt+LMB rotate.")
 					return
+				if event.pressed and event.shift_pressed and not event.ctrl_pressed and object_tool.selected >= 0 and object_tool.drag_view == null:
+					if object_tool.start_rotate(panel, event.position, true):
+						report(object_tool.description())
+						sync_actions()
+						return
 				if event.pressed and object_tool.drag_view == null:
-					object_tool.start(panel, event.position, event.ctrl_pressed or event.shift_pressed)
+					object_tool.start(panel, event.position, event.ctrl_pressed)
 					if not object_tool.selected_views.is_empty():
 						workspace_state.select_objects(object_tool.selected_views, object_tool.selected)
 						object_attributes.refresh_selection(document, object_tool.selected_views)
@@ -3961,71 +4096,8 @@ func view_input(event: InputEvent, panel: Control) -> void:
 					finish_point_drag(true)
 				return
 			if event.pressed and paint_view == null:
-				if workspace_state.active_tool == WorkspaceState.Tool.SLOPE and slope_studio.is_preview_active():
-					# Keep Slope Studio preview active while inspecting viewport unless explicitly painting
-					return
-				var point: Vector2 = panel.sample_at(event.position)
-				if point.x >= 0:
-					var layer := brush_panel.paint_layer()
-					if layer == Terrain.Layer.COLOR and not brush_panel.valid_rgb():
-						report("Enter a native RGB color as #RRGGBB.")
-						return
-					if layer == Terrain.Layer.HEIGHT and brush_panel.mode == BrushPanel.Mode.PICK:
-						var h := scene_view.point_world(point).y
-						brush_panel.use_picked_height(h)
-						report("Picked paint height %.2f m" % h)
-						return
-					var painting_mask := layer == Terrain.Layer.COLOR and brush_panel.mask_target.button_pressed
-					var painting_color_layer := layer == Terrain.Layer.COLOR and brush_panel.color_layer_target.button_pressed
-					var painting_sculpt_mask := brush_panel.sculpt_mask_active()
-					if painting_sculpt_mask:
-						# A Sculpt Mask is an operation on the shared Sculpt
-						# composition, so keep the sculpt-owned preview alive.
-						clear_incompatible_preview("sculpt")
-					elif not painting_color_layer and not painting_mask:
-						clear_incompatible_preview("brush")
-					if (painting_color_layer or painting_mask) and document.active_color_uid < 0:
-						report("Create or activate a Color Layer first.")
-						return
-					if painting_sculpt_mask and document.active_sculpt_uid < 0:
-						report("Create or activate a Sculpt Layer first. Add a Sculpt Mask to paint it.")
-						return
-					if painting_sculpt_mask:
-						var mask_index := document.sculpt_index_by_uid(document.active_sculpt_uid)
-						if mask_index < 0 or (document.sculpt_layers[mask_index] as Dictionary).get("mask", null) == null:
-							report("Add a Sculpt Mask first. Sculpt Mask brush needs an attached mask.")
-							return
-					paint_view = panel
-					anchor = Vector2(-1, -1)
-					paint_hold_elapsed = 0.0
-					if painting_mask:
-						if not document.begin_color_mask_stroke():
-							report(document.error)
-							paint_view = null
-							return
-					elif painting_color_layer:
-						if not document.begin_color_stroke():
-							report(document.error)
-							paint_view = null
-							return
-					elif painting_sculpt_mask:
-						if not document.begin_sculpt_mask_stroke():
-							report(document.error)
-							paint_view = null
-							return
-					elif document.active_sculpt_uid < 0 or layer != Terrain.Layer.HEIGHT or not brush_panel.mode in [BrushPanel.Mode.RAISE, BrushPanel.Mode.LOWER]:
-						if not document.begin_stroke(layer):
-							report(document.error)
-							paint_view = null
-							return
-					elif not document.begin_sculpt_stroke():
-						report(document.error)
-						paint_view = null
-						return
-					paint(point)
-					set_cursor(point)
-					sync_actions()
-			elif not event.pressed:
+				_start_brush_stroke(panel, event.position, MOUSE_BUTTON_LEFT, false)
+			elif not event.pressed and paint_button == MOUSE_BUTTON_LEFT:
 				finish_stroke()
 
 
@@ -4035,11 +4107,11 @@ func paint(point: Vector2) -> void:
 		return
 	var spacing := document.package.terrain.SPACING
 	if anchor.x < 0:
-		brush_panel.apply_dab(document, point)
+		brush_panel.apply_dab(document, point, 1.0, false, paint_background)
 	else:
 		var segments := maxi(1, ceili(anchor.distance_to(point) / maxf(1, brush_panel.radius_m / spacing * 0.3)))
 		for i in range(1, segments + 1):
-			brush_panel.apply_dab(document, anchor.lerp(point, float(i) / segments))
+			brush_panel.apply_dab(document, anchor.lerp(point, float(i) / segments), 1.0, false, paint_background)
 	anchor = point
 
 
@@ -4149,6 +4221,8 @@ func finish_stroke() -> void:
 	if paint_view == null:
 		return
 	paint_view = null
+	paint_button = MOUSE_BUTTON_LEFT
+	paint_background = false
 	paint_hold_elapsed = 0.0
 	if document.color_mask_stroke_active:
 		document.end_color_mask_stroke()
@@ -4239,11 +4313,24 @@ func leave_water_paint() -> void:
 		workspace_state.set_tool(WorkspaceState.Tool.TERRAIN_BRUSH)
 
 
+func _water_begin() -> void:
+	if document == null:
+		return
+	var game := game_path.text.strip_edges()
+	var vrv := vrv_path.text.strip_edges()
+	var extra_roots: Array = []
+	if not game.is_empty():
+		var env := mod_registry.resolve_content_environment(document, game, vrv)
+		extra_roots = env.get("linkedFolders", []) + env.get("modAssetRoots", [])
+	water_tools.begin(document, game, asset_adapter(), extra_roots)
+	scene_view.apply_water_appearance(water_tools.current_appearance())
+
+
 func toggle_water_edit() -> void:
 	if document == null or document.package == null or document.package.water == null:
 		return
 	clear_incompatible_preview("water")
-	water_tools.begin(document)
+	_water_begin()
 	if workspace_state.center_mode in [WorkspaceState.CenterMode.NODES, WorkspaceState.CenterMode.NEW_MAP, WorkspaceState.CenterMode.SETTINGS]:
 		set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
 	workspace_state.set_inspector_context(WorkspaceState.InspectorContext.WATER, true)
@@ -4272,8 +4359,14 @@ func update_water_painting() -> void:
 
 
 func refresh_water() -> void:
+	if document != null and document.package != null and document.package.water != null:
+		if painting_water_active() and not top.water_visible:
+			water_button.set_pressed_no_signal(true)
+			top.water_visible = true
+			scene_view.show_water(true)
 	top.queue_redraw()
 	scene_view.rebuild_water()
+	water_tools.update_visibility_diagnostic()
 	scene_tree.rebuild()
 	sync_actions()
 

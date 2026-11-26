@@ -123,6 +123,36 @@ func run() -> void:
 	check(doc.undo_stack.size() == rebuild_undo,
 		"building or toggling the preview creates no document Undo")
 
+	# --- R17: Water texture presets, coverage outline, below-terrain diagnostic & empty-WAT paint --
+	editor.water_tools.begin(doc)
+	check(editor.water_tools.surface_option.item_count >= 5,
+		"R17: Water panel exposes procedural surface presets (got %d)" % editor.water_tools.surface_option.item_count)
+	editor.water_tools.surface_option.select(3) # Molten Lava
+	editor.water_tools._on_surface_selected()
+	var lava_col: Color = view.water_material.get_shader_parameter("shallow_color")
+	check(lava_col.r > 0.8 and lava_col.b < 0.3,
+		"R17: selecting a water surface preset updates the live 3D shader material")
+	check(view.water_outline_mesh.mesh != null and view.water_outline_mesh.visible,
+		"R17: 3D water coverage outline renders above terrain so painted blocks are always visible")
+	# Below-terrain elevation produces explicit warning & Raise Above Terrain fixes it
+	doc.set_water_height(0, 10.0)
+	editor.water_tools.refresh_layers()
+	check(editor.water_tools.visibility_note.text.contains("below terrain"),
+		"R17: water below terrain reports explicit occlusion diagnostic (got '%s')" % editor.water_tools.visibility_note.text)
+	editor.water_tools.raise_above_terrain()
+	check(doc.water_layer_height(0) > 60.0 and editor.water_tools.visibility_note.text.contains("visible"),
+		"R17: Raise Above Terrain brings buried water above terrain (%.1f m)" % doc.water_layer_height(0))
+	# Empty initial WAT layers + freshly painted blocks MUST display in 3D when toggled!
+	doc.package.water.layers.clear()
+	doc.water_edits.clear()
+	doc.begin_water_stroke()
+	doc.water_dab(Vector2(256.0, 256.0), 32.0, 0, true)
+	doc.end_water_stroke(0)
+	view.show_water(false)
+	view.show_water(true)
+	check(view.water_mesh.mesh != null and view.water_mesh.visible,
+		"R17: freshly painted water on a map with initially empty WAT layers displays in 3D")
+
 	# --- Missing water is an explicit empty state ------------------------------
 	doc.package.water = null
 	view.show_water(true)

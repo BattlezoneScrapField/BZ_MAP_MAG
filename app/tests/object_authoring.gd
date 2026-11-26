@@ -124,6 +124,13 @@ func run() -> void:
 	check(ObjectBrowser.display_name_for(code_only).is_empty(), "R16: a bare stem is never presented as a human name")
 	check(ObjectBrowser.row_text(code_only, {}, "[VIEW]").contains("no unitName"),
 		"R16: the ODF-only fallback says so instead of inventing a name")
+	# Verify ODF unitName + official bz2r_loc/*.inf lazy resolution gives ivtank its verified in-game name
+	var ivtank_human: String = browser.human_name_for_odf("ivtank")
+	check(not ivtank_human.is_empty() and ivtank_human.to_lower() != "ivtank" and (ivtank_human.to_lower().contains("tank") or ivtank_human.to_lower().contains("sabre")),
+		"R16: ODF unitName / bz2r_loc/*.inf resolves verified in-game name for ivtank (got '%s')" % ivtank_human)
+	var loc_map: Dictionary = AssetIndex.index_loc_inf_names(game_dir)
+	check(String(loc_map.get("ivtank", "")).to_lower().contains("sabre"),
+		"R16: bz2r_loc/*.inf index reads official BZCC title for ivtank (got '%s')" % str(loc_map.get("ivtank", "")))
 
 	# SAIHANDOFF-45 R11: a single click on a placeable row arms placement itself. The
 	# old flow needed a double click or the Place button and left the Terrain Brush
