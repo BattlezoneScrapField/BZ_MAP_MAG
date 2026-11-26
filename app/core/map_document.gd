@@ -93,6 +93,10 @@ var water_stroke := {}
 var water_stroke_active := false
 var undo_stack: Array[Dictionary] = []
 var redo_stack: Array[Dictionary] = []
+# Derived, session-only layer-local history index (read-only filter first).
+const HISTORY_JOURNAL_LIMIT := 128
+var history_journal: Array[Dictionary] = []
+var _history_next_id := 1
 var stroke := {}
 var stroke_weights := {}
 var stroke_exact := {}
@@ -393,6 +397,8 @@ func open(path: String) -> bool:
 	next_shape_group_uid = 1
 	shape_solo_uid = 0
 	_shape_export_error = ""
+	history_journal.clear()
+	_history_next_id = 1
 	detected_profile_info = ModRegistry.detect_map_profiles(package)
 	mod_profile = String(detected_profile_info.get("recommendedMod", "stock"))
 	mission_profile = String(detected_profile_info.get("recommendedMission", "blank"))
@@ -3413,6 +3419,101 @@ func push_history(change: Dictionary) -> void:
 	if undo_stack.size() > HISTORY_LIMIT:
 		undo_stack.pop_front()
 	redo_stack.clear()
+	# Read-only layer-local history index: the authoritative journal stays the global
+	# chronological stack; this is a derived annotation for filtering only.
+	history_journal.append({
+		"id": _history_next_id,
+		"domain": _history_domain(change),
+		"layer_uid": _history_layer_uid(change),
+		"revision": edit_revision,
+	})
+	_history_next_id += 1
+	while history_journal.size() > HISTORY_JOURNAL_LIMIT:
+		history_journal.pop_front()
+
+
+func _history_domain(change: Dictionary) -> String:
+	if change.has("shape_layers") or change.has("shape_before"):
+		return "shape_layer"
+	if change.has("sculpt") or change.has("sculpt_before"):
+		return "sculpt_layer"
+	if change.has("color"):
+		return "color_layer"
+	if change.has("layers") or change.has("layers_before"):
+		return "procedural_graph"
+	if change.has("object") or change.has("object_batch") or change.has("object_add") \
+			or change.has("object_add_removed") or change.has("object_label") or change.has("object_odf"):
+		return "object"
+	if change.has("path") or change.has("path_batch"):
+		return "path"
+	if change.has("water") or change.has("water_height"):
+		return "water"
+	if change.has("environment"):
+		return "environment"
+	if change.has("object_groups") or change.has("shape_groups"):
+		return "layer_group"
+	return "terrain_height"
+
+
+func _history_layer_uid(change: Dictionary) -> int:
+	if change.has("shape_layers"):
+		var payload: Dictionary = change["shape_layers"]
+		var before: Array = payload.get("before", [])
+		var after: Array = payload.get("after", [])
+		var touched := _changed_layer_uids(before, after)
+		return int(touched[0]) if touched.size() == 1 else 0
+	if change.has("shape_before") and change.has("shape_after"):
+		var touched := _changed_layer_uids(change["shape_before"], change["shape_after"])
+		return int(touched[0]) if touched.size() == 1 else 0
+	if change.has("sculpt") or change.has("sculpt_before"):
+		var key_before := "active_before" if change.has("active_before") else "sculpt_before_uid"
+		var key_after := "active_after" if change.has("active_after") else "sculpt_after_uid"
+		var uid_before := int(change.get(key_before, -1))
+		var uid_after := int(change.get(key_after, -1))
+		if uid_before == uid_after:
+			return uid_before if uid_before > 0 else 0
+		return 0
+	if change.has("color"):
+		var uid_before := int(change.get("active_before", -1))
+		var uid_after := int(change.get("active_after", -1))
+		if uid_before == uid_after:
+			return uid_before if uid_before > 0 else 0
+		return 0
+	return 0
+
+
+func _changed_layer_uids(before: Array, after: Array) -> Array[int]:
+	var before_map := {}
+	var after_map := {}
+	for item in before:
+		if item is Dictionary:
+			before_map[int((item as Dictionary).get("uid", 0))] = item
+	for item in after:
+		if item is Dictionary:
+			after_map[int((item as Dictionary).get("uid", 0))] = item
+	var touched: Array[int] = []
+	for uid: int in before_map:
+		if not after_map.has(uid) or before_map[uid] != after_map[uid]:
+			touched.append(uid)
+	for uid: int in after_map:
+		if not before_map.has(uid):
+			touched.append(uid)
+	return touched
+
+
+## Newest-first read-only history entries, optionally filtered by domain and layer UID.
+func history_for_layer(layer_uid: int = 0, domain: String = "", limit: int = 50) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for index in range(history_journal.size() - 1, -1, -1):
+		var entry: Dictionary = history_journal[index]
+		if not domain.is_empty() and String(entry.get("domain", "")) != domain:
+			continue
+		if layer_uid != 0 and int(entry.get("layer_uid", 0)) != layer_uid:
+			continue
+		result.append(entry.duplicate(true))
+		if result.size() >= maxi(1, limit):
+			break
+	return result
 
 
 func apply_history(change: Dictionary, direction: String) -> void:

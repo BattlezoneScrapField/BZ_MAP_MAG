@@ -66,6 +66,9 @@ var shape_group_name := LineEdit.new()
 var shape_group_new_button := Button.new()
 var shape_group_rename_button := Button.new()
 var shape_group_assign_button := Button.new()
+var history_filter_selected := CheckBox.new()
+var history_list := VBoxContainer.new()
+var history_note := Label.new()
 var selected_shape_uid := 0
 var _bound_shape_document: Document
 
@@ -243,6 +246,18 @@ func _ready() -> void:
 	shape_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	shape_note.text = "Layers compose as deltas over the committed terrain (Live preview). Bake or native export stages the composed heights; base TER bytes stay untouched. Solo is preview-only."
 	shape_layers_sec.add_content(shape_note)
+
+	var history_sec := CollapsibleSection.new("Layer History (read-only)", "slope_history", true)
+	add_child(history_sec)
+	history_filter_selected.text = "Selected layer only"
+	history_filter_selected.button_pressed = true
+	history_filter_selected.toggled.connect(func(_on: bool): _refresh_shape_history())
+	history_sec.add_content(history_filter_selected)
+	history_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	history_note.text = "Session-only index of the global journal. It filters display only and never reverts or rewrites history."
+	history_sec.add_content(history_note)
+	history_list.add_theme_constant_override("separation", 2)
+	history_sec.add_content(history_list)
 
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(message)
@@ -524,6 +539,30 @@ func _refresh_shape_layers() -> void:
 	if document.shape_solo_uid != 0:
 		shape_solo_banner.text = "SOLO PREVIEW: %s. Export still includes every enabled layer. Exit Solo before Bake." % String(solo_layer.get("name", "layer"))
 	_refresh_shape_group_choices()
+	_refresh_shape_history()
+
+
+func _refresh_shape_history() -> void:
+	if history_list == null or document == null:
+		return
+	for child in history_list.get_children():
+		child.queue_free()
+	var layer_uid := selected_shape_uid if history_filter_selected.button_pressed else 0
+	var entries: Array[Dictionary] = document.history_for_layer(layer_uid, "shape_layer", 12)
+	if entries.is_empty():
+		var empty := Label.new()
+		empty.text = "No shape-layer changes in this session yet."
+		history_list.add_child(empty)
+		return
+	for entry: Dictionary in entries:
+		var uid := int(entry.get("layer_uid", 0))
+		var layer_name := String(document.shape_layer_by_uid(uid).get("name", ""))
+		if layer_name.is_empty():
+			layer_name = "layer #%d" % uid if uid > 0 else "all shape layers"
+		var label := Label.new()
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.text = "#%d · %s · %s" % [int(entry.get("id", 0)), layer_name, String(entry.get("domain", ""))]
+		history_list.add_child(label)
 
 
 func _move_selected_shape(delta: int) -> void:
