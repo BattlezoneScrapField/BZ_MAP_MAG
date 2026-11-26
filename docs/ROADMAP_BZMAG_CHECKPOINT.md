@@ -45,10 +45,11 @@ Updated: 2026-11-26 (night shift, after the W1–W4 milestone). Long form:
 
 ## NEXT EXACT SAFE ACTION
 
-WP-043, WP-044 and the WP-045 Solo/terrain-layer-group slice are delivered. Continue
-with WP-046: the layer-local history filter (read-only first, annotated by layer UID,
-domain and transaction id) and, only after that, dependency-safe local reversal via a
-compensating transaction. Then extend ordering semantics with clamped/masked
-inter-layer composition and persist expanded/selected group state. Keep R05 tiles
-deferred with its concrete blocker (bounded NativeModels thumbnail queue and
-hash/profile cache policy) recorded in `docs/EDITOR_PARITY.md`.
+WP-043, WP-044, WP-045 and the WP-046 read-only history filter are delivered.
+Continue with dependency-safe local reversal: compute an inverse/compensating
+transaction at the current head, check the dependency graph, push one normal global
+history entry, and refuse with a reason when a later layer depends on the change.
+Then extend ordering semantics with clamped/masked inter-layer composition and
+persist expanded/selected group state. Keep R05 tiles deferred with its concrete
+blocker (bounded NativeModels thumbnail queue and hash/profile cache policy)
+recorded in `docs/EDITOR_PARITY.md`.
