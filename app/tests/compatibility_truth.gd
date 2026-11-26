@@ -264,8 +264,8 @@ func run() -> void:
 	#    & Unified Compatibility Contract across Editor / Wizard / -ValidateOnly (Section 4)
 	# =========================================================================
 	var editor := EditorScene.instantiate()
-	root.add_child(editor)
 	editor.settings_path = scratch.path_join("compat-editor.cfg")
+	root.add_child(editor)
 	if not real_game.is_empty() and CompatibilityEngine.valid_game_dir(real_game):
 		# Build a pure Stock Strategy 1192 map and test ALL Section 5 VRV decoupling cases!
 		var stock_strat_dir := scratch.path_join("stock-1192-strat")

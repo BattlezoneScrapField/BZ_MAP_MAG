@@ -234,8 +234,8 @@ func run() -> void:
 	var base_bzn := base_dir.path_join(plgr_bzn.get_file())
 
 	var editor := EditorScene.instantiate()
-	root.add_child(editor)
 	editor.settings_path = scratch.path_join("w567-editor.cfg")
+	root.add_child(editor)
 	editor.game_path.text = game_dir
 	editor.vrv_path.text = vrv_dir
 	editor.mod_registry.discover_installed(game_dir, vrv_dir)

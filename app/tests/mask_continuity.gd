@@ -83,8 +83,8 @@ func run() -> void:
 	DirAccess.make_dir_recursive_absolute(scratch)
 	root.size = Vector2i(1120, 690)
 	var editor := EditorScene.instantiate()
-	root.add_child(editor)
 	editor.settings_path = scratch.path_join("mask-continuity-editor.cfg")
+	root.add_child(editor)
 	for _i in 4:
 		await process_frame
 	var path := copy_package(args[0], scratch.path_join("mask-continuity-map"))

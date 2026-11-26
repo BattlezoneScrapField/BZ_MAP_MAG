@@ -82,8 +82,8 @@ func run() -> void:
 		disp_name, gpu_name if not gpu_name.is_empty() else "headless", gpu_vendor, cpu_name, OS.get_name()])
 
 	var editor := EditorScene.instantiate()
-	root.add_child(editor)
 	editor.settings_path = scratch.path_join("perf-ui.cfg")
+	root.add_child(editor)
 	editor.game_path.text = game_dir
 	editor.vrv_path.text = vrv_dir
 	editor.mod_registry.discover_installed(game_dir, vrv_dir)

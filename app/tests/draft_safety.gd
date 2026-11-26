@@ -4993,8 +4993,8 @@ func test_t72_selection_gui_contract(fixture: String) -> void:
 	root.size = Vector2i(1120, 690)
 	var editor_scene := preload("res://editor.tscn")
 	var editor := editor_scene.instantiate()
-	root.add_child(editor)
 	editor.settings_path = scratch.path_join("t72-selection-editor.cfg")
+	root.add_child(editor)
 	for _i in 4:
 		await process_frame
 	check(editor.open_map(doc.package.source_path), "t72 selection UI: open map")
