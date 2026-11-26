@@ -118,6 +118,15 @@ var loaded_objects: Document
 var solid_button: Button
 var wire_button: Button
 var fly_button: Button
+var rts_button: Button
+var back_button: Button
+# Camera profile and speed are user settings, never map data. RTS/Orbit pan on the
+# ground plane; Fly keeps the free-flight contract. Back history is bounded and
+# stores exact camera state, not document Undo.
+var camera_profile := "orbit"
+var camera_speed := 1.0
+var view_history: Array[Dictionary] = []
+var _view_motion_active := false
 
 # Autosave & allowed OS/transient dialogs
 const AUTOSAVE_INTERVAL := 180.0
@@ -360,6 +369,11 @@ func _ready() -> void:
 	_apply_workspace_layout()
 	resized.connect(_on_editor_resized)
 
+	camera_profile = String(settings.get_value("camera", "profile", "orbit"))
+	if not (camera_profile in ["orbit", "rts", "fly"]):
+		camera_profile = "orbit"
+	camera_speed = clampf(float(settings.get_value("camera", "speed", 1.0)), 0.25, 4.0)
+	apply_camera_profile(camera_profile, false)
 	sync_actions()
 	var args := OS.get_cmdline_user_args()
 	if args.size() == 1 and FileAccess.file_exists(args[0]):
@@ -820,7 +834,7 @@ func _build_allowed_dialogs() -> void:
 			_open_save_dialog())
 
 	keys_dialog.title = "Editor Hotkeys"
-	keys_dialog.dialog_text = "F  Fly camera (3D view)\nW/S/A/D  Fly forward / back / strafe\nQ/E  Fly down / up\nF11  Fullscreen Viewport toggle\n\nShift+1–6  Brush size\nShift+Q/W/E/R  Square / Circle / Cone / Bell\nShift+Z/X/C/V  Pressure 10 / 20 / 50 / 100%\nShift+A/S/D/F/G  Paint / Spray / Raise / Blend / Pick\nAlt+H  Terrain Brush\nF5  Playtest\nCtrl+O/S/Z/Y  Open / Save Project / Undo / Redo\n\nMMB over Slider  Houdini Value Ladder\nMMB over 3D View  Camera Pan\n\nMove Points tool: Drag point · Shift+click append · Delete remove · Esc cancel\nMove Object tool: Drag object · Shift snap · [ / ] rotate · Ctrl+D duplicate · Delete remove"
+	keys_dialog.dialog_text = "CAMERA\nW/S/A/D  Move the 3D camera — ground-plane pan, Fly in flight mode\nQ/E  Fly down / up (Fly profile only)\nF  Toggle Fly profile\nRMB drag  Orbit · MMB drag  Pan · Wheel  Zoom\nInsert  Reset view: top, map centred\nAlt+B  Back: restore the previous camera view\nF11  Fullscreen Viewport toggle\n\nTERRAIN\nShift+1–6  Brush size\nShift+Q/W/E/R  Square / Circle / Cone / Bell\nShift+Z/X/C/V  Pressure 10 / 20 / 50 / 100%\nShift+A/S/D/F/G  Paint / Spray / Raise / Blend / Pick\nAlt+H  Terrain Brush\n\nGENERAL\nF5  Playtest\nCtrl+O/S/Z/Y  Open / Save Project / Undo / Redo\n\nMMB over Slider  Houdini Value Ladder\n\nMove Points tool: Drag point · Shift+click append · Delete remove · Esc cancel\nMove Object tool: Drag object · Shift snap · [ / ] rotate · Ctrl+D duplicate · Delete remove\n\nInput ownership: while a text or graph field owns the keyboard, camera movement is off."
 	add_child(keys_dialog)
 
 	recover_dialog.title = "Recover autosave"
@@ -1438,9 +1452,12 @@ func add_camera_toolbar(parent: Control) -> void:
 	for button in [solid_button, wire_button]:
 		button.toggle_mode = true
 	show_wire(false)
-	camera_buttons.append(add_button(parent, "Top", scene_view.set_view.bind(true), "Orthographic top view"))
-	camera_buttons.append(add_button(parent, "Orbit", scene_view.set_view.bind(false), "Perspective orbit view"))
-	focus_button = add_button(parent, "Focus", focus_terrain, "Focus 3D camera on last cursor")
+	camera_buttons.append(add_button(parent, "Top", view_top, "Orthographic top view (Insert resets here)"))
+	camera_buttons.append(add_button(parent, "Orbit", apply_camera_profile.bind("orbit"), "Perspective orbit view (RMB orbit, MMB pan, wheel zoom)"))
+	rts_button = add_button(parent, "RTS", apply_camera_profile.bind("rts"), "RTS camera: WASD pans along the ground, wheel zooms")
+	camera_buttons.append(rts_button)
+	focus_button = add_button(parent, "Focus", focus_terrain, "Focus the 3D camera on the selected object, last path point or last terrain cursor")
+	back_button = add_button(parent, "Back", back_view, "Restore the previous camera view (Alt+B)")
 	fly_button = add_button(parent, "Fly", toggle_fly, "Free-flight camera (F toggles; WASD/QE move)")
 	fly_button.toggle_mode = true
 	color_button = add_button(parent, "Col", show_vertex_colors, "Preview native TER vertex colors")
@@ -1645,6 +1662,14 @@ func _shortcut_input(event: InputEvent) -> void:
 		return
 	if not in_viewport:
 		return
+	if event.keycode == KEY_INSERT and not event.ctrl_pressed and not event.alt_pressed and not event.shift_pressed:
+		reset_view_home()
+		get_viewport().set_input_as_handled()
+		return
+	if event.keycode == KEY_B and event.alt_pressed and not event.ctrl_pressed and not event.shift_pressed:
+		back_view()
+		get_viewport().set_input_as_handled()
+		return
 	if event.keycode == KEY_ESCAPE and not pending_place_spec.is_empty():
 		cancel_place_object(true)
 		get_viewport().set_input_as_handled()
@@ -1752,6 +1777,7 @@ func sync_actions() -> void:
 		title.text = "No map loaded"
 	if empty_state_hint != null:
 		empty_state_hint.visible = (document == null)
+	update_focus_label()
 	_update_tool_badge()
 
 
@@ -1912,6 +1938,10 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	if document != null:
 		document.set_mask_selection(Rect2i(), false)
 	set_mask_select_tool(false)
+	# A new document invalidates the previous camera history; Back must never jump
+	# into another map's coordinates.
+	view_history.clear()
+	_view_motion_active = false
 	document = next
 	top.mask_selection = Rect2i()
 	scene_view.set_mask_selection(Rect2i())
@@ -3082,16 +3112,32 @@ func mark_material_refresh(region: Rect2i, layer: int) -> void:
 func _process(time: float) -> void:
 	poll_playtest()
 	poll_objects()
-	var fly_moved := false
-	if fly_button != null and fly_button.button_pressed and document != null and views.visible:
-		var focused := get_viewport().gui_get_focus_owner()
-		if not (focused is LineEdit or focused is TextEdit):
-			var forward: float = (1.0 if Input.is_key_pressed(KEY_W) else 0.0) - (1.0 if Input.is_key_pressed(KEY_S) else 0.0)
-			var side: float = (1.0 if Input.is_key_pressed(KEY_D) else 0.0) - (1.0 if Input.is_key_pressed(KEY_A) else 0.0)
+	var camera_moved := false
+	# WASD moves the active 3D camera by default. Fly keeps free-flight (Q/E altitude,
+	# no ground clamp); Orbit/RTS pan the ground plane along the camera yaw. A text or
+	# graph field that owns the keyboard blocks every camera binding.
+	if document != null and fly_button != null and views.visible and not camera_keyboard_owned():
+		var forward: float = (1.0 if Input.is_key_pressed(KEY_W) else 0.0) - (1.0 if Input.is_key_pressed(KEY_S) else 0.0)
+		var side: float = (1.0 if Input.is_key_pressed(KEY_D) else 0.0) - (1.0 if Input.is_key_pressed(KEY_A) else 0.0)
+		if fly_button.button_pressed:
 			var rise: float = (1.0 if Input.is_key_pressed(KEY_E) else 0.0) - (1.0 if Input.is_key_pressed(KEY_Q) else 0.0)
 			if forward != 0.0 or side != 0.0 or rise != 0.0:
-				scene_view.fly_step(forward, side, rise, time)
-				fly_moved = true
+				_begin_view_motion()
+				scene_view.fly_step(forward, side, rise, time * camera_speed)
+				camera_moved = true
+			else:
+				_end_view_motion()
+		else:
+			# Normalize the diagonal so W+A is not 1.41x faster than W.
+			var move := Vector2(side, forward)
+			if move.length_squared() > 0.0:
+				_begin_view_motion()
+				scene_view.rts_step(move.y, move.x, time, camera_speed)
+				camera_moved = true
+			else:
+				_end_view_motion()
+	else:
+		_end_view_motion()
 	if paint_view != null and document != null and document.sculpt_mask_stroke_active and brush_panel.sculpt_mask_active() == false:
 		report("Sculpt Mask target changed during a stroke; the stroke was cancelled.")
 		document.cancel_sculpt_mask_stroke()
@@ -3103,7 +3149,7 @@ func _process(time: float) -> void:
 			else:
 				finish_stroke()
 		else:
-			step_hold_paint(time, fly_moved)
+			step_hold_paint(time, camera_moved)
 	if document != null:
 		autosave_seconds += time
 		if autosave_seconds >= AUTOSAVE_INTERVAL and has_unsaved_changes() and not document.stroke_active and not document.water_stroke_active and path_drag_view == null and object_tool.drag_view == null and paint_view == null:
@@ -3158,19 +3204,210 @@ func step_hold_paint(delta: float, fly_moved: bool = false) -> bool:
 	return false
 
 
+## Contextual focus: the selected object or path point wins, then the last terrain
+## cursor, then the documented map-centre fallback. The report states the target and
+## its world position so the user never has to guess what "Focus" means.
 func focus_terrain() -> void:
 	if document == null:
 		return
-	var terrain := document.package.terrain
-	var target := last_cursor if last_cursor.x >= 0 else Vector2(terrain.dimensions) * 0.5
-	scene_view.center = scene_view.point_world(target)
+	var target := focus_target()
+	if target.is_empty():
+		return
+	push_view_history()
+	scene_view.center = target["position"]
 	scene_view.update_camera()
+	var position: Vector3 = target["position"]
+	report("Focus: %s at X %.1f m, Y %.1f m, Z %.1f m" % [target["label"], position.x, position.y, position.z])
+	update_focus_label()
+
+
+func focus_target() -> Dictionary:
+	if document == null:
+		return {}
+	if object_tool.active and object_tool.selected >= 0 and document.valid_view_object(object_tool.selected):
+		var odf := document.object_odf(object_tool.selected)
+		return {
+			"label": "selected object %s" % (odf if not odf.is_empty() else "#%d" % object_tool.selected),
+			"position": document.object_position(object_tool.selected),
+		}
+	if move_path_button != null and move_path_button.button_pressed and path_list.selected > 0 and selected_path_point >= 0:
+		var path_index := path_index_for_item(path_list.selected)
+		var path := document.path_at(path_index) if path_index >= 0 else {}
+		var points: PackedVector2Array = path.get("points", PackedVector2Array())
+		if selected_path_point < points.size():
+			var terrain := document.package.terrain
+			var native := points[selected_path_point]
+			var sample := Vector2(native.x / terrain.SPACING - float(terrain.origin.x), native.y / terrain.SPACING - float(terrain.origin.y))
+			return {
+				"label": "selected path point %d of %s" % [selected_path_point, String(path.get("name", "path"))],
+				"position": scene_view.point_world(sample),
+			}
+	if last_cursor.x >= 0:
+		return {
+			"label": "last terrain cursor (%.0f, %.0f)" % [last_cursor.x, last_cursor.y],
+			"position": scene_view.point_world(last_cursor),
+		}
+	var terrain := document.package.terrain
+	var centre_sample := Vector2(terrain.dimensions) * 0.5
+	return {"label": "map centre", "position": scene_view.point_world(centre_sample)}
+
+
+func update_focus_label() -> void:
+	if focus_button == null or document == null:
+		return
+	if object_tool.active and object_tool.selected >= 0 and document.valid_view_object(object_tool.selected):
+		var odf := document.object_odf(object_tool.selected)
+		focus_button.text = "Focus Sel"
+		focus_button.tooltip_text = "Focus the 3D camera on the selected object %s" % (odf if not odf.is_empty() else "#%d" % object_tool.selected)
+	elif move_path_button != null and move_path_button.button_pressed and path_list.selected > 0 and selected_path_point >= 0 and path_index_for_item(path_list.selected) >= 0:
+		focus_button.text = "Focus Pt"
+		focus_button.tooltip_text = "Focus the 3D camera on the selected path point"
+	else:
+		focus_button.text = "Focus"
+		focus_button.tooltip_text = "Focus the 3D camera on the last terrain cursor (the map centre when no cursor position exists)"
+
+
+## Camera profiles live in user settings, never in map data. Orbit and RTS keep a
+## ground-plane pan; Fly keeps the free-flight contract it already had.
+func apply_camera_profile(profile: String, announce := true) -> void:
+	if not (profile in ["orbit", "rts", "fly"]):
+		return
+	if announce:
+		push_view_history()
+	camera_profile = profile
+	match profile:
+		"orbit":
+			fly_button.set_pressed_no_signal(false)
+			scene_view.set_fly(false)
+			# Leave an orthographic top view for the perspective orbit; a perspective
+			# pose keeps its heading, centre and zoom instead of snapping to defaults.
+			if scene_view.camera.projection == Camera3D.PROJECTION_ORTHOGONAL:
+				scene_view.set_view(false)
+		"rts":
+			fly_button.set_pressed_no_signal(false)
+			scene_view.set_fly(false)
+			if scene_view.camera.projection == Camera3D.PROJECTION_ORTHOGONAL:
+				scene_view.set_view(false)
+			# Keep the authored heading but keep the pitch inside an RTS band so the
+			# ground-plane pan never degenerates into a grazing or overhead view.
+			scene_view.pitch = clampf(scene_view.pitch, 0.45, 1.20)
+			scene_view.update_camera()
+		"fly":
+			fly_button.set_pressed_no_signal(true)
+			scene_view.set_fly(true)
+	if announce:
+		match profile:
+			"orbit":
+				report("Orbit camera. RMB orbit, MMB pan, wheel zoom, WASD pans the ground plane.")
+			"rts":
+				report("RTS camera. WASD pans the ground plane, wheel zooms, RMB orbit keeps the height.")
+			"fly":
+				report("Fly camera on. W/S forward/back, A/D strafe, Q/E down/up, right drag look, F toggles.")
+	save_camera_settings()
+	sync_actions()
 
 
 func toggle_fly() -> void:
-	scene_view.set_fly(fly_button.button_pressed)
-	report("Fly camera on. W/S forward/back, A/D strafe, Q/E down/up, right drag look, F toggles." if fly_button.button_pressed else "Fly camera off.")
+	if fly_button.button_pressed:
+		apply_camera_profile("fly")
+	else:
+		apply_camera_profile("orbit")
+
+
+func save_camera_settings() -> void:
+	var store := ConfigFile.new()
+	store.load(settings_path)
+	store.set_value("camera", "profile", camera_profile)
+	store.set_value("camera", "speed", camera_speed)
+	store.save(settings_path)
+
+
+## Back history: exact camera state, bounded, deduplicated, cleared on a document
+## change. It never creates a document Undo entry.
+func push_view_history() -> void:
+	if document == null or scene_view.document == null:
+		return
+	var snapshot := scene_view.view_snapshot()
+	if not view_history.is_empty() and view_snapshots_equal(view_history[view_history.size() - 1], snapshot):
+		return
+	view_history.append(snapshot)
+	if view_history.size() > 16:
+		view_history.pop_front()
+
+
+func view_snapshots_equal(a: Dictionary, b: Dictionary) -> bool:
+	var center_a: Vector3 = a.get("center", Vector3.ZERO)
+	var center_b: Vector3 = b.get("center", Vector3.ZERO)
+	return center_a.is_equal_approx(center_b) \
+		and is_equal_approx(float(a.get("yaw", 0.0)), float(b.get("yaw", 0.0))) \
+		and is_equal_approx(float(a.get("pitch", 0.0)), float(b.get("pitch", 0.0))) \
+		and is_equal_approx(float(a.get("distance", 0.0)), float(b.get("distance", 0.0))) \
+		and int(a.get("projection", -1)) == int(b.get("projection", -1)) \
+		and bool(a.get("fly", false)) == bool(b.get("fly", false))
+
+
+func back_view() -> void:
+	if view_history.is_empty():
+		report("Back: no previous camera view.")
+		return
+	var snapshot: Dictionary = view_history.pop_back()
+	scene_view.apply_view_snapshot(snapshot)
+	fly_button.set_pressed_no_signal(scene_view.fly)
+	if scene_view.fly:
+		camera_profile = "fly"
+	elif camera_profile == "fly":
+		camera_profile = "orbit"
+	save_camera_settings()
+	report("Back: previous camera view restored.")
 	sync_actions()
+
+
+func view_top() -> void:
+	if document == null:
+		return
+	push_view_history()
+	scene_view.set_view(true)
+	fly_button.set_pressed_no_signal(false)
+	if camera_profile == "fly":
+		camera_profile = "orbit"
+	save_camera_settings()
+	report("Top view. Insert resets here; Back restores the previous view.")
+	sync_actions()
+
+
+## Insert: canonical reset view (top, map centred), distinct from Reset Layout and
+## from document Undo. A camera action only.
+func reset_view_home() -> void:
+	if document == null:
+		return
+	push_view_history()
+	scene_view.reset_top_view()
+	fly_button.set_pressed_no_signal(false)
+	if camera_profile == "fly":
+		camera_profile = "orbit"
+	save_camera_settings()
+	report("View reset: top view centred on the map. Back restores the previous view.")
+	sync_actions()
+
+
+func _begin_view_motion() -> void:
+	if not _view_motion_active:
+		push_view_history()
+		_view_motion_active = true
+
+
+func _end_view_motion() -> void:
+	_view_motion_active = false
+
+
+## Input arbitration: while a text-entry control owns the keyboard, WASD belongs to
+## that control, never to the camera.
+func camera_keyboard_blocked(owner: Control) -> bool:
+	return owner is LineEdit or owner is TextEdit or owner is SpinBox or owner is GraphEdit or owner is OptionButton
+
+
+func camera_keyboard_owned() -> bool:
+	return camera_keyboard_blocked(get_viewport().gui_get_focus_owner())
 
 
 func autosave_root(custom := "") -> String:
@@ -3345,8 +3582,13 @@ func view_input(event: InputEvent, panel: Control) -> void:
 				paint(point)
 	elif event is InputEventMouseButton:
 		if panel == scene_view and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			push_view_history()
 			scene_view.zoom(0.87 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.15)
 			set_cursor(scene_view.sample_at(event.position))
+		# Explicit camera gestures record one history step on press, so Back restores
+		# the pose before the whole drag instead of a per-frame intermediate.
+		if panel == scene_view and event.pressed and event.button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
+			push_view_history()
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if not event.pressed and paint_view != null and document.water_stroke_active:
 				finish_water_stroke()

@@ -586,9 +586,80 @@ func fly_step(forward: float, side: float, rise: float, delta: float) -> void:
 	var heading := Vector3(-sin(yaw), 0, -cos(yaw))
 	var right := Vector3(cos(yaw), 0, -sin(yaw))
 	center += heading * (forward * speed) + right * (side * speed) + Vector3.UP * (rise * speed * 0.5)
-	center.x = clampf(center.x, Vector2(terrain.origin).x * terrain.SPACING, (terrain.origin.x + terrain.dimensions.x) * terrain.SPACING)
-	center.z = clampf(center.z, Vector2(terrain.origin).y * terrain.SPACING, (terrain.origin.y + terrain.dimensions.y) * terrain.SPACING)
+	clamp_center_to_map()
 	center.y = clampf(center.y, terrain.min_height - 500.0, terrain.max_height + 3000.0)
+	update_camera()
+
+
+## RTS profile: pan on the horizontal plane along the camera yaw, keep the authored
+## focus height and stay inside the map. The editor normalizes a diagonal and applies
+## the user speed before calling.
+func rts_step(forward: float, side: float, delta: float, speed_scale: float = 1.0) -> void:
+	if document == null or delta <= 0.0:
+		return
+	var speed := maxf(1.0, distance) * 0.6 * delta * maxf(0.05, speed_scale)
+	var heading := Vector3(-sin(yaw), 0.0, -cos(yaw))
+	var right := Vector3(cos(yaw), 0.0, -sin(yaw))
+	var move := heading * forward + right * side
+	if move.length_squared() > 1.0:
+		move = move.normalized()
+	center += move * speed
+	clamp_center_to_map()
+	update_camera()
+
+
+func clamp_center_to_map() -> void:
+	if document == null:
+		return
+	var terrain := document.package.terrain
+	var x0 := float(terrain.origin.x) * terrain.SPACING
+	var x1 := float(terrain.origin.x + terrain.dimensions.x) * terrain.SPACING
+	var z0 := float(terrain.origin.y) * terrain.SPACING
+	var z1 := float(terrain.origin.y + terrain.dimensions.y) * terrain.SPACING
+	center.x = clampf(center.x, x0, x1)
+	center.z = clampf(center.z, z0, z1)
+
+
+## Exact camera state for the editor's Back history and profile switches.
+func view_snapshot() -> Dictionary:
+	return {
+		"center": center,
+		"yaw": yaw,
+		"pitch": pitch,
+		"distance": distance,
+		"projection": camera.projection,
+		"camera_size": camera.size,
+		"fly": fly,
+	}
+
+
+func apply_view_snapshot(snapshot: Dictionary) -> void:
+	center = snapshot.get("center", center)
+	yaw = float(snapshot.get("yaw", yaw))
+	pitch = float(snapshot.get("pitch", pitch))
+	distance = float(snapshot.get("distance", distance))
+	fly = bool(snapshot.get("fly", fly))
+	camera.projection = int(snapshot.get("projection", camera.projection))
+	if camera.projection == Camera3D.PROJECTION_ORTHOGONAL:
+		camera.size = float(snapshot.get("camera_size", camera.size))
+	update_camera()
+
+
+## Insert/Reset: canonical orthographic top view centred on the map, independent of
+## the previous orbit pose. It is a camera action only; it never touches the document.
+func reset_top_view() -> void:
+	if document == null:
+		return
+	var terrain := document.package.terrain
+	center = Vector3(
+		(float(terrain.origin.x) + float(terrain.dimensions.x) * 0.5) * terrain.SPACING,
+		(terrain.min_height + terrain.max_height) * 0.5,
+		(float(terrain.origin.y) + float(terrain.dimensions.y) * 0.5) * terrain.SPACING)
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = maxf(terrain.dimensions.x, terrain.dimensions.y) * 2.2
+	pitch = 1.54
+	yaw = 0.0
+	fly = false
 	update_camera()
 
 
