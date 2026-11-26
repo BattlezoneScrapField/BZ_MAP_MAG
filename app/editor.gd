@@ -1202,6 +1202,21 @@ func _wire_workspace_signals() -> void:
 		sync_actions()
 		report(msg))
 	object_attributes.focus_requested.connect(focus_object_view)
+	object_attributes.group_selection_requested.connect(func(views: Array[int]):
+		if document == null or views.is_empty():
+			return
+		var valid: Array[int] = []
+		for v in views:
+			if document.valid_view_object(v):
+				valid.append(v)
+		if valid.is_empty():
+			return
+		object_tool.set_selection(valid, valid[valid.size() - 1])
+		workspace_state.select_objects(valid, valid[valid.size() - 1])
+		workspace_state.set_inspector_context(WorkspaceState.InspectorContext.OBJECT)
+		object_attributes.refresh_selection(document, valid)
+		scene_tree.select_objects(valid)
+		report("Selected %d object(s) from the logical group." % valid.size()))
 	object_attributes.sound_edit_requested.connect(func(v: int):
 		select_object_view(v)
 		open_sound_editor())

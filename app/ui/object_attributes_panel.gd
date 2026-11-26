@@ -14,6 +14,7 @@ signal sound_edit_requested(view_index: int)
 signal selection_cleared
 signal select_team_requested(team_id: int)
 signal select_class_requested(odf: String)
+signal group_selection_requested(views: Array[int])
 
 var document: Document
 var selected_view := -1
@@ -25,6 +26,15 @@ var pos_x := SliderField.new()
 var pos_y := SliderField.new()
 var pos_z := SliderField.new()
 var yaw_deg := SliderField.new()
+var group_pick := OptionButton.new()
+var group_name := LineEdit.new()
+var group_new_btn := Button.new()
+var group_rename_btn := Button.new()
+var group_add_btn := Button.new()
+var group_remove_btn := Button.new()
+var group_select_btn := Button.new()
+var group_visible := CheckBox.new()
+var group_note := Label.new()
 var apply_xform_btn := Button.new()
 var focus_btn := Button.new()
 var floor_offset := SliderField.new()
@@ -123,6 +133,55 @@ func _ready() -> void:
 			select_class_requested.emit(document.object_odf(selected_view)))
 	act_row.add_child(select_class_btn)
 
+	var group_sec := CollapsibleSection.new("Logical Groups (Editor-only)", "obj_groups", true)
+	add_child(group_sec)
+	var pick_row := HBoxContainer.new()
+	pick_row.add_theme_constant_override("separation", 4)
+	group_sec.add_content(pick_row)
+	group_pick.fit_to_longest_item = false
+	group_pick.clip_text = true
+	group_pick.custom_minimum_size = Vector2(150, 0)
+	group_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	group_pick.tooltip_text = "Editor-only object group; choosing one lets Add/Remove/Select operate on it."
+	group_pick.item_selected.connect(func(_index: int): _on_group_picked())
+	pick_row.add_child(group_pick)
+	group_new_btn.text = "New"
+	group_new_btn.tooltip_text = "Create a logical group with the name below (editor-only)"
+	group_new_btn.pressed.connect(create_group)
+	pick_row.add_child(group_new_btn)
+	var name_row := HBoxContainer.new()
+	name_row.add_theme_constant_override("separation", 4)
+	group_sec.add_content(name_row)
+	group_name.placeholder_text = "Group name"
+	group_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_row.add_child(group_name)
+	group_rename_btn.text = "Rename"
+	group_rename_btn.tooltip_text = "Rename the selected logical group"
+	group_rename_btn.pressed.connect(rename_group)
+	name_row.add_child(group_rename_btn)
+	var group_actions := HFlowContainer.new()
+	group_actions.add_theme_constant_override("h_separation", 4)
+	group_actions.add_theme_constant_override("v_separation", 3)
+	group_sec.add_content(group_actions)
+	group_add_btn.text = "Add Selected"
+	group_add_btn.tooltip_text = "Put every selected object into the picked group (one object belongs to at most one group)"
+	group_add_btn.pressed.connect(add_selection_to_group)
+	group_actions.add_child(group_add_btn)
+	group_remove_btn.text = "Remove Selected"
+	group_remove_btn.pressed.connect(remove_selection_from_group)
+	group_actions.add_child(group_remove_btn)
+	group_select_btn.text = "Select Members"
+	group_select_btn.tooltip_text = "Select all objects of the picked group in both views"
+	group_select_btn.pressed.connect(select_group_members)
+	group_actions.add_child(group_select_btn)
+	group_visible.text = "Editor visible"
+	group_visible.tooltip_text = "Hide or show this group's markers in the editor. Native export is unaffected: no BZN parent or group pointer is written."
+	group_visible.toggled.connect(_on_group_visible_toggled)
+	group_actions.add_child(group_visible)
+	group_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	group_note.text = "Editor-only grouping. Native export still writes each object record unchanged; no BZN parent pointers are created."
+	group_sec.add_content(group_note)
+
 	var cap_sec := CollapsibleSection.new("Native Metadata & Capabilities", "obj_meta", false)
 	add_child(cap_sec)
 	meta_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -184,6 +243,7 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 	select_team_btn.disabled = not valid
 	select_class_btn.disabled = not valid
 	label_field.editable = valid and not is_multi
+	group_new_btn.disabled = document == null
 	if not valid:
 		header_label.text = "No object selected. Pick an object in Scene Tree or viewport (Move Object)."
 		label_field.text = ""
@@ -191,8 +251,19 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 		sound_btn.disabled = true
 		sound_btn.visible = false
 		status_label.text = ""
+		group_pick.clear()
+		group_pick.add_item("No group")
+		group_pick.set_item_metadata(0, 0)
+		group_pick.disabled = true
+		group_name.text = ""
+		for btn in [group_rename_btn, group_add_btn, group_remove_btn, group_select_btn]:
+			(btn as Button).disabled = true
+		group_visible.disabled = true
+		group_visible.set_pressed_no_signal(true)
 		_rebuilding = false
 		return
+	_bind_group_signal()
+	_refresh_group_choices()
 
 	var terrain := document.package.terrain
 	var lo := Vector2(terrain.origin) * terrain.SPACING
@@ -226,6 +297,8 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 		meta_label.text = "Selected: %d objects · %d team(s) · %d ODF class(es)\nEdit centroid X/Y/Z and click Apply Group Move to shift all selected objects atomically." % [
 			selected_views.size(), teams.size(), classes.size()]
 		status_label.text = ""
+		_bind_group_signal()
+		_refresh_group_choices()
 		_rebuilding = false
 		return
 
@@ -259,6 +332,147 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 	meta_label.text = "\n".join(cap_lines)
 	status_label.text = ""
 	_rebuilding = false
+
+
+var _bound_document: Document
+
+
+func _bind_group_signal() -> void:
+	if document == _bound_document:
+		return
+	if _bound_document != null and _bound_document.object_groups_changed.is_connected(_on_groups_changed):
+		_bound_document.object_groups_changed.disconnect(_on_groups_changed)
+	_bound_document = document
+	if document != null and not document.object_groups_changed.is_connected(_on_groups_changed):
+		document.object_groups_changed.connect(_on_groups_changed)
+
+
+func _on_groups_changed() -> void:
+	if not _rebuilding:
+		_refresh_group_choices()
+
+
+func selected_group_uid() -> int:
+	if group_pick == null or group_pick.selected < 0 or group_pick.selected >= group_pick.item_count:
+		return 0
+	return int(group_pick.get_item_metadata(group_pick.selected))
+
+
+func _refresh_group_choices() -> void:
+	if group_pick == null:
+		return
+	var prior := selected_group_uid()
+	group_pick.clear()
+	group_pick.add_item("No group")
+	group_pick.set_item_metadata(0, 0)
+	if document != null:
+		for record: Dictionary in document.object_groups:
+			var uid := int(record.get("uid", 0))
+			var members: Array = record.get("members", [])
+			group_pick.add_item("%s (%d)" % [String(record.get("name", "Group")), members.size()])
+			group_pick.set_item_metadata(group_pick.item_count - 1, uid)
+	var pick := prior
+	if pick != 0 and (document == null or document.object_group_index(pick) < 0):
+		pick = 0
+	if pick == 0 and document != null and selected_view >= 0:
+		pick = document.object_group_uid_for(selected_view)
+	var row := 0
+	for i in group_pick.item_count:
+		if int(group_pick.get_item_metadata(i)) == pick:
+			row = i
+	group_pick.select(row)
+	group_pick.disabled = document == null
+	group_new_btn.disabled = document == null
+	_on_group_picked()
+
+
+func _on_group_picked() -> void:
+	var uid := selected_group_uid()
+	var record: Dictionary = document.object_group_by_uid(uid) if document != null and uid != 0 else {}
+	var has_group := not record.is_empty()
+	group_name.text = String(record.get("name", ""))
+	group_visible.set_pressed_no_signal(bool(record.get("editor_visible", true)))
+	group_rename_btn.disabled = not has_group
+	group_add_btn.disabled = not has_group or selected_views.is_empty()
+	group_remove_btn.disabled = not has_group or selected_views.is_empty()
+	group_select_btn.disabled = not has_group
+	group_visible.disabled = not has_group
+
+
+func create_group() -> void:
+	if _rebuilding or document == null:
+		return
+	var uid := document.add_object_group(group_name.text)
+	if uid < 0:
+		status_label.text = "[ERR] " + document.error
+		return
+	for i in group_pick.item_count:
+		if int(group_pick.get_item_metadata(i)) == uid:
+			group_pick.select(i)
+	_on_group_picked()
+	status_label.text = "[OK] Created logical group #%d (editor-only)." % uid
+
+
+func rename_group() -> void:
+	if _rebuilding or document == null:
+		return
+	var uid := selected_group_uid()
+	if uid == 0:
+		return
+	if not document.rename_object_group(uid, group_name.text):
+		status_label.text = "[ERR] " + document.error
+		return
+	_refresh_group_choices()
+	status_label.text = "[OK] Renamed logical group #%d (editor-only)." % uid
+
+
+func add_selection_to_group() -> void:
+	if _rebuilding or document == null:
+		return
+	var uid := selected_group_uid()
+	if uid == 0 or selected_views.is_empty():
+		return
+	if not document.set_objects_in_group(uid, selected_views):
+		status_label.text = "[ERR] " + document.error
+		return
+	_refresh_group_choices()
+	status_label.text = "[OK] Added %d object(s) to the logical group (editor-only)." % selected_views.size()
+
+
+func remove_selection_from_group() -> void:
+	if _rebuilding or document == null:
+		return
+	var uid := selected_group_uid()
+	if uid == 0 or selected_views.is_empty():
+		return
+	if not document.remove_objects_from_group(uid, selected_views):
+		status_label.text = "[ERR] " + document.error
+		return
+	_refresh_group_choices()
+	status_label.text = "[OK] Removed %d object(s) from the logical group." % selected_views.size()
+
+
+func select_group_members() -> void:
+	var uid := selected_group_uid()
+	if document == null or uid == 0:
+		return
+	var views: Array[int] = document.object_group_members(uid)
+	if views.is_empty():
+		status_label.text = "The group has no resolvable objects."
+		return
+	group_selection_requested.emit(views)
+
+
+func _on_group_visible_toggled(on: bool) -> void:
+	if _rebuilding or document == null:
+		return
+	var uid := selected_group_uid()
+	if uid == 0:
+		return
+	if not document.set_object_group_visible(uid, on):
+		status_label.text = "[ERR] " + document.error
+		return
+	status_label.text = "[OK] Group markers %s (editor-only; native export unchanged)." % ("shown" if on else "hidden")
 
 
 func apply_transform() -> void:

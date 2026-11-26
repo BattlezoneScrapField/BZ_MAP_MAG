@@ -26,6 +26,7 @@ signal materials_changed(region: Rect2i, layer: int)
 signal paths_changed
 signal object_moved(view_index: int)
 signal objects_changed
+signal object_groups_changed
 signal water_changed
 signal profile_changed
 signal environment_changed
@@ -56,6 +57,13 @@ var object_label_edits := {}
 var object_odf_edits := {}
 var object_additions: Array = []
 var object_removals := {}
+# Editor-only logical groups. They organize object selection and visibility for the
+# author; no native BZN parent/group pointer is invented or exported. Membership uses
+# stable tokens ("base:<index>" / "add:<id>"), not transient view indices.
+const MAX_OBJECT_GROUPS := 512
+const MAX_GROUP_MEMBERS := 65536
+var object_groups: Array[Dictionary] = []
+var next_group_uid := 1
 # View indices are resolved through a cached list of surviving base objects. Rebuilding
 # that list per lookup made every object query O(N) and every marker pass O(N^2);
 # the cache is invalidated by every removal-set mutation (see _invalidate_object_views).
@@ -361,6 +369,8 @@ func open(path: String) -> bool:
 		return fail(package.error)
 	var terrain := package.terrain
 	base_heights = terrain.heights.duplicate()
+	object_groups.clear()
+	next_group_uid = 1
 	detected_profile_info = ModRegistry.detect_map_profiles(package)
 	mod_profile = String(detected_profile_info.get("recommendedMod", "stock"))
 	mission_profile = String(detected_profile_info.get("recommendedMission", "blank"))
@@ -490,6 +500,8 @@ func open(path: String) -> bool:
 		if not read_object_removals(saved.get("objectRemovals", [])):
 			return false
 		if not read_object_additions(saved.get("objectInserts", [])):
+			return false
+		if not read_object_groups(saved.get("objectGroups", []), saved.get("nextGroupUid", 1)):
 			return false
 		if not read_water_edits(saved.get("waterEdits", {})):
 			return false
@@ -2835,6 +2847,15 @@ func apply_history(change: Dictionary, direction: String) -> void:
 			ordered_objs.reverse()
 		for item: Dictionary in ordered_objs:
 			apply_object_transform(item["key"], item[direction])
+	elif change.has("object_groups"):
+		var group_payload: Dictionary = change["object_groups"]
+		var restored_groups: Array = group_payload.get(direction, [])
+		object_groups.clear()
+		for entry: Dictionary in restored_groups:
+			object_groups.append((entry as Dictionary).duplicate(true))
+		if group_payload.has("uid_" + direction):
+			next_group_uid = int(group_payload["uid_" + direction])
+		object_groups_changed.emit()
 	elif change.has("object_label"):
 		apply_object_label(change["object_label"], String(change[direction]))
 	elif change.has("object_add") or change.has("object_add_removed"):
@@ -4275,6 +4296,333 @@ func object_history_key(view: int) -> Variant:
 	if object_is_added(view):
 		return "add:%d" % int(object_addition(view)["id"])
 	return object_actual_index(view)
+
+
+## Stable membership token for a logical group. View indices shift when a base object
+## is removed or an addition is inserted, so groups store the native identity instead.
+func object_group_token(view: int) -> String:
+	if not valid_view_object(view):
+		return ""
+	if object_is_added(view):
+		return "add:%d" % int(object_addition(view)["id"])
+	return "base:%d" % object_actual_index(view)
+
+
+func view_for_group_token(token: String) -> int:
+	if token.begins_with("add:"):
+		var add_id := token.substr(4).to_int()
+		for addition: Dictionary in object_additions:
+			if int(addition.get("id", -1)) == add_id:
+				return find_object_view(addition)
+		return -1
+	if token.begins_with("base:"):
+		var base := token.substr(5).to_int()
+		if base < 0 or base >= package.objects.size() or object_removals.has(base):
+			return -1
+		return view_for_base(base)
+	return -1
+
+
+func object_group_index(uid: int) -> int:
+	for index in object_groups.size():
+		if int((object_groups[index] as Dictionary).get("uid", 0)) == uid:
+			return index
+	return -1
+
+
+func object_group_by_uid(uid: int) -> Dictionary:
+	var index := object_group_index(uid)
+	return object_groups[index] if index >= 0 else {}
+
+
+func object_group_uid_for(view: int) -> int:
+	var token := object_group_token(view)
+	if token.is_empty():
+		return 0
+	for record: Dictionary in object_groups:
+		var members: Array = record.get("members", [])
+		if members.has(token):
+			return int(record.get("uid", 0))
+	return 0
+
+
+func object_group_members(uid: int) -> Array[int]:
+	var views: Array[int] = []
+	var record := object_group_by_uid(uid)
+	if record.is_empty():
+		return views
+	for token: String in record.get("members", []):
+		var view := view_for_group_token(token)
+		if view >= 0:
+			views.append(view)
+	return views
+
+
+func valid_object_group_name(name: String) -> bool:
+	var trimmed := name.strip_edges()
+	if trimmed.is_empty() or trimmed.length() > 64:
+		return false
+	for i in trimmed.length():
+		var code := trimmed.unicode_at(i)
+		if code < 32 or code > 126:
+			return false
+	return true
+
+
+func _duplicate_object_groups() -> Array[Dictionary]:
+	var copy: Array[Dictionary] = []
+	for record: Dictionary in object_groups:
+		copy.append(record.duplicate(true))
+	return copy
+
+
+func _commit_object_groups(next_groups: Array[Dictionary], next_uid: int) -> void:
+	var before := object_groups.duplicate(true)
+	var before_uid := next_group_uid
+	object_groups = next_groups
+	next_group_uid = next_uid
+	push_history({
+		"object_groups": {
+			"before": before,
+			"after": object_groups.duplicate(true),
+			"uid_before": before_uid,
+			"uid_after": next_uid,
+		},
+	})
+	object_groups_changed.emit()
+
+
+func _group_cycle_free(next_groups: Array[Dictionary], uid: int, parent_uid: int) -> bool:
+	if parent_uid == 0:
+		return true
+	if parent_uid == uid:
+		return false
+	var lookup := {}
+	for record: Dictionary in next_groups:
+		lookup[int(record.get("uid", 0))] = int(record.get("parent_uid", 0))
+	var cursor := parent_uid
+	for _guard in MAX_OBJECT_GROUPS + 1:
+		if cursor == 0:
+			return true
+		if cursor == uid:
+			return false
+		cursor = int(lookup.get(cursor, 0))
+	return false
+
+
+func add_object_group(name: String) -> int:
+	if package == null:
+		return -1
+	if object_groups.size() >= MAX_OBJECT_GROUPS:
+		fail("Too many logical groups.")
+		return -1
+	var trimmed := name.strip_edges()
+	if trimmed.is_empty():
+		trimmed = "Group %d" % next_group_uid
+	if not valid_object_group_name(trimmed):
+		fail("Group names are printable ASCII, 1-64 characters.")
+		return -1
+	var next := _duplicate_object_groups()
+	var uid := next_group_uid
+	next.append({"uid": uid, "name": trimmed, "parent_uid": 0, "members": [], "editor_visible": true})
+	_commit_object_groups(next, uid + 1)
+	return uid
+
+
+func rename_object_group(uid: int, name: String) -> bool:
+	var index := object_group_index(uid)
+	if index < 0:
+		return fail("Choose an existing group.")
+	if not valid_object_group_name(name):
+		return fail("Group names are printable ASCII, 1-64 characters.")
+	var trimmed := name.strip_edges()
+	if String(object_groups[index].get("name", "")) == trimmed:
+		return true
+	var next := _duplicate_object_groups()
+	next[index]["name"] = trimmed
+	_commit_object_groups(next, next_group_uid)
+	return true
+
+
+func remove_object_group(uid: int) -> bool:
+	var index := object_group_index(uid)
+	if index < 0:
+		return fail("Choose an existing group.")
+	var parent_uid := int(object_groups[index].get("parent_uid", 0))
+	var next: Array[Dictionary] = []
+	for record: Dictionary in object_groups:
+		if int(record.get("uid", 0)) == uid:
+			continue
+		var entry := record.duplicate(true)
+		# Children move up to the removed group's parent; no member is deleted.
+		if int(entry.get("parent_uid", 0)) == uid:
+			entry["parent_uid"] = parent_uid
+		next.append(entry)
+	_commit_object_groups(next, next_group_uid)
+	return true
+
+
+func set_object_group_parent(uid: int, parent_uid: int) -> bool:
+	var index := object_group_index(uid)
+	if index < 0:
+		return fail("Choose an existing group.")
+	if parent_uid != 0 and object_group_index(parent_uid) < 0:
+		return fail("Choose an existing parent group or no parent.")
+	if not _group_cycle_free(object_groups, uid, parent_uid):
+		return fail("A group cannot be parented under itself or its own descendant.")
+	if int(object_groups[index].get("parent_uid", 0)) == parent_uid:
+		return true
+	var next := _duplicate_object_groups()
+	next[index]["parent_uid"] = parent_uid
+	_commit_object_groups(next, next_group_uid)
+	return true
+
+
+func set_object_group_visible(uid: int, visible: bool) -> bool:
+	var index := object_group_index(uid)
+	if index < 0:
+		return fail("Choose an existing group.")
+	if bool(object_groups[index].get("editor_visible", true)) == visible:
+		return true
+	var next := _duplicate_object_groups()
+	next[index]["editor_visible"] = visible
+	_commit_object_groups(next, next_group_uid)
+	return true
+
+
+## Adds the given objects to a group. A native object belongs to at most one logical
+## group, so a token is removed from every other group first.
+func set_objects_in_group(uid: int, views: Array[int]) -> bool:
+	var index := object_group_index(uid)
+	if index < 0:
+		return fail("Choose an existing group.")
+	var tokens: Array[String] = []
+	for v in views:
+		var token := object_group_token(v)
+		if token.is_empty():
+			return fail("Selection contains an invalid object index.")
+		if not tokens.has(token):
+			tokens.append(token)
+	if tokens.is_empty():
+		return fail("Select at least one object.")
+	var next := _duplicate_object_groups()
+	for record: Dictionary in next:
+		var members: Array = record.get("members", [])
+		for token: String in tokens:
+			members.erase(token)
+		record["members"] = members
+	var target: Array = next[index].get("members", [])
+	for token: String in tokens:
+		if not target.has(token):
+			target.append(token)
+	next[index]["members"] = target
+	_commit_object_groups(next, next_group_uid)
+	return true
+
+
+func remove_objects_from_group(uid: int, views: Array[int]) -> bool:
+	var index := object_group_index(uid)
+	if index < 0:
+		return fail("Choose an existing group.")
+	var tokens: Array[String] = []
+	for v in views:
+		var token := object_group_token(v)
+		if not token.is_empty():
+			tokens.append(token)
+	var current: Array = object_groups[index].get("members", [])
+	if not tokens.any(func(token: String): return current.has(token)):
+		return true
+	var next := _duplicate_object_groups()
+	var members: Array = next[index].get("members", [])
+	for token: String in tokens:
+		members.erase(token)
+	next[index]["members"] = members
+	_commit_object_groups(next, next_group_uid)
+	return true
+
+
+## Validates and installs the saved logical groups. Rejects duplicate UIDs, unknown
+## parents/cycles, malformed member tokens, duplicate membership and dangling native
+## references before any state is changed.
+func read_object_groups(raw_groups: Variant, raw_next_uid: Variant) -> bool:
+	var groups: Array[Dictionary] = []
+	var max_uid := 0
+	if raw_groups != null:
+		if not raw_groups is Array or (raw_groups as Array).size() > MAX_OBJECT_GROUPS:
+			return fail("Invalid project object groups.")
+		var seen_uids := {}
+		var seen_tokens := {}
+		var total_members := 0
+		for item in (raw_groups as Array):
+			if not item is Dictionary:
+				return fail("Invalid project object group record.")
+			var record: Dictionary = item
+			var raw_uid: Variant = record.get("uid")
+			if not (raw_uid is int or raw_uid is float) or not is_finite(float(raw_uid)):
+				return fail("Invalid project object group identity.")
+			var uid_number := float(raw_uid)
+			if uid_number <= 0.0 or uid_number != floorf(uid_number) or uid_number > 2147483647.0 or seen_uids.has(int(uid_number)):
+				return fail("Invalid project object group identity.")
+			var uid := int(uid_number)
+			seen_uids[uid] = true
+			max_uid = maxi(max_uid, uid)
+			var name := String(record.get("name", ""))
+			if not valid_object_group_name(name):
+				return fail("Invalid project object group name.")
+			var raw_parent: Variant = record.get("parent_uid", 0)
+			if not (raw_parent is int or raw_parent is float) or not is_finite(float(raw_parent)):
+				return fail("Invalid project object group parent.")
+			var parent_uid := int(float(raw_parent))
+			if parent_uid < 0 or (parent_uid != 0 and parent_uid == uid):
+				return fail("Invalid project object group parent.")
+			var members: Array[String] = []
+			var raw_members: Variant = record.get("members", [])
+			if not raw_members is Array:
+				return fail("Invalid project object group members.")
+			for member in (raw_members as Array):
+				var token := String(member)
+				var valid_token := false
+				if token.begins_with("base:"):
+					var base_text := token.substr(5)
+					valid_token = base_text.is_valid_int() and str(base_text.to_int()) == base_text and base_text.to_int() >= 0 and base_text.to_int() < package.objects.size()
+				elif token.begins_with("add:"):
+					var add_text := token.substr(4)
+					if add_text.is_valid_int() and str(add_text.to_int()) == add_text:
+						var add_id := add_text.to_int()
+						for addition: Dictionary in object_additions:
+							if int(addition.get("id", -1)) == add_id:
+								valid_token = true
+								break
+				if not valid_token or seen_tokens.has(token):
+					return fail("Invalid or duplicate project object group member.")
+				seen_tokens[token] = true
+				members.append(token)
+				total_members += 1
+			if total_members > MAX_GROUP_MEMBERS:
+				return fail("Too many project object group members.")
+			groups.append({
+				"uid": uid,
+				"name": name.strip_edges(),
+				"parent_uid": parent_uid,
+				"members": members,
+				"editor_visible": bool(record.get("editor_visible", true)),
+			})
+		for record: Dictionary in groups:
+			var parent_uid := int(record.get("parent_uid", 0))
+			if parent_uid != 0 and not seen_uids.has(parent_uid):
+				return fail("Project object group references a missing parent.")
+			if not _group_cycle_free(groups, int(record.get("uid", 0)), parent_uid):
+				return fail("Project object group parent graph contains a cycle.")
+	var next_uid: int = max_uid + 1
+	if raw_next_uid != null and (raw_next_uid is int or raw_next_uid is float) and is_finite(float(raw_next_uid)):
+		var candidate := int(float(raw_next_uid))
+		if candidate <= 0 or float(candidate) != float(raw_next_uid):
+			return fail("Invalid project next object group identity.")
+		next_uid = maxi(next_uid, candidate)
+	object_groups = groups
+	next_group_uid = next_uid
+	object_groups_changed.emit()
+	return true
 
 
 static func addition_history_id(key: Variant) -> int:

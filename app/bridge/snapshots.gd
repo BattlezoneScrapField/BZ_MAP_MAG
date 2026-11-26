@@ -419,6 +419,7 @@ func save_project(document: Document, target: String) -> bool:
 	var record := {"schema": 1, "source": document.package.source_path, "files": document.package.files, "edits": edits,
 		"layers": document.layers, "layerUids": document.layer_uids.duplicate(), "sculptLayers": document.sculpt_layers.duplicate(true), "activeSculptUid": document.active_sculpt_uid, "colorLayers": document.color_layers.duplicate(true), "activeColorUid": document.active_color_uid, "pathEdits": path_edits, "objectEdits": object_edits, "objectLabelEdits": object_label_edits,
 		"objectOdfEdits": object_odf_edits, "objectRemovals": object_removals, "objectInserts": object_inserts, "waterEdits": water_records,
+		"objectGroups": document.object_groups.duplicate(true), "nextGroupUid": document.next_group_uid,
 		"target": {
 			"engineProfile": document.engine_profile,
 			"modProfile": document.mod_profile,
