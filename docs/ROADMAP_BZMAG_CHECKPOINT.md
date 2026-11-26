@@ -45,9 +45,9 @@ Updated: 2026-11-26 (night shift, after the W1–W4 milestone). Long form:
 
 ## NEXT EXACT SAFE ACTION
 
-Start W5/W6, not R05 thumbnails first: the roadmap's dependency order puts the
-selected-entity model and typed layer capability matrix ahead of the large graph
-work. Concretely: write the per-domain layer capability matrix (WP-042), then the
-first non-destructive Slope/Shape layer proof-of-concept (WP-044). In parallel keep
-R05 tiles deferred with its concrete blocker (lazy NativeModels thumbnail queue and
-cache policy) documented in `docs/EDITOR_PARITY.md`.
+WP-042 is delivered: `docs/LAYER_CAPABILITY_MATRIX.md` records the audited per-domain
+contract. Continue W5: (1) `Place to Floor` / `Free Y` in the object Attributes (R25,
+WP-013), then (2) logical object groups with stable group UID and no native parent
+pointers (WP-043), then (3) the first non-destructive Slope/Shape layer (WP-044).
+Keep R05 tiles deferred with its concrete blocker (bounded NativeModels thumbnail
+queue and hash/profile cache policy) recorded in `docs/EDITOR_PARITY.md`.

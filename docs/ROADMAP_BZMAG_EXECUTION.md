@@ -19,7 +19,7 @@ slices (see below) which this ledger was created to own.
 | R-ID | Short requirement | State | Work package | Evidence / open part |
 |---|---|---|---|---|
 | R01 | Continuous readable terrain wire across camera angles | GREEN_FOCUSED | WP-002/004 | explicit `PRIMITIVE_LINES` chunk pass in `render/terrain_view.gd`; assertions in `tests/terrain_workflow.gd`; GPU probe `tests/wire_render_probe.gd` (256/256 chunks, 18.6% near / 45.0% far ink, no gap); open: LOD-1 density mismatch (~3.7 vs 7.4 px pitch), real-editor 1280x720 screenshot |
-| R02 | Independent typed layer domains, groups, Solo/Mute | NOT_STARTED | WP-042+ | capability matrix not written yet |
+| R02 | Independent typed layer domains, groups, Solo/Mute | INVESTIGATING | WP-042+ | audited per-domain capability matrix written in `docs/LAYER_CAPABILITY_MATRIX.md` (native write surface, preview/commit, identity, blend math, export, Undo); open: stable group UID, Solo/Mute, non-destructive shape layers |
 | R03 | MMB value ladder keeps its rung on diagonal drags | GREEN_FOCUSED | WP-033 | 13 px deliberate-rung hysteresis with a sticky dead band, end clamping, value+step in the overlay, one commit on release and exact cancel; focused oracle `tests/slider_ladder.gd`; open: real GUI gesture across Sculpt/Color/Fog/Water/Object fields |
 | R04 | No implementation words like `(Docked)` in labels | GREEN_FOCUSED | WP-032 | labels cleaned in `editor.gd`; label/popup regression scan in `tests/terrain_workflow.gd`; open: full user-string audit |
 | R05 | Object Browser Tiles with model thumbnails | NOT_STARTED | WP-030 | list-only today |
@@ -39,7 +39,7 @@ slices (see below) which this ledger was created to own.
 | R19 | Palette Manager with user palettes | NOT_STARTED | WP-040/041 | |
 | R20 | Primary tools promoted to the top shelf | GREEN_FOCUSED | WP-031 | `PrimaryToolShelf` with Brush/Shape/Sel-Move/Place/Path/Water/Nodes, single WorkspaceState truth, disabled reasons and arming feedback; focused oracle `tests/tool_shelf.gd`; open: theme/narrow-width screenshots and layout restore |
 | R21 | Terrain shader graph (typed DAG, bake) | NOT_STARTED | WP-048..053 | |
-| R22 | Deep non-destructive procedural layers | NOT_STARTED | WP-042+ | |
+| R22 | Deep non-destructive procedural layers | INVESTIGATING | WP-042+ | capability matrix (WP-042) documents current Sculpt/Color/graph/native semantics and the missing Solo/Mute/group/local-history pieces; open: group UID, composition graph, layer-local history filter |
 | R23 | Shape preview survives edits; `Live [x]` | GREEN_FOCUSED | WP-025/026/027 | single Live toggle with 0.12 s debounce, recompute from committed heights, last-valid kept on invalid edit, owned-only clearing, one-Undo Apply, deterministic A→B→A; focused oracle `tests/shape_live.gd`; open: real GUI slider/mask test and Native TER after Apply |
 | R24 | Node Studio understandable first flow | NOT_STARTED | WP-035..037 | |
 | R25 | Capability-aware full object attributes | IMPLEMENTING | WP-013 | X/Y/Z/Yaw exists; floor snap and capability matrix open |
@@ -56,6 +56,10 @@ slices (see below) which this ledger was created to own.
 - `GREEN_FOCUSED` = same-source focused oracle GREEN. It is not `DONE`.
 - Native claims need an independent decode (TER/BZN/WAT/SKY) and the matching game run
   where the handoff demands it.
+
+## Milestone note
+
+W1–W4 are committed and gated: clean desktop build on `409a608` and INTEGRATION `PASS=12 FAIL=0` (report in `V:/_TEMP_/bzmag-accept-676f0f601f4a4d099acf0cd976c6f005`). WP-042 is delivered as `docs/LAYER_CAPABILITY_MATRIX.md`.
 
 ## Next queue (dependency-ready)
 
