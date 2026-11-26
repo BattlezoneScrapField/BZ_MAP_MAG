@@ -36,6 +36,14 @@ var _slot_titles: Array[Label] = []
 var _slot_badges: Array[Label] = []
 var _lane_buttons: Array[Button] = []
 var _available_textures: Array[String] = []
+## Bounded per-slot texture cache: one entry per native slot, keyed by document
+## identity + decoded-image revision + effective filename + placeholder kind. An
+## unchanged refresh must never allocate a new ImageTexture or re-upload pixels.
+var _thumb_cache: Dictionary = {}
+var _image_revision := 0
+## Observable counters (used by the T-80 performance oracle).
+var thumb_builds := 0
+var thumb_cache_hits := 0
 
 var header_bar := HBoxContainer.new()
 var load_btn := Button.new()
@@ -214,11 +222,13 @@ func _update_grid_columns() -> void:
 func bind_document(doc: Document, decoded_images: Array[Image] = []) -> void:
 	document = doc
 	_slot_images = decoded_images.duplicate()
+	_image_revision += 1
 	refresh()
 
 
 func set_decoded_textures(decoded_images: Array[Image]) -> void:
 	_slot_images = decoded_images.duplicate()
+	_image_revision += 1
 	refresh()
 
 
@@ -253,12 +263,30 @@ func refresh() -> void:
 		_slot_buttons[slot].disabled = not has_doc
 		_slot_buttons[slot].tooltip_text = "Slot %d (%s)\nLMB: Paint Foreground Tile\nRMB: Set Background Tile" % [
 			slot, fname if not fname.is_empty() else "unassigned"]
-		_slot_thumbs[slot].texture = _thumb_for_slot(slot, fname)
+		_slot_thumbs[slot].texture = _cached_thumb_for_slot(slot, fname)
 	summary_label.text = "Tiles 0–15 · %d/16 assigned" % assigned_count if has_doc else "Terrain Tiles (0–15)"
 	_sync_selected_editor()
 	_refresh_badges()
 	_sync_lane_buttons()
 	_rebuilding = false
+
+
+func _thumb_cache_key(slot: int, fname: String) -> String:
+	var has_image := slot >= 0 and slot < _slot_images.size() and _slot_images[slot] != null and not _slot_images[slot].is_empty()
+	var doc_id := document.get_instance_id() if document != null else 0
+	return "%d|%d|%d|%s|%s" % [doc_id, _image_revision, slot, fname, "img" if has_image else "swatch"]
+
+
+func _cached_thumb_for_slot(slot: int, fname: String) -> Texture2D:
+	var key := _thumb_cache_key(slot, fname)
+	var cached: Dictionary = _thumb_cache.get(slot, {})
+	if not cached.is_empty() and String(cached.get("key", "")) == key and cached.get("texture") is Texture2D:
+		thumb_cache_hits += 1
+		return cached["texture"] as Texture2D
+	var texture := _thumb_for_slot(slot, fname)
+	_thumb_cache[slot] = {"key": key, "texture": texture}
+	thumb_builds += 1
+	return texture
 
 
 func _thumb_for_slot(slot: int, fname: String) -> Texture2D:
