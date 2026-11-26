@@ -76,13 +76,14 @@ func decode(bytes: PackedByteArray) -> bool:
 	return true
 
 
-## `color_override` is an export-only sparse color channel. `null` keeps the
-## committed color_edits; a supplied Dictionary replaces them wholesale. An
-## explicitly empty Dictionary therefore exports the composed/native RGB even
-## when committed color_edits still exist.
-func encode(dirty: Dictionary, color_override: Variant = null) -> PackedByteArray:
+## `color_override` and `tile_override` are export-only sparse channels. `null` keeps
+## the committed edits; a supplied Dictionary replaces them wholesale. An explicitly
+## empty Dictionary therefore exports the composed/native channel even when committed
+## edits still exist.
+func encode(dirty: Dictionary, color_override: Variant = null, tile_override: Variant = null) -> PackedByteArray:
 	var colors: Dictionary = color_edits if color_override == null else color_override
-	if dirty.is_empty() and colors.is_empty() and not has_material_edits():
+	var tiles: Dictionary = tile_edits if tile_override == null else tile_override
+	if dirty.is_empty() and colors.is_empty() and tiles.is_empty():
 		return original
 	var changed_blocks := {}
 	for index: int in dirty:
@@ -91,7 +92,7 @@ func encode(dirty: Dictionary, color_override: Variant = null) -> PackedByteArra
 	for index: int in colors:
 		var block := block_at(sample_at(index))
 		changed_blocks[block] = changed_blocks.get(block, 0) | (1 << Layer.COLOR)
-	for block: int in tile_edits:
+	for block: int in tiles:
 		changed_blocks[block] = changed_blocks.get(block, 0) | (1 << Layer.TILES)
 	var bytes := original.slice(0, 16)
 	for block in block_offsets.size() - 1:
@@ -111,7 +112,7 @@ func encode(dirty: Dictionary, color_override: Variant = null) -> PackedByteArra
 				encoded.append_array(original.slice(offset, offset + length))
 			elif layer == Layer.TILES:
 				var word := PackedByteArray([0, 0])
-				word.encode_u16(0, tile_edits[block])
+				word.encode_u16(0, int(tiles[block]))
 				encoded.append_array(word)
 			else:
 				var pixels := encoded_samples(block, layer, dirty, colors)

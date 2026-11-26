@@ -219,7 +219,7 @@ func rebuild() -> void:
 	root.set_text(0, "%s (%s · BZN %d)" % [document.package.mission_name, document.mod_profile, document.package.bzn_version])
 	_register_item(root, "project", 0, "project:%d" % document.document_id)
 
-	# Terrain node
+	# Terrain node + unified non-destructive authoring sub-branches
 	var terrain_item := tree.create_item(root)
 	terrain_item.set_text(0, "Terrain (%d×%d m)" % [terrain.dimensions.x * 2, terrain.dimensions.y * 2])
 	_register_item(terrain_item, "terrain", Terrain.Layer.HEIGHT, "terrain")
@@ -232,6 +232,73 @@ func rebuild() -> void:
 	var t_item := tree.create_item(terrain_item)
 	t_item.set_text(0, "Tiles / Materials (%d edits)" % terrain.tile_edits.size())
 	_register_item(t_item, "terrain_channel", Terrain.Layer.TILES, "terrain_channel:%d" % Terrain.Layer.TILES)
+
+	if not document.sculpt_layers.is_empty():
+		var sc_branch := tree.create_item(terrain_item)
+		sc_branch.set_text(0, "Sculpt Layers (%d)" % document.sculpt_layers.size())
+		_register_item(sc_branch, "sculpt_layers", 0, "sculpt_layers")
+		for sc_v in document.sculpt_layers:
+			var sc: Dictionary = sc_v
+			var sc_uid := int(sc.get("uid", 0))
+			var sc_txt := "%s [%s · %d%%]" % [String(sc.get("name", "Sculpt")),
+				"ON" if bool(sc.get("enabled", true)) else "OFF",
+				int(round(float(sc.get("opacity", 1.0)) * 100.0))]
+			if needle.is_empty() or sc_txt.to_lower().contains(needle):
+				var sc_it := tree.create_item(sc_branch)
+				sc_it.set_text(0, sc_txt)
+				_register_item(sc_it, "sculpt_layer", sc_uid, "sculpt_layer:%d" % sc_uid)
+		_apply_branch_collapse(sc_branch, "sculpt_layers", false, filtering)
+
+	if not document.color_layers.is_empty():
+		var cl_branch := tree.create_item(terrain_item)
+		cl_branch.set_text(0, "Color Layers (%d)" % document.color_layers.size())
+		_register_item(cl_branch, "color_layers", 0, "color_layers")
+		for cl_v in document.color_layers:
+			var cl: Dictionary = cl_v
+			var cl_uid := int(cl.get("uid", 0))
+			var cl_txt := "%s [%s · %d%%]" % [String(cl.get("name", "Color")),
+				"ON" if bool(cl.get("enabled", true)) else "OFF",
+				int(round(float(cl.get("opacity", 1.0)) * 100.0))]
+			if needle.is_empty() or cl_txt.to_lower().contains(needle):
+				var cl_it := tree.create_item(cl_branch)
+				cl_it.set_text(0, cl_txt)
+				_register_item(cl_it, "color_layer", cl_uid, "color_layer:%d" % cl_uid)
+		_apply_branch_collapse(cl_branch, "color_layers", false, filtering)
+
+	if not document.shape_layers.is_empty():
+		var sh_branch := tree.create_item(terrain_item)
+		sh_branch.set_text(0, "Shape Layers (%d)" % document.shape_layers.size())
+		_register_item(sh_branch, "shape_layers", 0, "shape_layers")
+		for sh_v in document.shape_layers:
+			var sh: Dictionary = sh_v
+			var sh_uid := int(sh.get("uid", 0))
+			var vrv_tag := "VRV · " if String(sh.get("kind", "slope_shape")) == "vrv_shape" else ""
+			var sh_txt := "%s [%s%s · %s · %d%%]" % [String(sh.get("name", "Shape")),
+				vrv_tag,
+				"ON" if bool(sh.get("enabled", true)) else "OFF",
+				String(sh.get("blend", "add")),
+				int(round(float(sh.get("opacity", 1.0)) * 100.0))]
+			if needle.is_empty() or sh_txt.to_lower().contains(needle):
+				var sh_it := tree.create_item(sh_branch)
+				sh_it.set_text(0, sh_txt)
+				_register_item(sh_it, "shape_layer", sh_uid, "shape_layer:%d" % sh_uid)
+		_apply_branch_collapse(sh_branch, "shape_layers", false, filtering)
+
+	if not document.shader_layers.is_empty():
+		var sg_branch := tree.create_item(terrain_item)
+		sg_branch.set_text(0, "Shader Layers (%d)" % document.shader_layers.size())
+		_register_item(sg_branch, "shader_layers", 0, "shader_layers")
+		for sg_v in document.shader_layers:
+			var sg: Dictionary = sg_v
+			var sg_uid := int(sg.get("uid", 0))
+			var sg_txt := "%s [%s · %d%% · TER Shader]" % [String(sg.get("name", "Shader")),
+				"ON" if bool(sg.get("enabled", true)) else "OFF",
+				int(round(float(sg.get("opacity", 1.0)) * 100.0))]
+			if needle.is_empty() or sg_txt.to_lower().contains(needle):
+				var sg_it := tree.create_item(sg_branch)
+				sg_it.set_text(0, sg_txt)
+				_register_item(sg_it, "shader_layer", sg_uid, "shader_layer:%d" % sg_uid)
+		_apply_branch_collapse(sg_branch, "shader_layers", false, filtering)
 	_apply_branch_collapse(terrain_item, "terrain", true, filtering)
 
 	# Procedural Layers node (stable UID identity)
@@ -255,6 +322,19 @@ func rebuild() -> void:
 	var objects_item := tree.create_item(root)
 	objects_item.set_text(0, "Objects (%d)" % obj_count)
 	_register_item(objects_item, "objects_group", -1, "objects_group")
+	# Nested editor-only Object Logical Groups hierarchy (Parent/Child, never alters native BZN)
+	if not document.object_groups.is_empty():
+		var groups_branch := tree.create_item(objects_item)
+		groups_branch.set_text(0, "Logical Groups (%d · Editor-Only)" % document.object_groups.size())
+		_register_item(groups_branch, "object_logical_groups", 0, "object_logical_groups")
+		var children_by_parent := {}
+		for rec: Dictionary in document.object_groups:
+			var puid := int(rec.get("parent_uid", 0))
+			if not children_by_parent.has(puid):
+				children_by_parent[puid] = []
+			(children_by_parent[puid] as Array).append(rec)
+		_add_logical_group_branch(groups_branch, 0, children_by_parent, entries, needle, filtering, 0)
+		_apply_branch_collapse(groups_branch, "object_logical_groups", false, filtering)
 	var by_team := {}
 	for v in obj_count:
 		var entry: Dictionary = entries[v]
@@ -346,13 +426,44 @@ func rebuild() -> void:
 	_selected_keys = surviving_keys
 	_selected_meta = last_restored_meta
 
-	summary_label.text = "%d obj · %d paths · %d layers" % [obj_count, p_indices.size(), document.layers.size()]
+	summary_label.text = "%d obj · %d paths · %d layers · %d shaders" % [obj_count, p_indices.size(), document.layers.size(), document.shader_layers.size()]
 	_rebuilding = false
 
 	_restore_scroll(saved_scroll)
 	call_deferred("_restore_scroll", saved_scroll)
 	if had_focus and tree.is_visible_in_tree():
 		tree.grab_focus()
+
+
+func _add_logical_group_branch(parent_item: TreeItem, parent_uid: int, children_by_parent: Dictionary,
+		entries: Array, needle: String, filtering: bool, depth: int) -> void:
+	if depth > 16 or not children_by_parent.has(parent_uid):
+		return
+	var list: Array = children_by_parent[parent_uid]
+	for rec_v in list:
+		var rec: Dictionary = rec_v
+		var guid := int(rec.get("uid", 0))
+		var gname := String(rec.get("name", "Group %d" % guid))
+		var vis_tag := "" if bool(rec.get("editor_visible", true)) else " [HIDDEN]"
+		var members: Array[int] = document.object_group_members(guid)
+		var gtxt := "%s (%d)%s" % [gname, members.size(), vis_tag]
+		var gkey := "object_logical_group:%d" % guid
+		var gitem := tree.create_item(parent_item)
+		gitem.set_text(0, gtxt)
+		_register_item(gitem, "object_logical_group", guid, gkey)
+		for v in members:
+			if v < 0 or v >= entries.size():
+				continue
+			var entry: Dictionary = entries[v]
+			var odf := document.object_odf_for_entry(entry)
+			var lbl := document.object_label_for_entry(entry)
+			var mtxt := "#%d %s%s" % [v, odf, (" · " + lbl) if not lbl.is_empty() else ""]
+			if needle.is_empty() or mtxt.to_lower().contains(needle) or gtxt.to_lower().contains(needle):
+				var mitem := tree.create_item(gitem)
+				mitem.set_text(0, mtxt)
+				_register_item(mitem, "object", v, "objgrp:%d:%s" % [guid, document.object_stable_key_for_entry(entry)])
+		_add_logical_group_branch(gitem, guid, children_by_parent, entries, needle, filtering, depth + 1)
+		_apply_branch_collapse(gitem, gkey, false, filtering)
 
 
 func is_branch_expanded(key: String) -> bool:

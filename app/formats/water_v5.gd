@@ -58,11 +58,17 @@ func decode(bytes: PackedByteArray, terrain: Terrain) -> bool:
 
 
 static func layer_height(source: PackedByteArray, layer: int) -> float:
-	return source.decode_float(LAYER_START + layer * LAYER_SIZE)
+	var offset := LAYER_START + layer * LAYER_SIZE
+	if layer < 0 or layer >= LAYERS or offset < 0 or offset + 4 > source.size():
+		return 0.0
+	return source.decode_float(offset)
 
 
 static func block_covered(source: PackedByteArray, block: int, layer: int) -> bool:
-	return (source[MASK_START + block] & (1 << layer)) != 0
+	var offset := MASK_START + block
+	if layer < 0 or layer >= LAYERS or block < 0 or offset >= source.size():
+		return false
+	return (source[offset] & (1 << layer)) != 0
 
 
 static func encode(source: PackedByteArray, coverage: Dictionary, heights: Dictionary) -> PackedByteArray:

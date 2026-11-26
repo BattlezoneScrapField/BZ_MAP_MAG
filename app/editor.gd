@@ -9,6 +9,7 @@ const SliderField := preload("res://themes/slider_field.gd")
 const TopView := preload("res://render/top_view.gd")
 const TerrainView := preload("res://render/terrain_view.gd")
 const NodeStudio := preload("res://nodes/node_studio.gd")
+const ShaderGraphStudio := preload("res://nodes/shader_graph_studio.gd")
 const PathInspector := preload("res://core/path_inspector.gd")
 const BrushPanel := preload("res://tools/brush_panel.gd")
 const NativeAssets := preload("res://formats/native_assets.gd")
@@ -96,6 +97,7 @@ var path_inspector := PathInspector.new()
 var mission_studio := MissionStudio.new()
 var object_browser := ObjectBrowser.new()
 var studio := NodeStudio.new()
+var shader_studio := ShaderGraphStudio.new()
 var new_map_wizard := NewMapWizard.new()
 var target_profile_dialog := TargetProfileDialog.new()
 var playtest_dialog := ScrollContainer.new() # Embedded Settings workspace page (no popup Window)
@@ -225,6 +227,7 @@ var saved_color_layers: Array = []
 var saved_path_edits := {}
 var saved_object_groups: Array = []
 var saved_shape_layers: Array = []
+var saved_shader_layers: Array = []
 var saved_object_edits := {}
 var saved_object_label_edits := {}
 var saved_object_odf_edits := {}
@@ -315,6 +318,7 @@ var _top_grayscale_state := false
 
 
 func _ready() -> void:
+	_applying_layout = true
 	DisplayServer.window_set_min_size(Vector2i(640, 540))
 	# The terrain wire is an explicit line pass (render/terrain_view.gd), so the engine
 	# no longer has to build a wireframe index buffer for every mesh it creates.
@@ -418,7 +422,7 @@ func _ready() -> void:
 	right_vsplit.add_child(right_bottom_host)
 
 	# Register panels & dock zones with DockLayout (single source of truth)
-	dock_layout.register_zone_host(DockLayout.ZONE_LEFT_TOP, left_top_wrap)
+	dock_layout.register_zone_host(DockLayout.ZONE_LEFT_TOP, left_tabs)
 	dock_layout.register_zone_host(DockLayout.ZONE_LEFT_BOTTOM, left_bottom_host)
 	dock_layout.register_zone_host(DockLayout.ZONE_CENTER_PRIMARY, views)
 	dock_layout.register_zone_host(DockLayout.ZONE_CENTER_SECONDARY, views)
@@ -432,6 +436,7 @@ func _ready() -> void:
 	dock_layout.register_panel("viewport2d", "2D Top View", top_dock_box, DockLayout.ZONE_CENTER_SECONDARY)
 	dock_layout.register_panel("attributes", "Attributes", attributes_inspector, DockLayout.ZONE_RIGHT_TOP)
 	dock_layout.register_panel("nodes", "Node Graph", studio, DockLayout.ZONE_CENTER_PRIMARY)
+	dock_layout.register_panel("shader", "Shader Graph", shader_studio, DockLayout.ZONE_CENTER_PRIMARY)
 	dock_layout.register_panel("diagnostics", "Diagnostics", diagnostics_drawer, DockLayout.ZONE_BOTTOM)
 
 	# 3. BOTTOM STATUS BAR + COLLAPSIBLE DIAGNOSTICS DRAWER + BOTTOM USER PALETTES
@@ -468,6 +473,7 @@ func _ready() -> void:
 	rebuild_custom_palettes()
 	_bind_all_collapsible_sections()
 	_apply_workspace_layout()
+	_applying_layout = false
 	resized.connect(_on_editor_resized)
 
 	camera_profile = String(settings.get_value("camera", "profile", "orbit"))
@@ -517,6 +523,7 @@ func _build_top_bar(parent: Control) -> void:
 		["3D Viewport Only", func(): set_center_mode(WorkspaceState.CenterMode.VIEW_3D)],
 		["2D Top View Only", func(): set_center_mode(WorkspaceState.CenterMode.VIEW_2D)],
 		["Node Graph Workspace", open_studio],
+		["Terrain Shader Graph", func(): open_shader_studio(-1)],
 		["---", Callable()],
 		["Toggle Left Dock (Scene/Layers)", toggle_left_dock],
 		["Toggle Right Inspector (Attributes)", toggle_right_dock],
@@ -529,6 +536,7 @@ func _build_top_bar(parent: Control) -> void:
 		["Slope Studio", open_slope_studio],
 		["Shape Terrain", open_terrain_tools],
 		["Procedural Layers / Nodes", open_studio],
+		["Terrain Shader Graph", func(): open_shader_studio(-1)],
 		["Water Editor", toggle_water_edit],
 	])
 	_add_menu(bar, "Objects", [
@@ -873,6 +881,7 @@ func _build_center_workspace(center: VBoxContainer, colors: Dictionary) -> void:
 		[WorkspaceState.CenterMode.VIEW_3D, "3D", "3D Terrain Viewport only"],
 		[WorkspaceState.CenterMode.VIEW_2D, "2D", "2D Top Heightmap only"],
 		[WorkspaceState.CenterMode.NODES, "Nodes", "Central Procedural Node Graph workspace"],
+		[WorkspaceState.CenterMode.SHADER_GRAPH, "Shader", "Procedural Terrain Shader Graph Studio (Tier B Native TER + Tier A Preview)"],
 		[WorkspaceState.CenterMode.NEW_MAP, "New Map", "Embedded Stock/VSR/VRV New Map workspace"],
 		[WorkspaceState.CenterMode.SETTINGS, "Settings", "Paths, Wintage themes and layout controls"],
 	]:
@@ -960,6 +969,10 @@ func _build_center_workspace(center: VBoxContainer, colors: Dictionary) -> void:
 	# Central Node Graph Workspace (hidden unless CenterMode.NODES)
 	studio.hide()
 	center.add_child(studio)
+
+	# Central Procedural Terrain Shader Graph Studio (hidden unless CenterMode.SHADER_GRAPH)
+	shader_studio.hide()
+	center.add_child(shader_studio)
 
 	# Embedded New Map Workspace page (hidden unless CenterMode.NEW_MAP)
 	new_map_wizard.hide()
@@ -1064,6 +1077,7 @@ func _build_right_inspector() -> void:
 	attributes_inspector.register_panel(WorkspaceState.InspectorContext.SOUND, sound_editor)
 	attributes_inspector.register_panel(WorkspaceState.InspectorContext.PROJECT, target_profile_dialog)
 	attributes_inspector.register_panel(WorkspaceState.InspectorContext.PALETTE_MANAGER, palette_manager)
+	attributes_inspector.register_panel(WorkspaceState.InspectorContext.SHADER_GRAPH, shader_studio.attributes_panel)
 	palette_manager.palettes_updated.connect(func():
 		command_registry.save_to_file(_palettes_store_path())
 		rebuild_custom_palettes())
@@ -1239,6 +1253,29 @@ func _wire_workspace_signals() -> void:
 			workspace_state.active_preview_owner = ""
 			layers_panel.refresh()
 			report("Baked sculpt layers into native terrain (one undo step)."))
+	layers_panel.edit_shader_requested.connect(func(uid: int):
+		open_shader_studio(uid))
+	layers_panel.shader_layers_mutated.connect(func(msg: String):
+		scene_tree.request_rebuild()
+		sync_actions()
+		report(msg))
+	shader_studio.updated.connect(func(msg: String):
+		layers_panel.refresh()
+		scene_tree.request_rebuild()
+		sync_actions()
+		report(msg))
+	shader_studio.shader_layers_changed.connect(func():
+		layers_panel.refresh()
+		scene_tree.request_rebuild()
+		sync_actions())
+	shader_studio.preview_state_changed.connect(func(active: bool):
+		if active:
+			workspace_state.set_preview_owner("shader")
+		elif workspace_state.active_preview_owner == "shader":
+			workspace_state.set_preview_owner("")
+		sync_actions())
+	shader_studio.viewport_requested.connect(func():
+		set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D))
 
 	brush_panel.brush_changed.connect(update_brush_cursor)
 	brush_panel.rmb_background_changed.connect(func(on: bool):
@@ -1439,6 +1476,26 @@ func _on_scene_tree_selected(kind: String, index: int) -> void:
 		"objects_group":
 			workspace_state.set_left_tab(WorkspaceState.LeftTab.ASSETS, true)
 			open_object_browser()
+		"object_logical_group":
+			var views := document.object_group_members(index)
+			if not views.is_empty():
+				select_object_views(views)
+		"sculpt_layer", "sculpt_layers":
+			workspace_state.set_left_tab(WorkspaceState.LeftTab.LAYERS, true)
+			var sc_idx := document.sculpt_index_by_uid(index)
+			if sc_idx >= 0:
+				document.set_active_sculpt_layer(sc_idx)
+			layers_panel.refresh()
+		"color_layer", "color_layers":
+			workspace_state.set_left_tab(WorkspaceState.LeftTab.LAYERS, true)
+			var cl_idx := document.color_index_by_uid(index)
+			if cl_idx >= 0:
+				document.set_active_color_layer(cl_idx)
+			layers_panel.refresh()
+		"shape_layer", "shape_layers":
+			open_slope_studio()
+		"shader_layer", "shader_layers":
+			open_shader_studio(index if kind == "shader_layer" else -1)
 		"path":
 			select_created_path(index)
 			path_inspector.show_path(document, index)
@@ -1467,6 +1524,15 @@ func _on_scene_tree_activated(kind: String, index: int) -> void:
 			focus_path_index(index)
 		"layer", "layers":
 			_on_layers_edit_graph(maxi(0, index))
+		"shader_layer", "shader_layers":
+			open_shader_studio(index if kind == "shader_layer" else -1)
+		"shape_layer", "shape_layers":
+			open_slope_studio()
+		"object_logical_group":
+			var views := document.object_group_members(index)
+			if not views.is_empty():
+				select_object_views(views)
+				focus_object_view(views[0])
 		"terrain", "terrain_channel":
 			set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
 			focus_terrain()
@@ -1529,6 +1595,8 @@ func _prepare_node_studio(layer_idx: int = -1) -> void:
 func _on_center_mode_button_pressed(mode_id: int) -> void:
 	if mode_id == WorkspaceState.CenterMode.NODES:
 		open_studio()
+	elif mode_id == WorkspaceState.CenterMode.SHADER_GRAPH:
+		open_shader_studio(-1)
 	elif mode_id == WorkspaceState.CenterMode.NEW_MAP:
 		open_new_map_wizard()
 	elif mode_id == WorkspaceState.CenterMode.SETTINGS:
@@ -1560,6 +1628,7 @@ func _on_center_mode_changed(mode_id: int) -> void:
 	else:
 		dock_layout.apply_2d_host(top_dock_box, views, right_bottom_host, left_bottom_host, show_2d)
 	studio.visible = (mode_id == WorkspaceState.CenterMode.NODES)
+	shader_studio.visible = (mode_id == WorkspaceState.CenterMode.SHADER_GRAPH)
 	new_map_wizard.visible = (mode_id == WorkspaceState.CenterMode.NEW_MAP)
 	playtest_dialog.visible = (mode_id == WorkspaceState.CenterMode.SETTINGS)
 	for mid_v in center_mode_buttons:
@@ -1721,6 +1790,7 @@ func _register_editor_commands() -> void:
 	command_registry.register_command("terrain.slope", "Slope Studio", "Terrain", "Slope Studio shapes & layers", open_slope_studio, "", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.SLOPE)
 	command_registry.register_command("terrain.shape", "Shape Terrain", "Terrain", "Slope plane, mirror & VRV shape tools", open_terrain_tools, "", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.SHAPE)
 	command_registry.register_command("terrain.nodes", "Node Studio", "Terrain", "Open procedural Node Graph workspace", open_studio, "", has_doc, func() -> bool: return workspace_state.center_mode == WorkspaceState.CenterMode.NODES)
+	command_registry.register_command("terrain.shader", "Shader Graph", "Terrain", "Open Procedural Terrain Shader Graph Studio", func(): open_shader_studio(-1), "", has_doc, func() -> bool: return workspace_state.center_mode == WorkspaceState.CenterMode.SHADER_GRAPH)
 	command_registry.register_command("objects.move", "Move Object", "Objects", "Select, move & rotate native objects", func(): _toggle_move_objects(true), "", has_obj, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.OBJECT_MOVE)
 	command_registry.register_command("objects.browser", "Object Browser", "Objects", "Browse & place mod objects", open_object_browser, "", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.OBJECT_PLACE)
 	command_registry.register_command("objects.floor", "Place to Floor", "Objects", "Snap selected object(s) onto terrain surface", func(): object_attributes.place_to_floor(), "", func() -> bool: return document != null and object_tool.selected >= 0)
@@ -1888,6 +1958,8 @@ func clear_active_preview(announce_msg: String = "") -> void:
 		terrain_tools.clear_preview()
 	if studio.document == document and (workspace_state.active_preview_owner == "node" or studio.draft_state == NodeStudio.DraftState.PREVIEW or studio.worker.is_started()):
 		studio.clear_preview_only()
+	if shader_studio._live_timer != null:
+		shader_studio._live_timer.stop()
 	# Cancel applies to the logical preview context, not only to populated
 	# preview buffers: Gray View owns the visualization with empty dictionaries.
 	var gray_active := document.mask_grayscale_domain() != ""
@@ -2055,7 +2127,7 @@ func activate_terrain_brush() -> void:
 	leave_object_tool()
 	cancel_place_object(false)
 	move_path_button.set_pressed_no_signal(false)
-	if workspace_state.center_mode in [WorkspaceState.CenterMode.NODES, WorkspaceState.CenterMode.NEW_MAP, WorkspaceState.CenterMode.SETTINGS]:
+	if workspace_state.center_mode in [WorkspaceState.CenterMode.NODES, WorkspaceState.CenterMode.SHADER_GRAPH, WorkspaceState.CenterMode.NEW_MAP, WorkspaceState.CenterMode.SETTINGS]:
 		set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
 	workspace_state.set_tool(WorkspaceState.Tool.TERRAIN_BRUSH)
 	workspace_state.set_inspector_context(WorkspaceState.InspectorContext.TERRAIN_BRUSH, not workspace_state.pinned_inspector)
@@ -2296,6 +2368,7 @@ func has_unsaved_changes() -> bool:
 		or (studio.document == document and studio.has_uncommitted_draft())
 		or document.path_edits != saved_path_edits or document.asset_profile != saved_asset_profile
 		or document.object_groups != saved_object_groups or document.shape_layers != saved_shape_layers
+		or document.shader_layers != saved_shader_layers
 		or document.engine_profile != saved_engine_profile or document.mod_profile != saved_mod_profile
 		or document.mission_profile != saved_mission_profile
 		or document.profile_explicit != saved_profile_explicit
@@ -2317,6 +2390,7 @@ func remember_saved_changes() -> void:
 	saved_path_edits = document.path_edits.duplicate(true)
 	saved_object_groups = document.object_groups.duplicate(true)
 	saved_shape_layers = document.shape_layers.duplicate(true)
+	saved_shader_layers = document.shader_layers.duplicate(true)
 	saved_object_edits = document.object_edits.duplicate(true)
 	saved_object_label_edits = document.object_label_edits.duplicate()
 	saved_object_odf_edits = document.object_odf_edits.duplicate()
@@ -2447,6 +2521,12 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 			document.sculpt_layers_changed.disconnect(_on_document_sculpt_changed)
 		if document.color_layers_changed.is_connected(_on_document_color_changed):
 			document.color_layers_changed.disconnect(_on_document_color_changed)
+		if document.object_groups_changed.is_connected(_on_document_structure_changed):
+			document.object_groups_changed.disconnect(_on_document_structure_changed)
+		if document.shape_layers_changed.is_connected(_on_document_structure_changed):
+			document.shape_layers_changed.disconnect(_on_document_structure_changed)
+		if document.shader_layers_changed.is_connected(_on_document_structure_changed):
+			document.shader_layers_changed.disconnect(_on_document_structure_changed)
 		if document.preview_state_changed.is_connected(_on_document_preview_state_changed):
 			document.preview_state_changed.disconnect(_on_document_preview_state_changed)
 
@@ -2497,6 +2577,9 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	document.layers_changed.connect(on_document_layers_changed)
 	document.sculpt_layers_changed.connect(_on_document_sculpt_changed)
 	document.color_layers_changed.connect(_on_document_color_changed)
+	document.object_groups_changed.connect(_on_document_structure_changed)
+	document.shape_layers_changed.connect(_on_document_structure_changed)
+	document.shader_layers_changed.connect(_on_document_structure_changed)
 	document.preview_state_changed.connect(_on_document_preview_state_changed)
 	workspace_state.select_objects()
 	top.bind(document)
@@ -2520,6 +2603,10 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 		slope_studio.live_timer.stop()
 	if terrain_tools.live_timer != null:
 		terrain_tools.live_timer.stop()
+	if shader_studio._live_timer != null:
+		shader_studio._live_timer.stop()
+	shader_studio.document = null
+	shader_studio.active_shader_layer_uid = -1
 	slope_studio.document = null
 	slope_studio._initialized = false
 	terrain_tools.document = document
@@ -2530,7 +2617,7 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	scene_tree.sync_visibility_buttons(false, true, false)
 	layers_panel.bind_document(document, 0)
 	_offer_recovered_draft(draft_payload)
-	if workspace_state.center_mode in [WorkspaceState.CenterMode.NODES, WorkspaceState.CenterMode.NEW_MAP, WorkspaceState.CenterMode.SETTINGS]:
+	if workspace_state.center_mode in [WorkspaceState.CenterMode.NODES, WorkspaceState.CenterMode.SHADER_GRAPH, WorkspaceState.CenterMode.NEW_MAP, WorkspaceState.CenterMode.SETTINGS]:
 		set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
 	if workspace_state.left_tab == WorkspaceState.LeftTab.ASSETS:
 		object_browser.begin(document, mod_registry, cur_game, cur_vrv)
@@ -3398,7 +3485,7 @@ func start_place_object(odf: String, team: int, template_view: int, is_native_ne
 		"template_view": template_view,
 		"is_native_new": is_native_new,
 	}
-	if workspace_state.center_mode in [WorkspaceState.CenterMode.NODES, WorkspaceState.CenterMode.NEW_MAP, WorkspaceState.CenterMode.SETTINGS]:
+	if workspace_state.center_mode in [WorkspaceState.CenterMode.NODES, WorkspaceState.CenterMode.SHADER_GRAPH, WorkspaceState.CenterMode.NEW_MAP, WorkspaceState.CenterMode.SETTINGS]:
 		set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
 	workspace_state.set_tool(WorkspaceState.Tool.OBJECT_PLACE)
 	report("Place %s (Team %d): click in 2D or 3D view. Shift+click keeps placing. Esc cancels." % [odf, team])
@@ -4030,6 +4117,28 @@ func open_studio() -> void:
 	workspace_state.set_inspector_context(WorkspaceState.InspectorContext.NODE, true)
 
 
+func _on_document_structure_changed() -> void:
+	if document == null:
+		return
+	layers_panel.refresh()
+	scene_tree.request_rebuild()
+	sync_actions()
+
+
+func open_shader_studio(layer_uid: int = -1) -> void:
+	if document == null:
+		return
+	cancel_all_slider_gestures()
+	clear_incompatible_preview("shader")
+	var terrain := document.package.terrain
+	var sample := last_cursor if last_cursor.x >= 0 else Vector2(terrain.dimensions) * 0.5
+	var center_pt := Vector2i(sample.round()).clamp(Vector2i.ZERO, terrain.dimensions - Vector2i.ONE)
+	shader_studio.begin(document, center_pt, layer_uid)
+	set_center_mode(WorkspaceState.CenterMode.SHADER_GRAPH)
+	workspace_state.set_inspector_context(WorkspaceState.InspectorContext.SHADER_GRAPH, true)
+	sync_actions()
+
+
 func open_terrain_tools() -> void:
 	if document == null:
 		return
@@ -4043,7 +4152,7 @@ func open_terrain_tools() -> void:
 	var sample := last_cursor if last_cursor.x >= 0 else Vector2(terrain.dimensions) * 0.5
 	var anchor_point := Vector2i(sample.round()).clamp(Vector2i.ZERO, terrain.dimensions - Vector2i.ONE)
 	terrain_tools.begin(document, anchor_point, brush_panel.radius_m)
-	if workspace_state.center_mode in [WorkspaceState.CenterMode.NODES, WorkspaceState.CenterMode.NEW_MAP, WorkspaceState.CenterMode.SETTINGS]:
+	if workspace_state.center_mode in [WorkspaceState.CenterMode.NODES, WorkspaceState.CenterMode.SHADER_GRAPH, WorkspaceState.CenterMode.NEW_MAP, WorkspaceState.CenterMode.SETTINGS]:
 		set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
 	workspace_state.set_tool(WorkspaceState.Tool.SHAPE)
 	workspace_state.set_inspector_context(WorkspaceState.InspectorContext.SHAPE, not workspace_state.pinned_inspector)
@@ -4060,7 +4169,7 @@ func open_slope_studio() -> void:
 	cancel_place_object(false)
 	move_path_button.set_pressed_no_signal(false)
 	slope_studio.begin(document, _world_anchor(), slope_studio.document == document and slope_studio._initialized)
-	if workspace_state.center_mode in [WorkspaceState.CenterMode.NODES, WorkspaceState.CenterMode.NEW_MAP, WorkspaceState.CenterMode.SETTINGS]:
+	if workspace_state.center_mode in [WorkspaceState.CenterMode.NODES, WorkspaceState.CenterMode.SHADER_GRAPH, WorkspaceState.CenterMode.NEW_MAP, WorkspaceState.CenterMode.SETTINGS]:
 		set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
 	workspace_state.set_tool(WorkspaceState.Tool.SLOPE)
 	workspace_state.set_inspector_context(WorkspaceState.InspectorContext.SLOPE, not workspace_state.pinned_inspector)
@@ -4570,7 +4679,7 @@ func toggle_water_edit() -> void:
 		return
 	clear_incompatible_preview("water")
 	_water_begin()
-	if workspace_state.center_mode in [WorkspaceState.CenterMode.NODES, WorkspaceState.CenterMode.NEW_MAP, WorkspaceState.CenterMode.SETTINGS]:
+	if workspace_state.center_mode in [WorkspaceState.CenterMode.NODES, WorkspaceState.CenterMode.SHADER_GRAPH, WorkspaceState.CenterMode.NEW_MAP, WorkspaceState.CenterMode.SETTINGS]:
 		set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
 	workspace_state.set_inspector_context(WorkspaceState.InspectorContext.WATER, true)
 	workspace_state.set_tool(WorkspaceState.Tool.WATER_PAINT)

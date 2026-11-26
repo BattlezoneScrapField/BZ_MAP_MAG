@@ -56,6 +56,7 @@ func register_panel(panel_id: String, title: String, control: Control, default_z
 		"id": panel_id,
 		"title": title,
 		"control": control,
+		"home_parent": control.get_parent(),
 		"default_zone": zone,
 		"zone": zone,
 	}
@@ -88,6 +89,10 @@ func move_panel_to_zone(panel_id: String, target_zone: String) -> bool:
 	var rec: Dictionary = panels[panel_id]
 	var ctrl: Control = rec["control"]
 	var host: Control = _zone_hosts.get(target_zone, null)
+	if target_zone == String(rec.get("default_zone", "")):
+		var home: Variant = rec.get("home_parent", null)
+		if home is Control and is_instance_valid(home):
+			host = home as Control
 	if not is_instance_valid(ctrl) or not is_instance_valid(host):
 		return false
 	if ctrl.get_parent() != host:
@@ -171,6 +176,9 @@ func reset_to_default() -> void:
 		panels[pid] = rec
 		if pid != "viewport2d":
 			var host: Control = _zone_hosts.get(def_zone, null)
+			var home: Variant = rec.get("home_parent", null)
+			if home is Control and is_instance_valid(home):
+				host = home as Control
 			var ctrl: Control = rec["control"]
 			if is_instance_valid(ctrl) and is_instance_valid(host) and ctrl.get_parent() != host:
 				if ctrl.get_parent() != null:

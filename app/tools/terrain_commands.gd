@@ -35,6 +35,7 @@ var live_check := CheckBox.new()
 var live_timer := Timer.new()
 var preview_button := Button.new()
 var apply_button := Button.new()
+var keep_layer_button := Button.new()
 var cancel_button := Button.new()
 var _preview_armed := false
 var _rebuilding := false
@@ -100,6 +101,10 @@ func _ready() -> void:
 	apply_button.text = "Apply"
 	apply_button.pressed.connect(apply_terrain)
 	actions.add_child(apply_button)
+	keep_layer_button.text = "Keep as Layer"
+	keep_layer_button.tooltip_text = "Store this VRV shape as a non-destructive Shape Layer (toggle, blend, undo, saved in .bzmag and baked on export)"
+	keep_layer_button.pressed.connect(keep_as_shape_layer)
+	actions.add_child(keep_layer_button)
 	cancel_button.text = "Cancel"
 	cancel_button.pressed.connect(func(): clear_preview(); message.text = "Preview cleared.")
 	actions.add_child(cancel_button)
@@ -245,6 +250,8 @@ func choose_operation(index: int) -> void:
 		node.visible = show_noise
 	preview_button.disabled = index == 1
 	live_check.disabled = index == 1
+	keep_layer_button.visible = index >= 2
+	keep_layer_button.disabled = index < 2
 	if index == 0:
 		message.text = "Plane at terrain cursor (%.0f m brush radius)." % radius_m
 	elif index == 1:
@@ -342,6 +349,25 @@ func apply_terrain() -> void:
 	var text := "Shaped %d height samples." % count if count else "The terrain already matches the selected shape."
 	message.text = text
 	updated.emit(text)
+
+
+func keep_as_shape_layer() -> int:
+	if document == null or operation.selected < 2:
+		return -1
+	live_timer.stop()
+	clear_owned_preview()
+	var op := vrv_op_name(operation.selected)
+	if op.is_empty():
+		return -1
+	var uid := document.add_vrv_shape_layer(op, vrv_params(), vrv_region(), operation.get_item_text(operation.selected))
+	if uid <= 0:
+		message.text = document.error
+		return -1
+	document.preview_shape_layers()
+	var text := "Kept %s as non-destructive Shape Layer #%d (1 undo step)." % [operation.get_item_text(operation.selected), uid]
+	message.text = text
+	updated.emit(text)
+	return uid
 
 
 func clear_owned_preview() -> void:

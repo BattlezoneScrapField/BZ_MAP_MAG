@@ -422,6 +422,7 @@ func save_project(document: Document, target: String) -> bool:
 		"objectGroups": document.object_groups.duplicate(true), "nextGroupUid": document.next_group_uid,
 		"shapeLayers": document.shape_layers_record(), "nextShapeUid": document.next_shape_uid,
 		"shapeGroups": document.shape_groups.duplicate(true), "nextShapeGroupUid": document.next_shape_group_uid,
+		"shaderLayers": document.shader_layers_record(), "nextShaderUid": document.next_shader_uid,
 		"target": {
 			"engineProfile": document.engine_profile,
 			"modProfile": document.mod_profile,
@@ -583,19 +584,22 @@ func export_native(document: Document, target: String) -> bool:
 	var stage := target.get_base_dir().path_join(".bzmag-" + nonce())
 	if DirAccess.make_dir_absolute(stage) != OK:
 		return fail("Could not reserve export staging folder.")
-	# Compose enabled sculpt and color layers into export staging only. The
-	# editable document, its BZMAG layers and its Undo history stay untouched.
+	# Compose enabled sculpt, shape, color and shader layers into export staging only.
+	# The editable document, its BZMAG layers and its Undo history stay untouched.
 	var export_edits := document.export_heights()
 	var export_colors := document.export_colors()
-	var terrain := package.terrain.encode(export_edits, export_colors)
+	var export_tiles := document.export_tiles()
+	var terrain := package.terrain.encode(export_edits, export_colors, export_tiles)
 	var names := PackedStringArray(package.files.keys())
 	if not document.shape_export_error().is_empty():
 		return rollback(stage, names, document.shape_export_error())
+	if not document.shader_export_error().is_empty():
+		return rollback(stage, names, document.shader_export_error())
 	var hashes := {}
 	for name in names:
 		var output := stage.path_join(name)
 		var expected: String = package.files[name]
-		if name == package.terrain_name and (not export_edits.is_empty() or not export_colors.is_empty() or package.terrain.has_material_edits()):
+		if name == package.terrain_name and (not export_edits.is_empty() or not export_colors.is_empty() or not export_tiles.is_empty() or package.terrain.has_material_edits()):
 			if not write_bytes(output, terrain) or FileAccess.get_file_as_bytes(output) != terrain:
 				return rollback(stage, names, "Could not write and verify " + name)
 			expected = FileAccess.get_sha256(output)
@@ -628,9 +632,9 @@ func export_native(document: Document, target: String) -> bool:
 	if not reimport.open(stage.path_join(package.source_path.get_file())) or reimport.files != hashes or reimport.terrain.heights != expected_heights:
 		return rollback(stage, names, "Export re-import failed. " + reimport.error)
 	for layer in [Terrain.Layer.COLOR, Terrain.Layer.TILES]:
-		# Reimport oracle uses composed export colors, not the editable committed
-		# edits: unbaked color layers are present in the TER but absent there.
-		var edits: Dictionary = export_colors if layer == Terrain.Layer.COLOR else package.terrain.material_changes(layer)
+		# Reimport oracle uses composed export colors/tiles, not the editable committed
+		# edits: unbaked color/shader layers are present in the TER but absent there.
+		var edits: Dictionary = export_colors if layer == Terrain.Layer.COLOR else export_tiles
 		for index: int in edits:
 			if reimport.terrain.material_value(layer, index) != edits[index]:
 				return rollback(stage, names, "Modified terrain material did not re-import as edited.")

@@ -25,6 +25,8 @@ signal mask_rect_clear_requested
 signal mask_rect_invert_requested
 signal mask_selection_status(text: String)
 signal preset_prompt_done(result: Variant)
+signal edit_shader_requested(uid: int)
+signal shader_layers_mutated(message: String)
 
 var document: Document
 var selected_index := 0
@@ -72,6 +74,14 @@ var color_mask_gray := CheckBox.new()
 var color_mask_thumb := TextureRect.new()
 var color_rename := LineEdit.new()
 var color_status := Label.new()
+var shader_section: CollapsibleSection
+var shader_list := ItemList.new()
+var shader_add_btn := Button.new()
+var shader_edit_btn := Button.new()
+var shader_toggle_btn := Button.new()
+var shader_del_btn := Button.new()
+var export_effects_section: CollapsibleSection
+var export_effects_label := Label.new()
 var status_label := Label.new()
 var active_grayscale_domain := ""
 ## Selected-mask clipboard payload. Copy is read-only; Paste validates it
@@ -368,6 +378,36 @@ func _ready() -> void:
 	preset_row.add_child(preset_cancel_btn)
 	preset_row.visible = false
 	add_child(preset_row)
+
+	shader_section = CollapsibleSection.new("Shader Layers (Procedural TER Graph)", "shader-layers", true)
+	add_child(shader_section)
+	shader_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shader_list.custom_minimum_size.y = 56
+	shader_list.item_activated.connect(func(idx: int):
+		if document != null and idx >= 0 and idx < document.shader_layers.size():
+			edit_shader_requested.emit(int((document.shader_layers[idx] as Dictionary).get("uid", -1))))
+	shader_section.add_content(shader_list)
+	var shader_ops := HFlowContainer.new()
+	shader_ops.add_theme_constant_override("h_separation", 4)
+	shader_add_btn.text = "+ Shader"
+	shader_add_btn.pressed.connect(_on_shader_add)
+	shader_ops.add_child(shader_add_btn)
+	shader_edit_btn.text = "Edit Shader"
+	shader_edit_btn.pressed.connect(_on_shader_edit)
+	shader_ops.add_child(shader_edit_btn)
+	shader_toggle_btn.text = "Toggle"
+	shader_toggle_btn.pressed.connect(_on_shader_toggle)
+	shader_ops.add_child(shader_toggle_btn)
+	shader_del_btn.text = "− Del"
+	shader_del_btn.pressed.connect(_on_shader_del)
+	shader_ops.add_child(shader_del_btn)
+	shader_section.add_content(shader_ops)
+
+	export_effects_section = CollapsibleSection.new("Export Effects Report", "export-effects", true)
+	add_child(export_effects_section)
+	export_effects_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	export_effects_label.text = "Open a map to inspect native vs editor-only layer export effects."
+	export_effects_section.add_content(export_effects_label)
 
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status_label.text = "Open a map to manage procedural layers."
@@ -1025,6 +1065,7 @@ func refresh(select_idx: int = -1) -> void:
 		color_visible.disabled = true
 		color_opacity.editable = false
 		color_status.text = ""
+		_refresh_shader_and_export_report()
 		status_label.text = "Open a map to manage procedural layers."
 		_rebuilding = false
 		return
@@ -1086,6 +1127,7 @@ func refresh(select_idx: int = -1) -> void:
 		sculpt_status.text = "No sculpt layer. Add one, then use Raise/Lower brush; original TER stays untouched until Sculpt Bake."
 	_refresh_sculpt_list()
 	_refresh_color_list()
+	_refresh_shader_and_export_report()
 	_rebuilding = false
 
 
@@ -1638,3 +1680,82 @@ func _on_color_move(delta: int) -> void:
 		return
 	refresh()
 	color_layers_mutated.emit("Color layer reordered.")
+
+
+func _refresh_shader_and_export_report() -> void:
+	shader_list.clear()
+	if document == null:
+		shader_add_btn.disabled = true
+		shader_edit_btn.disabled = true
+		shader_toggle_btn.disabled = true
+		shader_del_btn.disabled = true
+		export_effects_label.text = "Open a map to inspect native vs editor-only layer export effects."
+		return
+	for i in document.shader_layers.size():
+		var sl: Dictionary = document.shader_layers[i]
+		var on_tag := "[ON]" if bool(sl.get("enabled", true)) else "[OFF]"
+		var pct := int(round(float(sl.get("opacity", 1.0)) * 100.0))
+		shader_list.add_item("%s %s · %d%%" % [on_tag, String(sl.get("name", "Shader")), pct])
+	if shader_list.item_count > 0 and shader_list.get_selected_items().is_empty():
+		shader_list.select(0)
+	var has_sl := not document.shader_layers.is_empty()
+	shader_add_btn.disabled = document.shader_layers.size() >= document.MAX_SHADER_LAYERS
+	shader_edit_btn.disabled = not has_sl
+	shader_toggle_btn.disabled = not has_sl
+	shader_del_btn.disabled = not has_sl
+	var report := document.export_effects_report()
+	if report.is_empty():
+		export_effects_label.text = "No authored layers or edits yet. Native source files stay untouched."
+	else:
+		var lines: PackedStringArray = []
+		for row: Dictionary in report:
+			lines.append("[%s] %s — %s" % [String(row["classification"]), String(row["name"]), String(row["detail"])])
+		export_effects_label.text = "\n".join(lines)
+
+
+func _selected_shader_uid() -> int:
+	if document == null or document.shader_layers.is_empty():
+		return -1
+	var sel := shader_list.get_selected_items()
+	var idx := sel[0] if not sel.is_empty() else 0
+	if idx < 0 or idx >= document.shader_layers.size():
+		return -1
+	return int((document.shader_layers[idx] as Dictionary).get("uid", -1))
+
+
+func _on_shader_add() -> void:
+	if document == null:
+		return
+	var ShaderGraph := preload("res://nodes/shader_graph.gd")
+	var uid := document.add_shader_layer("Terrain Shader %d" % document.next_shader_uid, ShaderGraph.make_default_graph())
+	if uid > 0:
+		refresh()
+		shader_layers_mutated.emit("Added Shader Layer #%d." % uid)
+		edit_shader_requested.emit(uid)
+
+
+func _on_shader_edit() -> void:
+	var uid := _selected_shader_uid()
+	if uid > 0:
+		edit_shader_requested.emit(uid)
+
+
+func _on_shader_toggle() -> void:
+	if document == null:
+		return
+	var uid := _selected_shader_uid()
+	if uid <= 0:
+		return
+	var rec := document.shader_layer_by_uid(uid)
+	if not rec.is_empty() and document.set_shader_layer_enabled(uid, not bool(rec.get("enabled", true))):
+		refresh()
+		shader_layers_mutated.emit("Toggled Shader Layer #%d." % uid)
+
+
+func _on_shader_del() -> void:
+	if document == null:
+		return
+	var uid := _selected_shader_uid()
+	if uid > 0 and document.remove_shader_layer(uid):
+		refresh()
+		shader_layers_mutated.emit("Removed Shader Layer #%d." % uid)

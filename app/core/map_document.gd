@@ -11,6 +11,7 @@ const SkyEnv := preload("res://formats/sky_env.gd")
 const Sculpt := preload("res://core/sculpt_layers.gd")
 const ColorLayers := preload("res://core/color_layers.gd")
 const ShapeLayers := preload("res://core/shape_layers.gd")
+const ShaderGraph := preload("res://nodes/shader_graph.gd")
 const MaskClipboard := preload("res://core/mask_clipboard.gd")
 const SlopeShapes := preload("res://core/slope_shapes.gd")
 const VrvShapes := preload("res://core/vrv_shapes.gd")
@@ -29,6 +30,7 @@ signal object_moved(view_index: int)
 signal objects_changed
 signal object_groups_changed
 signal shape_layers_changed
+signal shader_layers_changed
 signal water_changed
 signal profile_changed
 signal environment_changed
@@ -79,6 +81,14 @@ var shape_groups: Array[Dictionary] = []
 var next_shape_group_uid := 1
 var shape_solo_uid := 0
 var _shape_export_error := ""
+# Non-destructive Procedural Terrain Shader Graph layers (SAIHANDOFF-2 W9: R21).
+const MAX_SHADER_LAYERS := 16
+var shader_layers: Array = []
+var next_shader_uid := 1
+var shader_revision := 0
+var _shader_export_error := ""
+var _shader_compose_cache_key := ""
+var _shader_compose_cache: Dictionary = {}
 # View indices are resolved through a cached list of surviving base objects. Rebuilding
 # that list per lookup made every object query O(N) and every marker pass O(N^2);
 # the cache is invalidated by every removal-set mutation (see _invalidate_object_views).
@@ -534,6 +544,8 @@ func open(path: String) -> bool:
 		if not read_shape_layers(saved.get("shapeLayers", []), saved.get("nextShapeUid", 1)):
 			return false
 		if not read_shape_groups(saved.get("shapeGroups", []), saved.get("nextShapeGroupUid", 1)):
+			return false
+		if not read_shader_layers(saved.get("shaderLayers", []), saved.get("nextShaderUid", 1)):
 			return false
 		if not read_water_edits(saved.get("waterEdits", {})):
 			return false
@@ -1634,12 +1646,30 @@ func color_dab(point: Vector2, radius_m: float, value: int, shape := BrushShape.
 
 
 ## Final RGB words for native export: committed native edits composited with
-## every enabled color layer. Export staging uses this without mutating
-## Terrain.color_edits, so the editable document keeps its native RGB history.
+## every enabled color layer and enabled shader layer Tier B OutputColor. Export
+## staging uses this without mutating Terrain.color_edits.
 func export_colors() -> Dictionary:
 	if package == null:
 		return {}
-	return ColorLayers.compose_all(package.terrain, color_layers, package.terrain.color_edits)
+	var composed := ColorLayers.compose_all(package.terrain, color_layers, package.terrain.color_edits)
+	var shader_out := _compose_shader_layers()
+	var s_colors: Dictionary = shader_out.get("colors", {})
+	for idx_v in s_colors:
+		composed[int(idx_v)] = int(s_colors[idx_v])
+	return composed
+
+
+## Final block tile words for native export: committed tile edits overlaid with
+## enabled shader layer Tier B OutputTile results.
+func export_tiles() -> Dictionary:
+	if package == null:
+		return {}
+	var composed := package.terrain.tile_edits.duplicate()
+	var shader_out := _compose_shader_layers()
+	var s_tiles: Dictionary = shader_out.get("tiles", {})
+	for block_v in s_tiles:
+		composed[int(block_v)] = int(s_tiles[block_v])
+	return composed
 
 
 # --- Non-destructive sculpt layers -------------------------------------------
@@ -2438,23 +2468,102 @@ func sculpt_preview() -> bool:
 ## untouched; a composition error is reported through shape_export_error().
 func export_heights() -> Dictionary:
 	_shape_export_error = ""
+	_shader_export_error = ""
 	var result := edits.duplicate()
+	var limit := minf(MAX_EDITOR_ABS_HEIGHT, package.granularity * 32000.0)
 	if not sculpt_layers.is_empty():
-		var limit := minf(MAX_EDITOR_ABS_HEIGHT, package.granularity * 32000.0)
 		var values := Sculpt.compose(base_heights, sculpt_layers, limit, edits)
 		for index: int in values:
 			result[index] = values[index]
-	if shape_layers.is_empty():
-		return result
-	var limit := minf(MAX_EDITOR_ABS_HEIGHT, package.granularity * 32000.0)
-	var baseline := shape_baseline()
-	var composed := ShapeLayers.compose(shape_layers, package.terrain.dimensions, package.terrain.origin, baseline, limit)
-	if not String(composed.get("error", "")).is_empty():
-		_shape_export_error = String(composed["error"])
-		return result
-	for index: int in composed["values"]:
-		result[index] = composed["values"][index]
+	if not shape_layers.is_empty():
+		var baseline := shape_baseline()
+		var composed := ShapeLayers.compose(shape_layers, package.terrain.dimensions, package.terrain.origin, baseline, limit, package.granularity)
+		if not String(composed.get("error", "")).is_empty():
+			_shape_export_error = String(composed["error"])
+			return result
+		for index: int in composed["values"]:
+			result[index] = composed["values"][index]
+	if not shader_layers.is_empty():
+		var shader_out := _compose_shader_layers()
+		if not _shader_export_error.is_empty():
+			return result
+		var s_heights: Dictionary = shader_out.get("heights", {})
+		for idx_v in s_heights:
+			var index := int(idx_v)
+			if index < 0 or index >= base_heights.size():
+				continue
+			var cur_h := float(result.get(index, base_heights[index]))
+			var next_h := snappedf(cur_h + float(s_heights[idx_v]), package.granularity)
+			if not is_finite(next_h) or absf(next_h) > limit:
+				_shader_export_error = "Shader layer height delta exceeds terrain height range."
+				return result
+			result[index] = next_h
 	return result
+
+
+func shader_export_error() -> String:
+	return _shader_export_error
+
+
+func _compose_shader_layers() -> Dictionary:
+	_shader_export_error = ""
+	var out_heights := {}
+	var out_colors := {}
+	var out_tiles := {}
+	if package == null or package.terrain == null or shader_layers.is_empty():
+		return {"heights": out_heights, "colors": out_colors, "tiles": out_tiles}
+	var any_enabled := false
+	for item_v in shader_layers:
+		if item_v is Dictionary and bool((item_v as Dictionary).get("enabled", true)) and float((item_v as Dictionary).get("opacity", 1.0)) > 0.0:
+			any_enabled = true
+			break
+	if not any_enabled:
+		return {"heights": out_heights, "colors": out_colors, "tiles": out_tiles}
+	var terrain := package.terrain
+	var cache_key := "%d:%d:%d" % [document_id, shader_revision, edit_revision]
+	if _shader_compose_cache_key == cache_key and not _shader_compose_cache.is_empty():
+		return _shader_compose_cache
+	var full := Rect2i(Vector2i.ZERO, terrain.dimensions)
+	var runner := ShaderGraph.new()
+	for item_v in shader_layers:
+		if not item_v is Dictionary:
+			continue
+		var item: Dictionary = item_v
+		if not bool(item.get("enabled", true)):
+			continue
+		var opacity := clampf(float(item.get("opacity", 1.0)), 0.0, 1.0)
+		if opacity <= 0.0:
+			continue
+		var res := runner.evaluate_region(item.get("graph", {}) as Dictionary, terrain, full, "")
+		if not bool(res.get("ok", false)):
+			_shader_export_error = "Shader layer '%s': %s" % [String(item.get("name", "Shader")), String(res.get("error", "evaluation failed"))]
+			return {"heights": {}, "colors": {}, "tiles": {}}
+		for idx_v in res.get("heights", {}):
+			var idx := int(idx_v)
+			out_heights[idx] = float(out_heights.get(idx, 0.0)) + float(res["heights"][idx_v]) * opacity
+		for idx_v in res.get("colors", {}):
+			var idx := int(idx_v)
+			var src_rgb := int(res["colors"][idx_v])
+			if opacity >= 0.999:
+				out_colors[idx] = src_rgb
+			else:
+				var dst_rgb := int(out_colors.get(idx, terrain.committed_material_value(Terrain.Layer.COLOR, idx)))
+				var dr := float((dst_rgb >> 16) & 255)
+				var dg := float((dst_rgb >> 8) & 255)
+				var db := float(dst_rgb & 255)
+				var sr := float((src_rgb >> 16) & 255)
+				var sg := float((src_rgb >> 8) & 255)
+				var sb := float(src_rgb & 255)
+				var rr := clampi(int(round(lerpf(dr, sr, opacity))), 0, 255)
+				var rg := clampi(int(round(lerpf(dg, sg, opacity))), 0, 255)
+				var rb := clampi(int(round(lerpf(db, sb, opacity))), 0, 255)
+				out_colors[idx] = (rr << 16) | (rg << 8) | rb
+		for blk_v in res.get("tiles", {}):
+			out_tiles[int(blk_v)] = int(res["tiles"][blk_v])
+	var composed := {"heights": out_heights, "colors": out_colors, "tiles": out_tiles}
+	_shader_compose_cache_key = cache_key
+	_shader_compose_cache = composed
+	return composed
 
 
 func shape_export_error() -> String:
@@ -2543,6 +2652,24 @@ func add_shape_layer(params: Dictionary, batch: Dictionary, name: String = "") -
 	var error := ShapeLayers.validate_layer(candidate)
 	if not error.is_empty():
 		fail(error)
+		return -1
+	var next := _shape_snapshot()
+	next.append(candidate)
+	_commit_shape_layers(next, next_shape_uid + 1)
+	return int(candidate["uid"])
+
+
+func add_vrv_shape_layer(op: String, params: Dictionary, region: Rect2i = Rect2i(), name: String = "") -> int:
+	if package == null or has_active_edit_gesture():
+		fail("Finish the current edit gesture before adding a VRV shape layer.")
+		return -1
+	if shape_layers.size() >= ShapeLayers.MAX_LAYERS:
+		fail("Too many shape layers.")
+		return -1
+	var candidate := ShapeLayers.normalize(ShapeLayers.vrv_layer(next_shape_uid, op, params, region, name))
+	var err := ShapeLayers.validate_layer(candidate)
+	if not err.is_empty():
+		fail(err)
 		return -1
 	var next := _shape_snapshot()
 	next.append(candidate)
@@ -2689,7 +2816,7 @@ func preview_shape_layers() -> bool:
 		for item: Dictionary in shape_layers:
 			if int(item.get("uid", 0)) == shape_solo_uid:
 				active.append(item)
-	var composed := ShapeLayers.compose(active, package.terrain.dimensions, package.terrain.origin, baseline, limit)
+	var composed := ShapeLayers.compose(active, package.terrain.dimensions, package.terrain.origin, baseline, limit, package.granularity)
 	if not String(composed.get("error", "")).is_empty():
 		return fail(String(composed["error"]))
 	var values: Dictionary = composed["values"]
@@ -2767,6 +2894,345 @@ func read_shape_layers(raw_layers: Variant, raw_next_uid: Variant) -> bool:
 	shape_revision += 1
 	shape_layers_changed.emit()
 	return true
+
+
+# --- Non-destructive Procedural Terrain Shader Graph Layers (W9: R21) ---------
+
+func _shader_snapshot() -> Array:
+	var out: Array = []
+	for item in shader_layers:
+		if item is Dictionary:
+			out.append((item as Dictionary).duplicate(true))
+	return out
+
+
+func _apply_shader_layers(state: Array) -> void:
+	shader_layers = []
+	for item in state:
+		if item is Dictionary:
+			shader_layers.append((item as Dictionary).duplicate(true))
+	shader_revision += 1
+	shader_layers_changed.emit()
+
+
+func _commit_shader_layers(state: Array, next_uid: int) -> void:
+	var before := _shader_snapshot()
+	var after: Array = []
+	for item in state:
+		after.append((item as Dictionary).duplicate(true))
+	var before_uid := next_shader_uid
+	_apply_shader_layers(after)
+	next_shader_uid = next_uid
+	push_history({
+		"shader_layers": {
+			"before": before,
+			"after": after.duplicate(true),
+			"uid_before": before_uid,
+			"uid_after": next_uid,
+		},
+	})
+
+
+func shader_layer_index(uid: int) -> int:
+	for index in shader_layers.size():
+		if int((shader_layers[index] as Dictionary).get("uid", 0)) == uid:
+			return index
+	return -1
+
+
+func shader_layer_by_uid(uid: int) -> Dictionary:
+	var index := shader_layer_index(uid)
+	return shader_layers[index] if index >= 0 else {}
+
+
+func add_shader_layer(name: String, graph_dict: Dictionary) -> int:
+	if package == null or has_active_edit_gesture():
+		fail("Finish the current edit gesture before adding a shader layer.")
+		return -1
+	if shader_layers.size() >= MAX_SHADER_LAYERS:
+		fail("Too many shader layers (max %d)." % MAX_SHADER_LAYERS)
+		return -1
+	var validator := ShaderGraph.new()
+	if not validator.validate_graph(graph_dict):
+		fail(validator.error)
+		return -1
+	var clean_name := name.strip_edges()
+	if clean_name.is_empty():
+		clean_name = "Terrain Shader %d" % next_shader_uid
+	if not ShapeLayers.valid_name(clean_name):
+		fail("Shader layer names are printable ASCII, 1-64 characters.")
+		return -1
+	var uid := next_shader_uid
+	var rec := {
+		"uid": uid,
+		"name": clean_name,
+		"enabled": true,
+		"opacity": 1.0,
+		"graph": ShaderGraph.serialize_graph(graph_dict),
+	}
+	var next := _shader_snapshot()
+	next.append(rec)
+	_commit_shader_layers(next, uid + 1)
+	return uid
+
+
+func update_shader_layer_graph(uid: int, graph_dict: Dictionary) -> bool:
+	var index := shader_layer_index(uid)
+	if index < 0:
+		return fail("Choose an existing shader layer.")
+	var validator := ShaderGraph.new()
+	if not validator.validate_graph(graph_dict):
+		return fail(validator.error)
+	var next := _shader_snapshot()
+	next[index]["graph"] = ShaderGraph.serialize_graph(graph_dict)
+	_commit_shader_layers(next, next_shader_uid)
+	return true
+
+
+func rename_shader_layer(uid: int, name: String) -> bool:
+	var index := shader_layer_index(uid)
+	if index < 0:
+		return fail("Choose an existing shader layer.")
+	if not ShapeLayers.valid_name(name):
+		return fail("Shader layer names are printable ASCII, 1-64 characters.")
+	var trimmed := name.strip_edges()
+	if String(shader_layers[index].get("name", "")) == trimmed:
+		return true
+	var next := _shader_snapshot()
+	next[index]["name"] = trimmed
+	_commit_shader_layers(next, next_shader_uid)
+	return true
+
+
+func remove_shader_layer(uid: int) -> bool:
+	var index := shader_layer_index(uid)
+	if index < 0:
+		return fail("Choose an existing shader layer.")
+	var next := _shader_snapshot()
+	next.remove_at(index)
+	_commit_shader_layers(next, next_shader_uid)
+	return true
+
+
+func set_shader_layer_enabled(uid: int, enabled: bool) -> bool:
+	var index := shader_layer_index(uid)
+	if index < 0:
+		return fail("Choose an existing shader layer.")
+	if bool(shader_layers[index].get("enabled", true)) == enabled:
+		return true
+	var next := _shader_snapshot()
+	next[index]["enabled"] = enabled
+	_commit_shader_layers(next, next_shader_uid)
+	return true
+
+
+func set_shader_layer_opacity(uid: int, opacity: float) -> bool:
+	var index := shader_layer_index(uid)
+	if index < 0:
+		return fail("Choose an existing shader layer.")
+	if not is_finite(opacity) or opacity < 0.0 or opacity > 1.0:
+		return fail("Shader layer opacity must be between 0 and 1.")
+	if is_equal_approx(float(shader_layers[index].get("opacity", 1.0)), opacity):
+		return true
+	var next := _shader_snapshot()
+	next[index]["opacity"] = opacity
+	_commit_shader_layers(next, next_shader_uid)
+	return true
+
+
+func reorder_shader_layer(uid: int, delta: int) -> bool:
+	var index := shader_layer_index(uid)
+	if index < 0:
+		return fail("Choose an existing shader layer.")
+	var target := clampi(index + delta, 0, shader_layers.size() - 1)
+	if target == index:
+		return true
+	var next := _shader_snapshot()
+	var rec: Dictionary = next[index]
+	next.remove_at(index)
+	next.insert(target, rec)
+	_commit_shader_layers(next, next_shader_uid)
+	return true
+
+
+func shader_layers_record() -> Array:
+	var out: Array = []
+	for item_v in shader_layers:
+		if item_v is Dictionary:
+			var item: Dictionary = item_v
+			out.append({
+				"uid": int(item.get("uid", 0)),
+				"name": String(item.get("name", "")),
+				"enabled": bool(item.get("enabled", true)),
+				"opacity": float(item.get("opacity", 1.0)),
+				"graph": ShaderGraph.serialize_graph(item.get("graph", {}) as Dictionary),
+			})
+	return out
+
+
+func read_shader_layers(raw_layers: Variant, raw_next_uid: Variant) -> bool:
+	var loaded: Array = []
+	var seen := {}
+	if raw_layers != null:
+		if not raw_layers is Array or (raw_layers as Array).size() > MAX_SHADER_LAYERS:
+			return fail("Invalid project shader layers.")
+		var validator := ShaderGraph.new()
+		for item in (raw_layers as Array):
+			if not item is Dictionary:
+				return fail("Invalid project shader layer record.")
+			var d: Dictionary = item
+			var uid := int(d.get("uid", 0))
+			if uid <= 0 or seen.has(uid):
+				return fail("Invalid or duplicate shader layer identity.")
+			seen[uid] = true
+			var lname := String(d.get("name", "")).strip_edges()
+			if not ShapeLayers.valid_name(lname):
+				return fail("Invalid shader layer name.")
+			var op := float(d.get("opacity", 1.0))
+			if not is_finite(op) or op < 0.0 or op > 1.0:
+				return fail("Invalid shader layer opacity.")
+			var g := ShaderGraph.deserialize_graph(d.get("graph", {}))
+			if g.is_empty() or not validator.validate_graph(g):
+				return fail("Invalid shader layer graph: " + validator.error)
+			loaded.append({
+				"uid": uid,
+				"name": lname,
+				"enabled": bool(d.get("enabled", true)),
+				"opacity": op,
+				"graph": g,
+			})
+	var next_uid := 1
+	for item: Dictionary in loaded:
+		next_uid = maxi(next_uid, int(item["uid"]) + 1)
+	if raw_next_uid != null and (raw_next_uid is int or raw_next_uid is float) and is_finite(float(raw_next_uid)):
+		var cand := int(float(raw_next_uid))
+		if cand <= 0 or float(cand) != float(raw_next_uid):
+			return fail("Invalid project next shader layer identity.")
+		next_uid = maxi(next_uid, cand)
+	shader_layers = loaded
+	next_shader_uid = next_uid
+	shader_revision += 1
+	shader_layers_changed.emit()
+	return true
+
+
+## Honest per-domain export capability report: distinguishes layers that bake into
+## native TER/BZN/WAT/SKY from strictly editor-only organizational or preview data.
+func export_effects_report() -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	if package == null:
+		return rows
+	for sc_v in sculpt_layers:
+		var sc: Dictionary = sc_v
+		var on := bool(sc.get("enabled", true))
+		rows.append({
+			"domain": "sculpt_layer",
+			"uid": int(sc.get("uid", 0)),
+			"name": String(sc.get("name", "Sculpt")),
+			"enabled": on,
+			"classification": "BAKED_TO_TER" if on else "EDITOR_ONLY",
+			"native_file": package.terrain_name if on else "",
+			"detail": "Composes %d height delta(s) at %d%% into TER v5 on export." % [(sc.get("deltas", {}) as Dictionary).size(), int(round(float(sc.get("opacity", 1.0)) * 100.0))] if on else "Muted: stored in .bzmag only, omitted from native TER.",
+		})
+	for cl_v in color_layers:
+		var cl: Dictionary = cl_v
+		var on := bool(cl.get("enabled", true))
+		rows.append({
+			"domain": "color_layer",
+			"uid": int(cl.get("uid", 0)),
+			"name": String(cl.get("name", "Color")),
+			"enabled": on,
+			"classification": "BAKED_TO_TER" if on else "EDITOR_ONLY",
+			"native_file": package.terrain_name if on else "",
+			"detail": "Composes %d RGB sample(s) at %d%% into TER v5 vertex color." % [(cl.get("samples", {}) as Dictionary).size(), int(round(float(cl.get("opacity", 1.0)) * 100.0))] if on else "Muted: stored in .bzmag only, omitted from native TER.",
+		})
+	for sh_v in shape_layers:
+		var sh: Dictionary = sh_v
+		var on := bool(sh.get("enabled", true))
+		var kind_lbl := "VRV Shape" if ShapeLayers.is_vrv_layer(sh) else "Slope Shape"
+		rows.append({
+			"domain": "shape_layer",
+			"uid": int(sh.get("uid", 0)),
+			"name": String(sh.get("name", "Shape")),
+			"enabled": on,
+			"classification": "BAKED_TO_TER" if on else "EDITOR_ONLY",
+			"native_file": package.terrain_name if on else "",
+			"detail": "%s (%s · %d%%) composes into TER v5 heights on export." % [kind_lbl, String(sh.get("blend", "add")), int(round(float(sh.get("opacity", 1.0)) * 100.0))] if on else "Muted: stored in .bzmag only, omitted from native TER.",
+		})
+	for sg_v in shader_layers:
+		var sg: Dictionary = sg_v
+		var on := bool(sg.get("enabled", true))
+		var g: Dictionary = sg.get("graph", {}) as Dictionary
+		var native_outs: Array[String] = []
+		var has_preview_only := false
+		for n_v in g.get("nodes", []):
+			if n_v is Dictionary:
+				var nt := String((n_v as Dictionary).get("type", ""))
+				if nt in ["OutputColor", "OutputTile", "OutputHeightDelta"]:
+					native_outs.append(nt)
+				elif nt == "OutputShaderPreview":
+					has_preview_only = true
+		var bakes := on and not native_outs.is_empty() and float(sg.get("opacity", 1.0)) > 0.0
+		rows.append({
+			"domain": "shader_layer",
+			"uid": int(sg.get("uid", 0)),
+			"name": String(sg.get("name", "Shader")),
+			"enabled": on,
+			"classification": "BAKED_TO_TER" if bakes else "EDITOR_ONLY",
+			"native_file": package.terrain_name if bakes else "",
+			"detail": ("Tier B bakes %s to TER v5%s." % [", ".join(native_outs), " (OutputShaderPreview stays editor-only)" if has_preview_only else ""]) if bakes else ("Tier A Editor-Only preview (never alters native TER)." if on else "Muted shader layer (.bzmag only)."),
+		})
+	if not object_groups.is_empty():
+		rows.append({
+			"domain": "object_groups",
+			"uid": 0,
+			"name": "Object Logical Groups (%d)" % object_groups.size(),
+			"enabled": true,
+			"classification": "EDITOR_ONLY",
+			"native_file": "",
+			"detail": "Editor-only organization/visibility in .bzmag; zero synthetic BZN pointers exported.",
+		})
+	if not shape_groups.is_empty():
+		rows.append({
+			"domain": "shape_groups",
+			"uid": 0,
+			"name": "Shape Logical Groups (%d)" % shape_groups.size(),
+			"enabled": true,
+			"classification": "EDITOR_ONLY",
+			"native_file": "",
+			"detail": "Editor-only grouping in .bzmag; does not alter native TER encoding.",
+		})
+	if has_water_file_edits():
+		rows.append({
+			"domain": "water",
+			"uid": 0,
+			"name": "Water Edits",
+			"enabled": true,
+			"classification": "NATIVE_WAT",
+			"native_file": package.water_name,
+			"detail": "Native WAT v5 coverage/elevation edits written and reimported.",
+		})
+	if has_environment_edits():
+		rows.append({
+			"domain": "environment",
+			"uid": 0,
+			"name": "Environment / .SKY Edits",
+			"enabled": true,
+			"classification": "NATIVE_SKY" if can_edit_environment() else "EDITOR_ONLY",
+			"native_file": package.sky_name if can_edit_environment() else "",
+			"detail": "Native 1YKS .SKY edits written and reimported." if can_edit_environment() else "Read-only .SKY; preview only.",
+		})
+	if not path_edits.is_empty() or has_object_file_edits() or has_mission_dll_edit():
+		rows.append({
+			"domain": "mission_bzn",
+			"uid": 0,
+			"name": "Mission Objects / Paths / DLL",
+			"enabled": true,
+			"classification": "NATIVE_BZN",
+			"native_file": package.bzn_name,
+			"detail": "Native BZN %d binary patch written and reimported." % package.bzn_version,
+		})
+	return rows
 
 
 # --- Shape-layer logical groups and Solo preview -----------------------------
@@ -3451,6 +3917,20 @@ func push_history(change: Dictionary) -> void:
 	elif change.has("shape_before") and change.has("shape_after"):
 		entry["before"] = (change["shape_before"] as Array).duplicate(true)
 		entry["after"] = (change["shape_after"] as Array).duplicate(true)
+	elif change.has("shader_layers"):
+		var shader_payload: Dictionary = change["shader_layers"]
+		entry["before"] = (shader_payload.get("before", []) as Array).duplicate(true)
+		entry["after"] = (shader_payload.get("after", []) as Array).duplicate(true)
+	elif change.has("sculpt") and change.get("before", null) is Array and change.get("after", null) is Array:
+		entry["before"] = (change["before"] as Array).duplicate(true)
+		entry["after"] = (change["after"] as Array).duplicate(true)
+	elif change.has("color") and change.get("before", null) is Array and change.get("after", null) is Array:
+		entry["before"] = (change["before"] as Array).duplicate(true)
+		entry["after"] = (change["after"] as Array).duplicate(true)
+	elif change.has("object_groups"):
+		var og_payload: Dictionary = change["object_groups"]
+		entry["before"] = (og_payload.get("before", []) as Array).duplicate(true)
+		entry["after"] = (og_payload.get("after", []) as Array).duplicate(true)
 	history_journal.append(entry)
 	_history_next_id += 1
 	while history_journal.size() > HISTORY_JOURNAL_LIMIT:
@@ -3460,6 +3940,8 @@ func push_history(change: Dictionary) -> void:
 func _history_domain(change: Dictionary) -> String:
 	if change.has("shape_layers") or change.has("shape_before"):
 		return "shape_layer"
+	if change.has("shader_layers"):
+		return "shader_layer"
 	if change.has("sculpt") or change.has("sculpt_before"):
 		return "sculpt_layer"
 	if change.has("color"):
@@ -3490,6 +3972,17 @@ func _history_layer_uid(change: Dictionary) -> int:
 	if change.has("shape_before") and change.has("shape_after"):
 		var touched := _changed_layer_uids(change["shape_before"], change["shape_after"])
 		return int(touched[0]) if touched.size() == 1 else 0
+	if change.has("shader_layers"):
+		var payload: Dictionary = change["shader_layers"]
+		var touched := _changed_layer_uids(payload.get("before", []), payload.get("after", []))
+		return int(touched[0]) if touched.size() == 1 else 0
+	if change.has("object_groups"):
+		var payload: Dictionary = change["object_groups"]
+		var touched := _changed_layer_uids(payload.get("before", []), payload.get("after", []))
+		return int(touched[0]) if touched.size() == 1 else 0
+	if change.has("sculpt") and change.get("before", null) is Array and change.get("after", null) is Array:
+		var touched := _changed_layer_uids(change["before"] as Array, change["after"] as Array)
+		return int(touched[0]) if touched.size() == 1 else 0
 	if change.has("sculpt") or change.has("sculpt_before"):
 		var key_before := "active_before" if change.has("active_before") else "sculpt_before_uid"
 		var key_after := "active_after" if change.has("active_after") else "sculpt_after_uid"
@@ -3498,6 +3991,9 @@ func _history_layer_uid(change: Dictionary) -> int:
 		if uid_before == uid_after:
 			return uid_before if uid_before > 0 else 0
 		return 0
+	if change.has("color") and change.get("before", null) is Array and change.get("after", null) is Array:
+		var touched := _changed_layer_uids(change["before"] as Array, change["after"] as Array)
+		return int(touched[0]) if touched.size() == 1 else 0
 	if change.has("color"):
 		var uid_before := int(change.get("active_before", -1))
 		var uid_after := int(change.get("active_after", -1))
@@ -3632,6 +4128,138 @@ func revert_shape_history(entry_id: int) -> bool:
 	return true
 
 
+## Generalized cross-domain dependency-safe local reversal (W8.5: R22).
+## Supports shape_layer, shader_layer, sculpt_layer, color_layer, and layer_group.
+## Always creates a compensating head transaction; refuses conservatively whenever
+## a later transaction on the same domain/layer or a stack-wide edit depends on it.
+func can_revert_history(entry_id: int) -> Dictionary:
+	var index := -1
+	for i in history_journal.size():
+		if int(history_journal[i].get("id", -1)) == entry_id:
+			index = i
+			break
+	if index < 0:
+		return {"ok": false, "reason": "Unknown history entry."}
+	var entry: Dictionary = history_journal[index]
+	var dom := String(entry.get("domain", ""))
+	if dom == "shape_layer":
+		return can_revert_shape_history(entry_id)
+	if not (dom in ["shader_layer", "sculpt_layer", "color_layer", "layer_group"]):
+		return {"ok": false, "reason": "Domain '%s' requires global Undo." % dom}
+	var uid := int(entry.get("layer_uid", 0))
+	if uid <= 0:
+		return {"ok": false, "reason": "This is a stack-wide %s change; use global Undo." % dom}
+	if not entry.has("before") or not entry.has("after"):
+		return {"ok": false, "reason": "This transaction has no stored reversal payload."}
+	for i in range(index + 1, history_journal.size()):
+		var later: Dictionary = history_journal[i]
+		if String(later.get("domain", "")) != dom:
+			continue
+		var later_uid := int(later.get("layer_uid", 0))
+		if later_uid == uid or later_uid == 0:
+			return {"ok": false, "reason": "A later %s transaction depends on this change (#%d). Use global Undo." % [dom, int(later.get("id", 0))]}
+	var before_rec := _shape_record_by_uid(entry["before"] as Array, uid)
+	var after_rec := _shape_record_by_uid(entry["after"] as Array, uid)
+	if before_rec.is_empty() and after_rec.is_empty():
+		return {"ok": false, "reason": "This transaction does not identify one layer."}
+	var current_stack: Array = []
+	match dom:
+		"shader_layer":
+			current_stack = shader_layers
+		"sculpt_layer":
+			current_stack = sculpt_layers
+		"color_layer":
+			current_stack = color_layers
+		"layer_group":
+			current_stack = object_groups
+	var cur := _shape_record_by_uid(current_stack, uid)
+	if before_rec.is_empty() and cur.is_empty():
+		return {"ok": true, "reason": "already applied"}
+	if not before_rec.is_empty() and cur == before_rec:
+		return {"ok": true, "reason": "already applied"}
+	return {"ok": true, "reason": ""}
+
+
+func revert_history_entry(entry_id: int) -> bool:
+	var verdict := can_revert_history(entry_id)
+	if not bool(verdict.get("ok", false)):
+		return fail(String(verdict.get("reason", "This history entry cannot be reverted locally.")))
+	if String(verdict.get("reason", "")) == "already applied":
+		return true
+	var entry := {}
+	for item: Dictionary in history_journal:
+		if int(item.get("id", -1)) == entry_id:
+			entry = item
+			break
+	if entry.is_empty():
+		return fail("Unknown history entry.")
+	var dom := String(entry.get("domain", ""))
+	if dom == "shape_layer":
+		return revert_shape_history(entry_id)
+	var uid := int(entry.get("layer_uid", 0))
+	var before: Array = entry.get("before", [])
+	var before_rec := _shape_record_by_uid(before, uid)
+	var insert_at := _shape_record_index(before, uid)
+	match dom:
+		"shader_layer":
+			var next := _shader_snapshot()
+			var cur_i := shader_layer_index(uid)
+			if before_rec.is_empty():
+				if cur_i >= 0:
+					next.remove_at(cur_i)
+			elif cur_i >= 0:
+				next[cur_i] = before_rec.duplicate(true)
+			else:
+				next.insert(clampi(insert_at, 0, next.size()), before_rec.duplicate(true))
+			_commit_shader_layers(next, next_shader_uid)
+			return true
+		"sculpt_layer":
+			var next := _sculpt_snapshot()
+			var cur_i := sculpt_index_by_uid(uid)
+			if before_rec.is_empty():
+				if cur_i >= 0:
+					next.remove_at(cur_i)
+			elif cur_i >= 0:
+				next[cur_i] = Sculpt.normalize(before_rec)
+			else:
+				next.insert(clampi(insert_at, 0, next.size()), Sculpt.normalize(before_rec))
+			var next_active := active_sculpt_uid
+			if next.is_empty():
+				next_active = -1
+			elif sculpt_index_by_uid(next_active) < 0:
+				next_active = int((next[0] as Dictionary)["uid"])
+			return _commit_sculpt_layers(next, next_active)
+		"color_layer":
+			var next := _color_snapshot()
+			var cur_i := color_index_by_uid(uid)
+			if before_rec.is_empty():
+				if cur_i >= 0:
+					next.remove_at(cur_i)
+			elif cur_i >= 0:
+				next[cur_i] = ColorLayers.normalize(before_rec)
+			else:
+				next.insert(clampi(insert_at, 0, next.size()), ColorLayers.normalize(before_rec))
+			var next_active := active_color_uid
+			if next.is_empty():
+				next_active = -1
+			elif color_index_by_uid(next_active) < 0:
+				next_active = int((next[0] as Dictionary)["uid"])
+			return _commit_color_layers(next, next_active)
+		"layer_group":
+			var next := _duplicate_object_groups()
+			var cur_i := object_group_index(uid)
+			if before_rec.is_empty():
+				if cur_i >= 0:
+					next.remove_at(cur_i)
+			elif cur_i >= 0:
+				next[cur_i] = before_rec.duplicate(true)
+			else:
+				next.insert(clampi(insert_at, 0, next.size()), before_rec.duplicate(true))
+			_commit_object_groups(next, next_group_uid)
+			return true
+	return fail("Unsupported reversal domain.")
+
+
 func apply_history(change: Dictionary, direction: String) -> void:
 	edit_revision += 1
 	if change.has("path"):
@@ -3667,6 +4295,11 @@ func apply_history(change: Dictionary, direction: String) -> void:
 		_apply_shape_layers(shape_payload.get(direction, []))
 		if shape_payload.has("uid_" + direction):
 			next_shape_uid = int(shape_payload["uid_" + direction])
+	elif change.has("shader_layers"):
+		var shader_payload: Dictionary = change["shader_layers"]
+		_apply_shader_layers(shader_payload.get(direction, []))
+		if shader_payload.has("uid_" + direction):
+			next_shader_uid = int(shader_payload["uid_" + direction])
 	elif change.has("shape_groups"):
 		var group_payload: Dictionary = change["shape_groups"]
 		shape_groups.clear()
