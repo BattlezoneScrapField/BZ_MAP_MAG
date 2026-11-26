@@ -499,10 +499,12 @@ func deserialize(data: Variant) -> bool:
 				floating_rects[String(pid_v)] = Rect2i(int(arr[0]), int(arr[1]), int(arr[2]), int(arr[3]))
 	var pzones: Variant = d.get("panel_zones", {})
 	if pzones is Dictionary:
-		for pid_v in (pzones as Dictionary):
-			var pid := String(pid_v)
-			var z := String((pzones as Dictionary)[pid_v])
-			if panels.has(pid) and z in VALID_ZONES and z != ZONE_FLOATING and pid != "viewport2d":
+		var pz: Dictionary = pzones
+		for pid: String in panel_order:
+			if not pz.has(pid) or pid == "viewport2d":
+				continue
+			var z := String(pz[pid])
+			if z in VALID_ZONES and z != ZONE_FLOATING and z != panel_zone(pid):
 				move_panel_to_zone(pid, z)
 	set_2d_placement(placement_2d)
 	return true

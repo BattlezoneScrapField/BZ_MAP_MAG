@@ -378,10 +378,11 @@ func refresh_marker() -> void:
 		drag_delta = draft - document.object_position(selected)
 	scene.set_object_selection_outline(active_sel, drag_delta)
 	var has_loaded_mesh := active and selected >= 0 and scene.object_models.instances.has(selected) and (scene.object_models.instances[selected] as MeshInstance3D).is_visible_in_tree()
-	# Keep legacy cursor box visible only when no 3D mesh is loaded for the selected anchor;
-	# loaded meshes get the crisp golden silhouette + wireframe bounding outline instead.
-	scene.object_cursor.visible = active and selected >= 0 and document != null and selected < document.object_count() and not has_loaded_mesh
+	# Keep object_cursor visible for pivot feedback & selection invariants; compact it to a small
+	# pivot handle when a full 3D mesh + golden silhouette/wireframe bounding outline is active.
+	scene.object_cursor.visible = active and selected >= 0 and document != null and selected < document.object_count()
 	if scene.object_cursor.visible:
+		scene.object_cursor.scale = Vector3.ONE * (0.25 if has_loaded_mesh else 1.0)
 		scene.object_cursor.position = (draft if draft.is_finite() else document.object_position(selected)) + Vector3.UP * 2
 
 

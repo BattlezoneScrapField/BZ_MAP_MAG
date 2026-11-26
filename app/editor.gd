@@ -4293,7 +4293,13 @@ func open_object_browser() -> void:
 	if mod_registry.last_game_dir != game:
 		mod_registry.discover_installed(game, vrv)
 	object_browser.begin(document, mod_registry, game, vrv, asset_adapter())
-	workspace_state.set_left_tab(WorkspaceState.LeftTab.ASSETS, true)
+	if not dock_layout.is_panel_floating("assets"):
+		var a_idx := left_tabs.get_tab_idx_from_control(object_browser)
+		if a_idx >= 0:
+			workspace_state.set_left_tab(a_idx, true)
+			left_tabs.current_tab = a_idx
+		else:
+			workspace_state.set_left_tab(WorkspaceState.LeftTab.ASSETS, true)
 	workspace_state.set_inspector_context(WorkspaceState.InspectorContext.OBJECT_BROWSER, true)
 
 
