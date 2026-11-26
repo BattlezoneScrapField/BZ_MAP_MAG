@@ -253,6 +253,9 @@ if ($runCore) {
         Invoke-GodotScriptStage 'draft-safety' 'FAST' 'res://tests/draft_safety.gd' @($braveBzn, $dsScratch) $false 240000
         $mcScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'mask-continuity-scratch') -Force).FullName
         Invoke-GodotScriptStage 'mask-continuity' 'FAST' 'res://tests/mask_continuity.gd' @($braveBzn, $mcScratch) $false 240000
+        Invoke-GodotScriptStage 't80-texture-thumb-cache' 'FAST' 'res://tests/t80_texture_thumb_cache.gd' @() $false 180000
+        $cgScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 't80-close-guard-scratch') -Force).FullName
+        Invoke-GodotScriptStage 't80-close-guard' 'FAST' 'res://tests/t80_close_guard.gd' @($braveBzn, $cgScratch) $false 240000
     }
     if (-not (Test-Path -LiteralPath $Game -PathType Container) -or -not (Test-Path -LiteralPath $VrvSource -PathType Container)) {
         Add-StageResult 'playtest-assets' 'FAST' 'BLOCKED' -1 'tools/Test-PlaytestAssets.ps1' 0 '' 'Missing BZCC game dir or VRV checkout required by Test-PlaytestAssets.ps1.'
@@ -301,8 +304,10 @@ if ($runIntegration) {
         if ($VrvSource -and (Test-Path -LiteralPath $VrvSource -PathType Container)) { $emArgs += $VrvSource }
         Invoke-GodotScriptStage 'env-and-mission' 'INTEGRATION' 'res://tests/env_and_mission.gd' $emArgs $false 240000
     }
+    Invoke-GodotScriptStage 't80-wire-static-geometry' 'INTEGRATION' 'res://tests/t80_wire_static_geometry.gd' @() $false 300000
+    Invoke-GodotScriptStage 't80-dock-persistence' 'INTEGRATION' 'res://tests/t80_dock_persistence.gd' @() $false 180000
 } else {
-    foreach ($n in 'terrain-workflow','compatibility-truth','object-authoring','env-and-mission') {
+    foreach ($n in 'terrain-workflow','compatibility-truth','object-authoring','env-and-mission','t80-wire-static-geometry','t80-dock-persistence') {
         Add-StageResult $n 'INTEGRATION' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     }
 }
@@ -330,8 +335,17 @@ if ($runIntegration -or $runPerf) {
         if ($VrvSource -and (Test-Path -LiteralPath $VrvSource -PathType Container)) { $wdArgs += $VrvSource }
         Invoke-GodotScriptStage 'workspace-dock' 'GUI' 'res://tests/workspace_dock.gd' $wdArgs $useGpuEffective 240000
     }
+    if (-not (Test-Path -LiteralPath $plgrBzn -PathType Leaf) -or -not (Test-Path -LiteralPath $braveBzn -PathType Leaf) -or -not (Test-Path -LiteralPath $Game -PathType Container)) {
+        Add-StageResult 't80-ui-and-ux' 'GUI' 'BLOCKED' -1 'res://tests/t80_ui_and_ux.gd' 0 '' 'Missing plgr.bzn, Brave or game dir.'
+    } else {
+        $t80Scratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 't80-ui-scratch') -Force).FullName
+        $t80Args = @($braveBzn, $plgrBzn, $Game, $t80Scratch)
+        if ($VrvSource -and (Test-Path -LiteralPath $VrvSource -PathType Container)) { $t80Args += $VrvSource }
+        Invoke-GodotScriptStage 't80-ui-and-ux' 'GUI' 'res://tests/t80_ui_and_ux.gd' $t80Args $useGpuEffective 420000
+    }
 } else {
     Add-StageResult 'workspace-dock' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
+    Add-StageResult 't80-ui-and-ux' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
 }
 
 # 4. BUILD INTEGRITY

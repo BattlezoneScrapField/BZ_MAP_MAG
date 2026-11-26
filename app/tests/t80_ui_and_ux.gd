@@ -23,6 +23,7 @@ const Terrain := preload("res://formats/terrain_v5.gd")
 const Snapshots := preload("res://bridge/snapshots.gd")
 const DockLayout := preload("res://ui/dock_layout.gd")
 const MoveObject := preload("res://tools/move_object.gd")
+const NativeAssets := preload("res://formats/native_assets.gd")
 
 var failures := 0
 
@@ -251,11 +252,24 @@ func run() -> void:
 	await process_frame
 	check(int(editor.brush_panel.texture_slot.value) == 3 and editor.brush_panel.surface.selected == 2,
 		"R004: Clicking slot #03 activates Tile Paint on FG slot 3")
+	# Pick a texture that the game/profile index really resolves on disk. A TRN string
+	# alone does not prove the asset exists, so the oracle checks the decoded index.
+	editor._populate_available_textures()
+	var env: Dictionary = editor.mod_registry.resolve_content_environment(editor.document, game_dir, vrv_dir)
+	var assets := NativeAssets.new()
+	assets.index_game(game_dir, String(env["mapFolder"]), env["linkedFolders"] + env["modAssetRoots"], String(env["modProfile"]))
+	var real_tile := ""
+	for name_v: String in editor.textures_panel._available_textures:
+		if name_v.to_lower().ends_with(".dds") or name_v.to_lower().ends_with(".tga"):
+			if assets.index.has(name_v) and FileAccess.file_exists(String(assets.index[name_v])):
+				real_tile = name_v
+				break
+	check(not real_tile.is_empty(), "R004: an indexed game/mod .dds or .tga tile resolves to a real file")
 	editor.textures_panel.selected_slot = 2
-	editor.textures_panel.slot_name_edit.text = "t80_custom_dune.dds"
+	editor.textures_panel.slot_name_edit.text = real_tile
 	editor.textures_panel.apply_slot_edit()
-	check(editor.document.effective_tile_texture(2) == "t80_custom_dune.dds",
-		"R004: Editing TileTexture2 updates document live")
+	check(not real_tile.is_empty() and editor.document.effective_tile_texture(2) == real_tile,
+		"R004: Editing TileTexture2 updates document live with the resolved tile '%s'" % real_tile)
 	var t_wait1 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t_wait1 < 6000:
 		await process_frame
@@ -269,13 +283,13 @@ func run() -> void:
 	var exp_dir := scratch.path_join("t80-tile-export-" + run_tag)
 	check(writer.export_native(editor.document, exp_dir), "R004: Export native map with tile texture override: " + writer.error)
 	var exp_trn := FileAccess.get_file_as_string(exp_dir.path_join("braveliltoaster.trn"))
-	check(exp_trn.contains("t80_custom_dune.dds"),
-		"R004: Exported native .trn contains edited TileTexture2='t80_custom_dune.dds'")
+	check(not real_tile.is_empty() and exp_trn.contains(real_tile),
+		"R004: Exported native .trn contains the resolved TileTexture2='%s'" % real_tile)
 	var reopened := Document.new()
-	check(reopened.open(bzmag_path) and reopened.effective_tile_texture(2) == "t80_custom_dune.dds",
-		"R004: Reopened .bzmag preserves edited TileTexture2")
+	check(reopened.open(bzmag_path) and reopened.effective_tile_texture(2) == real_tile,
+		"R004: Reopened .bzmag preserves the resolved TileTexture2")
 	editor.document.undo()
-	check(editor.document.effective_tile_texture(2) != "t80_custom_dune.dds",
+	check(editor.document.effective_tile_texture(2) != real_tile,
 		"R004: Undo restores original TileTexture2 cleanly")
 
 	# =========================================================================
