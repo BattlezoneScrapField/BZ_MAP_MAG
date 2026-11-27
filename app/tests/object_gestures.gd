@@ -207,6 +207,129 @@ func run() -> void:
 	editor.scene_view.show_placement_ghost(Vector3.INF, true)
 	check(not editor.scene_view.placement_ghost.visible, "an invalid ghost position is never drawn")
 
+	# --- T-81: editor-level rotation branches -----------------------------------
+	# Real view_input routing for Shift snap, Ctrl/Alt rotate, RMB/Esc/focus
+	# cancel, tool switch and the destructive Delete key during a gesture.
+	editor.set_center_mode(editor.workspace_state.CenterMode.SPLIT_3D_2D)
+	tool.set_active(true)
+	tool.set_selection(single, 0)
+	var base_t81 := doc.object_transform(0)
+	panel.sample = Vector2(276, 260) # ~76° east-north of the pivot
+
+	# Shift+LMB snaps the release heading to 90° steps and commits one Undo.
+	panel.sample = Vector2(276, 260)
+	var undo_snap := doc.undo_stack.size()
+	_editor_mouse(editor, panel, Vector2(100, 100), true, MOUSE_BUTTON_LEFT, false, true, false)
+	check(tool.rotate_mode and tool.rotate_force_snap, "Shift+LMB through view_input starts a 90°-snap rotation")
+	_editor_motion(editor, panel, Vector2(140, 100), true)
+	_editor_mouse(editor, panel, Vector2(140, 100), false, MOUSE_BUTTON_LEFT, false, true, false)
+	check(not tool.rotate_mode and doc.undo_stack.size() == undo_snap + 1,
+		"Shift+LMB release commits exactly one snapped rotation (undo %d -> %d)" % [undo_snap, doc.undo_stack.size()])
+	var snap_deg := absf(_heading_degrees(doc.object_transform(0)))
+	var snap_off := absf(fposmod(snap_deg, 90.0))
+	check(snap_off < 0.01 or absf(snap_off - 90.0) < 0.01,
+		"the Shift-snapped committed heading is a 90° multiple (%.3f°)" % _heading_degrees(doc.object_transform(0)))
+	doc.undo()
+	check(doc.object_transform(0) == base_t81, "Undo restores the exact pre-snap transform")
+
+	# RMB cancels a live rotation without history.
+	_editor_mouse(editor, panel, Vector2(100, 100), true, MOUSE_BUTTON_LEFT, false, false, true)
+	_editor_motion(editor, panel, Vector2(140, 100), false)
+	_editor_mouse(editor, panel, Vector2(140, 100), true, MOUSE_BUTTON_RIGHT)
+	check(not tool.rotate_mode and doc.object_transform(0) == base_t81,
+		"RMB cancels the live rotation and restores the original transform")
+	check(doc.undo_stack.size() == undo_snap, "RMB cancel records no Undo entry")
+
+	# Esc cancels a live rotation through the editor shortcut path.
+	_editor_mouse(editor, panel, Vector2(100, 100), true, MOUSE_BUTTON_LEFT, false, false, true)
+	_editor_motion(editor, panel, Vector2(140, 100), false)
+	var esc := InputEventKey.new()
+	esc.pressed = true
+	esc.keycode = KEY_ESCAPE
+	editor._shortcut_input(esc)
+	check(not tool.rotate_mode and doc.object_transform(0) == base_t81,
+		"Esc cancels the live rotation and restores the original transform")
+	check(doc.undo_stack.size() == undo_snap, "Esc cancel records no Undo entry")
+
+	# Focus loss cancels a live rotation without committing it.
+	_editor_mouse(editor, panel, Vector2(100, 100), true, MOUSE_BUTTON_LEFT, false, false, true)
+	_editor_motion(editor, panel, Vector2(140, 100), false)
+	check(doc.object_transform(0) != base_t81, "the focus-loss case has a live rotation preview")
+	editor.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	await process_frame
+	check(not tool.rotate_mode and tool.drag_view == null,
+		"window focus loss ends the rotation gesture (no orphan drag ownership)")
+	check(doc.object_transform(0) == base_t81, "focus loss restores the original transform")
+	check(doc.undo_stack.size() == undo_snap, "focus-loss cancel records no Undo entry")
+
+	# Switching the object tool off cancels the live rotation.
+	_editor_mouse(editor, panel, Vector2(100, 100), true, MOUSE_BUTTON_LEFT, false, false, true)
+	_editor_motion(editor, panel, Vector2(140, 100), false)
+	editor.leave_object_tool()
+	check(not tool.rotate_mode and tool.drag_view == null and doc.object_transform(0) == base_t81,
+		"leaving the object tool cancels the rotation and restores the transform")
+	tool.set_active(true)
+	tool.set_selection(single, 0)
+
+	# Ctrl+LMB drag rotates (no selection toggle after a real drag).
+	var undo_ctrl := doc.undo_stack.size()
+	_editor_mouse(editor, panel, Vector2(100, 100), true, MOUSE_BUTTON_LEFT, true, false, false)
+	check(tool.rotate_mode, "Ctrl+LMB starts a rotation gesture")
+	_editor_motion(editor, panel, Vector2(140, 100), false)
+	_editor_mouse(editor, panel, Vector2(140, 100), false, MOUSE_BUTTON_LEFT, true, false, false)
+	check(doc.undo_stack.size() == undo_ctrl + 1, "Ctrl+LMB drag commits one rotation Undo entry")
+	check(tool.selected_views == single and tool.selected == 0,
+		"a real Ctrl+LMB drag never toggles the selection off")
+	doc.undo()
+
+	# Ctrl+Shift+LMB also snaps to 90° steps.
+	var undo_ctrl_shift := doc.undo_stack.size()
+	_editor_mouse(editor, panel, Vector2(100, 100), true, MOUSE_BUTTON_LEFT, true, true, false)
+	check(tool.rotate_mode and tool.rotate_force_snap, "Ctrl+Shift+LMB starts a snapped rotation")
+	_editor_motion(editor, panel, Vector2(140, 100), true)
+	_editor_mouse(editor, panel, Vector2(140, 100), false, MOUSE_BUTTON_LEFT, true, true, false)
+	check(doc.undo_stack.size() == undo_ctrl_shift + 1, "Ctrl+Shift+LMB commits one rotation Undo entry")
+	var cs_deg := absf(_heading_degrees(doc.object_transform(0)))
+	var cs_off := absf(fposmod(cs_deg, 90.0))
+	check(cs_off < 0.01 or absf(cs_off - 90.0) < 0.01,
+		"Ctrl+Shift heading is a 90° multiple (%.3f°)" % _heading_degrees(doc.object_transform(0)))
+	doc.undo()
+
+	# Delete is refused while the rotation owns the selection; Esc then restores.
+	var count_before_delete := doc.object_count()
+	_editor_mouse(editor, panel, Vector2(100, 100), true, MOUSE_BUTTON_LEFT, false, false, true)
+	_editor_motion(editor, panel, Vector2(140, 100), false)
+	var del := InputEventKey.new()
+	del.pressed = true
+	del.keycode = KEY_DELETE
+	editor._shortcut_input(del)
+	check(doc.object_count() == count_before_delete and tool.rotate_mode,
+		"Delete during a rotation is refused without removing the object or ending the gesture")
+	check(doc.undo_stack.size() == undo_snap, "the refused Delete records no Undo entry")
+	editor._shortcut_input(esc)
+	check(not tool.rotate_mode and doc.object_count() == count_before_delete,
+		"Esc then cancels the rotation with the object still present")
+
 	print("Object gesture suite complete.")
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
+
+
+func _editor_mouse(editor: Control, panel: Control, position: Vector2, pressed: bool,
+		button: MouseButton, ctrl := false, shift := false, alt := false) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = button
+	event.pressed = pressed
+	event.position = position
+	event.ctrl_pressed = ctrl
+	event.shift_pressed = shift
+	event.alt_pressed = alt
+	editor.view_input(event, panel)
+
+
+func _editor_motion(editor: Control, panel: Control, position: Vector2, shift := false) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = position
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT
+	event.shift_pressed = shift
+	editor.view_input(event, panel)

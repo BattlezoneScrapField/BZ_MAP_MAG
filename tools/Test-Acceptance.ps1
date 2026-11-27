@@ -310,9 +310,11 @@ if ($runIntegration) {
     }
     Invoke-GodotScriptStage 't80-wire-static-geometry' 'INTEGRATION' 'res://tests/t80_wire_static_geometry.gd' @() $false 300000
     Invoke-GodotScriptStage 't81-wire-progressive' 'INTEGRATION' 'res://tests/t81_wire_progressive.gd' @() $false 240000
+    $ogScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'object-gestures-scratch') -Force).FullName
+    Invoke-GodotScriptStage 'object-gestures' 'INTEGRATION' 'res://tests/object_gestures.gd' @($ogScratch) $false 180000
     Invoke-GodotScriptStage 't80-dock-persistence' 'INTEGRATION' 'res://tests/t80_dock_persistence.gd' @() $false 180000
 } else {
-    foreach ($n in 'terrain-workflow','compatibility-truth','object-authoring','env-and-mission','t80-wire-static-geometry','t81-wire-progressive','t80-dock-persistence') {
+    foreach ($n in 'terrain-workflow','compatibility-truth','object-authoring','env-and-mission','t80-wire-static-geometry','t81-wire-progressive','object-gestures','t80-dock-persistence') {
         Add-StageResult $n 'INTEGRATION' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     }
 }
