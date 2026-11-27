@@ -3910,6 +3910,34 @@ func end_stroke() -> void:
 	stroke = {}
 
 
+## Abort an in-flight native terrain/material stroke and restore the values the
+## gesture started from. Cancelling is not an edit: it must never create history.
+func cancel_stroke() -> void:
+	if not stroke_active:
+		return
+	var layer := stroke_layer
+	var restore: Dictionary = stroke.duplicate()
+	stroke_active = false
+	stroke = {}
+	stroke_exact = {}
+	stroke_weights = {}
+	stroke_tick = 0
+	if restore.is_empty():
+		return
+	if layer == Terrain.Layer.HEIGHT:
+		var terrain := package.terrain
+		var low := terrain.dimensions
+		var high := Vector2i.ZERO
+		for index: int in restore:
+			set_height(index, float(restore[index]))
+			var point := terrain.sample_at(index)
+			low = low.min(point)
+			high = high.max(point + Vector2i.ONE)
+		terrain_changed.emit(Rect2i(low, high - low))
+	else:
+		apply_materials(layer, restore)
+
+
 ## History navigation cannot happen under a foreign preview. Sculpt-owned
 ## previews are recomputed from the restored stack afterwards so the visible
 ## surface keeps matching export after undo/redo.
@@ -5134,6 +5162,21 @@ func end_water_stroke(layer: int) -> void:
 		after[block] = water_effective_cover(layer).get(block, false)
 	push_history({"water": layer, "before": water_stroke.duplicate(), "after": after})
 	water_stroke = {}
+
+
+## Abort an in-flight water stroke and restore the cover values captured at the
+## first dab. A cancelled gesture must never create history.
+func cancel_water_stroke(layer: int) -> void:
+	if not water_stroke_active:
+		return
+	var restore: Dictionary = water_stroke.duplicate()
+	water_stroke_active = false
+	water_stroke = {}
+	if restore.is_empty() or not valid_water_layer(layer):
+		return
+	for block: int in restore:
+		set_water_cover(layer, block, bool(restore[block]))
+	water_changed.emit()
 
 
 func has_water_file_edits() -> bool:

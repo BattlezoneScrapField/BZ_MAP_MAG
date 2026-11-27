@@ -286,6 +286,7 @@ var last_cursor := Vector2(-1, -1)
 var anchor := Vector2(-1, -1)
 var paint_view: Control
 var paint_button := MOUSE_BUTTON_LEFT
+var _focus_loss_check_queued := false
 var paint_background := false
 var paint_hold_elapsed := 0.0
 var mask_selecting := false
@@ -1438,7 +1439,16 @@ func _build_allowed_dialogs() -> void:
 	confirmation.title = "Open another map"
 	confirmation.dialog_text = "Open another map and discard unsaved edits?"
 	add_child(confirmation)
-	confirmation.confirmed.connect(func(): open_map(pending_path, recovered_draft))
+	confirmation.confirmed.connect(func():
+		var target := pending_path
+		var draft := recovered_draft
+		pending_path = ""
+		recovered_draft = {}
+		recovered_draft_slot = ""
+		open_map(target, draft))
+	# Cancelling the switch must leave no armed target behind, and the live edit
+	# stays exactly as it was: nothing was torn down before this answer arrived.
+	confirmation.canceled.connect(func(): pending_path = "")
 
 	close_confirm_dialog.title = "Unsaved Changes"
 	close_confirm_dialog.dialog_text = "You have unsaved changes. Save project before exiting?"
@@ -3160,6 +3170,15 @@ func has_unsaved_changes() -> bool:
 		or document.environment_edits != saved_environment_edits)
 
 
+## True when switching documents would silently drop something the user can still
+## see or undo: unsaved data, a live paint stroke, an in-flight drag or a preview.
+func has_pending_edit_context() -> bool:
+	if document == null:
+		return false
+	return has_unsaved_changes() or document.has_active_edit_gesture() \
+		or paint_view != null or object_tool.drag_view != null or path_drag_view != null
+
+
 func remember_saved_changes() -> void:
 	saved_edits = document.edits.duplicate()
 	saved_layers = document.layers.duplicate(true)
@@ -3222,20 +3241,10 @@ func _ensure_game_dir_discovered() -> void:
 
 
 func request_open(path: String) -> void:
-	if document != null and document.sculpt_stroke_active:
-		document.cancel_sculpt_stroke()
-		paint_view = null
-	if document != null and document.sculpt_mask_stroke_active:
-		document.cancel_sculpt_mask_stroke()
-		paint_view = null
-	if document != null and document.color_stroke_active:
-		document.cancel_color_stroke()
-		paint_view = null
-	if document != null and document.color_mask_stroke_active:
-		document.cancel_color_mask_stroke()
-		paint_view = null
-	finish_stroke()
-	if has_unsaved_changes():
+	# A request to switch documents is not consent to drop an edit. Ask first and
+	# leave the live gesture, preview and document byte-for-byte intact until the
+	# user actually chooses to abandon them.
+	if has_pending_edit_context():
 		pending_path = path
 		if studio.document == document and studio.has_uncommitted_draft():
 			confirmation.dialog_text = "Open another map and discard unsaved edits (including uncommitted Node Graph draft)?"
@@ -3293,19 +3302,22 @@ func cancel_all_slider_gestures(root_node: Node = self) -> void:
 
 
 func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
-	cancel_all_slider_gestures()
-	# A document switch must not leave a half-previewed transform behind: cancel the
-	# in-flight object/path gesture and restore the current document's originals.
-	if object_tool.drag_view != null:
-		finish_object_drag(false)
-	if path_drag_view != null:
-		finish_point_drag(false)
 	if not path.is_absolute_path():
 		path = OS.get_executable_path().get_base_dir().path_join(path) if not OS.has_feature("editor") else ProjectSettings.globalize_path("res://").path_join(path)
 	var next := Document.new()
 	if not next.open(path.simplify_path()):
 		report(next.error)
 		return false
+	# Only a successful target open may tear down the current context. A failed open
+	# keeps the document and every live gesture exactly as the user left them.
+	cancel_all_slider_gestures()
+	# A document switch must not leave a half-previewed transform behind: cancel the
+	# in-flight object/path/paint gesture and restore the current document's originals.
+	if object_tool.drag_view != null:
+		finish_object_drag(false)
+	if path_drag_view != null:
+		finish_point_drag(false)
+	cancel_active_paint_gesture(false)
 	if document != null:
 		clear_active_preview()
 		if studio.document != null:
@@ -4679,17 +4691,34 @@ func mark_material_refresh(region: Rect2i, layer: int) -> void:
 
 
 ## Losing window focus mid-gesture cancels the preview and restores the original
-## transform instead of committing an accidental drag. Closing the window runs the
-## unsaved-changes confirmation guard instead of silently losing work.
+## transform instead of committing an accidental drag. The same rule covers every
+## in-flight paint stroke: an unfocused editor never owns a live gesture. Closing
+## the window runs the unsaved-changes confirmation guard instead of silently
+## losing work.
+##
+## The decision is deferred by one frame because an OS focus change and the new
+## window's focus-in arrive in that order: our own floating panel or a dialog the
+## user just opened must never cancel the gesture it is about to show.
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		request_quit()
 		return
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
-		if object_tool.drag_view != null:
-			finish_object_drag(false)
-		elif path_drag_view != null:
-			finish_point_drag(false)
+		if _focus_loss_check_queued:
+			return
+		_focus_loss_check_queued = true
+		call_deferred("_apply_focus_loss_cancel")
+
+
+func _apply_focus_loss_cancel() -> void:
+	_focus_loss_check_queued = false
+	if _floating_window_focused():
+		return
+	if object_tool.drag_view != null:
+		finish_object_drag(false)
+	if path_drag_view != null:
+		finish_point_drag(false)
+	cancel_active_paint_gesture(true)
 
 
 func _process(time: float) -> void:
@@ -4727,10 +4756,11 @@ func _process(time: float) -> void:
 		paint_view = null
 	if paint_view != null:
 		if not Input.is_mouse_button_pressed(paint_button):
-			if document.water_stroke_active:
-				finish_water_stroke()
-			else:
-				finish_stroke()
+			# A release inside the viewport is handled by view_input and commits
+			# before this fallback runs. Reaching this line means the OS never
+			# delivered the release here (outside the window, lost capture): cancel,
+			# never commit a gesture the user did not finish in the editor.
+			cancel_active_paint_gesture(true)
 		else:
 			step_hold_paint(time, camera_moved)
 	if document != null:
@@ -5588,6 +5618,75 @@ func finish_stroke() -> void:
 			report("%d native texture blocks changed" % document.package.terrain.tile_edits.size())
 		_:
 			report("%d terrain samples changed" % document.edits.size())
+
+
+## Abort every in-flight painting gesture (terrain, material, sculpt, masks, water)
+## without recording history and without losing already committed work. Used on
+## OS focus loss, lost mouse capture and confirmed document switches.
+func cancel_active_paint_gesture(notify: bool = true) -> bool:
+	var cancelled := false
+	if document != null:
+		if document.color_mask_stroke_active:
+			document.cancel_color_mask_stroke()
+			cancelled = true
+		if document.color_stroke_active:
+			document.cancel_color_stroke()
+			cancelled = true
+		if document.sculpt_mask_stroke_active:
+			document.cancel_sculpt_mask_stroke()
+			cancelled = true
+		if document.sculpt_stroke_active:
+			document.cancel_sculpt_stroke()
+			cancelled = true
+		if document.stroke_active:
+			document.cancel_stroke()
+			cancelled = true
+		if document.water_stroke_active:
+			var layer := 0
+			if water_tools != null:
+				layer = water_tools.current_layer()
+			document.cancel_water_stroke(layer)
+			if water_tools != null:
+				water_tools.refresh_layers()
+			cancelled = true
+	if mask_selecting:
+		mask_selecting = false
+		mask_select_anchor = Vector2(-1, -1)
+		mask_select_end = Vector2(-1, -1)
+		top.mask_selection = Rect2i()
+		scene_view.set_mask_selection(Rect2i())
+		top.queue_redraw()
+		cancelled = true
+	if paint_view != null:
+		cancelled = true
+	paint_view = null
+	paint_button = MOUSE_BUTTON_LEFT
+	paint_background = false
+	paint_hold_elapsed = 0.0
+	anchor = Vector2(-1, -1)
+	if cancelled:
+		layers_panel.refresh()
+		sync_actions()
+		if notify:
+			report("In-progress stroke cancelled; the editor no longer owns that gesture.")
+	return cancelled
+
+
+## True while one of this editor's floating workspace windows holds OS focus.
+## Those are real Windows, so their focus is not a reason to cancel a stroke.
+func _floating_window_focused() -> bool:
+	return _child_window_focused(self)
+
+
+func _child_window_focused(node: Node) -> bool:
+	for child in node.get_children():
+		if child is Window:
+			var win := child as Window
+			if win.visible and win.has_focus():
+				return true
+		if _child_window_focused(child):
+			return true
+	return false
 
 
 func water_paint(point: Vector2) -> void:
