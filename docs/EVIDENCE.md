@@ -1079,3 +1079,49 @@ Both runtime checks and all refusal probes ran on clean commit `4b1b494ce3a035c8
 - **Canonical 14-Stage `tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu -IncludeGame -StageTimeoutMs 420000` on Clean `1f78b0c`**:
   - Run `V:/_TEMP_/bzmag-accept-d263517db25c43d6b4acdc2794726175`, **`VERDICT=READY_FOR_RELEASE PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0`**, master `godot.log` SHA-256 `3BB12BC7D02EEE9634A771B21A624B6731D1A33CDF8F2D757619E27342C5392E`.
   - **Live BZCC 2.0.185 `game-playtest` PASS**: `colorLayerRgb=FF8080` at sample `102600`, log `Battlezone 2026-11-26 15.30.00.3546.log` (SHA-256 `a14c694666785374040a4f5a4833e5cec472be9b11f60c0c5edbb14b7620c857`), `reachedRun=True`, `normalExit=True`, zero `SAVEGAME CORRUPT`.
+
+
+## T-80 — Static wire fidelity, floating workspace persistence, thumbnail cache, destructive-action branches, real tile resolution (2026-11-27)
+
+- **Product & test commits**: `e6d5838` static wire geometry; `b623138` floating dock restore (+ editor quit seam); `f7d7d14` thumbnail cache; `d8285bc` close-guard branches, draft-cancel fix, real tile resolution and acceptance registration; `40be4c4` test UIDs; `0a25386` close-guard dialog ordering. Tree clean at `0a25386` (`0a253863538b649f6bcf4c00a76af06f955fb4e8`).
+- **P0/P1 Static Wire actual geometry (RED -> GREEN)**:
+  - Defect: `_update_chunk_wire()` skipped fine resampling beyond 512 samples from the camera, so on 2048 × 2048 m terrain a selected static 2 m / 4 m grid rendered far LOD-4 chunks at 8 m. The UI pitch stayed constant while real line spacing changed.
+  - RED (pre-fix `9a6d2f6`): `app/tests/t80_wire_static_geometry.gd` reported **`FAILURES: 8`** — far chunk `(0,0)` and `(1984,1984)` measured rendered line spacing `modal=4 samples` against configured `1` (2 m) and `2` (4 m); near/mid chunks passed.
+  - GREEN (fixed): **`FAILURES: 0`**; every static pitch 1/2/4/8/16/32 on 512², 1024² and 2048² maps now measures exactly the configured pitch on near, mid, far and LOD-transition chunks, before and after zoom/pan/orbit/rebind.
+  - Static wire is now generated from terrain heights per chunk, camera-independent, and cached per chunk so orbit/pan/zoom and LOD rebuilds do not regenerate unchanged wire. `set_wireframe(true)` rebuilds wire only, not the solid surface.
+  - Oracle SHA-256 `9aa117f4640f5b3a9bd62cb089af9c110840ced2661ae42f152d99111ceb0e59`.
+- **Static Wire GPU cost (RTX 3060, 2048², static 2 m, 1280 × 720, VSync off)**:
+  - Build `941–1174 ms`, `1024` chunks, `4,322,241` wire vertices, `17,022,852` indices, `114.8 MB` video memory.
+  - Frame pacing: wire on `p50 6.66 ms`, `p95 7.66 ms`, `max 8.30 ms` (120 measured + 24 warmup frames); wire off `p50 2.84 ms`. The worst-case static grid stays under 9 ms at this resolution.
+  - Evidence: `V:/_TEMP_/t80-wire-gpu/godot.log` SHA-256 `525dfe4802f1b800a76de1ddfef0fcbc...`; screenshot `t80-wire-static-2048-gpu.png`.
+- **P1 Floating workspace persistence (RED -> GREEN)**:
+  - Defect: `DockLayout.deserialize()` stored `floating` zones but skipped them, so undocked panels returned docked after restart.
+  - RED (pre-fix): `app/tests/t80_dock_persistence.gd` **`FAILURES: 15`** (no panel floating after restart or preset load, no window recreation, no off-screen clamp restore).
+  - GREEN (fixed): **`FAILURES: 0`** — four panels including both viewports float again with saved position/size after a real editor restart, a named workspace preset restores the same arrangement, an off-screen `(-9000,-9000,100,100)` rectangle is clamped to a usable window, corrupt schemas fall back to Golden Default, and SubViewport count is unchanged at every step.
+  - Oracle SHA-256 `8dc7f769c239aa9528199fd779831446497320ee4c7da6468ae5f64bfb6c346b`.
+- **P1 Tile thumbnail cache (RED -> GREEN)**:
+  - RED (pre-fix): `app/tests/t80_texture_thumb_cache.gd` **`FAILURES: 6`** — every refresh replaced all 16 `Texture2D` instances, and document/placeholder refreshes churned again.
+  - GREEN (fixed): **`FAILURES: 0`**, 100 and 1000 unchanged refreshes preserve every slot instance; one slot edit replaces exactly one texture; document/decoded-image reload replaces the set once; cache stays bounded to 16 entries. Measured `20,015` cache hits and `~0.16–0.22 ms` per cached refresh.
+  - Oracle SHA-256 `05570788b6ea60d9430814e743e82abd90505d50f6903b090fd50d61b3cb036a`.
+- **P1 Unsaved-changes terminal branches (RED -> GREEN for the fixed branch)**:
+  - New `app/tests/t80_close_guard.gd` verifies Save & Exit writes a reopenable `.bzmag` before the single quit request, a failed save (missing directory) leaves the app open with edits and a reported error, Cancel leaves the document untouched, Discard & Exit quits only after explicit action, and an uncommitted Node Graph draft takes the draft dialog route.
+  - The draft-dialog cancel path previously left `_quit_after_save` armed, so a later manual save could become a surprise exit. RED for that branch: **`FAILURES: 1`**; GREEN after `draft_save_dialog.canceled` disarms the flag: **`FAILURES: 0`**.
+  - A `quit_override` seam makes terminal branches observable in-process; production behaviour is unchanged when the callable is empty.
+  - Active sculpt stroke: `request_quit()` finishes the tracked stroke before showing the confirmation.
+  - Oracle SHA-256 `3971a9458e559f56d685ebbec8d802b07536099a591bc8de42afe149b32fcd2a`.
+- **P1 Textures real asset resolution**: `t80_ui_and_ux.gd` now chooses a tile that the game/profile index resolves to an existing `.dds/.tga` on disk (previous oracle used a fabricated `t80_custom_dune.dds` string), assigns it to `TileTexture2`, exports it into native `.trn`, reopens the `.bzmag`, and undoes it. A string in TRN alone is no longer accepted as proof.
+- **T-79 revalidation on the current tree (all unchanged oracles)**: `shader_composition_audit`, `playtest_cleanup_safety`, `shader_graph`, `shape_layers`, `shape_blend`, `layer_history`, `layer_reversal`, `draft_safety`, `mask_continuity`, `roadmap_gui_proof` (240 measured frames, real GPU) — **all `FAILURES: 0`**.
+- **Canonical `tools/Test-Terrain.ps1`** (3× chained `FAILURES: 0`):
+  - `bzmag-terrain-3da9ad4a8d1b4dcf959c300cd1ae2a21/godot.log` SHA-256 `60e4f390ee2416b0...`
+  - `bzmag-layout-bac9c4692f6e418395a044fd185df5bf/godot.log` SHA-256 `a6ee4fdfe9f42d6a...`
+  - `bzmag-autosave-5b219d6c320e4c018bb3091841d3877c/godot.log` SHA-256 `b3c100f53e06f23a...`
+- **Clean exact-source desktop build `0a25386-c2eac23573c3-clean` (`gitDirty: false`)**:
+  - `sourceDigest` `c2eac23573c3973e7039e778b4f1bbe3d3a386cf86ee417c5411de0ec0ff6116`
+  - `pckSha256` `34fb9d4220f2f870d3c65890ff26261de6605c35b7d279b466008611b01c0592`
+  - `exeSha256` `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`
+- **INTEGRATION acceptance on `0a25386`**: run `V:/_TEMP_/bzmag-accept-9b09de55238941618fe0f33bbbc86524`, **`VERDICT=PASS_PARTIAL PASS=17 FAIL=0 TIMEOUT=0 BLOCKED=0`** (PERFORMANCE and GAME omitted by level), master `godot.log` SHA-256 `9bf90a1076c400f2...`.
+- **RELEASE acceptance on `0a25386` with GPU**: run `V:/_TEMP_/bzmag-accept-aa7a23ad32d843b988e932783a4d66f7`, **`VERDICT=NOT_READY PASS=18 FAIL=0 TIMEOUT=0 BLOCKED=1`**, master `godot.log` SHA-256 `240537c1534798c2...`.
+  - New stages GREEN: `t80-texture-thumb-cache` (`6b84ef91abef242e...`), `t80-close-guard` (`3c484a9129cee133...`), `t80-wire-static-geometry` (`2789a5fde60ad60d...`), `t80-dock-persistence` (`ba8ec6cc8c7a6dec...`), `t80-ui-and-ux` (`bcb78df952c8c1e2...`), `perf-and-ui-battery` (`341bacb39b29a2de...`).
+  - Real GPU screenshots: `t80-floating-and-docked.png`, `t80-textures-tiles.png`, `t80-selection-outline.png`, `t80-main-workspace.png`, `t80-edit-palettes.png`, `t80-file-dialog-favorites.png` under `.../t80-ui-scratch/`.
+  - GPU battery at 1280 × 720 (RTX 3060): `brave_2048m_load` 4645 ms / 2106 chunks / 76 objects; `dense_place_200` p95 0.62 ms; `browser_search` p95 16.23 ms; idle/orbit/fly/stroke/LOD rows recorded in `perf-and-ui-battery/godot.log`.
+- **GAME blocked (honest external condition, not claimed)**: `game-playtest` refused with `External battlezone2.exe session already running (PID 14780); refusing to disturb user session.` PID 14780 was launched by `steam.exe` (PID 18644) at 2026-11-27 02:05:39 local with `battlezone2.exe /nointro /disablemipmaps /tps 30`; `Stop-OwnedProcesses.ps1` finds no matching workspace run record, so it is the operator's own session and was left untouched. T-79's `a14c694...` GAME log remains evidence for `1f78b0c` only and is not applied to T-80. T-80 stays open until the real game stage runs on `0a25386`.
