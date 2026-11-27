@@ -159,6 +159,13 @@ func _modal_int(values: Array[int]) -> int:
 	return best
 
 
+func _percentile(sorted_values: Array[float], q: float) -> float:
+	if sorted_values.is_empty():
+		return 0.0
+	var idx := clampi(int(floor(q * float(sorted_values.size() - 1))), 0, sorted_values.size() - 1)
+	return sorted_values[idx]
+
+
 func _min_int(values: Array[int]) -> int:
 	var out := 1 << 30
 	for v in values:
@@ -243,6 +250,46 @@ func run() -> void:
 			print("MEASURE %s step=%d row modal=%d [%d..%d] col modal=%d [%d..%d]" % [
 				String(pair[1]), int(measured["step"]), int(measured["row_modal"]), int(measured["row_min"]),
 				int(measured["row_max"]), int(measured["col_modal"]), int(measured["col_min"]), int(measured["col_max"])])
+
+	# Real GPU cost of the worst-case static grid (2048² at 2 m): 1024 chunks and
+	# 4.3M wire vertices. Frame pacing is measured with vsync disabled, wire on vs off.
+	if DisplayServer.get_name() != "headless" and not scratch.is_empty():
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		editor.scene_view.distance = 1600.0
+		editor.scene_view.update_camera()
+		_drain_lod(editor.scene_view)
+		for _i in 24:
+			await process_frame
+		var on_frames: Array[float] = []
+		var last := Time.get_ticks_usec()
+		for _i in 120:
+			await process_frame
+			var now := Time.get_ticks_usec()
+			on_frames.append(float(now - last) / 1000.0)
+			last = now
+		var vmem := float(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)) / (1024.0 * 1024.0)
+		await RenderingServer.frame_post_draw
+		var image: Image = editor.scene_view.viewport.get_texture().get_image()
+		if image != null and not image.is_empty():
+			image.save_png(scratch.path_join("t80-wire-static-2048-gpu.png"))
+			print("SHOT t80-wire-static-2048-gpu.png (%dx%d)" % [image.get_width(), image.get_height()])
+		editor.show_wire(false)
+		for _i in 24:
+			await process_frame
+		var off_frames: Array[float] = []
+		last = Time.get_ticks_usec()
+		for _i in 60:
+			await process_frame
+			var now2 := Time.get_ticks_usec()
+			off_frames.append(float(now2 - last) / 1000.0)
+			last = now2
+		on_frames.sort()
+		off_frames.sort()
+		print("PERF wire_on n=%d p50=%.2fms p95=%.2fms max=%.2fms | wire_off n=%d p50=%.2fms | video_mem=%.1fMB" % [
+			on_frames.size(), _percentile(on_frames, 0.50), _percentile(on_frames, 0.95),
+			on_frames[on_frames.size() - 1], off_frames.size(), _percentile(off_frames, 0.50), vmem])
+		editor.show_wire(true)
+		_drain_lod(editor.scene_view)
 
 	# Camera zoom / pan / orbit must not change the configured static pitch anywhere.
 	editor.scene_view.zoom(0.35)
