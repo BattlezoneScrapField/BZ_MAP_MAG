@@ -50,6 +50,23 @@ if ((Test-Path -LiteralPath $iconIco -PathType Leaf) -and (Test-Path -LiteralPat
         throw "Failed to embed Windows PE icon resource into $stageExe (exit $LASTEXITCODE)."
     }
 }
+$iconVerifier = Join-Path $PSScriptRoot 'Verify-ExeIcon.py'
+if ((Test-Path -LiteralPath $iconIco -PathType Leaf) -and (Test-Path -LiteralPath $iconVerifier -PathType Leaf)) {
+    $pyVerify = Get-Command 'py' -ErrorAction SilentlyContinue
+    $pythonVerify = Get-Command 'python' -ErrorAction SilentlyContinue
+    $verifyLog = Join-Path $stage 'icon-verify.json'
+    if ($pyVerify) {
+        & $pyVerify.Source -3.11 $iconVerifier $stageExe $iconIco | Out-File -LiteralPath $verifyLog -Encoding utf8
+        if ($LASTEXITCODE -ne 0) {
+            & $pyVerify.Source -3 $iconVerifier $stageExe $iconIco | Out-File -LiteralPath $verifyLog -Encoding utf8
+        }
+    } elseif ($pythonVerify) {
+        & $pythonVerify.Source $iconVerifier $stageExe $iconIco | Out-File -LiteralPath $verifyLog -Encoding utf8
+    }
+    if ($LASTEXITCODE -ne 0) {
+        throw "Packaged EXE icon does not match app/assets/icon.ico byte-for-byte. See $verifyLog"
+    }
+}
 $gitHead = try { (& git -C $repo rev-parse HEAD 2>$null | Out-String).Trim() } catch { '' }
 $gitShort = if ($gitHead.Length -ge 7) { $gitHead.Substring(0, 7) } else { 'nogit' }
 $dirtyRaw = try { @(& git -C $repo status --porcelain 2>$null | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) } catch { @() }
