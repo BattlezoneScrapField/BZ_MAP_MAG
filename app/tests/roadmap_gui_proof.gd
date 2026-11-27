@@ -84,6 +84,17 @@ func _drain_lod(view) -> void:
 		view.step_lod_queue(64)
 
 
+## Static wire is built under a per-frame budget since T-81; wait for the queue.
+func _await_wire(view) -> void:
+	var guard := 0
+	while guard < 900:
+		if view.has_method("wire_build_active") and bool(view.wire_build_active()):
+			await process_frame
+			guard += 1
+			continue
+		break
+
+
 func _image_diff_metrics(a: Image, b: Image) -> Dictionary:
 	if a == null or b == null or a.get_size() != b.get_size():
 		return {"changed": 0, "mean_delta": 0.0, "mean_r_delta": 0.0}
@@ -213,6 +224,7 @@ func run() -> void:
 	editor.scene_view.viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	editor.scene_view.center = editor.scene_view.point_world(Vector2(512, 512))
 	editor.show_wire(true)
+	await _await_wire(editor.scene_view)
 	editor.scene_view.distance = 680.0
 	editor.scene_view.pitch = 1.50
 	editor.scene_view.yaw = 0.0
@@ -568,6 +580,7 @@ func run() -> void:
 	# Extra feature-mode scenarios at 2000 objects (wire, dock 2D under Attributes, asset tiles)
 	var extra_doc: Document = editor.document
 	editor.show_wire(true)
+	await _await_wire(editor.scene_view)
 	var wire_stat := await _bench_scenario(editor, extra_doc, WorkspaceState.CenterMode.SPLIT_3D_2D, "hover", sample_n, warmup_n)
 	csv_lines.append("2000,3D+2D_wire,hover,%d,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.1f,%s,%s,%s" % [
 		int(wire_stat["samples"]), int(wire_stat["warmup"]), float(wire_stat["p50"]), float(wire_stat["p95"]),

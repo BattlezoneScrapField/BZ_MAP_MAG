@@ -532,6 +532,13 @@ func _ready() -> void:
 	_applying_layout = false
 	resized.connect(_on_editor_resized)
 
+	# Static wire on a large map is a budgeted per-frame build; the solid surface
+	# stays visible per chunk until its wire is ready. Report that loading state
+	# explicitly instead of leaving a silent stall.
+	scene_view.wire_build_started.connect(func(total: int):
+		report("Building wireframe: %d chunks (solid surface stays visible until each chunk is ready)…" % total))
+	scene_view.wire_build_finished.connect(func(): report("Wireframe ready."))
+
 	var saved_grid_step := int(settings.get_value("view", "wire_grid_step", 4))
 	set_wire_grid_step(saved_grid_step, false)
 	camera_profile = String(settings.get_value("camera", "profile", "orbit"))

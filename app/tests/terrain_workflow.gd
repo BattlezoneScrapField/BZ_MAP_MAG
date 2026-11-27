@@ -554,6 +554,7 @@ func test_brush_controls(editor: Control) -> void:
 	editor.brush_panel.pressure_buttons[2].pressed.emit()
 	check(editor.brush_panel.pressure == 50, "pressure button sets 50 percent without typing")
 	editor.show_wire(true)
+	editor.scene_view.drain_wire_build()
 	check(editor.scene_view.wire_enabled and _wire_chunks_visible(editor.scene_view),
 		"Wire displays a terrain line pass for every chunk")
 	check(editor.scene_view.viewport.debug_draw == Viewport.DEBUG_DRAW_DISABLED,
@@ -1629,6 +1630,7 @@ func test_adaptive_terrain_lod() -> void:
 	check(int(info["resolution_m"]) == 2 and absf(float(info["height"]) - 118.0) < 0.01,
 		"exact-height inspection reports 2 m LOD and exact native sample height")
 	editor.scene_view.set_wireframe(true)
+	editor.scene_view.drain_wire_build()
 	check(editor.scene_view.wire_enabled and _wire_chunks_visible(editor.scene_view), "wireframe toggle activates")
 	editor.scene_view.set_wireframe(false)
 	check(not editor.scene_view.wire_enabled and _solid_chunks_visible(editor.scene_view), "Solid restores the terrain surface")

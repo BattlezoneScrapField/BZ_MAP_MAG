@@ -11,6 +11,13 @@ const LOD_NEAR_SAMPLES := 160.0
 const LOD_MID_SAMPLES := 384.0
 const LOD_BUDGET_PER_MOVE := 4
 const LOD_BUDGET_PER_FRAME := 4
+## Static wire has to generate every chunk on a large map (2048² at 2 m is 4.3M
+## vertices). Building that in one call froze the editor for almost a second, so
+## the build is queued and drained with this per-frame main-thread budget.
+const WIRE_BUILD_BUDGET_USEC := 6000
+
+signal wire_build_started(total: int)
+signal wire_build_finished()
 # Editor-only approximation of a water surface. It is deliberately world-anchored so
 # adjacent WAT blocks share one continuous wave field, and it never claims native
 # texture parity: export still writes only admitted WAT coverage and height.
@@ -109,6 +116,13 @@ var wire_meshes := {}
 ## Per-chunk static pitch used to build the cached wire mesh, so camera moves and LOD
 ## rebuilds never regenerate an unchanged static grid.
 var _wire_pitch_by_chunk := {}
+## Progressive wire build: chunks in near-to-far order, drained per frame under
+## WIRE_BUILD_BUDGET_USEC. Solid surface stays visible for chunks whose wire is
+## not generated yet, so incomplete state is honest instead of a wrong density.
+var _wire_build_queue: Array[Vector2i] = []
+var _wire_build_cursor := 0
+var wire_build_total := 0
+var wire_build_done := 0
 var wire_material := StandardMaterial3D.new()
 var chunk_steps := {}
 var brush_focus := Vector2(-1, -1)
@@ -240,11 +254,111 @@ func hide_placement_ghost() -> void:
 
 
 func _process(_delta: float) -> void:
-	if lod_queue.is_empty():
-		lod_pending_count = 0
-		set_process(false)
+	if not lod_queue.is_empty():
+		step_lod_queue(LOD_BUDGET_PER_FRAME)
+	_step_wire_build()
+	_refresh_process()
+
+
+## One process-state owner for both deferred systems; either queue keeps frames coming.
+func _refresh_process() -> void:
+	set_process(not lod_queue.is_empty() or wire_build_active())
+
+
+func wire_build_active() -> bool:
+	return _wire_build_cursor < _wire_build_queue.size()
+
+
+func wire_build_pending_count() -> int:
+	return maxi(0, _wire_build_queue.size() - _wire_build_cursor)
+
+
+func wire_build_progress() -> Vector2i:
+	return Vector2i(wire_build_done, wire_build_total)
+
+
+## Deterministic completion path for tests and one-shot tooling. Production drains
+## the same queue across frames through _process under the per-frame budget.
+func drain_wire_build() -> void:
+	var guard := 0
+	while wire_build_active() and guard < 100000:
+		_step_wire_build()
+		guard += 1
+
+
+func _cancel_wire_build() -> void:
+	_wire_build_queue.clear()
+	_wire_build_cursor = 0
+	wire_build_done = 0
+	wire_build_total = 0
+
+
+## Explicit VRAM release path. set_wireframe(false) keeps the document-scoped cache
+## for instant re-enable; this frees those meshes and the pitch cache. If wire is
+## still enabled the surface is restored and a fresh budgeted build is queued.
+func release_wire_cache() -> void:
+	_cancel_wire_build()
+	for mesh: MeshInstance3D in wire_meshes.values():
+		mesh.hide()
+		mesh.queue_free()
+	wire_meshes.clear()
+	_wire_pitch_by_chunk.clear()
+	if wire_enabled and not meshes.is_empty():
+		for start: Vector2i in meshes:
+			meshes[start].visible = true
+		_request_wire_build()
+	_refresh_process()
+
+
+## Queue every chunk nearest-first for a budgeted wire build. The requested pitch is
+## applied per completed chunk; nothing is ever shown at a stale density.
+func _request_wire_build() -> void:
+	_cancel_wire_build()
+	if document == null or meshes.is_empty():
+		_refresh_process()
 		return
-	step_lod_queue(LOD_BUDGET_PER_FRAME)
+	var cam_sample := Vector2.ZERO
+	var terrain: Terrain = document.package.terrain if document.package != null else null
+	if terrain != null:
+		cam_sample = Vector2(center.x, center.z) / terrain.SPACING - Vector2(terrain.origin)
+	var ordered: Array[Vector2i] = []
+	for start: Vector2i in meshes:
+		ordered.append(start)
+	ordered.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		var ca := Vector2(a) + Vector2(CHUNK, CHUNK) * 0.5
+		var cb := Vector2(b) + Vector2(CHUNK, CHUNK) * 0.5
+		return ca.distance_squared_to(cam_sample) < cb.distance_squared_to(cam_sample)
+	)
+	_wire_build_queue = ordered
+	_wire_build_cursor = 0
+	wire_build_total = ordered.size()
+	if wire_build_total > 0:
+		wire_build_started.emit(wire_build_total)
+	_refresh_process()
+
+
+func _step_wire_build() -> void:
+	if not wire_build_active():
+		return
+	var deadline := Time.get_ticks_usec() + WIRE_BUILD_BUDGET_USEC
+	while wire_build_active():
+		var start: Vector2i = _wire_build_queue[_wire_build_cursor]
+		_wire_build_cursor += 1
+		if not meshes.has(start):
+			continue
+		_build_wire_only(start)
+		meshes[start].visible = false
+		wire_build_done += 1
+		if Time.get_ticks_usec() >= deadline:
+			break
+	if wire_build_active():
+		return
+	_wire_build_queue.clear()
+	_wire_build_cursor = 0
+	for start: Vector2i in meshes:
+		meshes[start].visible = false
+	wire_build_finished.emit()
+	_refresh_process()
 
 
 ## Applies the approximate environment preview. Fog is enabled only for a finite
@@ -333,6 +447,7 @@ func bind(value: Document) -> void:
 		mesh.hide()
 		mesh.queue_free()
 	wire_meshes.clear()
+	_cancel_wire_build()
 	_wire_pitch_by_chunk.clear()
 	chunk_steps.clear()
 	lod_queue.clear()
@@ -342,7 +457,7 @@ func bind(value: Document) -> void:
 	_last_lod_brush = Vector2(INF, INF)
 	_last_lod_distance = 0.0
 	brush_focus = Vector2(-1, -1)
-	set_process(false)
+	_refresh_process()
 	var terrain := document.package.terrain
 	var size := terrain.dimensions - Vector2i.ONE
 	center = point_world(Vector2(size) * 0.5)
@@ -351,10 +466,19 @@ func bind(value: Document) -> void:
 		for x in range(0, size.x, CHUNK):
 			var start := Vector2i(x, z)
 			chunk_steps[start] = desired_lod_step(start)
+	# Build the new document's solid surface first; wire follows through the same
+	# budgeted queue, so a map switch never re-freezes on a full wire rebuild.
+	var wire_was_enabled := wire_enabled
+	wire_enabled = false
 	for z in range(0, size.y, CHUNK):
 		for x in range(0, size.x, CHUNK):
 			build_chunk(Vector2i(x, z))
+	wire_enabled = wire_was_enabled
 	update_camera()
+	if wire_enabled and not meshes.is_empty():
+		for start: Vector2i in meshes:
+			meshes[start].visible = true
+		_request_wire_build()
 
 
 func desired_lod_step(start: Vector2i) -> int:
@@ -427,7 +551,7 @@ func schedule_lod(force := false) -> int:
 	if document == null or meshes.is_empty():
 		lod_queue.clear()
 		lod_pending_count = 0
-		set_process(false)
+		_refresh_process()
 		return 0
 	var terrain := document.package.terrain
 	var cam_sample := Vector2(center.x, center.z) / terrain.SPACING - Vector2(terrain.origin)
@@ -453,7 +577,7 @@ func schedule_lod(force := false) -> int:
 	if queued.is_empty():
 		lod_queue.clear()
 		lod_pending_count = 0
-		set_process(false)
+		_refresh_process()
 		return 0
 	queued.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
 		var ca := Vector2(a) + Vector2(CHUNK, CHUNK) * 0.5
@@ -467,7 +591,7 @@ func schedule_lod(force := false) -> int:
 	)
 	lod_queue = queued
 	lod_pending_count = lod_queue.size()
-	set_process(true)
+	_refresh_process()
 	return lod_pending_count
 
 
@@ -476,7 +600,7 @@ func step_lod_queue(budget: int = LOD_BUDGET_PER_FRAME) -> int:
 		lod_queue.clear()
 		lod_pending_count = 0
 		lod_rebuilds_last = 0
-		set_process(false)
+		_refresh_process()
 		return 0
 	var limit := budget if budget > 0 else 1000000
 	var dirty_neighbors := {}
@@ -507,7 +631,7 @@ func step_lod_queue(budget: int = LOD_BUDGET_PER_FRAME) -> int:
 	else:
 		lod_queue = lod_queue.slice(cursor)
 	lod_pending_count = lod_queue.size()
-	set_process(lod_pending_count > 0)
+	_refresh_process()
 	for start: Vector2i in dirty_neighbors:
 		build_chunk(start)
 	lod_rebuilds_last = dirty_neighbors.size()
@@ -811,20 +935,22 @@ func set_wireframe(enabled: bool) -> void:
 		return
 	wire_enabled = enabled
 	wire_material.albedo_color = palette.get("borderHighlight", Color.WHITE)
-	for start: Vector2i in meshes:
-		meshes[start].visible = not enabled
 	if enabled:
-		# Wire is built from the same chunk/LOD grid as the solid surface, once per
-		# rebuild, so it survives every camera move, LOD step and chunk border.
-		if wire_grid_step > 0:
-			for start: Vector2i in meshes:
-				_build_wire_only(start)
-		else:
-			for start: Vector2i in meshes:
-				build_chunk(start)
-	else:
+		# Wire is generated from the same chunk/LOD grid as the solid surface. The
+		# build is budgeted per frame; chunks without wire yet keep their solid
+		# surface visible so the editor never shows a wrong-density or missing map.
+		for start: Vector2i in meshes:
+			meshes[start].visible = true
 		for mesh: MeshInstance3D in wire_meshes.values():
 			mesh.hide()
+		_request_wire_build()
+	else:
+		_cancel_wire_build()
+		for mesh: MeshInstance3D in wire_meshes.values():
+			mesh.hide()
+		for start: Vector2i in meshes:
+			meshes[start].visible = true
+		_refresh_process()
 
 
 ## Terrain samples per screen pixel at the focus plane; the wire uses it to keep its
@@ -849,12 +975,15 @@ func set_wire_grid_step(step: int) -> void:
 	wire_grid_step = valid
 	_last_wire_pitch = -1
 	if wire_enabled and document != null:
-		if wire_grid_step > 0:
-			for start: Vector2i in meshes:
-				_build_wire_only(start)
-		else:
-			for start: Vector2i in meshes:
-				build_chunk(start)
+		# A pitch change invalidates every cached mesh. Never leave the previous
+		# density on screen while the new one is built: hide the old wire, show the
+		# solid surface, then rebuild progressively at exactly the requested pitch.
+		_cancel_wire_build()
+		for mesh: MeshInstance3D in wire_meshes.values():
+			mesh.hide()
+		for start: Vector2i in meshes:
+			meshes[start].visible = true
+		_request_wire_build()
 
 
 func wire_world_pitch() -> int:

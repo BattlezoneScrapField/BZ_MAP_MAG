@@ -43,6 +43,16 @@ func _make_doc() -> Document:
 	return doc
 
 
+func _await_wire(view) -> void:
+	var guard := 0
+	while guard < 900:
+		if view.has_method("wire_build_active") and bool(view.wire_build_active()):
+			await process_frame
+			guard += 1
+			continue
+		break
+
+
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var scratch := String(args[0]) if args.size() > 0 else "V:/_TEMP_/bzmag-wave-a"
@@ -70,6 +80,7 @@ func run() -> void:
 
 	# --- R01: uniform wireframe world pitch across LOD 1, 2 and 4 --------------
 	editor.show_wire(true)
+	await _await_wire(editor.scene_view)
 	editor.scene_view.distance = 800.0
 	editor.scene_view.pitch = 1.0
 	editor.scene_view.update_camera()

@@ -60,6 +60,22 @@ func _drain_lod(view) -> void:
 		view.step_lod_queue(64)
 
 
+## The static wire build is budgeted per frame; geometry assertions may only run
+## after the queue drained. Falls back to the immediate (pre-T-81) contract.
+func _await_wire(view) -> int:
+	var frames := 0
+	while frames < 900:
+		var active := false
+		if view.has_method("wire_build_active"):
+			active = bool(view.wire_build_active())
+		if not active:
+			break
+		await process_frame
+		frames += 1
+	_drain_lod(view)
+	return frames
+
+
 ## Reads the actual generated line mesh of one chunk and measures the spacing between
 ## parallel rendered grid lines (in terrain samples) along X and Z. It follows the
 ## index buffer and the vertex grid pitch, because neither the raw vertex density nor a
@@ -229,7 +245,7 @@ func run() -> void:
 	var t0 := Time.get_ticks_msec()
 	editor.show_wire(true)
 	var build_ms := Time.get_ticks_msec() - t0
-	_drain_lod(editor.scene_view)
+	var build_frames := await _await_wire(editor.scene_view)
 	var total_verts := 0
 	var total_indices := 0
 	for start: Vector2i in editor.scene_view.wire_meshes:
@@ -237,8 +253,8 @@ func run() -> void:
 		if inst.mesh != null and inst.mesh.get_surface_count() == 1:
 			total_verts += inst.mesh.surface_get_array_len(0)
 			total_indices += inst.mesh.surface_get_array_index_len(0)
-	print("METRIC 2048 static2m build_ms=%d chunks=%d wire_verts=%d wire_indices=%d" % [
-		build_ms, editor.scene_view.wire_meshes.size(), total_verts, total_indices])
+	print("METRIC 2048 static2m queue_ms=%d build_frames=%d chunks=%d wire_verts=%d wire_indices=%d" % [
+		build_ms, build_frames, editor.scene_view.wire_meshes.size(), total_verts, total_indices])
 
 	var near := Vector2i(1024, 1024) # centred under the bind camera -> LOD 1
 	var mid := Vector2i(1024 + 192, 1024) # ~> LOD 2 band
@@ -276,6 +292,8 @@ func run() -> void:
 		editor.show_wire(false)
 		for _i in 24:
 			await process_frame
+		var vmem_off := float(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)) / (1024.0 * 1024.0)
+		var cached_wire_meshes: int = editor.scene_view.wire_meshes.size()
 		var off_frames: Array[float] = []
 		last = Time.get_ticks_usec()
 		for _i in 60:
@@ -285,10 +303,12 @@ func run() -> void:
 			last = now2
 		on_frames.sort()
 		off_frames.sort()
-		print("PERF wire_on n=%d p50=%.2fms p95=%.2fms max=%.2fms | wire_off n=%d p50=%.2fms | video_mem=%.1fMB" % [
+		print("PERF wire_on n=%d p50=%.2fms p95=%.2fms max=%.2fms | wire_off n=%d p50=%.2fms | video_mem_on=%.1fMB video_mem_after_disable=%.1fMB cached_wire_meshes=%d" % [
 			on_frames.size(), _percentile(on_frames, 0.50), _percentile(on_frames, 0.95),
-			on_frames[on_frames.size() - 1], off_frames.size(), _percentile(off_frames, 0.50), vmem])
+			on_frames[on_frames.size() - 1], off_frames.size(), _percentile(off_frames, 0.50),
+			vmem, vmem_off, cached_wire_meshes])
 		editor.show_wire(true)
+		await _await_wire(editor.scene_view)
 		_drain_lod(editor.scene_view)
 
 	# Camera zoom / pan / orbit must not change the configured static pitch anywhere.
@@ -308,6 +328,7 @@ func run() -> void:
 	doc = _setup_view(editor, 2048)
 	editor.set_wire_grid_step(1, false)
 	editor.show_wire(true)
+	await _await_wire(editor.scene_view)
 	_drain_lod(editor.scene_view)
 	for pair in [[near, "near"], [far, "far"], [far2, "far-corner"]]:
 		_assert_chunk_pitch(editor.scene_view, pair[0], 1, "2048 static2m after rebind %s" % String(pair[1]))
@@ -318,6 +339,7 @@ func run() -> void:
 	doc = _setup_view(editor, 2048)
 	editor.set_wire_grid_step(2, false)
 	editor.show_wire(true)
+	await _await_wire(editor.scene_view)
 	_drain_lod(editor.scene_view)
 	for pair in [[far, "far"], [far2, "far-corner"]]:
 		_assert_chunk_pitch(editor.scene_view, pair[0], 2, "2048 static4m %s" % String(pair[1]))
@@ -330,6 +352,7 @@ func run() -> void:
 	for pitch: int in [1, 2, 4, 8, 16, 32]:
 		editor.set_wire_grid_step(pitch, false)
 		editor.show_wire(true)
+		await _await_wire(editor.scene_view)
 		_drain_lod(editor.scene_view)
 		var expected: int = pitch
 		for start in [Vector2i(0, 0), Vector2i(512, 512), Vector2i(960, 960)]:
@@ -337,6 +360,7 @@ func run() -> void:
 		editor.show_wire(false)
 	editor.show_wire(true)
 	editor.set_wire_grid_step(4, false)
+	await _await_wire(editor.scene_view)
 	editor.show_wire(false)
 
 	# ---------------------------------------------------------------------
@@ -345,6 +369,7 @@ func run() -> void:
 	var tiny := _setup_view(editor, 512)
 	editor.set_wire_grid_step(1, false)
 	editor.show_wire(true)
+	await _await_wire(editor.scene_view)
 	_drain_lod(editor.scene_view)
 	_assert_chunk_pitch(editor.scene_view, Vector2i(0, 0), 1, "512 static2m")
 	_assert_chunk_pitch(editor.scene_view, Vector2i(448, 448), 1, "512 static2m far")
@@ -365,6 +390,7 @@ func run() -> void:
 	if DisplayServer.get_name() != "headless" and not scratch.is_empty():
 		editor.show_wire(true)
 		editor.set_wire_grid_step(4, false)
+		await _await_wire(editor.scene_view)
 		editor.scene_view.distance = 1600.0
 		editor.scene_view.update_camera()
 		_drain_lod(editor.scene_view)
