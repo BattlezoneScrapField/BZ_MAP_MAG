@@ -192,7 +192,10 @@ static func _bounded_content_hash(path: String, max_bytes: int = MAX_TEXT_READ) 
 	f.close()
 	var ctx := HashingContext.new()
 	ctx.start(HashingContext.HASH_SHA256)
-	ctx.update(buf)
+	# Zero-byte assets are legal; HashingContext.update() rejects an empty buffer
+	# and logs an engine error, so hash their (empty) content without the update.
+	if not buf.is_empty():
+		ctx.update(buf)
 	return ctx.finish().hex_encode().left(16)
 
 
