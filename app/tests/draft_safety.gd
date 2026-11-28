@@ -3147,6 +3147,10 @@ func test_top_view_grayscale_parity(fixture: String) -> void:
 	check(_top_pixel(top, Vector2i.ZERO, 0, 0).is_equal_approx(height_pixel),
 		"top gray: Height shading restored after Gray")
 	top.show_material(Terrain.Layer.TILES, 0)
+	# A full-map mode switch is budgeted across frames now; finish it before
+	# reading the raster so this compares tile shading with tile shading.
+	if top.has_method("drain_surface_rebuild"):
+		top.drain_surface_rebuild()
 	var tiles_pixel := _top_pixel(top, Vector2i.ZERO, 0, 0)
 	check(doc.show_mask_grayscale("sculpt"), "top gray: gray overlay posted in Tile View")
 	top.refresh(Rect2i(Vector2i.ZERO, terrain.dimensions))

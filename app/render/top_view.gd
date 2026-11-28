@@ -149,6 +149,10 @@ func surface_rebuild_pending_count() -> int:
 
 
 func _process(_delta: float) -> void:
+	_step_surface_rebuild()
+
+
+func _step_surface_rebuild() -> void:
 	if not surface_rebuild_active():
 		set_process(false)
 		return
@@ -165,6 +169,15 @@ func _process(_delta: float) -> void:
 		_surface_cursor = 0
 		set_process(false)
 	queue_redraw()
+
+
+## Deterministic completion path for tests and one-shot tooling. Production drains
+## the same queue across frames through _process under the per-frame budget.
+func drain_surface_rebuild() -> void:
+	var guard := 0
+	while surface_rebuild_active() and guard < 100000:
+		_step_surface_rebuild()
+		guard += 1
 
 
 func refresh(region: Rect2i) -> void:
