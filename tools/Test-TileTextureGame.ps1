@@ -45,6 +45,11 @@ New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 $docsDir = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games/Battlezone Combat Commander'
 $shotDir = Join-Path $docsDir 'BZMAG_Playtest/screenshots'
 $results = New-Object System.Collections.Generic.List[object]
+$tracePath = Join-Path $OutDir 'tile-witness-trace.log'
+function Trace([string] $message) {
+    $line = "{0:HH:mm:ss.fff} {1}" -f (Get-Date), $message
+    Add-Content -LiteralPath $tracePath -Value $line
+}
 
 function Get-Sha([string] $path) {
     if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return '' }
@@ -83,6 +88,24 @@ public static class BzTileWin32 {
     [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    // A freshly launched process is not allowed to steal the foreground, so an
+    // Alt tap unlocks the next SetForegroundWindow call.
+    public static void AltTap() {
+        keybd_event(0x12, 0x38, 0, IntPtr.Zero);
+        keybd_event(0x12, 0x38, 2, IntPtr.Zero);
+    }
+    public static bool Focus(IntPtr hWnd) {
+        if (GetForegroundWindow() == hWnd) return true;
+        AltTap();
+        System.Threading.Thread.Sleep(150);
+        SetForegroundWindow(hWnd);
+        for (int i = 0; i < 10; i++) {
+            System.Threading.Thread.Sleep(120);
+            if (GetForegroundWindow() == hWnd) return true;
+        }
+        return false;
+    }
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, IntPtr extra);
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
@@ -90,18 +113,20 @@ public static class BzTileWin32 {
     // Titles differ between the mission and editor windows, so the capture
     // target is the largest visible top-level window owned by the game process.
     public static IntPtr FindMainWindow(uint targetPid) {
-        IntPtr found = IntPtr.Zero;
+        IntPtr titled = IntPtr.Zero, largest = IntPtr.Zero;
         long bestArea = 0;
         EnumWindows((h, l) => {
             uint p; GetWindowThreadProcessId(h, out p);
             if (p == targetPid && IsWindowVisible(h)) {
                 RECT r; GetWindowRect(h, out r);
                 long area = (long)(r.Right - r.Left) * (long)(r.Bottom - r.Top);
-                if (area > bestArea) { bestArea = area; found = h; }
+                if (area > bestArea) { bestArea = area; largest = h; }
+                var t = new StringBuilder(256); GetWindowText(h, t, 256);
+                if (t.ToString().Contains("Battlezone") || t.ToString().Contains("BZCC")) titled = h;
             }
             return true;
         }, IntPtr.Zero);
-        return found;
+        return titled != IntPtr.Zero ? titled : largest;
     }
     [StructLayout(LayoutKind.Sequential)]
     public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
@@ -119,15 +144,15 @@ public static class BzTileWin32 {
         input.ki.dwFlags = 0x0008 | (up ? 0x0002u : 0u);
         SendInput(1, new[] { input }, Marshal.SizeOf(typeof(INPUT)));
     }
+    // The editor build ignores scancode SendInput records but accepts the
+    // virtual-key keybd_event pair, so that is what the witness sends.
     public static void SendCtrlG() {
-        Key(0x1D, true); Key(0x22, true);
-        System.Threading.Thread.Sleep(60);
-        Key(0x1D, false);
-        System.Threading.Thread.Sleep(60);
-        Key(0x22, false);
-        System.Threading.Thread.Sleep(120);
-        Key(0x22, true);
-        Key(0x1D, true);
+        keybd_event(0x11, 0x1D, 0, IntPtr.Zero);
+        System.Threading.Thread.Sleep(150);
+        keybd_event(0x47, 0x22, 0, IntPtr.Zero);
+        System.Threading.Thread.Sleep(150);
+        keybd_event(0x47, 0x22, 2, IntPtr.Zero);
+        keybd_event(0x11, 0x1D, 2, IntPtr.Zero);
     }
     // Fraction of sampled pixels that differ by more than 18 (sum of channels).
     // Used to decide that the mission camera has settled and no longer moves.
@@ -193,9 +218,13 @@ public static class BzTileWin32 {
 "@ -ReferencedAssemblies System.Drawing
 }
 
-function Take-EngineShot([hashtable] $Seen, [string] $Tag) {
+function Take-EngineShot([hashtable] $Seen, [string] $Tag, [IntPtr] $Window = [IntPtr]::Zero) {
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         $sentUtc = [DateTime]::UtcNow.AddSeconds(-1)
+        if ($Window -ne [IntPtr]::Zero) {
+            $focused = [BzTileWin32]::Focus($Window)
+            Trace ("{0} attempt {1}: focus={2} fg={3} hwnd={4} shots={5}" -f $Tag, $attempt, $focused, [BzTileWin32]::GetForegroundWindow(), $Window, (Get-EngineShots).Count)
+        }
         [BzTileWin32]::SendCtrlG()
         $deadline = [DateTime]::UtcNow.AddSeconds(4)
         while ([DateTime]::UtcNow -lt $deadline) {
@@ -205,6 +234,7 @@ function Take-EngineShot([hashtable] $Seen, [string] $Tag) {
             } | Sort-Object Written -Descending | Select-Object -First 1
             if ($fresh) {
                 $Seen[$fresh.Name] = $fresh.Written
+                Trace ("{0} attempt {1}: captured {2}" -f $Tag, $attempt, $fresh.Name)
                 $copy = Join-Path $OutDir ("tile-$Tag.bmp")
                 Copy-Item -LiteralPath $fresh.Path -Destination $copy -Force
                 return $copy
@@ -279,7 +309,8 @@ function Invoke-WitnessRun([string] $label, [string] $mission) {
                 $hwnd = [BzTileWin32]::FindMainWindow([uint32]$bzPid)
                 if ($hwnd -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 500 }
             }
-            if ($hwnd -ne [IntPtr]::Zero) { [void][BzTileWin32]::SetForegroundWindow($hwnd) }
+            if ($hwnd -ne [IntPtr]::Zero) { [void][BzTileWin32]::Focus($hwnd) }
+            Trace ("{0}: hwnd={1} fg={2}" -f $label, $hwnd, [BzTileWin32]::GetForegroundWindow())
             Start-Sleep -Milliseconds 900
             $shotSeen = @{}
             foreach ($shot in (Get-EngineShots)) { $shotSeen[$shot.Name] = $shot.Written }
@@ -288,7 +319,7 @@ function Invoke-WitnessRun([string] $label, [string] $mission) {
             # run samples a short sequence instead and the comparison picks the
             # best-matching pair, which controls for the phase offset.
             for ($k = 0; $k -lt $BurstFrames; $k++) {
-                $shot = Take-EngineShot $shotSeen ("$label-f$k")
+                $shot = Take-EngineShot $shotSeen ("$label-f$k") $hwnd
                 if (-not $shot) { break }
                 $frames.Add($shot)
                 Start-Sleep -Milliseconds $FrameGapMs
