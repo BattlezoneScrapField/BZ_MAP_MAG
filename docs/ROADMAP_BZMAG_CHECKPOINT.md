@@ -1,29 +1,36 @@
 # BZ_MAP_MAG roadmap checkpoint
 
-Updated: 2026-11-26 (T-79 forensic audit & fixes complete, clean `1f78b0c` 14/14 `RELEASE + GAME` acceptance passed).
+Updated: 2026-11-28 (T-80 release verified with a real BZCC GAME stage; T-81/T-82 Night Shift 3/4 reliability convergence in progress on the live tree).
 Long form: `docs/ROADMAP_BZMAG_EXECUTION.md`; evidence ledger: `docs/EVIDENCE.md`; capability matrix: `docs/LAYER_CAPABILITY_MATRIX.md`; parity ledger: `docs/EDITOR_PARITY.md`; metrics CSV: `docs/ROADMAP_BZMAG_METRICS.csv`.
 
 ## Live state
 
-- Branch `main`, product HEAD `1f78b0c` (all Waves A–I + T-78 + T-79 implemented, verified, and committed cleanly with `Mistral Vibe` trailers):
-  - `95bd47e`..`79b5c14` — T-77 Waves A–I (R01–R28 complete).
-  - `7f6673e` — T-78 single reusable `BZMAG_Playtest` profile + safe cleanup.
-  - `f11648e` — T-79 P0/P1 forensic fixes: idempotent Shader Preview height baseline (no cumulative Height Delta), strict `_preview_binding` stale-bake refusal, post-Color-Layer Shader RGB blending + discrete OutputTile `opacity >= 0.5` policy, ownership-verified Playtest scratch cleanup & single-session profile lock, 240-frame GPU benchmark with hover-LOD stall fix (82×–139× hover P95 reduction).
-  - `de2eb1a` — T-79 capability matrix contract (`docs/LAYER_CAPABILITY_MATRIX.md`) & 53-row RTX 3060 GPU metrics CSV (`docs/ROADMAP_BZMAG_METRICS.csv`).
-  - `1f78b0c` — T-79 test-isolation fix (`settings_path` assigned before `add_child(editor)` in acceptance suites).
+- Branch `main`. Latest **release-verified** product tree is T-80 (`42dc294` content; see the T-80 section of `docs/EVIDENCE.md`). Work after it is T-81 (`SRC-035`) and T-82 (`SRC-036`, Night Shift 4), which continue the same mission rather than a new feature goal.
+- History, newest first:
+  - `42dc294` — T-80 close: static Wire exact pitch at every LOD, floating dock persistence, tile thumbnail cache, unsaved-changes terminal branches, real indexed tile resolution.
+  - `0a25386` + `e6d5838..93a8de7` — T-80 source fixes and oracles (wire, dock, thumb cache, close guard).
+  - `1f78b0c` — T-79 test-isolation fix (`settings_path` assigned before `add_child(editor)`).
+  - `de2eb1a` — T-79 capability matrix + 53-row RTX 3060 metrics CSV.
+  - `f11648e` — T-79 P0/P1 forensic fixes (Shader Preview baseline, stale-bake refusal, RGB blending, ownership-verified cleanup, hover-LOD stall fix).
+  - `7f6673e` — T-78 single reusable `BZMAG_Playtest` profile.
+  - `95bd47e`..`79b5c14` — T-77 Waves A–I.
+- T-81/T-82 live work (uncommitted at the time of writing or landing in follow-up commits): focus-loss gesture cancellation for every paint domain, non-destructive Open/Cancel with preserved recovery payloads, per-ODF asset truth (decode vs readable vs unsupported vs corrupt, required vs optional resources, inheritance depth/cycle semantics, packed-corruption handling), progressive static Wire fallback visibility, magnetic dock matrix stage, water layer identity, lost-release drag cancellation.
 - Protected assets untouched: `.recovery/`, `.saipen/` (mutated only via `saipen` CLI), `build/object-preview/`, `build/terrain_oracle.exe`, `map_references/`, installed BZ2R game, VRV checkout.
 
-## Final verification snapshot
+## Verification snapshot
 
-- **Clean Desktop Build (`1f78b0c-7c80c1ddd296-clean`)**: `BZ_MAP_MAG.exe` (SHA-256 `d34d36f3be1a6c49c56525ae86469b92e4f417ddf0b43cf00dd80c385c4b0562`), `BZ_MAP_MAG.pck` (SHA-256 `f5e040dc37750da548ef103771d3f7365a24fffb4de1f14746937f2b948487a0`), `sourceDigest=7c80c1ddd2963abb951f4aba45551fa79c07c6fb6e037c38ce4e85c9b3ecce3b`, `gitDirty=false`.
-- **Canonical `Test-Terrain.ps1` on `f11648e`/`1f78b0c`**: 3× chained `FAILURES: 0` (`terrain` SHA-256 `AAE360A3...`, `layout` SHA-256 `A6EE4FDF...`, `autosave` SHA-256 `843D2694...`).
-- **Canonical `Test-Acceptance.ps1 -Level RELEASE -WithGpu -IncludeGame` on clean `1f78b0c`**:
-  - **`VERDICT=READY_FOR_RELEASE PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0`**
-  - Run `bzmag-accept-d263517db25c43d6b4acdc2794726175`, master `godot.log` SHA-256 `3BB12BC7D02EEE9634A771B21A624B6731D1A33CDF8F2D757619E27342C5392E`.
-  - **Live BZCC 2.0.185 `game-playtest` PASS**: `Battlezone 2026-11-26 15.30.00.3546.log` (SHA-256 `a14c694666785374040a4f5a4833e5cec472be9b11f60c0c5edbb14b7620c857`), `reachedRun=True`, `normalExit=True`, `colorLayerRgb=FF8080` at sample `102600`.
-- **T-79 Focused & GPU Suites**:
-  - `shader_composition_audit.gd`: RED `FAILURES: 37` -> GREEN `FAILURES: 0` (SHA-256 `48783305...`).
-  - `playtest_cleanup_safety.gd`: RED `FAILURES: 8` -> GREEN `FAILURES: 0` (SHA-256 `6A2DACD4...`).
-  - `roadmap_gui_proof.gd` (240 measured + 24 warmup frames, 15 GPU PNGs): `FAILURES: 0` (SHA-256 `D7C14380...`), hover P95 dropped `228.82ms -> 2.77ms` (82×) and `345.67ms -> 2.48ms` (139×).
-  - `tools/Test-RunHygiene.ps1` PASS, `tools/Test-PlaytestAssets.ps1` PASS, `Clean-PlaytestProfiles.ps1` dry-run inventory (`total=85, safe=76, unsafe=9` protected).
-- **Publication state**: local clean release committed & verified; remote publication `pending` (awaiting explicit publish authorization).
+- **T-80 release (latest complete):** `tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu -IncludeGame -RequireGame -StageTimeoutMs 420000` on clean `42dc294` → run `V:/_TEMP_/bzmag-accept-f3e17f954ba14fc29c299aaedea6f472`, **`VERDICT=READY_FOR_RELEASE PASS=19 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0`**, master `godot.log` SHA-256 `dc750cc921d8bf28…`.
+  - Real BZCC 2.0.185 `game-playtest` PASS: `Battlezone 2026-11-27 03.16.40.9046.log` SHA-256 `b9ae58245916d24a99f8eb1983a03ea8afab1628c25c1c14f8bc1d16cc3ac343`, `reachedRun=True`, `normalExit=True`, zero `SAVEGAME CORRUPT`, `System shutdown normally`, `colorLayerRgb=FF8080` at sample `102600`.
+  - Packaged identity for that app source: `sourceDigest c2eac23573c3973e7039e778b4f1bbe3d3a386cf86ee417c5411de0ec0ff6116`, `pckSha256 34fb9d4220f2f870d3c65890ff26261de6605c35b7d279b466008611b01c0592`, `exeSha256 ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b` (`42dc294` changed only tools/docs, so the packaged app bytes are unchanged).
+- **T-81 P0 oracles:** focus-loss cancellation RED 21 → GREEN 0 (`t81_focus_loss.gd`), non-destructive Open/Cancel RED 33 → GREEN 0 (`t81_open_cancel.gd`), same oracle hashes on the pre-fix and fixed subject. FAST acceptance 10/10 PASS (master `godot.log` SHA-256 `5c6159b69c752ec494c5599f181e115d7046d643c27e9acb6d9d036a9ae7c47f`); INTEGRATION 18 PASS / 1 FAIL where the single FAIL is the intended stale-packaged-PCK `build-integrity` refusal (master SHA-256 `CDF1A653E1F5F98D20DEC426A4734529478D708656408CFFC755E91DA4BB0AEE`).
+- **T-82 asset truth:** `t81_asset_truth.gd` covers missing/corrupt/unreadable/unsupported meshes and textures, unreadable material, missing required vs optional textures and sounds, missing parent, engine-native terminal classLabels, parent cycles, depth exhaustion, corrupt packed entries, and ObjectBrowser READY/placement admission. Engine-native labels are derived, not guessed: 3600 Stock+VRV ODFs, 412 classLabels, 72 with no parent ODF, 68 present as NUL-terminated strings in `battlezone2.exe`, only 8/340 ODF-backed labels matching (2.4%); the 4 remainder stay genuine missing parents. RED 2 → GREEN 0 on the shipped-class fixtures (`V:/_TEMP_/t82-native-red/godot.log` SHA-256 `8cf26be45d98d0212e1682349ecb02c99bbdfa3818b79613bb77f9d7c77e8528`, green SHA-256 `d3ed6fd404c1f4c00075a9f8a91a1ceed420c5d89479e9488686a82e2a0c9a4d`).
+- **Exact-source RELEASE + GAME for T-81/T-82: not yet claimed.** A clean-tree build and a full `RELEASE -WithGpu -IncludeGame` run on the final T-82 tree are still required; the GAME stage additionally requires that no operator-owned `battlezone2.exe` session is running (never launch over it).
+- **Publication state:** local work only; remote publication `pending` (awaiting explicit publish authorization). Local DONE never implies publication.
+
+## Honest open gaps
+
+- In-game TileTexture pixel proof for an authored tile region (the T-80 GAME fixture proves Color Layer RGB, not TileTexture).
+- Packaged EXE Windows shell icon validated through the real shell, not only the PE resource.
+- Mouse-driven docking matrix on a real desktop (DPI/monitor changes, OS close button, disconnected-monitor geometry) beyond headless `t82_dock_matrix`.
+- Cold/warm progressive Wire latency and memory at 512²/1024²/2048² under the proposed targets, stated as measurements rather than PASS claims.
+- Final exact-source RELEASE + GAME and SRC-036 clause closure after the T-82 dirty tree settles.
