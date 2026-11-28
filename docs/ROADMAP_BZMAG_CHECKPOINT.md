@@ -40,7 +40,7 @@ Long form: `docs/ROADMAP_BZMAG_EXECUTION.md`; evidence ledger: `docs/EVIDENCE.md
   `C:/ProgramData/SAI/SAIPEN/runtime/131fcab900131295` (HOME_REBOUND, identical install fingerprint e9fae48f…), and the
   route is healthy again.
 - In-game TileTexture pixel proof for an authored tile region (the T-80 GAME fixture proves Color Layer RGB, not TileTexture).
-- Packaged EXE Windows shell icon validated through the real shell, not only the PE resource.
+- Packaged EXE shell icon is proven through the shell API (`tools/Verify-ShellIcon.ps1`, 0 differing pixels at 32×32 and 16×16 for the root and release copies); a cleared-cache Explorer/Alt+Tab screenshot is still not captured.
 - Mouse-driven docking matrix on a real desktop (DPI/monitor changes, OS close button, disconnected-monitor geometry) beyond headless `t82_dock_matrix`.
 - Cold/warm progressive Wire latency and memory at 512²/1024²/2048² under the proposed targets, stated as measurements rather than PASS claims.
 - Final exact-source RELEASE + GAME and SRC-036 clause closure after the T-82 dirty tree settles.
