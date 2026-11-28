@@ -368,14 +368,34 @@ $runsOk = $true
 foreach ($run in $results) {
     if (-not $run.reachedRun -or -not $run.captured -or -not $run.normalExit -or $run.savegameCorrupt -or $run.crashedLog) { $runsOk = $false }
 }
+function Get-TextureSlots([string] $bzn) {
+    # A TER tile lane indexes the map's TRN TileTextureN table. Painting a slot
+    # the map does not define proves nothing about engine appearance, so the
+    # witness reads the count from the control TRN and requires it to cover the
+    # fixture's slots.
+    $dir = Split-Path -Parent $bzn
+    $stem = [IO.Path]::GetFileNameWithoutExtension($bzn)
+    foreach ($candidate in @("$stem.TRN", "$stem.trn")) {
+        $path = Join-Path $dir $candidate
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($path))
+            return @( [regex]::Matches($text, 'TileTexture\d+\s*=') ).Count
+        }
+    }
+    return -1
+}
+
 $controlTer = Get-SiblingTer $ControlBzn
 $paintedTer = Get-SiblingTer $PaintedBzn
 $terDiffers = $controlTer -and $paintedTer -and ((Get-Sha $controlTer) -ne (Get-Sha $paintedTer))
 
+$controlSlots = Get-TextureSlots $ControlBzn
+$paintedSlots = Get-TextureSlots $PaintedBzn
+$slotsDefined = ($controlSlots -gt 8) -and ($paintedSlots -gt 8)
 $noiseCeiling = 0.02
 $required = [Math]::Max(0.01, $noise.changedFraction * 3.0)
 $tileVisible = $signal.ok -and $signal.changedFraction -ge $required
-$verdict = if ($runsOk -and $terDiffers -and $noise.ok -and ($noise.changedFraction -le $noiseCeiling) -and $tileVisible) { 'PASS' } else { 'FAIL' }
+$verdict = if ($runsOk -and $slotsDefined -and $terDiffers -and $noise.ok -and ($noise.changedFraction -le $noiseCeiling) -and $tileVisible) { 'PASS' } else { 'FAIL' }
 $reason = if ($verdict -eq 'PASS') {
     "identical-build noise {0:P2} <= {1:P2}; painted tile change {2:P2} >= {3:P2} at bbox {4}" -f $noise.changedFraction, $noiseCeiling, $signal.changedFraction, $required, $signal.bbox
 } elseif (-not $runsOk) {
@@ -393,7 +413,7 @@ $reason = if ($verdict -eq 'PASS') {
 $report = [ordered]@{
     verdict = $verdict
     reason = $reason
-    pattern = 'checkerboard-slots-0-15-lane-0'
+    pattern = 'checkerboard-slots-0-8-lane-0'
     controlBzn = $ControlBzn
     controlBznSha256 = Get-Sha $ControlBzn
     paintedBzn = $PaintedBzn
@@ -402,6 +422,8 @@ $report = [ordered]@{
     controlTerSha256 = Get-Sha $controlTer
     paintedTer = $paintedTer
     paintedTerSha256 = Get-Sha $paintedTer
+    controlTileSlots = $controlSlots
+    paintedTileSlots = $paintedSlots
     terDiffers = $terDiffers
     noiseChangedFraction = $noise.changedFraction
     paintedChangedFraction = $signal.changedFraction

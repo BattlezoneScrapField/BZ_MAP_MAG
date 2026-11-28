@@ -505,8 +505,9 @@ func run() -> void:
 	print("COLOR_LAYER_SAMPLE_INDEX=%d" % fixture_index)
 
 	# T-82: controlled native TileTexture fixture. Lane 0 of every terrain block is
-	# set to a checkerboard of two real slots from this map's TRN table through the
-	# document material API, then exported natively. The game witness compares this
+	# set to a checkerboard of two slots this map's TRN actually defines (0 and 8;
+	# the fixture TRN lists TileTexture1..9, so 15 would be an undefined index) through
+	# the document material API, then exported natively. The game witness compares this
 	# map against the identical unpainted export of the same document.
 	var tile_doc := Document.new()
 	check(tile_doc.open(exp_bzn), "T-82 open exported Stock map for the tile fixture")
@@ -517,7 +518,7 @@ func run() -> void:
 	for block in block_count:
 		var bx := block % tile_cols
 		var bz := block / tile_cols
-		var slot := 15 if (bx + bz) % 2 == 0 else 0
+		var slot := 8 if (bx + bz) % 2 == 0 else 0
 		var base_word: int = tile_terrain.material_value(Terrain.Layer.TILES, block)
 		tile_edits[block] = (base_word & ~15) | slot
 	check(block_count > 0 and tile_edits.size() == block_count,
@@ -532,7 +533,7 @@ func run() -> void:
 	for block in block_count:
 		var bx := block % tile_cols
 		var bz := block / tile_cols
-		var expected := 15 if (bx + bz) % 2 == 0 else 0
+		var expected := 8 if (bx + bz) % 2 == 0 else 0
 		var actual: int = tile_verify.terrain.material_value(Terrain.Layer.TILES, block) & 15
 		if actual != expected:
 			painted_ok = false
@@ -544,7 +545,7 @@ func run() -> void:
 		"T-82 the tile fixture changed only native tile lanes, not height or color")
 	print("EXPORTED_TILE_PAINTED_BZN=" + tile_bzn)
 	print("TILE_CONTROL_BZN=" + exp_bzn)
-	print("TILE_PATTERN=checkerboard-slots-0-15-lane-0")
+	print("TILE_PATTERN=checkerboard-slots-0-8-lane-0")
 	print("EXPORTED_W567_PLAYTEST_BZN=" + exp_bzn)
 	editor.free()
 	print("Waves 5, 6 & 7 Native Builders, Mission Studio & Environment Studio checks complete.")
