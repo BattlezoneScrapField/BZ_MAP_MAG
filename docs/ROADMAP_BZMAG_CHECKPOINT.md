@@ -44,4 +44,4 @@ Long form: `docs/ROADMAP_BZMAG_EXECUTION.md`; evidence ledger: `docs/EVIDENCE.md
 - Packaged EXE shell icon is proven through the shell API (`tools/Verify-ShellIcon.ps1`, 0 differing pixels at 32×32 and 16×16 for the root and release copies); a cleared-cache Explorer/Alt+Tab screenshot is still not captured.
 - Mouse-driven docking matrix on a real desktop (DPI/monitor changes, OS close button, disconnected-monitor geometry) beyond headless `t82_dock_matrix`.
 - Cold/warm progressive Wire latency and memory at 512²/1024²/2048² under the proposed targets, stated as measurements rather than PASS claims.
-- Final exact-source RELEASE + GAME and SRC-036 clause closure after the T-82 dirty tree settles.
+- SRC-036 coverage is now 54 clauses `VERIFIED`, one `BLOCKED`: `R043` (all required stages pass for an unconditional release-ready verdict) waits on a clean exact-source build plus a full `RELEASE -WithGpu -IncludeGame` run on the final T-82 tree, and on the operator's Steam-launched `battlezone2.exe` session ending so `game-playtest` and `tile-texture-playtest` can run.
