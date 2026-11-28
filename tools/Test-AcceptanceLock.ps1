@@ -51,12 +51,22 @@ $recycledLock = Enter-AcceptanceLock $lockPath
 Check ($recycledLock -ne $null) 'a recycled PID with a mismatched start time is reclaimed'
 Exit-AcceptanceLock $recycledLock
 
-# 6. An unreadable record is never deleted blind.
-[IO.File]::WriteAllText($lockPath, '{not json', [Text.Encoding]::UTF8)
+# 6. An empty record left by a killed run is reclaimed: nobody holds the file, so
+# refusing would wedge every later run on a file no process owns.
+[IO.File]::WriteAllText($lockPath, '', [Text.Encoding]::UTF8)
+$emptyLock = Enter-AcceptanceLock $lockPath
+Check ($emptyLock -ne $null) 'an empty record with no holder is reclaimed'
+Exit-AcceptanceLock $emptyLock
+
+# 7. A garbage record IS preserved while some process genuinely holds the file.
+$otherHolder = [IO.File]::Open($lockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+$otherHolder.Write([Text.Encoding]::UTF8.GetBytes('{not json'), 0, 9)
+$otherHolder.Flush()
 $garbageRefusal = ''
 try { $null = Enter-AcceptanceLock $lockPath } catch { $garbageRefusal = $_.Exception.Message }
-Check ($garbageRefusal -like 'CONCURRENT_RUN:*') 'a garbage record refuses instead of deleting'
+Check ($garbageRefusal -like 'CONCURRENT_RUN:*') 'a garbage record held by another process refuses instead of deleting'
 Check (Test-Path -LiteralPath $lockPath -PathType Leaf) 'the garbage record is preserved for inspection'
+$otherHolder.Dispose()
 Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
 

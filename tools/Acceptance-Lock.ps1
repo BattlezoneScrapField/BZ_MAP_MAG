@@ -60,7 +60,25 @@ function Enter-AcceptanceLock([string] $Path, [string] $RepoRoot = '') {
         if ($holder -eq $null -or -not $holder.pid) {
             # A record that cannot be read is never deleted blind: that would let a
             # second run start on top of a live holder that merely could not share.
-            throw "CONCURRENT_RUN: lock $Path exists but its holder record is unreadable. Inspect or remove it only after confirming no PowerShell holds it."
+            # An empty or truncated file left by a killed run is different -- nobody
+            # holds it, so probe exclusive access and reclaim instead of wedging
+            # every later run on a file no process owns.
+            $free = $false
+            try {
+                $probe = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+                $probe.Dispose()
+                $free = $true
+            } catch {
+                $free = $false
+            }
+            if (-not $free) {
+                throw "CONCURRENT_RUN: lock $Path is held by another process and its holder record is unreadable. Wait for that run to finish."
+            }
+            Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $Path -PathType Leaf) {
+                throw "CONCURRENT_RUN: lock $Path could not be reclaimed; another process still holds it."
+            }
+            continue
         }
         $holderAlive = $false
         try {
