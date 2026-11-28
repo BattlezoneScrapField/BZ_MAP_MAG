@@ -163,6 +163,10 @@ var object_thread := Thread.new()
 var asset_worker: NativeAssets
 var tile_worker: TerrainTextures
 var asset_kind := ""
+## A scan request made while the single worker thread is still running is re-armed
+## when that scan finishes; Thread.start() must never be called twice.
+var pending_asset_kind := ""
+var pending_asset_button: Button
 var active_object_scan: Document
 var loaded_objects: Document
 var solid_button: Button
@@ -4066,6 +4070,10 @@ func start_tile_thumbnails() -> void:
 
 
 func start_asset_scan(kind: String, button: Button) -> void:
+	if object_thread != null and object_thread.is_started():
+		pending_asset_kind = kind
+		pending_asset_button = button
+		return
 	var adapter := asset_adapter()
 	if not FileAccess.file_exists(adapter):
 		report("Native asset preview needs the local VRV adapter. Run Build-ObjectPreview.ps1.")
@@ -4152,6 +4160,18 @@ func poll_objects() -> void:
 			report("No supported native terrain textures were found.")
 	tile_worker = null
 	active_object_scan = null
+	var next_kind := pending_asset_kind
+	var next_button := pending_asset_button
+	pending_asset_kind = ""
+	pending_asset_button = null
+	if not next_kind.is_empty() and next_button != null and is_instance_valid(next_button) and next_button.button_pressed:
+		# Skip the deferred request when the completed scan already produced what
+		# the second click asked for.
+		var still_needed := next_kind == "tile_thumbs" \
+			or (next_kind == "objects" and loaded_objects != document) \
+			or (next_kind == "textures" and scene_view.tile_material == null)
+		if still_needed:
+			start_asset_scan(next_kind, next_button)
 	sync_actions()
 
 
