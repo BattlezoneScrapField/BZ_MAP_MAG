@@ -287,6 +287,11 @@ var anchor := Vector2(-1, -1)
 var paint_view: Control
 var paint_button := MOUSE_BUTTON_LEFT
 var _focus_loss_check_queued := false
+# Monotonic counter bumped by every focus-in our windows receive. A deferred
+# focus-loss check is stale when the counter moved, which is how a panel or
+# dialog that took focus supersedes the loss without trusting has_focus(),
+# whose value stays true after the application is backgrounded.
+var _focus_serial := 0
 var paint_background := false
 var paint_hold_elapsed := 0.0
 var mask_selecting := false
@@ -2107,6 +2112,7 @@ func _on_document_tile_textures_changed() -> void:
 	if document == null:
 		return
 	textures_panel.refresh()
+	call_deferred("start_tile_thumbnails")
 	scene_view.tile_material = null
 	if texture_button.button_pressed and not (object_thread != null and object_thread.is_started()):
 		start_asset_scan("textures", texture_button)
@@ -2426,6 +2432,8 @@ func _spawn_floating_palette_window(pal: Dictionary, strip: PaletteStrip) -> voi
 	win.close_requested.connect(func(): move_any_palette_to_dock(pid, "top"))
 	add_child(win)
 	win.show()
+	win.focus_entered.connect(_on_child_window_focus_changed.bind(true))
+	win.focus_exited.connect(_on_child_window_focus_changed.bind(false))
 	floating_palette_windows[pid] = win
 
 
@@ -3461,6 +3469,7 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	textures_panel.set_available_textures([])
 	textures_panel.bind_document(document, [])
 	textures_panel.sync_brush_state(int(brush_panel.texture_slot.value), int(brush_panel.bg_texture_slot.value), int(brush_panel.texture_lane.value))
+	call_deferred("start_tile_thumbnails")
 	_offer_recovered_draft(draft_payload)
 	if workspace_state.center_mode in [WorkspaceState.CenterMode.NODES, WorkspaceState.CenterMode.SHADER_GRAPH, WorkspaceState.CenterMode.NEW_MAP, WorkspaceState.CenterMode.SETTINGS]:
 		set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
@@ -4027,6 +4036,35 @@ func toggle_textures() -> void:
 	start_asset_scan("textures", texture_button)
 
 
+## Decodes the 16 TRN slot images for the Textures panel without touching the
+## 3D preview. The panel shows real tile thumbnails as soon as a document is
+## open instead of color swatches that look like texture content.
+func start_tile_thumbnails() -> void:
+	if document == null or document.package == null or document.package.terrain == null:
+		return
+	if object_thread != null and object_thread.is_started():
+		return
+	var adapter := asset_adapter()
+	if not FileAccess.file_exists(adapter):
+		return
+	if not find_steam_game():
+		return
+	var game := game_path.text.strip_edges()
+	var vrv := vrv_path.text.strip_edges()
+	if mod_registry.last_game_dir != game:
+		mod_registry.discover_installed(game, vrv)
+	var env := mod_registry.resolve_content_environment(document, game, vrv)
+	tile_worker = TerrainTextures.new()
+	asset_kind = "tile_thumbs"
+	active_object_scan = document
+	var task := tile_worker.load_slot_images.bind(game, String(env["mapFolder"]), adapter,
+		document.effective_tile_textures_dict(), env["linkedFolders"] + env["modAssetRoots"], String(env["modProfile"]))
+	if object_thread.start(task) != OK:
+		tile_worker = null
+		asset_kind = ""
+		active_object_scan = null
+
+
 func start_asset_scan(kind: String, button: Button) -> void:
 	var adapter := asset_adapter()
 	if not FileAccess.file_exists(adapter):
@@ -4085,6 +4123,13 @@ func poll_objects() -> void:
 		top.queue_redraw()
 		report("Native models %d / %d · %d verified pool definitions · %d unresolved ODFs" % [
 			count, document.object_count(), result["pools"], result["missing"].size()])
+	elif asset_kind == "tile_thumbs" and result is Array and document == active_object_scan:
+		var slot_images: Array[Image] = []
+		for img_v in result:
+			if img_v is Image:
+				slot_images.append(img_v as Image)
+		if slot_images.size() == 16:
+			textures_panel.set_decoded_textures(slot_images)
 	elif document == active_object_scan and result is Dictionary and asset_kind == "textures":
 		if not result.is_empty():
 			var decoded_imgs: Array[Image] = []
@@ -4718,22 +4763,48 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		request_quit()
 		return
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		_focus_serial += 1
+		return
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
-		if _focus_loss_check_queued:
-			return
-		_focus_loss_check_queued = true
-		call_deferred("_apply_focus_loss_cancel")
+		_queue_focus_loss_check()
 
 
-func _apply_focus_loss_cancel() -> void:
+func _queue_focus_loss_check() -> void:
+	if _focus_loss_check_queued:
+		return
+	_focus_loss_check_queued = true
+	call_deferred("_apply_focus_loss_cancel", _focus_serial)
+
+
+func _apply_focus_loss_cancel(serial: int = -1) -> void:
 	_focus_loss_check_queued = false
-	if _floating_window_focused():
+	# A newer focus-in (our panel, a dialog, the main window) supersedes this
+	# check. Comparing serials is reliable where has_focus() is not: it stays
+	# true after the application is backgrounded.
+	if serial >= 0 and serial != _focus_serial:
+		return
+	# Embedded subwindows never change the OS foreground, so the main window's
+	# OS state is the authoritative "are we still the active application"
+	# signal; has_focus() on a panel stays true after the app is backgrounded.
+	var main := get_window()
+	if main != null and DisplayServer.window_is_focused(main.get_window_id()):
 		return
 	if object_tool.drag_view != null:
 		finish_object_drag(false)
 	if path_drag_view != null:
 		finish_point_drag(false)
 	cancel_active_paint_gesture(true)
+
+
+## Child windows have their own HWND, so Windows delivers a focus change to the
+## panel, not to this Control. The panel forwards it here: without this hook a
+## gesture kept alive by the panel stayed orphaned after an external switch.
+func _on_child_window_focus_changed(focused: bool) -> void:
+	if focused:
+		_focus_serial += 1
+		return
+	_queue_focus_loss_check()
 
 
 func _process(time: float) -> void:

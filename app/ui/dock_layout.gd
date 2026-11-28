@@ -195,6 +195,11 @@ func float_panel(panel_id: String, owner_node: Node, theme_res: Theme = null, in
 	win.close_requested.connect(func(): redock_panel(panel_id))
 	owner_node.add_child(win)
 	win.show()
+	# A separate HWND receives its own focus notifications. Forward them so the
+	# owner can tell "our panel is focused" from "the app went away".
+	if owner_node.has_method("_on_child_window_focus_changed"):
+		win.focus_entered.connect(owner_node._on_child_window_focus_changed.bind(true))
+		win.focus_exited.connect(owner_node._on_child_window_focus_changed.bind(false))
 
 	floating_windows[panel_id] = win
 	rec["zone"] = ZONE_FLOATING

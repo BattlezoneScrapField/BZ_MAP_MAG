@@ -261,8 +261,12 @@ func refresh() -> void:
 			assigned_count += 1
 		_slot_titles[slot].text = fname if not fname.is_empty() else "(empty)"
 		_slot_buttons[slot].disabled = not has_doc
-		_slot_buttons[slot].tooltip_text = "Slot %d (%s)\nLMB: Paint Foreground Tile\nRMB: Set Background Tile" % [
+		var has_image := _has_slot_image(slot)
+		var tip := "Slot %d (%s)\nLMB: Paint Foreground Tile\nRMB: Set Background Tile" % [
 			slot, fname if not fname.is_empty() else "unassigned"]
+		if has_doc and not fname.is_empty() and not has_image:
+			tip += "\nNo preview image yet: set the Game folder or click Load 3D Tex."
+		_slot_buttons[slot].tooltip_text = tip
 		_slot_thumbs[slot].texture = _cached_thumb_for_slot(slot, fname)
 	summary_label.text = "Tiles 0–15 · %d/16 assigned" % assigned_count if has_doc else "Terrain Tiles (0–15)"
 	_sync_selected_editor()
@@ -271,8 +275,17 @@ func refresh() -> void:
 	_rebuilding = false
 
 
+func _has_slot_image(slot: int) -> bool:
+	if slot < 0 or slot >= _slot_images.size() or _slot_images[slot] == null:
+		return false
+	var img: Image = _slot_images[slot]
+	if img.is_empty():
+		return false
+	return img.get_pixel(0, 0).a > 0.01 or img.get_pixel(img.get_width() / 2, img.get_height() / 2).a > 0.01
+
+
 func _thumb_cache_key(slot: int, fname: String) -> String:
-	var has_image := slot >= 0 and slot < _slot_images.size() and _slot_images[slot] != null and not _slot_images[slot].is_empty()
+	var has_image := _has_slot_image(slot)
 	var doc_id := document.get_instance_id() if document != null else 0
 	return "%d|%d|%d|%s|%s" % [doc_id, _image_revision, slot, fname, "img" if has_image else "swatch"]
 
@@ -290,22 +303,33 @@ func _cached_thumb_for_slot(slot: int, fname: String) -> Texture2D:
 
 
 func _thumb_for_slot(slot: int, fname: String) -> Texture2D:
-	if slot >= 0 and slot < _slot_images.size() and _slot_images[slot] != null and not _slot_images[slot].is_empty():
+	if _has_slot_image(slot):
 		var img: Image = _slot_images[slot]
-		# Empty placeholder from TerrainTextures has alpha 0; show labeled swatch instead of blank box
-		if img.get_pixel(0, 0).a > 0.01 or img.get_pixel(img.get_width() / 2, img.get_height() / 2).a > 0.01:
-			return ImageTexture.create_from_image(img)
-	var swatch := Image.create_empty(32, 32, false, Image.FORMAT_RGBA8)
-	var base: Color = SLOT_COLORS[slot % SLOT_COLORS.size()]
+		return ImageTexture.create_from_image(img)
+	return ImageTexture.create_from_image(_missing_texture_patch(fname))
+
+
+## A placeholder must never read as a real texture: a flat tile colour looked
+## exactly like decoded content. The patch is neutral, hatched and labelled.
+func _missing_texture_patch(fname: String) -> Image:
+	var size := 48
+	var img := Image.create_empty(size, size, false, Image.FORMAT_RGBA8)
 	if fname.is_empty():
-		base = Color(0.14, 0.13, 0.10)
-	swatch.fill(base)
-	for i in 32:
-		swatch.set_pixel(i, 0, base.lightened(0.25))
-		swatch.set_pixel(0, i, base.lightened(0.25))
-		swatch.set_pixel(i, 31, base.darkened(0.35))
-		swatch.set_pixel(31, i, base.darkened(0.35))
-	return ImageTexture.create_from_image(swatch)
+		img.fill(Color(0.12, 0.11, 0.09, 1.0))
+		return img
+	img.fill(Color(0.20, 0.18, 0.15, 1.0))
+	var ink := Color(0.72, 0.55, 0.30, 1.0)
+	for i in size:
+		img.set_pixel(i, i, ink)
+		if i + 1 < size:
+			img.set_pixel(i + 1, i, ink)
+	var border := Color(0.55, 0.42, 0.24, 1.0)
+	for i in size:
+		img.set_pixel(i, 0, border)
+		img.set_pixel(i, size - 1, border)
+		img.set_pixel(0, i, border)
+		img.set_pixel(size - 1, i, border)
+	return img
 
 
 func _refresh_badges() -> void:

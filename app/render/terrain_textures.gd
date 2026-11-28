@@ -12,9 +12,17 @@ func load_native(game: String, map_folder: String, adapter: String, terrain: Ter
 	return layers(terrain, settings, assets.index, adapter)
 
 
-func layers(terrain: Terrain, settings: Dictionary, index: Dictionary, adapter: String) -> Dictionary:
+## Decodes only the 16 slot images, without the per-map material images. The
+## texture panel uses this so real tile thumbnails appear on document open at a
+## fraction of the cost of building the full terrain material.
+func load_slot_images(game: String, map_folder: String, adapter: String, settings: Dictionary, extra_roots: Array = [], mod_profile: String = "stock") -> Array[Image]:
+	var assets := Assets.new()
+	assets.index_game(game, map_folder, extra_roots, mod_profile)
+	return slot_images(settings, assets.index, adapter)
+
+
+func slot_images(settings: Dictionary, index: Dictionary, adapter: String) -> Array[Image]:
 	var textures: Array[Image] = []
-	var loaded := 0
 	for slot in 16:
 		var name: String = settings.get("tiletexture%d" % slot, "").strip_edges().trim_prefix('"').trim_suffix('"').get_file().to_lower()
 		var path: String = index.get(name.get_basename() + ".dds", index.get(name, ""))
@@ -22,12 +30,20 @@ func layers(terrain: Terrain, settings: Dictionary, index: Dictionary, adapter: 
 		if image:
 			image.convert(Image.FORMAT_RGBA8)
 			image.resize(TILE_PIXELS, TILE_PIXELS, Image.INTERPOLATE_LANCZOS)
-			loaded += 1
 		else:
 			image = Image.create_empty(TILE_PIXELS, TILE_PIXELS, false, Image.FORMAT_RGBA8)
 			image.fill(Color(1, 1, 1, 0))
-		image.generate_mipmaps()
 		textures.append(image)
+	return textures
+
+
+func layers(terrain: Terrain, settings: Dictionary, index: Dictionary, adapter: String) -> Dictionary:
+	var textures: Array[Image] = slot_images(settings, index, adapter)
+	var loaded := 0
+	for image in textures:
+		if image.get_pixel(0, 0).a > 0.01:
+			loaded += 1
+		image.generate_mipmaps()
 	var available: Array[String] = []
 	for k: String in index:
 		var ext := k.get_extension().to_lower()
