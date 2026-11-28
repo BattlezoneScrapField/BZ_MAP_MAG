@@ -39,6 +39,7 @@ Long form: `docs/ROADMAP_BZMAG_EXECUTION.md`; evidence ledger: `docs/EVIDENCE.md
   vanished mid-session (a maintenance rotation). It was rebound with `rebind-home` to the surviving install
   `C:/ProgramData/SAI/SAIPEN/runtime/131fcab900131295` (HOME_REBOUND, identical install fingerprint e9fae48f…), and the
   route is healthy again.
+- 2D Top View still repaints its whole image synchronously when a view mode changes (864 ms measured on the Brave 2048² fixture inside `editor.show_graph_preview`); tracked as T-83, not counted as green.
 - In-game TileTexture pixel proof for an authored tile region (the T-80 GAME fixture proves Color Layer RGB, not TileTexture).
 - Packaged EXE shell icon is proven through the shell API (`tools/Verify-ShellIcon.ps1`, 0 differing pixels at 32×32 and 16×16 for the root and release copies); a cleared-cache Explorer/Alt+Tab screenshot is still not captured.
 - Mouse-driven docking matrix on a real desktop (DPI/monitor changes, OS close button, disconnected-monitor geometry) beyond headless `t82_dock_matrix`.
