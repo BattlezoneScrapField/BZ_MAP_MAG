@@ -1,0 +1,435 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+  T-82 Wave D in-game TileTexture witness for BZCC 2.0.185.
+
+.DESCRIPTION
+  Launches the identical authored map three times through the supported
+  Start-Playtest.ps1 route: the unpainted control twice and the tile-painted
+  export once. Each run must reach MISSION/RUN, exit normally and log no
+  SAVEGAME CORRUPT record.
+
+  Frames come from the engine itself: the shipped key binding
+  Bind("+ctrl G", "iface.screenshot") writes screenshots/bz2_NNNNN.bmp inside
+  the active Playtest profile, read from the D3D back buffer. That avoids the
+  host's black PrintWindow / independent-flip result and keeps the render
+  resolution identical across runs. A short burst per run is reduced to a
+  per-pixel temporal median so moving units and HUD flicker drop out.
+
+  The control-vs-control median establishes the identical-build noise floor;
+  the control-vs-painted median must change a coherent set of pixels by far
+  more than that floor. A launch screenshot alone cannot pass.
+
+  Every run is a stock 1192 native map, so no converter or VRV source is used.
+  The script refuses to touch an operator battlezone2.exe session and only
+  stops the child it started.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)][string] $Godot,
+    [Parameter(Mandatory = $true)][string] $Game,
+    [Parameter(Mandatory = $true)][string] $PaintedBzn,
+    [Parameter(Mandatory = $true)][string] $ControlBzn,
+    [Parameter(Mandatory = $true)][string] $OutDir,
+    [string] $MissionProfile = 'strategy',
+    [int] $SettleSeconds = 8,
+    [int] $StabilitySeconds = 90,
+    [int] $BurstFrames = 3
+)
+
+$ErrorActionPreference = 'Stop'
+$startPlaytest = Join-Path $PSScriptRoot 'Start-Playtest.ps1'
+$stopOwned = Join-Path $PSScriptRoot 'Stop-OwnedProcesses.ps1'
+New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+
+$docsDir = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games/Battlezone Combat Commander'
+$shotDir = Join-Path $docsDir 'BZMAG_Playtest/screenshots'
+$results = New-Object System.Collections.Generic.List[object]
+
+function Get-Sha([string] $path) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return '' }
+    return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Get-SiblingTer([string] $bzn) {
+    $dir = Split-Path -Parent $bzn
+    $stem = [IO.Path]::GetFileNameWithoutExtension($bzn)
+    foreach ($candidate in @("$stem.ter", "$stem.TER")) {
+        $path = Join-Path $dir $candidate
+        if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+    }
+    return ''
+}
+
+if (-not (Test-Path -LiteralPath $PaintedBzn -PathType Leaf)) { throw "Painted fixture missing: $PaintedBzn" }
+if (-not (Test-Path -LiteralPath $ControlBzn -PathType Leaf)) { throw "Control fixture missing: $ControlBzn" }
+if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw 'Steam is not running; a real BZCC launch is impossible.' }
+if (Get-Process battlezone2 -ErrorAction SilentlyContinue) {
+    $ext = Get-Process battlezone2 -ErrorAction SilentlyContinue | Select-Object -First 1
+    throw "External battlezone2.exe session already running (PID $($ext.Id)); refusing to disturb the operator session."
+}
+
+if (-not ('BzTileWin32' -as [type])) {
+    Add-Type -TypeDefinition @"
+using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class BzTileWin32 {
+    public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+    [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, IntPtr extra);
+    public static IntPtr FindMainWindow(uint targetPid) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((h, l) => {
+            uint p; GetWindowThreadProcessId(h, out p);
+            if (p == targetPid && IsWindowVisible(h)) {
+                var t = new StringBuilder(256); GetWindowText(h, t, 256);
+                if (t.ToString().Contains("Battlezone") || t.ToString().Contains("BZCC")) { found = h; return false; }
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+    // The shipped binding is Bind("+ctrl G", "iface.screenshot"), read through
+    // DirectInput, so the key must enter the system input stream.
+    public static void SendCtrlG() {
+        keybd_event(0x11, 0x1D, 0, IntPtr.Zero);
+        System.Threading.Thread.Sleep(120);
+        keybd_event(0x47, 0x22, 0, IntPtr.Zero);
+        System.Threading.Thread.Sleep(150);
+        keybd_event(0x47, 0x22, 2, IntPtr.Zero);
+        keybd_event(0x11, 0x1D, 2, IntPtr.Zero);
+    }
+    // Fraction of sampled pixels that differ by more than 18 (sum of channels).
+    // Used to decide that the mission camera has settled and no longer moves.
+    public static double DiffFraction(string pathA, string pathB) {
+        using (var a = new Bitmap(pathA))
+        using (var b = new Bitmap(pathB)) {
+            int w = Math.Min(a.Width, b.Width), h = Math.Min(a.Height, b.Height);
+            long changed = 0, total = 0;
+            for (int y = 0; y < h; y += 2) {
+                for (int x = 0; x < w; x += 2) {
+                    var pa = a.GetPixel(x, y); var pb = b.GetPixel(x, y);
+                    total++;
+                    int d = Math.Abs(pa.R - pb.R) + Math.Abs(pa.G - pb.G) + Math.Abs(pa.B - pb.B);
+                    if (d > 18) changed++;
+                }
+            }
+            return total == 0 ? 1.0 : (double)changed / (double)total;
+        }
+    }
+    // A live mission animates units, HUD and ambient effects, so one frame per
+    // run is not comparable across runs. The per-pixel temporal median of a
+    // short burst keeps the static authored terrain and drops transient pixels.    public static bool MedianFrame(string[] paths, string outPath) {
+        if (paths == null || paths.Length == 0) return false;
+        var bmps = new Bitmap[paths.Length];
+        try {
+            for (int i = 0; i < paths.Length; i++) { bmps[i] = new Bitmap(paths[i]); }
+            int w = bmps[0].Width, h = bmps[0].Height;
+            var rect = new Rectangle(0, 0, w, h);
+            var bufs = new byte[bmps.Length][];
+            int stride = 0;
+            for (int i = 0; i < bmps.Length; i++) {
+                var bd = bmps[i].LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+                stride = bd.Stride;
+                var buf = new byte[stride * h];
+                Marshal.Copy(bd.Scan0, buf, 0, buf.Length);
+                bmps[i].UnlockBits(bd);
+                bufs[i] = buf;
+            }
+            using (var outBmp = new Bitmap(w, h, PixelFormat.Format24bppRgb)) {
+                var od = outBmp.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
+                var obuf = new byte[od.Stride * h];
+                var vals = new byte[bufs.Length];
+                for (int y = 0; y < h; y++) {
+                    int srow = y * stride;
+                    int orow = y * od.Stride;
+                    for (int x = 0; x < w * 3; x++) {
+                        for (int i = 0; i < bufs.Length; i++) { vals[i] = bufs[i][srow + x]; }
+                        Array.Sort(vals);
+                        obuf[orow + x] = vals[vals.Length / 2];
+                    }
+                }
+                Marshal.Copy(obuf, 0, od.Scan0, obuf.Length);
+                outBmp.UnlockBits(od);
+                outBmp.Save(outPath, ImageFormat.Png);
+            }
+            return true;
+        } finally {
+            foreach (var b in bmps) { if (b != null) b.Dispose(); }
+        }
+    }
+}
+"@ -ReferencedAssemblies System.Drawing
+}
+
+function Take-EngineShot([hashtable] $Seen, [string] $Tag) {
+    $sentUtc = [DateTime]::UtcNow.AddSeconds(-1)
+    [BzTileWin32]::SendCtrlG()
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 250
+        $fresh = Get-EngineShots | Where-Object {
+            $Seen[$_.Name] -eq $null -or $_.Written -ge $sentUtc
+        } | Sort-Object Written -Descending | Select-Object -First 1
+        if ($fresh) {
+            $Seen[$fresh.Name] = $fresh.Written
+            $copy = Join-Path $OutDir ("tile-$Tag.bmp")
+            Copy-Item -LiteralPath $fresh.Path -Destination $copy -Force
+            return $copy
+        }
+    }
+    return ''
+}
+
+function Close-GameWindow([IntPtr] $hwnd, [int] $pidValue) {    if ($hwnd -ne [IntPtr]::Zero) {
+        [void][BzTileWin32]::PostMessage($hwnd, 0x0112, [IntPtr]0xF060, [IntPtr]::Zero)
+        Start-Sleep -Milliseconds 400
+        $p = Get-Process -Id $pidValue -ErrorAction SilentlyContinue
+        if ($p -and -not $p.HasExited) {
+            [void][BzTileWin32]::PostMessage($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+        }
+    }
+}
+
+function Get-EngineShots {
+    @(Get-ChildItem -LiteralPath $shotDir -Filter '*.bmp' -ErrorAction SilentlyContinue |
+        ForEach-Object { [pscustomobject]@{ Name = $_.Name; Path = $_.FullName; Written = $_.LastWriteTimeUtc } })
+}
+
+function Invoke-WitnessRun([string] $label, [string] $mission) {
+    $startUtc = [DateTime]::UtcNow.AddSeconds(-2)
+    $beforeNames = @{}
+    Get-ChildItem -LiteralPath $docsDir -Filter 'Battlezone*.log' -ErrorAction SilentlyContinue |
+        ForEach-Object { $beforeNames[$_.Name] = $true }
+    $reached = $false
+    $captured = $false
+    $staticDetected = $false
+    $stableDiff = $null
+    $frames = New-Object System.Collections.Generic.List[string]
+    $stabFiles = New-Object System.Collections.Generic.List[string]
+    $runToken = ''
+    $launch = $null
+    $bzPid = 0
+    try {
+        $launch = & $startPlaytest -Game $Game -Godot $Godot -ModProfile stock -MissionProfile $MissionProfile -Mission $mission
+        $bzPid = [int]$launch.ProcessId
+        $runToken = Split-Path -Leaf ([string]$launch.Run)
+        $hwnd = [IntPtr]::Zero
+        $deadline = [DateTime]::UtcNow.AddSeconds(90)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            $p = Get-Process -Id $bzPid -ErrorAction SilentlyContinue
+            $cand = Get-ChildItem -LiteralPath $docsDir -Filter 'Battlezone*.log' -ErrorAction SilentlyContinue |
+                Where-Object { -not $beforeNames.ContainsKey($_.Name) -or $_.LastWriteTimeUtc -ge $startUtc } |
+                Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+            if ($cand) {
+                try {
+                    $fs = [IO.File]::Open($cand.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                    $sr = New-Object IO.StreamReader($fs)
+                    $txt = $sr.ReadToEnd(); $sr.Close(); $fs.Close()
+                    if ($txt -match '\[Main\] Entering run code \[MISSION\]' -and $txt -match '\[Mission\] Entering run code \[RUN\]') {
+                        $reached = $true; break
+                    }
+                } catch {}
+            }
+            if (-not $p -or $p.HasExited) { break }
+            Start-Sleep -Milliseconds 500
+        }
+        if ($reached) {
+            Start-Sleep -Seconds $SettleSeconds
+            $hwnd = [BzTileWin32]::FindMainWindow([uint32]$bzPid)
+            if ($hwnd -ne [IntPtr]::Zero) { [void][BzTileWin32]::SetForegroundWindow($hwnd) }
+            Start-Sleep -Milliseconds 600
+            $shotSeen = @{}
+            foreach ($shot in (Get-EngineShots)) { $shotSeen[$shot.Name] = $shot.Written }
+            # BZCC opens a map with a scripted camera move. Sampling before it
+            # ends compares different points of the same flight, not two maps, so
+            # wait until two consecutive engine frames agree.
+            $prev = ''
+            $stableDiff = $null
+            $stabIndex = 0
+            $stabilityDeadline = [DateTime]::UtcNow.AddSeconds($StabilitySeconds)
+            while ([DateTime]::UtcNow -lt $stabilityDeadline) {
+                $cur = Take-EngineShot $shotSeen ("$label-stab$stabIndex")
+                $stabIndex++
+                if (-not $cur) { break }
+                $stabFiles.Add($cur)
+                if ($prev) {
+                    $stableDiff = [BzTileWin32]::DiffFraction($prev, $cur)
+                    if ($stableDiff -le 0.01) { break }
+                }
+                $prev = $cur
+                Start-Sleep -Milliseconds 1200
+            }
+            $staticDetected = ($null -ne $stableDiff) -and ($stableDiff -le 0.01)
+            for ($k = 0; $k -lt $BurstFrames; $k++) {
+                $shot = Take-EngineShot $shotSeen ("$label-f$k")
+                if (-not $shot) { break }
+                $frames.Add($shot)
+                Start-Sleep -Milliseconds 900
+            }
+            $captured = $frames.Count -gt 0
+            if ($frames.Count -ge 3) { $captured = [BzTileWin32]::MedianFrame([string[]]$frames.ToArray(), (Join-Path $OutDir ("tile-$label.png"))) }
+            Close-GameWindow $hwnd $bzPid
+            $exitDeadline = [DateTime]::UtcNow.AddSeconds(25)
+            while ([DateTime]::UtcNow -lt $exitDeadline) {
+                $p = Get-Process -Id $bzPid -ErrorAction SilentlyContinue
+                if (-not $p -or $p.HasExited) { break }
+                Start-Sleep -Milliseconds 300
+            }
+        }
+    } finally {
+        $p = if ($bzPid) { Get-Process -Id $bzPid -ErrorAction SilentlyContinue } else { $null }
+        if ($p -and -not $p.HasExited -and $runToken) {
+            & $stopOwned -Apply -RunToken $runToken | Out-Null
+        }
+        Start-Sleep -Seconds 1
+    }
+    $finalLog = Get-ChildItem -LiteralPath $docsDir -Filter 'Battlezone*.log' -ErrorAction SilentlyContinue |
+        Where-Object { -not $beforeNames.ContainsKey($_.Name) -or $_.LastWriteTimeUtc -ge $startUtc } |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+    $raw = if ($finalLog) { Get-Content -LiteralPath $finalLog.FullName -Raw } else { '' }
+    $evidencePng = Join-Path $OutDir ("tile-$label.png")
+    if (-not (Test-Path -LiteralPath $evidencePng -PathType Leaf)) { $evidencePng = if ($frames.Count) { $frames[0] } else { '' } }
+    $record = [ordered]@{
+        label        = $label
+        mission      = $mission
+        reachedRun   = $reached
+        captured     = $captured
+        cameraSettled = $staticDetected
+        settleDiffFraction = $stableDiff
+        settleFrames = @($stabFiles | ForEach-Object { [ordered]@{ path = $_; sha256 = Get-Sha $_ } })
+        png          = $evidencePng
+        pngSha256    = Get-Sha $evidencePng
+        frames       = @($frames | ForEach-Object { [ordered]@{ path = $_; sha256 = Get-Sha $_ } })
+        logName      = if ($finalLog) { $finalLog.Name } else { '' }
+        logSha256    = if ($finalLog) { Get-Sha $finalLog.FullName } else { '' }
+        normalExit   = ($raw -match 'System shutdown normally')
+        savegameCorrupt = ($raw -match 'SAVEGAME CORRUPT')
+        crashedLog   = if ($finalLog) { $finalLog.Name -like 'Battlezone-Crashed*' } else { $true }
+    }
+    $results.Add([pscustomobject]$record)
+    return [pscustomobject]$record
+}
+
+function Compare-Frames([string] $a, [string] $b, [string] $prefix) {
+    $out = Join-Path $OutDir ("tile-diff-$prefix.png")
+    if (-not $a -or -not $b -or -not (Test-Path -LiteralPath $a -PathType Leaf) -or -not (Test-Path -LiteralPath $b -PathType Leaf)) {
+        return [pscustomobject]@{ ok = $false; changedFraction = 1.0; bbox = ''; diffPng = ''; reason = 'missing capture' }
+    }
+    $ia = [System.Drawing.Bitmap]::FromFile($a)
+    $ib = [System.Drawing.Bitmap]::FromFile($b)
+    try {
+        $w = [Math]::Min($ia.Width, $ib.Width)
+        $h = [Math]::Min($ia.Height, $ib.Height)
+        $changed = 0
+        $minX = $w; $minY = $h; $maxX = -1; $maxY = -1
+        $diff = New-Object System.Drawing.Bitmap($w, $h)
+        for ($y = 0; $y -lt $h; $y += 2) {
+            for ($x = 0; $x -lt $w; $x += 2) {
+                $pa = $ia.GetPixel($x, $y); $pb = $ib.GetPixel($x, $y)
+                $d = [Math]::Abs($pa.R - $pb.R) + [Math]::Abs($pa.G - $pb.G) + [Math]::Abs($pa.B - $pb.B)
+                if ($d -gt 18) {
+                    $changed++
+                    if ($x -lt $minX) { $minX = $x }
+                    if ($y -lt $minY) { $minY = $y }
+                    if ($x -gt $maxX) { $maxX = $x }
+                    if ($y -gt $maxY) { $maxY = $y }
+                    $diff.SetPixel($x, $y, [System.Drawing.Color]::FromArgb(255, 255, 0, 0))
+                } else {
+                    $diff.SetPixel($x, $y, [System.Drawing.Color]::FromArgb(255, 0, 0, 0))
+                }
+            }
+        }
+        $diff.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
+        $sampled = [Math]::Ceiling($w / 2.0) * [Math]::Ceiling($h / 2.0)
+        $bbox = if ($maxX -ge 0) { "$minX,$minY,$maxX,$maxY" } else { '' }
+        return [pscustomobject]@{
+            ok = $true
+            changedFraction = [double]$changed / [double]$sampled
+            bbox = $bbox
+            diffPng = $out
+            diffPngSha256 = Get-Sha $out
+            size = "${w}x${h}"
+        }
+    } finally {
+        $ia.Dispose(); $ib.Dispose()
+    }
+}
+
+$control1 = Invoke-WitnessRun 'control-a' $ControlBzn
+$control2 = Invoke-WitnessRun 'control-b' $ControlBzn
+$painted = Invoke-WitnessRun 'painted' $PaintedBzn
+
+$noise = Compare-Frames $control1.png $control2.png 'noise'
+$signal = Compare-Frames $control1.png $painted.png 'painted'
+
+$runsOk = $true
+$settleOk = $true
+foreach ($run in $results) {
+    if (-not $run.reachedRun -or -not $run.captured -or -not $run.normalExit -or $run.savegameCorrupt -or $run.crashedLog) { $runsOk = $false }
+    if (-not $run.cameraSettled) { $settleOk = $false }
+}
+$controlTer = Get-SiblingTer $ControlBzn
+$paintedTer = Get-SiblingTer $PaintedBzn
+$terDiffers = $controlTer -and $paintedTer -and ((Get-Sha $controlTer) -ne (Get-Sha $paintedTer))
+
+$noiseCeiling = 0.02
+$required = [Math]::Max(0.01, $noise.changedFraction * 3.0)
+$tileVisible = $signal.ok -and $signal.changedFraction -ge $required
+$verdict = if ($runsOk -and $settleOk -and $terDiffers -and $noise.ok -and ($noise.changedFraction -le $noiseCeiling) -and $tileVisible) { 'PASS' } else { 'FAIL' }
+$reason = if ($verdict -eq 'PASS') {
+    "identical-build noise {0:P2} <= {1:P2}; painted tile change {2:P2} >= {3:P2} at bbox {4}" -f $noise.changedFraction, $noiseCeiling, $signal.changedFraction, $required, $signal.bbox
+} elseif (-not $runsOk) {
+    'one or more playtest runs did not reach RUN, exit normally, capture, or logged SAVEGAME CORRUPT'
+} elseif (-not $settleOk) {
+    'the mission camera never stopped moving inside the settle window; the frames are not comparable'
+} elseif (-not $terDiffers) {
+    'the painted fixture TER is byte-identical to the control; the tile edit never reached the exported map'
+} elseif (-not $noise.ok) {
+    'capture comparison failed: ' + $noise.reason
+} elseif ($noise.changedFraction -gt $noiseCeiling) {
+    "the identical-build baseline is not stable ({0:P2} > {1:P2}); the tile comparison cannot be attributed" -f $noise.changedFraction, $noiseCeiling
+} else {
+    "the painted tile assignment changed only {0:P2} of sampled pixels (< {1:P2} required)" -f $signal.changedFraction, $required
+}
+
+$report = [ordered]@{
+    verdict = $verdict
+    reason = $reason
+    pattern = 'checkerboard-slots-0-15-lane-0'
+    controlBzn = $ControlBzn
+    controlBznSha256 = Get-Sha $ControlBzn
+    paintedBzn = $PaintedBzn
+    paintedBznSha256 = Get-Sha $PaintedBzn
+    controlTer = $controlTer
+    controlTerSha256 = Get-Sha $controlTer
+    paintedTer = $paintedTer
+    paintedTerSha256 = Get-Sha $paintedTer
+    terDiffers = $terDiffers
+    noiseChangedFraction = $noise.changedFraction
+    paintedChangedFraction = $signal.changedFraction
+    paintedBBox = $signal.bbox
+    noiseDiffPng = $noise.diffPng
+    noiseDiffPngSha256 = $noise.diffPngSha256
+    paintedDiffPng = $signal.diffPng
+    paintedDiffPngSha256 = $signal.diffPngSha256
+    requiredFraction = $required
+    runs = $results
+    stamp = (Get-Date).ToUniversalTime().ToString('o')
+}
+$jsonPath = Join-Path $OutDir 'tile-texture-proof.json'
+($report | ConvertTo-Json -Depth 7) | Set-Content -LiteralPath $jsonPath -Encoding UTF8
+
+Write-Host ("T-82 TILETEXTURE VERDICT={0} {1}" -f $verdict, $reason)
+Write-Host ("REPORT={0}" -f $jsonPath)
+Write-Host ("{0}: tile-texture {1}" -f $(if ($verdict -eq 'PASS') { 'PASS' } else { 'FAIL' }), $reason)
+if ($verdict -ne 'PASS') { exit 1 }
+exit 0

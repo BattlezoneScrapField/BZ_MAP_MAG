@@ -581,6 +581,40 @@ public static class BzAcceptWin32 {
     Add-StageResult 'game-playtest' 'GAME' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Real BZCC Playtest omitted; pass -IncludeGame or -Level GAME."
 }
 
+# 6. REAL BZCC TILETEXTURE WITNESS (SRC-036 Wave D)
+# The painted fixture only differs from the control in native tile lanes, so this
+# stage proves engine-appearance change against an identical-build noise baseline.
+if ($runGame) {
+    $tileScript = Join-Path $PSScriptRoot 'Test-TileTextureGame.ps1'
+    $emLog = Join-Path $runRoot 'env-and-mission\godot.log'
+    $paintedBzn = ''
+    $controlBzn = ''
+    if (Test-Path -LiteralPath $emLog -PathType Leaf) {
+        $mPainted = Select-String -Path $emLog -Pattern '^EXPORTED_TILE_PAINTED_BZN=(.+)$' | Select-Object -First 1
+        if ($mPainted) { $paintedBzn = $mPainted.Matches[0].Groups[1].Value.Trim() }
+        $mControl = Select-String -Path $emLog -Pattern '^TILE_CONTROL_BZN=(.+)$' | Select-Object -First 1
+        if ($mControl) { $controlBzn = $mControl.Matches[0].Groups[1].Value.Trim() }
+    }
+    if (-not (Test-Path -LiteralPath $tileScript -PathType Leaf)) {
+        Add-StageResult 'tile-texture-playtest' 'GAME' 'BLOCKED' -1 'tools/Test-TileTextureGame.ps1' 0 '' 'Tile witness script is missing.'
+    } elseif ($bzccVer -ne '2.0.185') {
+        Add-StageResult 'tile-texture-playtest' 'GAME' 'BLOCKED' -1 'tools/Test-TileTextureGame.ps1' 0 '' "BZCC 2.0.185 executable missing ($bzccExe, ver=$bzccVer)."
+    } elseif (-not (Get-Process steam -ErrorAction SilentlyContinue)) {
+        Add-StageResult 'tile-texture-playtest' 'GAME' 'BLOCKED' -1 'tools/Test-TileTextureGame.ps1' 0 '' 'Steam is not running.'
+    } elseif (Get-Process battlezone2 -ErrorAction SilentlyContinue) {
+        $extBz = Get-Process battlezone2 -ErrorAction SilentlyContinue | Select-Object -First 1
+        Add-StageResult 'tile-texture-playtest' 'GAME' 'BLOCKED' -1 'tools/Test-TileTextureGame.ps1' 0 '' "External battlezone2.exe session already running (PID $($extBz.Id)); refusing to disturb the user session."
+    } elseif (-not (Test-Path -LiteralPath $paintedBzn -PathType Leaf) -or -not (Test-Path -LiteralPath $controlBzn -PathType Leaf)) {
+        Add-StageResult 'tile-texture-playtest' 'GAME' 'BLOCKED' -1 'tools/Test-TileTextureGame.ps1' 0 '' 'Tile fixtures missing: env-and-mission did not print EXPORTED_TILE_PAINTED_BZN / TILE_CONTROL_BZN.'
+    } else {
+        $tileOut = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'tile-texture-proof') -Force).FullName
+        $tileArgs = @('-Godot', $Godot, '-Game', $Game, '-PaintedBzn', $paintedBzn, '-ControlBzn', $controlBzn, '-OutDir', $tileOut)
+        Invoke-PsScriptStage 'tile-texture-playtest' 'GAME' $tileScript $tileArgs 900000 | Out-Null
+    }
+} else {
+    Add-StageResult 'tile-texture-playtest' 'GAME' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Real BZCC Playtest omitted; pass -IncludeGame or -Level GAME."
+}
+
 $counts = [ordered]@{
     pass = (@($stages | Where-Object { $_.status -eq 'PASS' })).Count
     fail = (@($stages | Where-Object { $_.status -eq 'FAIL' })).Count
