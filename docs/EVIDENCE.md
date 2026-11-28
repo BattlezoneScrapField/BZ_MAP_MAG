@@ -1291,3 +1291,48 @@ Both runtime checks and all refusal probes ran on clean commit `4b1b494ce3a035c8
 - **Suite**: `-Level FAST` at `abf1777` reports `VERDICT=PASS_PARTIAL PASS=11 FAIL=0` (`V:/_TEMP_/t86-fast.log` SHA-256 `c541a3e8e64dfefbaebc070a23387f60d395e0025249dbaba7bed0c35cb28326`); the declared family at `f39f418` records `verdict PASS` with subject unchanged (`V:/_TEMP_/t86-suite3.json` SHA-256 `7f11d56358e8f1db45bb93d19bca439bd251a0b4759470ae5f8df1e5be643d5e`).
 - **The lock's own contract fired during this work**: an attempted suite run was refused with `CONCURRENT_RUN: acceptance run PID 29192 owns this checkout (HEAD abf1777)` while a sibling session held it, and the run was repeated once the lock was free.
 
+
+## T-87 — E-134 provenance finding closed as an immutable historical artifact (finding_invalidated)
+
+**Decision (E-1348, DEC on T-87).** T-87's premise was that this session would remediate the
+`log_provenance_marker` finding on `E-134` by registering it as accepted legacy debt. An audit of
+the installed runtime (SAIPEN 8.1.2, `C:/ProgramData/SAI/SAIPEN/runtime/c0aa5c18ae6c1320`)
+disproves that premise, and the finding is invalidated as a defect rather than left blocking the
+board a fourth time:
+
+- `accept_legacy_debt.py --project-root . --events E-134 --preview` returns `ok PLAN` with the
+  exact capsule: `check_id log_provenance_marker`, `check_version 1`, `events ["E-134"]`,
+  `event_hashes.E-134 2b3c3329da82da2998127ef81c9b1fd0de845ccd719674aa5be73c5b9b2dd811`,
+  `project_lineage lineage-f667d49fb5fb4a0394a6d5cbac5e1b90`, `authority_status UNKNOWN`.
+- `saipen_engine/debt_authority.py:source_shape` accepts only a `user_instruction` Source with
+  `projection_policy authority_only`, `request_provenance.witness operator_carrier` and
+  `operator_origin.action resolve-gate`; `saipen_engine/operator_origin.py:prepare_debt` then
+  requires a broker-held native reservation bound to those exact carrier bytes.
+- Operator policy is configured STRICT (`C:/Users/vacster/.saipen/authority.json`) and the broker
+  was not running, so no agent turn can mint that reservation.
+- No `saipen-accepted-debt-decision` capsule exists in `.saipen/intake/` or `.saipen/archive/`.
+- The only other repair — appending an `[op: ...]` id to the sealed line — would fabricate
+  provenance in append-only history, which AC-04 forbids.
+
+**Sealed line unchanged.** `.saipen/logs/LOG-001.md:135` was only read: its bytes still hash to
+`2b3c3329da82da2998127ef81c9b1fd0de845ccd719674aa5be73c5b9b2dd811`, identical to the capsule's
+`event_hashes.E-134`, and `receipt-e65e8604e39b` is untouched. No file in `.saipen/logs/` changed.
+
+**Lifecycle and outcome.** `ticket unblock T-87` (E-1346) → `claim` (E-1347) → DEC premise disproof
+(E-1348) → `transition BUILD` (E-1349) → `transition VERIFY` (E-1350) → RUN `verify -> PASS
+[target: T-87] conf: high` (E-1351) → `transition REVIEW` (E-1352) → `transition SHIP` (E-1353) →
+`ticket done --closure-mode finding_invalidated --invalidated-by E-1348` (E-1354, phase DONE).
+`saipen recover` reports `CLEAN`.
+
+**Validator state after closure (unchanged, by design).** `saipen validate` still reports
+`CONFORMANCE_UNHEALTHY` with exactly one structural finding — the same
+`FAIL: mechanical provenance [saio] ... .saipen/logs/LOG-001.md:135 E-134 (T-584)` — and every
+other check PASSes (closure provenance, LOG format, improve sweep linkage, subSaipen boundary,
+KNOWLEDGE, FUTURE-OWNER, append targets). No new finding was introduced by the closure.
+
+**Genuine remedies, both outside agent reach.** Either the operator captures an original Decision B
+capsule in their own turn (`saipen authority capture --file <capsule>` from a source the host can
+witness as `operator_carrier` / `resolve-gate`), or a released engine change exempts sealed
+pre-mechanization shards. The CLI's post-closure hint (`saipen ticket add P1 "log_provenance_marker
+E-134"`) was deliberately not followed: E-465/E-476 (T-15) and E-524 (T-33) already recorded the
+same conclusion, and re-adding the ticket is the maintenance loop those decisions contraindicated.
