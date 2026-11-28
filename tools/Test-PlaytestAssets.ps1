@@ -225,15 +225,35 @@ $firstPlan = Get-PlaytestAssetPlan $Game $synthMission '' '' $true @($synthRoot)
 if ($firstPlan.CacheMisses -lt 1 -or -not $firstPlan.ResolvedOdfs.ContainsKey('ivtank_vsr.odf')) {
     throw 'Initial asset index build did not resolve ivtank_vsr.odf.'
 }
+# Reuse is proven on the fixture root by object identity: the second lookup must
+# return the cached index without rebuilding. A live game/native root is not part
+# of this assertion because a concurrent install write there must invalidate it.
+$fixtureStatsA = [pscustomobject]@{ Hits = 0; Misses = 0 }
+$fixtureIdxA = Get-CachedAssetRootOdfIndex $synthRoot $cacheRoot ([ref]$fixtureStatsA) $true $false
+$fixtureStatsB = [pscustomobject]@{ Hits = 0; Misses = 0 }
+$fixtureIdxB = Get-CachedAssetRootOdfIndex $synthRoot $cacheRoot ([ref]$fixtureStatsB) $true $false
+$fixtureSame = [object]::ReferenceEquals($fixtureIdxA, $fixtureIdxB)
+if ($fixtureStatsA.Misses -ne 0 -or $fixtureStatsB.Hits -lt 1 -or $fixtureStatsB.Misses -ne 0 -or -not $fixtureSame) {
+    throw "Second asset preflight call did not reuse the cached ODF index (fixture hit=$($fixtureStatsB.Hits) miss=$($fixtureStatsB.Misses) sameIndex=$fixtureSame)."
+}
 $secondPlan = Get-PlaytestAssetPlan $Game $synthMission '' '' $true @($synthRoot) @('ivtank_vsr.odf') $cacheRoot
-if ($secondPlan.CacheHits -lt 1 -or $secondPlan.CacheMisses -ne 0) {
-    throw 'Second asset preflight call did not reuse the cached ODF index.'
+if ($secondPlan.CacheHits -lt 1 -or -not $secondPlan.ResolvedOdfs.ContainsKey('ivtank_vsr.odf')) {
+    throw "Second asset preflight plan did not resolve the cached ODF (hits=$($secondPlan.CacheHits) misses=$($secondPlan.CacheMisses))."
 }
 # Add a duplicate ODF in subB -> directory stamp changes, cache invalidates, ambiguity is reported.
+$fixtureStampBefore = Get-AssetRootStamp $synthRoot $true
 [IO.File]::WriteAllText((Join-Path $subB 'ivtank_vsr.odf'), '[GameObjectClass]')
+if ((Get-AssetRootStamp $synthRoot $true) -eq $fixtureStampBefore) {
+    throw 'Adding the duplicate ODF did not change the fixture root stamp.'
+}
+$invalidatedStats = [pscustomobject]@{ Hits = 0; Misses = 0 }
+$null = Get-CachedAssetRootOdfIndex $synthRoot $cacheRoot ([ref]$invalidatedStats) $true $false
+if ($invalidatedStats.Misses -lt 1) {
+    throw "Cache did not invalidate after the fixture root changed (hit=$($invalidatedStats.Hits) miss=$($invalidatedStats.Misses))."
+}
 $ambigPlan = Get-PlaytestAssetPlan $Game $synthMission '' '' $true @($synthRoot) @('ivtank_vsr.odf') $cacheRoot
-if ($ambigPlan.CacheMisses -lt 1 -or $ambigPlan.AmbiguousOdfs.Count -ne 1) {
-    throw 'Cache invalidation or ambiguous ODF detection failed after adding duplicate ODF.'
+if ($ambigPlan.AmbiguousOdfs.Count -ne 1) {
+    throw "Ambiguous ODF detection failed after adding duplicate ODF (found $($ambigPlan.AmbiguousOdfs.Count))."
 }
 # Packed DOCP v2 .pak resolution without a loose ODF file on disk.
 $pakRoot = [IO.Directory]::CreateDirectory((Join-Path $root 'pak-assets')).FullName
