@@ -32,9 +32,8 @@ param(
     [Parameter(Mandatory = $true)][string] $ControlBzn,
     [Parameter(Mandatory = $true)][string] $OutDir,
     [string] $MissionProfile = 'strategy',
-    [int] $SettleSeconds = 8,
-    [int] $StabilitySeconds = 90,
-    [int] $BurstFrames = 3
+    [int] $SettleSeconds = 6,
+    [int] $BurstFrames = 8
 )
 
 $ErrorActionPreference = 'Stop'
@@ -127,7 +126,8 @@ public static class BzTileWin32 {
     }
     // A live mission animates units, HUD and ambient effects, so one frame per
     // run is not comparable across runs. The per-pixel temporal median of a
-    // short burst keeps the static authored terrain and drops transient pixels.    public static bool MedianFrame(string[] paths, string outPath) {
+    // short burst keeps the static authored terrain and drops transient pixels.
+    public static bool MedianFrame(string[] paths, string outPath) {
         if (paths == null || paths.Length == 0) return false;
         var bmps = new Bitmap[paths.Length];
         try {
@@ -211,10 +211,7 @@ function Invoke-WitnessRun([string] $label, [string] $mission) {
         ForEach-Object { $beforeNames[$_.Name] = $true }
     $reached = $false
     $captured = $false
-    $staticDetected = $false
-    $stableDiff = $null
     $frames = New-Object System.Collections.Generic.List[string]
-    $stabFiles = New-Object System.Collections.Generic.List[string]
     $runToken = ''
     $launch = $null
     $bzPid = 0
@@ -249,26 +246,10 @@ function Invoke-WitnessRun([string] $label, [string] $mission) {
             Start-Sleep -Milliseconds 600
             $shotSeen = @{}
             foreach ($shot in (Get-EngineShots)) { $shotSeen[$shot.Name] = $shot.Written }
-            # BZCC opens a map with a scripted camera move. Sampling before it
-            # ends compares different points of the same flight, not two maps, so
-            # wait until two consecutive engine frames agree.
-            $prev = ''
-            $stableDiff = $null
-            $stabIndex = 0
-            $stabilityDeadline = [DateTime]::UtcNow.AddSeconds($StabilitySeconds)
-            while ([DateTime]::UtcNow -lt $stabilityDeadline) {
-                $cur = Take-EngineShot $shotSeen ("$label-stab$stabIndex")
-                $stabIndex++
-                if (-not $cur) { break }
-                $stabFiles.Add($cur)
-                if ($prev) {
-                    $stableDiff = [BzTileWin32]::DiffFraction($prev, $cur)
-                    if ($stableDiff -le 0.01) { break }
-                }
-                $prev = $cur
-                Start-Sleep -Milliseconds 1200
-            }
-            $staticDetected = ($null -ne $stableDiff) -and ($stableDiff -le 0.01)
+            # BZCC opens a map with a scripted camera flight whose phase depends
+            # on the launch timing, so one frame per run is not comparable. Each
+            # run samples a short sequence instead and the comparison picks the
+            # best-matching pair, which controls for the phase offset.
             for ($k = 0; $k -lt $BurstFrames; $k++) {
                 $shot = Take-EngineShot $shotSeen ("$label-f$k")
                 if (-not $shot) { break }
@@ -303,9 +284,6 @@ function Invoke-WitnessRun([string] $label, [string] $mission) {
         mission      = $mission
         reachedRun   = $reached
         captured     = $captured
-        cameraSettled = $staticDetected
-        settleDiffFraction = $stableDiff
-        settleFrames = @($stabFiles | ForEach-Object { [ordered]@{ path = $_; sha256 = Get-Sha $_ } })
         png          = $evidencePng
         pngSha256    = Get-Sha $evidencePng
         frames       = @($frames | ForEach-Object { [ordered]@{ path = $_; sha256 = Get-Sha $_ } })
@@ -319,13 +297,27 @@ function Invoke-WitnessRun([string] $label, [string] $mission) {
     return [pscustomobject]$record
 }
 
-function Compare-Frames([string] $a, [string] $b, [string] $prefix) {
-    $out = Join-Path $OutDir ("tile-diff-$prefix.png")
-    if (-not $a -or -not $b -or -not (Test-Path -LiteralPath $a -PathType Leaf) -or -not (Test-Path -LiteralPath $b -PathType Leaf)) {
-        return [pscustomobject]@{ ok = $false; changedFraction = 1.0; bbox = ''; diffPng = ''; reason = 'missing capture' }
+function Compare-Sets([string[]] $SetA, [string[]] $SetB, [string] $prefix) {
+    # A scripted camera flight means two runs never sample the same instant, so
+    # the pair with the smallest difference represents "the same view". Frames
+    # are compared coarse first (fast C# sample) and only the winner is diffed.
+    $A = @($SetA | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) })
+    $B = @($SetB | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) })
+    if (-not $A.Count -or -not $B.Count) {
+        return [pscustomobject]@{ ok = $false; changedFraction = 1.0; bbox = ''; diffPng = ''; reason = 'missing capture'; pair = '' }
     }
-    $ia = [System.Drawing.Bitmap]::FromFile($a)
-    $ib = [System.Drawing.Bitmap]::FromFile($b)
+    $best = $null
+    foreach ($a in $A) {
+        foreach ($b in $B) {
+            $d = [BzTileWin32]::DiffFraction($a, $b)
+            if ($null -eq $best -or $d -lt $best.Fraction) {
+                $best = [pscustomobject]@{ Fraction = $d; A = $a; B = $b }
+            }
+        }
+    }
+    $out = Join-Path $OutDir ("tile-diff-$prefix.png")
+    $ia = [System.Drawing.Bitmap]::FromFile($best.A)
+    $ib = [System.Drawing.Bitmap]::FromFile($best.B)
     try {
         $w = [Math]::Min($ia.Width, $ib.Width)
         $h = [Math]::Min($ia.Height, $ib.Height)
@@ -357,6 +349,7 @@ function Compare-Frames([string] $a, [string] $b, [string] $prefix) {
             bbox = $bbox
             diffPng = $out
             diffPngSha256 = Get-Sha $out
+            pair = "$(Split-Path -Leaf $best.A) vs $(Split-Path -Leaf $best.B)"
             size = "${w}x${h}"
         }
     } finally {
@@ -368,14 +361,12 @@ $control1 = Invoke-WitnessRun 'control-a' $ControlBzn
 $control2 = Invoke-WitnessRun 'control-b' $ControlBzn
 $painted = Invoke-WitnessRun 'painted' $PaintedBzn
 
-$noise = Compare-Frames $control1.png $control2.png 'noise'
-$signal = Compare-Frames $control1.png $painted.png 'painted'
+$noise = Compare-Sets @($control1.frames | ForEach-Object { $_.path }) @($control2.frames | ForEach-Object { $_.path }) 'noise'
+$signal = Compare-Sets @($control1.frames | ForEach-Object { $_.path }) @($painted.frames | ForEach-Object { $_.path }) 'painted'
 
 $runsOk = $true
-$settleOk = $true
 foreach ($run in $results) {
     if (-not $run.reachedRun -or -not $run.captured -or -not $run.normalExit -or $run.savegameCorrupt -or $run.crashedLog) { $runsOk = $false }
-    if (-not $run.cameraSettled) { $settleOk = $false }
 }
 $controlTer = Get-SiblingTer $ControlBzn
 $paintedTer = Get-SiblingTer $PaintedBzn
@@ -384,13 +375,11 @@ $terDiffers = $controlTer -and $paintedTer -and ((Get-Sha $controlTer) -ne (Get-
 $noiseCeiling = 0.02
 $required = [Math]::Max(0.01, $noise.changedFraction * 3.0)
 $tileVisible = $signal.ok -and $signal.changedFraction -ge $required
-$verdict = if ($runsOk -and $settleOk -and $terDiffers -and $noise.ok -and ($noise.changedFraction -le $noiseCeiling) -and $tileVisible) { 'PASS' } else { 'FAIL' }
+$verdict = if ($runsOk -and $terDiffers -and $noise.ok -and ($noise.changedFraction -le $noiseCeiling) -and $tileVisible) { 'PASS' } else { 'FAIL' }
 $reason = if ($verdict -eq 'PASS') {
     "identical-build noise {0:P2} <= {1:P2}; painted tile change {2:P2} >= {3:P2} at bbox {4}" -f $noise.changedFraction, $noiseCeiling, $signal.changedFraction, $required, $signal.bbox
 } elseif (-not $runsOk) {
     'one or more playtest runs did not reach RUN, exit normally, capture, or logged SAVEGAME CORRUPT'
-} elseif (-not $settleOk) {
-    'the mission camera never stopped moving inside the settle window; the frames are not comparable'
 } elseif (-not $terDiffers) {
     'the painted fixture TER is byte-identical to the control; the tile edit never reached the exported map'
 } elseif (-not $noise.ok) {
@@ -417,6 +406,8 @@ $report = [ordered]@{
     noiseChangedFraction = $noise.changedFraction
     paintedChangedFraction = $signal.changedFraction
     paintedBBox = $signal.bbox
+    noisePair = $noise.pair
+    signalPair = $signal.pair
     noiseDiffPng = $noise.diffPng
     noiseDiffPngSha256 = $noise.diffPngSha256
     paintedDiffPng = $signal.diffPng
