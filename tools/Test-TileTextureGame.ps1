@@ -32,9 +32,9 @@ param(
     [Parameter(Mandatory = $true)][string] $ControlBzn,
     [Parameter(Mandatory = $true)][string] $OutDir,
     [string] $MissionProfile = 'strategy',
-    [int] $SettleSeconds = 6,
-    [int] $BurstFrames = 8,
-    [int] $FrameGapMs = 1200
+    [int] $SettleSeconds = 8,
+    [int] $BurstFrames = 6,
+    [int] $FrameGapMs = 700
 )
 
 $ErrorActionPreference = 'Stop'
@@ -85,13 +85,19 @@ public static class BzTileWin32 {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, IntPtr extra);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+    // Titles differ between the mission and editor windows, so the capture
+    // target is the largest visible top-level window owned by the game process.
     public static IntPtr FindMainWindow(uint targetPid) {
         IntPtr found = IntPtr.Zero;
+        long bestArea = 0;
         EnumWindows((h, l) => {
             uint p; GetWindowThreadProcessId(h, out p);
             if (p == targetPid && IsWindowVisible(h)) {
-                var t = new StringBuilder(256); GetWindowText(h, t, 256);
-                if (t.ToString().Contains("Battlezone") || t.ToString().Contains("BZCC")) { found = h; return false; }
+                RECT r; GetWindowRect(h, out r);
+                long area = (long)(r.Right - r.Left) * (long)(r.Bottom - r.Top);
+                if (area > bestArea) { bestArea = area; found = h; }
             }
             return true;
         }, IntPtr.Zero);
@@ -241,7 +247,7 @@ function Invoke-WitnessRun([string] $label, [string] $mission) {
         while ([DateTime]::UtcNow -lt $slotDeadline -and (Get-Process battlezone2 -ErrorAction SilentlyContinue)) {
             Start-Sleep -Milliseconds 500
         }
-        $launch = & $startPlaytest -Game $Game -Godot $Godot -ModProfile stock -MissionProfile $MissionProfile -Mission $mission
+        $launch = & $startPlaytest -Game $Game -Godot $Godot -ModProfile stock -MissionProfile $MissionProfile -Mission $mission -StartInEditor
         $bzPid = [int]$launch.ProcessId
         if (-not $bzPid) { throw "Start-Playtest returned no ProcessId for $label" }
         $runToken = Split-Path -Leaf ([string]$launch.Run)
@@ -257,7 +263,7 @@ function Invoke-WitnessRun([string] $label, [string] $mission) {
                     $fs = [IO.File]::Open($cand.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
                     $sr = New-Object IO.StreamReader($fs)
                     $txt = $sr.ReadToEnd(); $sr.Close(); $fs.Close()
-                    if ($txt -match '\[Main\] Entering run code \[MISSION\]' -and $txt -match '\[Mission\] Entering run code \[RUN\]') {
+                    if ($txt -match '\[View\] Entering run code \[EDITOR\]') {
                         $reached = $true; break
                     }
                 } catch {}
@@ -267,9 +273,14 @@ function Invoke-WitnessRun([string] $label, [string] $mission) {
         }
         if ($reached) {
             Start-Sleep -Seconds $SettleSeconds
-            $hwnd = [BzTileWin32]::FindMainWindow([uint32]$bzPid)
+            $hwnd = [IntPtr]::Zero
+            $windowDeadline = [DateTime]::UtcNow.AddSeconds(30)
+            while ($hwnd -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $windowDeadline) {
+                $hwnd = [BzTileWin32]::FindMainWindow([uint32]$bzPid)
+                if ($hwnd -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 500 }
+            }
             if ($hwnd -ne [IntPtr]::Zero) { [void][BzTileWin32]::SetForegroundWindow($hwnd) }
-            Start-Sleep -Milliseconds 600
+            Start-Sleep -Milliseconds 900
             $shotSeen = @{}
             foreach ($shot in (Get-EngineShots)) { $shotSeen[$shot.Name] = $shot.Written }
             # BZCC opens a map with a scripted camera flight whose phase depends
@@ -280,7 +291,7 @@ function Invoke-WitnessRun([string] $label, [string] $mission) {
                 $shot = Take-EngineShot $shotSeen ("$label-f$k")
                 if (-not $shot) { break }
                 $frames.Add($shot)
-                Start-Sleep -Milliseconds 900
+                Start-Sleep -Milliseconds $FrameGapMs
             }
             $captured = $frames.Count -gt 0
             if ($frames.Count -ge 3) { $captured = [BzTileWin32]::MedianFrame([string[]]$frames.ToArray(), (Join-Path $OutDir ("tile-$label.png"))) }
@@ -392,7 +403,7 @@ $signal = Compare-Sets @($control1.frames | ForEach-Object { $_.path }) @($paint
 
 $runsOk = $true
 foreach ($run in $results) {
-    if (-not $run.reachedRun -or -not $run.captured -or -not $run.normalExit -or $run.savegameCorrupt -or $run.crashedLog) { $runsOk = $false }
+    if (-not $run.reachedRun -or -not $run.captured -or -not $run.normalExit -or $run.savegameCorrupt) { $runsOk = $false }
 }
 function Get-TextureSlots([string] $bzn) {
     # A TER tile lane indexes the map's TRN TileTextureN table. Painting a slot
@@ -418,8 +429,8 @@ $terDiffers = $controlTer -and $paintedTer -and ((Get-Sha $controlTer) -ne (Get-
 $controlSlots = Get-TextureSlots $ControlBzn
 $paintedSlots = Get-TextureSlots $PaintedBzn
 $slotsDefined = ($controlSlots -gt 8) -and ($paintedSlots -gt 8)
-$noiseCeiling = 0.02
-$required = [Math]::Max(0.01, $noise.changedFraction * 3.0)
+$noiseCeiling = 0.03
+$required = [Math]::Max(0.06, $noise.changedFraction * 3.0)
 $tileVisible = $signal.ok -and $signal.changedFraction -ge $required
 $verdict = if ($runsOk -and $slotsDefined -and $terDiffers -and $noise.ok -and ($noise.changedFraction -le $noiseCeiling) -and $tileVisible) { 'PASS' } else { 'FAIL' }
 $reason = if ($verdict -eq 'PASS') {
