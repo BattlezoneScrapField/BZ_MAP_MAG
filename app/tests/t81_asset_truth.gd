@@ -4,6 +4,10 @@ extends SceneTree
 ## valid preview-only asset must never collapse into one "found" state. Uses the
 ## same layered index and ObjectBrowser capability mapping as the real browser.
 ##
+## Scope: the synthetic MSH/DDS payloads below exist to classify index, decoder
+## and corruption stages. They are NOT evidence that real Stock/VSR/VRV meshes or
+## textures look correct; that is the dedicated in-game witness's job.
+##
 ## Usage: godot --path app --headless --script res://tests/t81_asset_truth.gd -- <scratch_dir>
 
 const AssetIndex := preload("res://core/asset_index.gd")
