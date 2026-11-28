@@ -465,6 +465,8 @@ func bind(value: Document) -> void:
 	_last_lod_distance = 0.0
 	brush_focus = Vector2(-1, -1)
 	_refresh_process()
+	if document == null or document.package == null or document.package.terrain == null:
+		return
 	var terrain := document.package.terrain
 	var size := terrain.dimensions - Vector2i.ONE
 	center = point_world(Vector2(size) * 0.5)
@@ -814,9 +816,18 @@ func update_camera() -> void:
 	if wire_enabled and document != null:
 		var next_pitch := wire_world_pitch()
 		if next_pitch != _last_wire_pitch:
+			# Auto density follows the camera. Rebuild through the budgeted queue:
+			# a synchronous full-map loop here would freeze the frame on every zoom
+			# step, and the solids must cover the chunks whose wire is still stale.
 			_last_wire_pitch = next_pitch
+			_cancel_wire_build()
+			lod_queue.clear()
+			lod_pending_count = 0
+			for mesh: MeshInstance3D in wire_meshes.values():
+				mesh.hide()
 			for start: Vector2i in meshes:
-				build_chunk(start)
+				meshes[start].visible = true
+			_request_wire_build()
 
 
 func orbit(relative: Vector2) -> void:
