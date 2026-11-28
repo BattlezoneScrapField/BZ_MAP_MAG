@@ -18,9 +18,17 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Run-Ownership.ps1')
 . (Join-Path $PSScriptRoot 'Playtest-Assets.ps1')
+. (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1')
 
 $repo = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
 $app = Join-Path $repo 'app'
+
+# Two agent sessions on one checkout used to run this suite at the same time, and
+# the later one deleted the earlier one's staged scratch (Clean-Build -Keep 0) and
+# fought over the single BZCC process slot, producing FAILs and BLOCKED GAME rows
+# that were not product defects. One run owns the checkout at a time; a lock left
+# by a dead or recycled process is reclaimed instead of wedging every later run.
+$acceptanceLock = Enter-AcceptanceLock (Get-AcceptanceLockPath) $repo
 $runRoot = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('bzmag-accept-' + [guid]::NewGuid().ToString('N'))) -Force).FullName
 $masterLog = Join-Path $runRoot 'godot.log'
 $runRecord = New-BzmagRunRecord $repo $runRoot $null
@@ -685,6 +693,8 @@ $logSummary = @(
 )
 [IO.File]::WriteAllLines($masterLog, $logSummary, [Text.Encoding]::UTF8)
 Complete-BzmagRunRecord $runRecord $masterLog ($counts.fail -eq 0 -and $counts.blocked -eq 0 -and $counts.timeout -eq 0)
+
+Exit-AcceptanceLock $acceptanceLock
 
 Write-Output "VERDICT=$verdict PASS=$($counts.pass) FAIL=$($counts.fail) TIMEOUT=$($counts.timeout) BLOCKED=$($counts.blocked) SKIPPED=$($counts.skipped)"
 Write-Output "REPORT=$finalReportPath"

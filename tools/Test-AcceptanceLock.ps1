@@ -1,0 +1,65 @@
+# T-84 focused oracle: the acceptance run lock refuses a concurrent run, names the
+# holder, reclaims a record left by a dead or recycled process, and releases on
+# exit. Runs entirely in a private temp directory; it never touches build/.
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1')
+
+$failures = 0
+function Check([bool] $Cond, [string] $Label) {
+    if (-not $Cond) { $script:failures++; Write-Output ("FAIL: " + $Label) }
+}
+
+$dir = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-lock-test-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $dir -Force
+$lockPath = Join-Path $dir 'acceptance.lock'
+
+# 1. First acquisition succeeds and writes a readable holder record.
+$held = Enter-AcceptanceLock $lockPath
+Check ($held -ne $null -and $held.Stream -ne $null) 'the first run acquires the lock'
+$record = Read-AcceptanceLockRecord $lockPath
+Check ([int]$record.pid -eq $PID) 'the holder record names this process'
+Check ([string]$record.processStartedUtc -ne '') 'the holder record carries the process start time'
+
+# 2. A concurrent run is refused with the holder named, and the holder's file survives.
+$refusal = ''
+try { $null = Enter-AcceptanceLock $lockPath } catch { $refusal = $_.Exception.Message }
+Check ($refusal -like 'CONCURRENT_RUN:*') 'a concurrent run refuses with CONCURRENT_RUN'
+Check ($refusal -like ("*PID " + $PID + "*")) 'the refusal names the holding PID'
+Check ($refusal -like '*no build/ directory was touched*') 'the refusal states that nothing was modified'
+Check (Test-Path -LiteralPath $lockPath -PathType Leaf) 'the refusal leaves the holder record in place'
+
+# 3. Releasing removes exactly this process's record.
+Exit-AcceptanceLock $held
+Check (-not (Test-Path -LiteralPath $lockPath -PathType Leaf)) 'release removes the lock file'
+
+# 4. A record from a dead PID is reclaimed.
+$dead = @{ pid = 2147483000; processStartedUtc = [DateTime]::UtcNow.AddHours(-2).ToString('o'); head = 'dead'; acquiredUtc = [DateTime]::UtcNow.AddHours(-2).ToString('o') } | ConvertTo-Json -Compress
+[IO.File]::WriteAllText($lockPath, $dead, [Text.Encoding]::UTF8)
+$reclaimed = Enter-AcceptanceLock $lockPath
+Check ($reclaimed -ne $null) 'a record left by a dead process is reclaimed'
+$record2 = Read-AcceptanceLockRecord $lockPath
+Check ([int]$record2.pid -eq $PID) 'the reclaimed lock now names this process'
+Exit-AcceptanceLock $reclaimed
+
+# 5. A recycled PID with a different start time is treated as stale, not alive.
+$recycled = @{ pid = $PID; processStartedUtc = [DateTime]::UtcNow.AddHours(-3).ToString('o'); head = 'recycled'; acquiredUtc = [DateTime]::UtcNow.AddHours(-3).ToString('o') } | ConvertTo-Json -Compress
+[IO.File]::WriteAllText($lockPath, $recycled, [Text.Encoding]::UTF8)
+$recycledLock = Enter-AcceptanceLock $lockPath
+Check ($recycledLock -ne $null) 'a recycled PID with a mismatched start time is reclaimed'
+Exit-AcceptanceLock $recycledLock
+
+# 6. An unreadable record is never deleted blind.
+[IO.File]::WriteAllText($lockPath, '{not json', [Text.Encoding]::UTF8)
+$garbageRefusal = ''
+try { $null = Enter-AcceptanceLock $lockPath } catch { $garbageRefusal = $_.Exception.Message }
+Check ($garbageRefusal -like 'CONCURRENT_RUN:*') 'a garbage record refuses instead of deleting'
+Check (Test-Path -LiteralPath $lockPath -PathType Leaf) 'the garbage record is preserved for inspection'
+Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+
+Write-Output ("FAILURES: " + $failures)
+if ($failures -eq 0) { Write-Output 'PASS: acceptance lock refuses concurrent runs, reclaims stale records, and releases cleanly' }
+exit ($(if ($failures -eq 0) { 0 } else { 1 }))
