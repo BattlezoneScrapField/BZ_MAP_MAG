@@ -83,6 +83,33 @@ func _drain_surface(view) -> Dictionary:
 	return {"frames": frames, "max_ms": max_ms, "total_ms": total_ms}
 
 
+func _top_active(top) -> bool:
+	return top.has_method("surface_rebuild_active") and bool(top.surface_rebuild_active())
+
+
+func _top_pending(top) -> int:
+	return int(top.surface_rebuild_pending_count()) if top.has_method("surface_rebuild_pending_count") else -1
+
+
+func _top_rebuilds(top) -> int:
+	var value: Variant = top.get("total_tile_rebuilds")
+	return int(value) if value != null else 0
+
+
+func _drain_top(top) -> Dictionary:
+	var frames := 0
+	var max_ms := 0.0
+	var total_ms := 0.0
+	while _top_active(top) and frames < 900:
+		var started := Time.get_ticks_usec()
+		await process_frame
+		var dt := float(Time.get_ticks_usec() - started) / 1000.0
+		max_ms = maxf(max_ms, dt)
+		total_ms += dt
+		frames += 1
+	return {"frames": frames, "max_ms": max_ms, "total_ms": total_ms}
+
+
 func _chunk_has_visible_surface(view, start: Vector2i) -> bool:
 	var solid: MeshInstance3D = view.meshes.get(start)
 	if solid != null and solid.visible and solid.mesh != null:
@@ -188,17 +215,39 @@ func run() -> void:
 	check(_holes(view) == 0, "C: the map is complete at the end")
 
 	# ---------------------------------------------------------------------
-	# E. The editor wrapper must reach the same deferred owner.
+	# E. The editor wrapper must reach the same deferred owner for both views.
 	# ---------------------------------------------------------------------
 	rebuilds_before = view.total_chunk_rebuilds
+	var top = editor.top
+	var tile_cols := ceili(float(editor.document.package.terrain.dimensions.x) / 64.0)
+	var tile_rows := ceili(float(editor.document.package.terrain.dimensions.y) / 64.0)
+	var expected_tiles := tile_cols * tile_rows
+	var tiles_before := _top_rebuilds(top)
 	started_ms = Time.get_ticks_msec()
 	editor.show_graph_preview(Terrain.Layer.COLOR)
 	call_ms = Time.get_ticks_msec() - started_ms
-	# The 3D path belongs to the deferred queue. The 2D top view still repaints its
-	# whole image synchronously; that separate cost is measured here so it can never
-	# hide inside this oracle as an unmeasured pass.
-	print("METRIC editor_wrapper call_ms=%d" % call_ms)
+	print("METRIC editor_wrapper call_ms=%d tiles=%d" % [call_ms, expected_tiles])
+	check(call_ms < CALL_FREEZE_LIMIT_MS,
+		"E: the editor wrapper returns without the 2D full-map repaint (%d ms, limit %d ms)" % [
+			call_ms, int(CALL_FREEZE_LIMIT_MS)])
+	check(int(top.preview_layer) == Terrain.Layer.COLOR,
+		"E: the 2D view already reports the requested channel")
+	var top_pending := _top_pending(top)
+	check(_top_active(top) and top_pending > 0,
+		"E: the 2D full-map repaint is queued, not synchronous (pending %d)" % top_pending)
+	check(top_pending <= expected_tiles,
+		"E: the 2D queue names at most every tile once (%d of %d)" % [top_pending, expected_tiles])
+	check(top.tiles.size() == expected_tiles,
+		"E: no 2D tile raster disappears while the repaint drains (%d of %d)" % [top.tiles.size(), expected_tiles])
 	check(_surface_active(view), "E: the editor wrapper queues the deferred 3D rebuild")
+	var top_stats: Dictionary = await _drain_top(top)
+	print("METRIC top_view frames=%d max_frame_ms=%.1f total_ms=%.1f" % [
+		int(top_stats["frames"]), float(top_stats["max_ms"]), float(top_stats["total_ms"])])
+	check(not _top_active(top) and _top_pending(top) == 0,
+		"E: the 2D repaint completes")
+	check(_top_rebuilds(top) - tiles_before >= expected_tiles,
+		"E: every 2D tile is rebuilt (%d of %d)" % [_top_rebuilds(top) - tiles_before, expected_tiles])
+	check(top.tiles.size() == expected_tiles, "E: the 2D view holds every tile after the repaint")
 	await _drain_surface(view)
 	var rebuilt_e: int = view.total_chunk_rebuilds - rebuilds_before
 	check(rebuilt_e >= total,

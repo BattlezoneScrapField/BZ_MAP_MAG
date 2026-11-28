@@ -5,6 +5,11 @@ const Terrain := preload("res://formats/terrain_v5.gd")
 const TopCursor := preload("res://render/top_cursor.gd")
 const TILE := 64
 const STRIDE := 2
+## A full-map mode switch must never rebuild every raster inside the caller. On a
+## 2048^2 map that is 1024 tiles / ~1M set_pixel calls (769-868 ms measured); the
+## repaint runs through this per-frame budget instead, and the previous tile
+## content stays on screen until its replacement is written.
+const SURFACE_BUDGET_USEC := 6000
 
 var document: Document:
 	set(value):
@@ -20,6 +25,9 @@ var document: Document:
 			document.object_moved.connect(_on_object_moved)
 var tiles := {}
 var _tile_images := {}
+var _surface_queue: Array[Vector2i] = []
+var _surface_cursor := 0
+var total_tile_rebuilds := 0
 # Pointer motion repaints only the overlay: rebuilding the raster and the object
 # marker pass for every mouse event was the dominant 3D+2D frame cost.
 var cursor: Vector2 = Vector2(-1, -1):
@@ -102,12 +110,60 @@ func _resolve_markers() -> void:
 
 func bind(value: Document) -> void:
 	document = value
+	_cancel_surface_rebuild()
 	tiles.clear()
 	_tile_images.clear()
 	var size := document.package.terrain.dimensions
 	for z in range(0, size.y, TILE):
 		for x in range(0, size.x, TILE):
 			update_tile(Vector2i(x, z))
+	queue_redraw()
+
+
+## A full-map mode change is queued; the caller returns immediately and the
+## per-frame budget replaces the rasters while the old tiles stay visible.
+func _request_surface_rebuild() -> void:
+	if document == null:
+		return
+	_surface_queue.clear()
+	var size := document.package.terrain.dimensions
+	for z in range(0, size.y, TILE):
+		for x in range(0, size.x, TILE):
+			_surface_queue.append(Vector2i(x, z))
+	_surface_cursor = 0
+	set_process(not _surface_queue.is_empty())
+
+
+func _cancel_surface_rebuild() -> void:
+	_surface_queue.clear()
+	_surface_cursor = 0
+	set_process(false)
+
+
+func surface_rebuild_active() -> bool:
+	return _surface_cursor < _surface_queue.size()
+
+
+func surface_rebuild_pending_count() -> int:
+	return maxi(0, _surface_queue.size() - _surface_cursor)
+
+
+func _process(_delta: float) -> void:
+	if not surface_rebuild_active():
+		set_process(false)
+		return
+	var deadline := Time.get_ticks_usec() + SURFACE_BUDGET_USEC
+	while surface_rebuild_active():
+		var start: Vector2i = _surface_queue[_surface_cursor]
+		_surface_cursor += 1
+		if document != null:
+			update_tile(start)
+		if Time.get_ticks_usec() >= deadline:
+			break
+	if not surface_rebuild_active():
+		_surface_queue.clear()
+		_surface_cursor = 0
+		set_process(false)
 	queue_redraw()
 
 
@@ -125,7 +181,7 @@ func show_material(layer: int, lane: int) -> void:
 	preview_layer = layer
 	preview_tile_lane = lane
 	if document != null:
-		refresh(Rect2i(Vector2i.ZERO, document.package.terrain.dimensions))
+		_request_surface_rebuild()
 
 
 func update_tile(start: Vector2i) -> void:
@@ -178,6 +234,7 @@ func update_tile(start: Vector2i) -> void:
 		tiles[start].update(image)
 	else:
 		tiles[start] = ImageTexture.create_from_image(image)
+	total_tile_rebuilds += 1
 
 
 func view_rect() -> Rect2:
