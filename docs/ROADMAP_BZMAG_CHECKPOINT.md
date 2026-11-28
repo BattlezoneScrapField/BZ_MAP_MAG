@@ -29,6 +29,16 @@ Long form: `docs/ROADMAP_BZMAG_EXECUTION.md`; evidence ledger: `docs/EVIDENCE.md
 
 ## Honest open gaps
 
+- **Conformance red that needs the operator (not fixable by an agent):** `saipen validate` reports one blocking finding,
+  `log_provenance_marker` on `E-134` (`.saipen/logs/LOG-001.md:135`), a real 2026-11-21 SAIOPS transition whose `[op: ...]`
+  id was lost to log rotation. The project already adjudicated it (T-15/T-33/T-50/T-68/T-69, `finding_invalidated`); the
+  only two repair routes are accepted-debt registration, which requires an operator-carrier `SRC-###` Decision B source the
+  session cannot produce, or rewriting sealed history, which would fabricate provenance. `saipen recover` is CLEAN and the
+  validator advertises no executable remediation (`ENGINEERING_REQUIRED`), so a green conformance/SHIP waits on that decision.
+- **Runtime home migration:** the project's pinned protocol home `C:/ProgramData/SAI/SAIPEN/runtime/a286cbbd13d81f8b`
+  vanished mid-session (a maintenance rotation). It was rebound with `rebind-home` to the surviving install
+  `C:/ProgramData/SAI/SAIPEN/runtime/131fcab900131295` (HOME_REBOUND, identical install fingerprint e9fae48f…), and the
+  route is healthy again.
 - In-game TileTexture pixel proof for an authored tile region (the T-80 GAME fixture proves Color Layer RGB, not TileTexture).
 - Packaged EXE Windows shell icon validated through the real shell, not only the PE resource.
 - Mouse-driven docking matrix on a real desktop (DPI/monitor changes, OS close button, disconnected-monitor geometry) beyond headless `t82_dock_matrix`.
