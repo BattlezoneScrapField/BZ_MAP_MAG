@@ -95,6 +95,10 @@ var water_material: ShaderMaterial
 ## use it to state the visible coverage extent).
 var water_mesh_bounds := AABB()
 var _last_wire_pitch := -1
+## Deferred per-chunk rebuild owner for view modes that change the baked vertex colors.
+var _surface_rebuild_queue: Array[Vector2i] = []
+var _surface_rebuild_cursor := 0
+const SURFACE_REBUILD_BUDGET_USEC := 3000
 var use_vertex_colors := false
 var graph_preview_layer := -1
 var path_overlay := {}
@@ -257,12 +261,64 @@ func _process(_delta: float) -> void:
 	if not lod_queue.is_empty():
 		step_lod_queue(LOD_BUDGET_PER_FRAME)
 	_step_wire_build()
+	_step_surface_rebuild()
 	_refresh_process()
 
 
-## One process-state owner for both deferred systems; either queue keeps frames coming.
+## One process-state owner for every deferred system; any queue keeps frames coming.
 func _refresh_process() -> void:
-	set_process(not lod_queue.is_empty() or wire_build_active())
+	set_process(not lod_queue.is_empty() or wire_build_active() or surface_rebuild_active())
+
+
+## Vertex-color and graph-channel view modes bake per-vertex colors into each chunk
+## mesh, so they need a rebuild. It must not run as one full-map loop: on 2048² that
+## is thousands of chunks in a single frame. The queue rebuilds a bounded number per
+## frame and leaves every existing surface visible until its replacement exists.
+func surface_rebuild_active() -> bool:
+	return _surface_rebuild_cursor < _surface_rebuild_queue.size()
+
+
+func surface_rebuild_pending_count() -> int:
+	return maxi(0, _surface_rebuild_queue.size() - _surface_rebuild_cursor)
+
+
+func _request_surface_rebuild() -> void:
+	_surface_rebuild_queue.clear()
+	_surface_rebuild_cursor = 0
+	for start: Vector2i in meshes:
+		_surface_rebuild_queue.append(start)
+	_refresh_process()
+
+
+func _cancel_surface_rebuild() -> void:
+	_surface_rebuild_queue.clear()
+	_surface_rebuild_cursor = 0
+	_refresh_process()
+
+
+func _step_surface_rebuild() -> void:
+	if not surface_rebuild_active():
+		return
+	var deadline := Time.get_ticks_usec() + SURFACE_REBUILD_BUDGET_USEC
+	while surface_rebuild_active():
+		var start: Vector2i = _surface_rebuild_queue[_surface_rebuild_cursor]
+		_surface_rebuild_cursor += 1
+		if meshes.has(start):
+			build_chunk(start)
+		if Time.get_ticks_usec() >= deadline:
+			break
+	if not surface_rebuild_active():
+		_surface_rebuild_queue.clear()
+		_surface_rebuild_cursor = 0
+	_refresh_process()
+
+
+## Deterministic completion path for tests and one-shot tooling.
+func drain_surface_rebuild() -> void:
+	var guard := 0
+	while surface_rebuild_active() and guard < 100000:
+		_step_surface_rebuild()
+		guard += 1
 
 
 func wire_build_active() -> bool:
@@ -434,6 +490,9 @@ func apply_environment_preview(env_fields: Dictionary, enabled: bool) -> Diction
 
 
 func bind(value: Document) -> void:
+	# A queued rebuild belongs to the document being replaced; cancel it before any
+	# chunk is freed so no step can touch an abandoned mesh.
+	_cancel_surface_rebuild()
 	document = value
 	object_models.clear_models()
 	object_cursor.hide()
@@ -1146,16 +1205,14 @@ func _grid_line_mesh(wire_points: PackedVector3Array, wnx: int, wnz: int,
 
 func show_vertex_colors(enabled: bool) -> void:
 	use_vertex_colors = enabled
-	for start: Vector2i in meshes:
-		build_chunk(start)
+	_request_surface_rebuild()
 
 
 func show_graph_channel(layer: int) -> void:
 	if graph_preview_layer == layer:
 		return
 	graph_preview_layer = layer
-	for start: Vector2i in meshes:
-		build_chunk(start)
+	_request_surface_rebuild()
 
 
 func active_terrain_material() -> Material:
