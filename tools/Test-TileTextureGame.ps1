@@ -428,14 +428,22 @@ function Compare-Sets([string[]] $SetA, [string[]] $SetB, [string] $prefix) {
 $control1 = Invoke-WitnessRun 'control-a' $ControlBzn
 $control2 = Invoke-WitnessRun 'control-b' $ControlBzn
 $painted = Invoke-WitnessRun 'painted' $PaintedBzn
+$painted2 = Invoke-WitnessRun 'painted-b' $PaintedBzn
 
 $noise = Compare-Sets @($control1.frames | ForEach-Object { $_.path }) @($control2.frames | ForEach-Object { $_.path }) 'noise'
+$paintedNoise = Compare-Sets @($painted.frames | ForEach-Object { $_.path }) @($painted2.frames | ForEach-Object { $_.path }) 'painted-noise'
 $signal = Compare-Sets @($control1.frames | ForEach-Object { $_.path }) @($painted.frames | ForEach-Object { $_.path }) 'painted'
 
 $runsOk = $true
 foreach ($run in $results) {
     if (-not $run.reachedRun -or -not $run.captured -or -not $run.normalExit -or $run.savegameCorrupt) { $runsOk = $false }
 }
+# The painted map is launched twice for the same reason the control is: if only
+# the painted run had drifted (a different camera, a different load moment), the
+# large signal would be that drift and not the tile lane. Both maps must
+# reproduce themselves inside the noise ceiling before any difference counts.
+$reproCeiling = [Math]::Max($noise.changedFraction, $paintedNoise.changedFraction)
+
 function Get-TextureSlots([string] $bzn) {
     # A TER tile lane indexes the map's TRN TileTextureN table. Painting a slot
     # the map does not define proves nothing about engine appearance, so the
@@ -461,19 +469,20 @@ $controlSlots = Get-TextureSlots $ControlBzn
 $paintedSlots = Get-TextureSlots $PaintedBzn
 $slotsDefined = ($controlSlots -gt 8) -and ($paintedSlots -gt 8)
 $noiseCeiling = 0.03
-$required = [Math]::Max(0.06, $noise.changedFraction * 3.0)
+$required = [Math]::Max(0.06, $reproCeiling * 3.0)
 $tileVisible = $signal.ok -and $signal.changedFraction -ge $required
-$verdict = if ($runsOk -and $slotsDefined -and $terDiffers -and $noise.ok -and ($noise.changedFraction -le $noiseCeiling) -and $tileVisible) { 'PASS' } else { 'FAIL' }
+$reproOk = $noise.ok -and $paintedNoise.ok -and ($noise.changedFraction -le $noiseCeiling) -and ($paintedNoise.changedFraction -le $noiseCeiling)
+$verdict = if ($runsOk -and $slotsDefined -and $terDiffers -and $reproOk -and $tileVisible) { 'PASS' } else { 'FAIL' }
 $reason = if ($verdict -eq 'PASS') {
-    "identical-build noise {0:P2} <= {1:P2}; painted tile change {2:P2} >= {3:P2} at bbox {4}" -f $noise.changedFraction, $noiseCeiling, $signal.changedFraction, $required, $signal.bbox
+    "reproducibility control {0:P2} and painted {1:P2} within {2:P2}; painted tile change {3:P2} >= {4:P2} at bbox {5}" -f $noise.changedFraction, $paintedNoise.changedFraction, $noiseCeiling, $signal.changedFraction, $required, $signal.bbox
 } elseif (-not $runsOk) {
     'one or more playtest runs did not reach RUN, exit normally, capture, or logged SAVEGAME CORRUPT'
 } elseif (-not $terDiffers) {
     'the painted fixture TER is byte-identical to the control; the tile edit never reached the exported map'
 } elseif (-not $noise.ok) {
     'capture comparison failed: ' + $noise.reason
-} elseif ($noise.changedFraction -gt $noiseCeiling) {
-    "the identical-build baseline is not stable ({0:P2} > {1:P2}); the tile comparison cannot be attributed" -f $noise.changedFraction, $noiseCeiling
+} elseif (-not $reproOk) {
+    "a run does not reproduce itself (control {0:P2}, painted {1:P2}, ceiling {2:P2}); the tile comparison cannot be attributed" -f $noise.changedFraction, $paintedNoise.changedFraction, $noiseCeiling
 } else {
     "the painted tile assignment changed only {0:P2} of sampled pixels (< {1:P2} required)" -f $signal.changedFraction, $required
 }
@@ -494,6 +503,11 @@ $report = [ordered]@{
     paintedTileSlots = $paintedSlots
     terDiffers = $terDiffers
     noiseChangedFraction = $noise.changedFraction
+    paintedNoiseChangedFraction = $paintedNoise.changedFraction
+    paintedNoisePair = $paintedNoise.pair
+    paintedNoiseDiffPng = $paintedNoise.diffPng
+    paintedNoiseDiffPngSha256 = $paintedNoise.diffPngSha256
+    reproCeiling = $reproCeiling
     paintedChangedFraction = $signal.changedFraction
     paintedBBox = $signal.bbox
     noisePair = $noise.pair
