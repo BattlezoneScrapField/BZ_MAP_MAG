@@ -16,7 +16,19 @@ if (-not $WindowsReleaseTemplate) {
     if (Test-Path -LiteralPath $candidate -PathType Leaf) {
         $WindowsReleaseTemplate = $candidate
     } else {
-        throw 'Pass -WindowsReleaseTemplate with the Godot windows_release_x86_64.exe template.'
+        # A portable/self-contained Godot install keeps its export templates beside
+        # the binary (…/<version>/export_templates/<x.y.z>.stable/). Resolve the
+        # newest windows_release_x86_64.exe there instead of refusing outright.
+        $templatesRoot = Join-Path (Split-Path -Parent $Godot) 'export_templates'
+        $beside = @(Get-ChildItem -LiteralPath $templatesRoot -Directory -ErrorAction SilentlyContinue |
+            ForEach-Object { Join-Path $_.FullName 'windows_release_x86_64.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+            Sort-Object -Property { (Get-Item -LiteralPath $_).LastWriteTimeUtc } -Descending)
+        if ($beside.Count -gt 0) {
+            $WindowsReleaseTemplate = $beside[0]
+        } else {
+            throw 'Pass -WindowsReleaseTemplate with the Godot windows_release_x86_64.exe template.'
+        }
     }
 }
 $stage = (New-Item -ItemType Directory -Path (Join-Path $repo ('build/desktop-' + [guid]::NewGuid().ToString('N'))) -Force).FullName
