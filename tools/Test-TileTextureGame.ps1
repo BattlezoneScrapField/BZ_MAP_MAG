@@ -33,7 +33,8 @@ param(
     [Parameter(Mandatory = $true)][string] $OutDir,
     [string] $MissionProfile = 'strategy',
     [int] $SettleSeconds = 6,
-    [int] $BurstFrames = 8
+    [int] $BurstFrames = 8,
+    [int] $FrameGapMs = 1200
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,7 +47,7 @@ $shotDir = Join-Path $docsDir 'BZMAG_Playtest/screenshots'
 $results = New-Object System.Collections.Generic.List[object]
 
 function Get-Sha([string] $path) {
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return '' }
+    if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return '' }
     return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
@@ -96,15 +97,31 @@ public static class BzTileWin32 {
         }, IntPtr.Zero);
         return found;
     }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Explicit)]
+    public struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(8)] public KEYBDINPUT ki; }
+    [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
     // The shipped binding is Bind("+ctrl G", "iface.screenshot"), read through
-    // DirectInput, so the key must enter the system input stream.
+    // DirectInput. DirectInput tracks scancodes, so the keys go in as scancode
+    // SendInput records; keybd_event's virtual-key form left Ctrl/G latched down
+    // and the binding only fires on the press edge, i.e. it worked exactly once
+    // per process. Every send starts with an explicit release of both keys.
+    static void Key(ushort scan, bool up) {
+        var input = new INPUT { type = 1 };
+        input.ki.wScan = scan;
+        input.ki.dwFlags = 0x0008 | (up ? 0x0002u : 0u);
+        SendInput(1, new[] { input }, Marshal.SizeOf(typeof(INPUT)));
+    }
     public static void SendCtrlG() {
-        keybd_event(0x11, 0x1D, 0, IntPtr.Zero);
+        Key(0x1D, true); Key(0x22, true);
+        System.Threading.Thread.Sleep(60);
+        Key(0x1D, false);
+        System.Threading.Thread.Sleep(60);
+        Key(0x22, false);
         System.Threading.Thread.Sleep(120);
-        keybd_event(0x47, 0x22, 0, IntPtr.Zero);
-        System.Threading.Thread.Sleep(150);
-        keybd_event(0x47, 0x22, 2, IntPtr.Zero);
-        keybd_event(0x11, 0x1D, 2, IntPtr.Zero);
+        Key(0x22, true);
+        Key(0x1D, true);
     }
     // Fraction of sampled pixels that differ by more than 18 (sum of channels).
     // Used to decide that the mission camera has settled and no longer moves.
@@ -171,19 +188,21 @@ public static class BzTileWin32 {
 }
 
 function Take-EngineShot([hashtable] $Seen, [string] $Tag) {
-    $sentUtc = [DateTime]::UtcNow.AddSeconds(-1)
-    [BzTileWin32]::SendCtrlG()
-    $deadline = [DateTime]::UtcNow.AddSeconds(10)
-    while ([DateTime]::UtcNow -lt $deadline) {
-        Start-Sleep -Milliseconds 250
-        $fresh = Get-EngineShots | Where-Object {
-            $Seen[$_.Name] -eq $null -or $_.Written -ge $sentUtc
-        } | Sort-Object Written -Descending | Select-Object -First 1
-        if ($fresh) {
-            $Seen[$fresh.Name] = $fresh.Written
-            $copy = Join-Path $OutDir ("tile-$Tag.bmp")
-            Copy-Item -LiteralPath $fresh.Path -Destination $copy -Force
-            return $copy
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $sentUtc = [DateTime]::UtcNow.AddSeconds(-1)
+        [BzTileWin32]::SendCtrlG()
+        $deadline = [DateTime]::UtcNow.AddSeconds(4)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            Start-Sleep -Milliseconds 250
+            $fresh = Get-EngineShots | Where-Object {
+                $Seen[$_.Name] -eq $null -or $_.Written -ge $sentUtc
+            } | Sort-Object Written -Descending | Select-Object -First 1
+            if ($fresh) {
+                $Seen[$fresh.Name] = $fresh.Written
+                $copy = Join-Path $OutDir ("tile-$Tag.bmp")
+                Copy-Item -LiteralPath $fresh.Path -Destination $copy -Force
+                return $copy
+            }
         }
     }
     return ''
@@ -216,8 +235,15 @@ function Invoke-WitnessRun([string] $label, [string] $mission) {
     $launch = $null
     $bzPid = 0
     try {
+        # The Playtest profile is single-session: let the previous child finish
+        # exiting before asking for the next launch.
+        $slotDeadline = [DateTime]::UtcNow.AddSeconds(30)
+        while ([DateTime]::UtcNow -lt $slotDeadline -and (Get-Process battlezone2 -ErrorAction SilentlyContinue)) {
+            Start-Sleep -Milliseconds 500
+        }
         $launch = & $startPlaytest -Game $Game -Godot $Godot -ModProfile stock -MissionProfile $MissionProfile -Mission $mission
         $bzPid = [int]$launch.ProcessId
+        if (-not $bzPid) { throw "Start-Playtest returned no ProcessId for $label" }
         $runToken = Split-Path -Leaf ([string]$launch.Run)
         $hwnd = [IntPtr]::Zero
         $deadline = [DateTime]::UtcNow.AddSeconds(90)
