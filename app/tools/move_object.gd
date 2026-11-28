@@ -34,6 +34,12 @@ var drag_threshold := DRAG_THRESHOLD_PX
 
 
 func bind(value: Document, map: TopView, view: TerrainView) -> void:
+	# A live rotation preview writes plain transforms into the current document.
+	# Rebinding (a document switch or a rejected open) must restore that document
+	# before the tool forgets which transforms it owned, otherwise the abandoned
+	# map keeps a silent transform change with no Undo entry.
+	if rotate_mode or drag_view != null:
+		cancel_gesture()
 	document = value
 	top = map
 	scene = view

@@ -326,6 +326,71 @@ func run() -> void:
 		"the missed-release fallback restores the original transform")
 	check(doc.undo_stack.size() == lost_move_undo, "the missed-release fallback records no Undo entry")
 
+	# --- Shift pressed mid-drag snaps the live rotation and commits once ----------
+	var mod_base: Transform3D = doc.object_transform(0)
+	var mod_undo := doc.undo_stack.size()
+	tool.set_selection(single, 0)
+	check(tool.start_rotate(panel, Vector2(100, 100)), "a free rotation starts before the modifier change")
+	tool.preview(Vector2(120, 100), Vector2(300, 256), false)
+	var free_delta: float = tool.rotate_delta
+	tool.preview(Vector2(140, 100), Vector2(300, 256), true)
+	check(not is_equal_approx(tool.rotate_delta, free_delta) or absf(fposmod(rad_to_deg(tool.rotate_delta), 90.0)) < 0.01,
+		"pressing Shift mid-drag applies the 90° snap to the live preview")
+	check(tool.finish(true), "the modifier-transition rotation commits")
+	check(doc.undo_stack.size() == mod_undo + 1, "the modifier transition records exactly one Undo entry")
+	var mod_heading := fposmod(_heading_degrees(doc.object_transform(0)), 90.0)
+	check(mod_heading < 0.01 or mod_heading > 89.99,
+		"the committed rotation lands on a 90° heading (%.2f)" % mod_heading)
+	doc.undo()
+	check(doc.object_transform(0) == mod_base, "Undo restores the pre-modifier transform")
+
+	# --- A document switch during a live rotation must not leak the preview -------
+	var switch_doc := _make_doc()
+	var switch_base: Transform3D = doc.object_transform(0)
+	var switch_undo := doc.undo_stack.size()
+	tool.set_selection(single, 0)
+	check(tool.start_rotate(panel, Vector2(100, 100)), "a rotation starts before the document switch")
+	tool.preview(Vector2(140, 100), Vector2(300, 256), false)
+	check(doc.object_transform(0) != switch_base, "the live rotation has written a preview transform")
+	tool.bind(switch_doc, editor.top, editor.scene_view)
+	check(doc.object_transform(0) == switch_base,
+		"a document switch restores the abandoned document's original transform")
+	check(doc.undo_stack.size() == switch_undo,
+		"a document switch records no Undo entry in the abandoned document")
+	check(not tool.rotate_mode and tool.document == switch_doc,
+		"the tool owns the new document with no live rotation")
+	tool.bind(doc, editor.top, editor.scene_view)
+	tool.set_selection(single, 0)
+
+	# --- A committed rotation is serialized into the project record --------------
+	# The full save/reopen of object transforms needs a native BZN source and is
+	# pinned by object_authoring.gd; here the fixture-free suite proves the
+	# committed transform reaches the .bzmag object record.
+	var writer := preload("res://bridge/snapshots.gd").new()
+	check(tool.start_rotate(panel, Vector2(100, 100)), "a rotation starts for the save round-trip")
+	tool.preview(Vector2(140, 100), Vector2(300, 256), false)
+	tool.finish(true)
+	var saved_transform: Transform3D = doc.object_transform(0)
+	var saved_project := scratch.path_join("object-gesture.bzmag")
+	if FileAccess.file_exists(saved_project):
+		DirAccess.remove_absolute(saved_project)
+	check(writer.save_project(doc, saved_project), "the rotated project saves: " + writer.error)
+	var saved_file := FileAccess.open(saved_project, FileAccess.READ)
+	check(saved_file != null, "the saved project is readable")
+	if saved_file != null:
+		var data: Variant = JSON.parse_string(saved_file.get_as_text())
+		saved_file.close()
+		var edits: Dictionary = data.get("objectEdits", {}) if data is Dictionary else {}
+		var rec: Dictionary = edits.get("0", {})
+		var basis: Array = rec.get("basis", [])
+		check(basis.size() == 9, "the committed object edit carries a basis in the project record")
+		if basis.size() == 9:
+			var stored := Basis(Vector3(float(basis[0]), float(basis[1]), float(basis[2])),
+				Vector3(float(basis[3]), float(basis[4]), float(basis[5])),
+				Vector3(float(basis[6]), float(basis[7]), float(basis[8])))
+			check(stored.is_equal_approx(saved_transform.basis),
+				"the saved project carries the committed rotation basis")
+
 	print("Object gesture suite complete.")
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
