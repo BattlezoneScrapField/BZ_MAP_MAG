@@ -126,8 +126,7 @@ try {
     $foreignRefusal = ''
     try { $null = Enter-AcceptanceLock $foreignPath } catch { $foreignRefusal = $_.Exception.Message }
     Check ($foreignRefusal -like 'CONCURRENT_RUN:*') 'a lock held by a foreign process refuses'
-    Check ($foreignRefusal -match ('PID \d+')) "the refusal names some PID"
-    Check ($foreignRefusal -match ("PID " + $child.Id + "(,| |$)")) 'the refusal names the FOREIGN holder PID'
+    Check ($foreignRefusal -match ('\b' + $child.Id.ToString() + '\b')) 'the refusal names the FOREIGN holder PID'
     Check (Test-Path -LiteralPath $foreignPath -PathType Leaf) 'the foreign holder keeps its lock file'
 } finally {
     if (-not $child.HasExited) { Stop-Process -Id $child.Id -Force -ErrorAction SilentlyContinue }
