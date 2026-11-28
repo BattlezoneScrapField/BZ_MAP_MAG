@@ -68,6 +68,42 @@ Check ($garbageRefusal -like 'CONCURRENT_RUN:*') 'a garbage record held by anoth
 Check (Test-Path -LiteralPath $lockPath -PathType Leaf) 'the garbage record is preserved for inspection'
 $otherHolder.Dispose()
 Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+
+# 8. A live holder whose record is not yet written is still refused by PID: the
+# create-to-write window must not degrade into an anonymous refusal (T-85).
+$unnamed = [IO.File]::Open($lockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+$unnamedRefusal = ''
+try { $null = Enter-AcceptanceLock $lockPath } catch { $unnamedRefusal = $_.Exception.Message }
+Check ($unnamedRefusal -like 'CONCURRENT_RUN:*') 'a live holder with no record still refuses'
+Check ($unnamedRefusal -match 'PID \d+') 'the unnamed-holder refusal names the holding PID'
+Check ($unnamedRefusal -like '*no build/ directory was touched*') 'the unnamed-holder refusal states that nothing was modified'
+Check (Test-Path -LiteralPath $lockPath -PathType Leaf) 'the unnamed holder keeps its lock file'
+$unnamed.Dispose()
+Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+
+# 9. The lock is scoped to its checkout; the game slot is the machine-wide lock.
+Check ((Get-AcceptanceLockPath 'V:/one/checkout') -ne (Get-AcceptanceLockPath 'V:/other/checkout')) 'two checkouts use different lock files'
+Check ((Get-AcceptanceLockPath 'V:/one/checkout') -eq (Get-AcceptanceLockPath 'v:\one\checkout\')) 'the checkout key ignores case and trailing separators'
+Check ((Get-AcceptanceSlotLockPath) -ne (Get-AcceptanceLockPath 'V:/one/checkout')) 'the game slot has its own machine-wide lock'
+
+# 10. Behaviour, not just names: another checkout runs alongside, the game slot does not.
+$lockA = Join-Path $dir 'checkout-a.lock'
+$lockB = Join-Path $dir 'checkout-b.lock'
+$heldA = Enter-AcceptanceLock $lockA 'V:/one/checkout'
+$heldB = $null
+$crossRefusal = ''
+try { $heldB = Enter-AcceptanceLock $lockB 'V:/other/checkout' } catch { $crossRefusal = $_.Exception.Message }
+Check ($heldB -ne $null -and -not $crossRefusal) 'a run in another checkout is not refused by this checkout'
+Exit-AcceptanceLock $heldB
+Exit-AcceptanceLock $heldA
+
+$slotPath = Join-Path $dir 'game-slot.lock'
+$slot = Enter-AcceptanceLock $slotPath '' 'the BZCC game slot'
+$slotRefusal = ''
+try { $null = Enter-AcceptanceLock $slotPath '' 'the BZCC game slot' } catch { $slotRefusal = $_.Exception.Message }
+Check ($slotRefusal -like '*the BZCC game slot*') 'the machine-wide game slot stays serialized'
+Check ($slotRefusal -match 'PID \d+') 'the slot refusal names the holding PID'
+Exit-AcceptanceLock $slot
 Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Output ("FAILURES: " + $failures)
