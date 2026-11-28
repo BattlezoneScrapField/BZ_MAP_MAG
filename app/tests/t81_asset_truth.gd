@@ -69,6 +69,18 @@ func run() -> void:
 		"[GameObjectClass]\nclassLabel = \"t81base\"\ngeometryName = \"t81good.fbx\"\nmapTexture = \"t81missing-inherited.dds\"\n")
 	_write(root.path_join("t81nativeclass.odf"),
 		"[GameObjectClass]\nclassLabel = \"powerplant\"\nunitName = \"NATIVE CLASS\"\ngeometryName = \"t81good.fbx\"\n")
+	# Real Stock/VRV content uses many more engine-native terminals than the class
+	# list first covered (296 i76building props, 78 objectspawns, 66 wingmen, 66
+	# terrain props, ...). These two labels name no ODF anywhere in the shipped
+	# game and are engine class strings, so they must resolve without a parent.
+	_write(root.path_join("t81terrainprop.odf"),
+		"[GameObjectClass]\nclassLabel = \"terrain\"\nunitName = \"TERRAIN PROP\"\ngeometryName = \"t81good.fbx\"\n")
+	_write(root.path_join("t81wingman.odf"),
+		"[GameObjectClass]\nclassLabel = \"wingman\"\nunitName = \"WINGMAN\"\ngeometryName = \"t81good.fbx\"\n")
+	# Negative control: a label that is NOT an engine class and has no ODF parent
+	# stays genuinely unresolved instead of being excused as native.
+	_write(root.path_join("t81missingnative.odf"),
+		"[GameObjectClass]\nclassLabel = \"serviceh\"\nunitName = \"NOT NATIVE\"\ngeometryName = \"t81good.fbx\"\n")
 	_write(root.path_join("t81material.odf"),
 		"[GameObjectClass]\nclassLabel = \"t81base\"\nunitName = \"MATERIAL\"\ngeometryName = \"t81good.fbx\"\nmapTexture = \"t81bad.material\"\n")
 	_write(root.path_join("t81bad.material"), "[Texture]\ndiffuse = \"t81missing-material.dds\"\n")
@@ -176,6 +188,16 @@ func run() -> void:
 	check(String(native_class["inspectionStatus"]) == AssetIndex.INSPECT_DEPENDENCIES_RESOLVED
 		and (native_class["missingParents"] as Array).is_empty(),
 		"D: an engine-native terminal classLabel does not require a parent ODF")
+	for native_fixture in ["t81terrainprop.odf", "t81wingman.odf"]:
+		var native_real := AssetIndex.inspect_odf_dependencies(native_fixture, layered)
+		check(String(native_real["inspectionStatus"]) == AssetIndex.INSPECT_DEPENDENCIES_RESOLVED
+			and (native_real["missingParents"] as Array).is_empty(),
+			"D: shipped engine class '%s' resolves without a parent ODF (got '%s')" % [
+				native_fixture, String(native_real["inspectionStatus"])])
+	var genuine_missing := AssetIndex.inspect_odf_dependencies("t81missingnative.odf", layered)
+	check(String(genuine_missing["inspectionStatus"]) == AssetIndex.INSPECT_DEPENDENCIES_UNVERIFIED
+		and "serviceh.odf" in (genuine_missing["missingParents"] as Array),
+		"D: a non-native label with no parent ODF stays a genuine missing parent")
 	var optional := AssetIndex.inspect_odf_dependencies("t81optional.odf", layered)
 	check(String(optional["inspectionStatus"]) == AssetIndex.INSPECT_DEPENDENCIES_RESOLVED,
 		"D: absent optional resources stay visible without blocking admission")

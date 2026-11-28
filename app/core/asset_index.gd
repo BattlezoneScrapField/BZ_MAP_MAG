@@ -43,10 +43,25 @@ const INSPECT_ENTRY_CORRUPT := "ENTRY_CORRUPT"
 const MAX_ODF_INHERITANCE_DEPTH := 64
 
 ## Engine-native terminal classes are C++ class registrations, not ODF files.
-## Stock, VSR and VRV all use these labels without a matching parent ODF.
+## Derived from the installed BZCC 2.0.185 content and engine, not guessed: scan
+## all 3600 loose ODFs under Stock + VRV (412 distinct classLabels); 72 labels
+## name no ODF anywhere; 68 of those appear as NUL-terminated ASCII strings in
+## battlezone2.exe (the C++ class names), while only 8 of 340 ODF-backed labels
+## do (2.4% coincidence rate). The 4 remaining labels (serviceh, bomberbay,
+## cnozzle, commvehicleh) stay unresolved: they are genuinely missing parents.
 const ENGINE_NATIVE_CLASS_LABELS := [
-	"spawnpnt", "deposit", "scrap", "i76building", "powerplant", "i76sign",
-	"supplydepot", "techcenter", "barracks",
+	"aircraft", "ammopack", "animal", "apc", "armory", "artifact", "artillery",
+	"assaulttank", "barracks", "beacon", "boid", "bomber", "camerapod",
+	"commbunker", "commtower", "computer", "constructionrig", "daywrecker",
+	"deposit", "extractor", "factory", "flag", "flare", "fv_walker",
+	"i76building", "i76sign", "iv_walker", "jammer", "kingofhill", "magnet",
+	"mine", "minelayer", "moneybag", "morphtank", "objectspawn", "person",
+	"plant", "powered", "powerlung", "powerplant", "proximity", "recycler",
+	"recyclervehicle", "repairkit", "satchel", "sav", "scavenger", "scrap",
+	"seeker", "sensor", "service", "servicepod", "shieldtower", "spawnpnt",
+	"spraybomb", "spraymine", "supplydepot", "techcenter", "teleportal",
+	"terrain", "torpedo", "tripmine", "tug", "turret", "turrettank",
+	"weaponmine", "wingman", "wpnpower",
 ]
 
 ## Verified mission DLL SHA-256 signatures collected from installed BZCC 2.0.185
