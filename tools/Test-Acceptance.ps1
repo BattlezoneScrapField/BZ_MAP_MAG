@@ -352,9 +352,12 @@ if ($runIntegration -or $runPerf) {
         if ($VrvSource -and (Test-Path -LiteralPath $VrvSource -PathType Container)) { $t80Args += $VrvSource }
         Invoke-GodotScriptStage 't80-ui-and-ux' 'GUI' 'res://tests/t80_ui_and_ux.gd' $t80Args $useGpuEffective 420000
     }
+    $t82Scratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 't82-dock-scratch') -Force).FullName
+    Invoke-GodotScriptStage 't82-dock-matrix' 'GUI' 'res://tests/t82_dock_matrix.gd' @($t82Scratch) $useGpuEffective 300000
 } else {
     Add-StageResult 'workspace-dock' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     Add-StageResult 't80-ui-and-ux' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
+    Add-StageResult 't82-dock-matrix' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
 }
 
 # 4. BUILD INTEGRITY

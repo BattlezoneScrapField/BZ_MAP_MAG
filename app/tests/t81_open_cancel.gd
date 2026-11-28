@@ -275,6 +275,18 @@ func run() -> void:
 	check(not doc.has_active_edit_transaction(), "H: the preserved gesture still terminates cleanly")
 	check(terrain.heights != heights_h, "H: terminating keeps the preserved in-progress samples")
 
+	# A recovery payload is consumed only after the target opens successfully.
+	editor.recovered_draft = {"edits": {"1": 3.0}}
+	editor.recovered_draft_slot = "recovery-slot"
+	editor.request_open(missing)
+	editor.confirmation.confirmed.emit()
+	editor.confirmation.hide()
+	check(editor.recovered_draft == {"edits": {"1": 3.0}}
+		and editor.recovered_draft_slot == "recovery-slot",
+		"H: a failed confirmed open preserves the pending recovery payload")
+	editor.recovered_draft = {}
+	editor.recovered_draft_slot = ""
+
 	# ---------------------------------------------------------------------
 	# I. An uncommitted Node Graph draft takes the draft-aware prompt and
 	#    Cancel preserves the draft.

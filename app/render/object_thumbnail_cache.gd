@@ -18,6 +18,8 @@ const CACHE_SCHEMA_VER := "v1"
 const STATE_RENDERED := "RENDERED"
 const STATE_CACHED_DISK := "CACHED_DISK"
 const STATE_NO_MESH := "NO_MESH"
+const STATE_DECODE_FAILED := "DECODE_FAILED"
+const STATE_PREVIEW_FAILED := "PREVIEW_FAILED"
 const STATE_NO_ADAPTER := "NO_ADAPTER"
 const STATE_HEADLESS_FALLBACK := "HEADLESS_FALLBACK"
 const STATE_PENDING := "PENDING"
@@ -269,7 +271,7 @@ func _start_job(job: Dictionary) -> bool:
 	_models_decoder.materials.clear()
 	var mesh := _models_decoder.read_mesh(mesh_bytes, _assets_helper.index)
 	if mesh == null or mesh.get_surface_count() == 0:
-		_commit_fallback(cache_key, category, STATE_NO_MESH)
+		_commit_fallback(cache_key, category, STATE_DECODE_FAILED)
 		return false
 
 	if DisplayServer.get_name() == "headless":
@@ -307,7 +309,7 @@ func _finish_active_job() -> void:
 	_model_holder.mesh = null
 	_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	if img == null or img.is_empty():
-		_commit_fallback(cache_key, category, STATE_NO_MESH)
+		_commit_fallback(cache_key, category, STATE_PREVIEW_FAILED)
 		return
 	var tex := ImageTexture.create_from_image(img)
 	var rec := {"tex": tex, "state": STATE_RENDERED}
@@ -377,7 +379,7 @@ func fallback_icon(category: String, state: String) -> Texture2D:
 	var img := Image.create(THUMB_SIZE, THUMB_SIZE, false, Image.FORMAT_RGBA8)
 	var bg := _category_bg(category)
 	var accent := _category_accent(category)
-	if state == STATE_NO_MESH or state == STATE_NO_ADAPTER:
+	if state == STATE_NO_MESH or state == STATE_NO_ADAPTER or state == STATE_DECODE_FAILED or state == STATE_PREVIEW_FAILED:
 		bg = Color(0.16, 0.13, 0.12, 1.0)
 		accent = Color(0.62, 0.44, 0.30, 1.0)
 	img.fill(bg)

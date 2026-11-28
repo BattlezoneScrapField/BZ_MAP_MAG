@@ -103,6 +103,7 @@ var water_heights := {}
 var water_base := {}
 var water_stroke := {}
 var water_stroke_active := false
+var water_stroke_layer := -1
 var undo_stack: Array[Dictionary] = []
 var redo_stack: Array[Dictionary] = []
 # Derived, session-only layer-local history index (read-only filter first).
@@ -350,6 +351,7 @@ func open(path: String) -> bool:
 	water_base = {}
 	water_stroke = {}
 	water_stroke_active = false
+	water_stroke_layer = -1
 	object_label_edits = {}
 	object_odf_edits = {}
 	layers = [Graph.layer()]
@@ -5134,6 +5136,10 @@ func begin_water_stroke() -> bool:
 func water_dab(point: Vector2, radius_m: float, layer: int, add: bool) -> void:
 	if not water_stroke_active or not valid_water_layer(layer) or not is_finite(radius_m) or radius_m <= 0.0 or radius_m > 1024.0:
 		return
+	if water_stroke_layer < 0:
+		water_stroke_layer = layer
+	elif water_stroke_layer != layer:
+		return
 	var water := package.water
 	var block_m := Terrain.SPACING * Terrain.BLOCK
 	var radius := radius_m / block_m
@@ -5151,11 +5157,14 @@ func water_dab(point: Vector2, radius_m: float, layer: int, add: bool) -> void:
 	water_changed.emit()
 
 
-func end_water_stroke(layer: int) -> void:
+func end_water_stroke(_layer: int = -1) -> void:
 	if not water_stroke_active:
 		return
+	var layer := water_stroke_layer if water_stroke_layer >= 0 else _layer
 	water_stroke_active = false
-	if water_stroke.is_empty():
+	water_stroke_layer = -1
+	if water_stroke.is_empty() or not valid_water_layer(layer):
+		water_stroke = {}
 		return
 	var after := {}
 	for block: int in water_stroke:
@@ -5166,11 +5175,13 @@ func end_water_stroke(layer: int) -> void:
 
 ## Abort an in-flight water stroke and restore the cover values captured at the
 ## first dab. A cancelled gesture must never create history.
-func cancel_water_stroke(layer: int) -> void:
+func cancel_water_stroke(_layer: int = -1) -> void:
 	if not water_stroke_active:
 		return
+	var layer := water_stroke_layer if water_stroke_layer >= 0 else _layer
 	var restore: Dictionary = water_stroke.duplicate()
 	water_stroke_active = false
+	water_stroke_layer = -1
 	water_stroke = {}
 	if restore.is_empty() or not valid_water_layer(layer):
 		return

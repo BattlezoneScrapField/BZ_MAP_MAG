@@ -15,6 +15,11 @@ const MAX_TEXT_READ := 256 * 1024
 const MAX_PAK_ENTRY_UNPACKED := 4 * 1024 * 1024
 const SMALL_ROOT_HASH_LIMIT := 512
 const SMALL_MSH_HASH_LIMIT := 64 * 1024
+## Dependency inspection decodes a mesh only when the bytes fit this bound.
+## Real Stock meshes already exceed SMALL_MSH_HASH_LIMIT, so the hash bound
+## must never be reused as a decode bound.
+const MAX_MESH_READ := 8 * 1024 * 1024
+const TEXTURE_SIGNATURE_BYTES := 128
 const RACILY_CLEAN_WINDOW_SEC := 2
 
 ## Explicit mission DLL verification statuses (Section 3)
@@ -35,6 +40,14 @@ const INSPECT_CONTENT_PARSED := "CONTENT_PARSED"
 const INSPECT_DEPENDENCIES_RESOLVED := "DEPENDENCIES_RESOLVED"
 const INSPECT_DEPENDENCIES_UNVERIFIED := "DEPENDENCIES_UNVERIFIED"
 const INSPECT_ENTRY_CORRUPT := "ENTRY_CORRUPT"
+const MAX_ODF_INHERITANCE_DEPTH := 64
+
+## Engine-native terminal classes are C++ class registrations, not ODF files.
+## Stock, VSR and VRV all use these labels without a matching parent ODF.
+const ENGINE_NATIVE_CLASS_LABELS := [
+	"spawnpnt", "deposit", "scrap", "i76building", "powerplant", "i76sign",
+	"supplydepot", "techcenter", "barracks",
+]
 
 ## Verified mission DLL SHA-256 signatures collected from installed BZCC 2.0.185
 ## Stock, VSR (Workshop 1325933293), and VRV (Workshop 3820486276).
@@ -807,6 +820,66 @@ static func read_asset_bytes(path: String, max_bytes: int = MAX_TEXT_READ) -> Di
 	return {"ok": true, "status": INSPECT_CONTENT_READABLE, "packed": false, "bytes": data, "error": ""}
 
 
+## Reads only the leading bytes of a loose or packed asset so a container
+## signature can be validated without loading a multi-megabyte texture.
+static func read_asset_head(path: String, count: int = TEXTURE_SIGNATURE_BYTES) -> Dictionary:
+	if "::" in path:
+		return read_asset_bytes(path, MAX_TEXT_READ)
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return {"ok": false, "status": INSPECT_MISSING, "bytes": PackedByteArray(), "error": "Cannot open asset file."}
+	var want := mini(maxi(count, 0), file.get_length())
+	var data := file.get_buffer(want)
+	file.close()
+	return {"ok": true, "status": INSPECT_CONTENT_READABLE, "bytes": data, "error": ""}
+
+
+## Classifies an indexed mesh path honestly: INDEXED (bytes not read under the
+## bound), CONTENT_READABLE (bytes read, no project decoder for this container),
+## CONTENT_PARSED (this project's decoder produced real geometry) or
+## ENTRY_CORRUPT. Only CONTENT_PARSED proves decoded geometry.
+static func inspect_mesh_content(mesh_path: String) -> Dictionary:
+	if mesh_path.is_empty():
+		return {"status": INSPECT_MISSING, "decoderSupported": false, "error": "No mesh path."}
+	var read := read_asset_bytes(mesh_path, MAX_MESH_READ)
+	if not bool(read.get("ok", false)):
+		return {"status": String(read.get("status", INSPECT_ENTRY_INDEXED)), "decoderSupported": false, "error": String(read.get("error", ""))}
+	var bytes: PackedByteArray = read["bytes"]
+	if bytes.size() < 8 or bytes.slice(0, 4).get_string_from_ascii() != "BZM1":
+		return {"status": INSPECT_CONTENT_READABLE, "decoderSupported": false, "error": ""}
+	var decoder: Variant = load("res://render/native_models.gd").new()
+	var mesh: Variant = decoder.read_mesh(bytes, {})
+	var decoded: bool = mesh != null and mesh.get_surface_count() > 0
+	return {
+		"status": INSPECT_CONTENT_PARSED if decoded else INSPECT_ENTRY_CORRUPT,
+		"decoderSupported": true,
+		"error": "" if decoded else "Mesh decoder rejected the indexed BZM1 payload.",
+	}
+
+
+## Validates the texture container signature. A present file with a truncated
+## or wrong header is corrupt content, not a readable texture.
+static func inspect_texture_content(texture_path: String) -> Dictionary:
+	var ext := texture_path.get_extension().to_lower()
+	var read := read_asset_head(texture_path, TEXTURE_SIGNATURE_BYTES)
+	if not bool(read.get("ok", false)):
+		return {"status": String(read.get("status", INSPECT_ENTRY_INDEXED)), "error": String(read.get("error", ""))}
+	var bytes: PackedByteArray = read["bytes"]
+	match ext:
+		"dds":
+			if bytes.size() < 128 or bytes.slice(0, 4).get_string_from_ascii() != "DDS " or bytes.decode_u32(4) != 124:
+				return {"status": INSPECT_ENTRY_CORRUPT, "error": "Truncated or invalid DDS header."}
+			var width := bytes.decode_u32(16)
+			var height := bytes.decode_u32(12)
+			if width == 0 or height == 0 or width > 16384 or height > 16384:
+				return {"status": INSPECT_ENTRY_CORRUPT, "error": "DDS header has invalid dimensions."}
+		"png":
+			if bytes.size() < 8 or bytes.slice(0, 8) != PackedByteArray([137, 80, 78, 71, 13, 10, 26, 10]):
+				return {"status": INSPECT_ENTRY_CORRUPT, "error": "Invalid PNG signature."}
+	return {"status": INSPECT_CONTENT_READABLE, "error": ""}
+
+
+
 ## Single shared ODF text parser used by both loose and packed ODF files.
 static func parse_odf_text(text: String, path: String = "", packed: bool = false, provenance: Dictionary = {}) -> Dictionary:
 	var out := {
@@ -882,7 +955,8 @@ static func parse_odf_text(text: String, path: String = "", packed: bool = false
 		if key.ends_with("texture") or key.begins_with("texture") or key == "icon":
 			var t_clean := val.strip_edges().replace("\\", "/").get_file().to_lower()
 			var text_ext := t_clean.get_extension()
-			if text_ext in ["dds", "tga", "png"] and not seen_textures.has(t_clean):
+			var material_ref := t_clean.get_extension() == "material"
+			if (text_ext in ["dds", "tga", "png"] or material_ref) and not seen_textures.has(t_clean):
 				seen_textures[t_clean] = true
 				textures.append(t_clean)
 	out["sounds"] = sounds
@@ -964,6 +1038,7 @@ static func inspect_odf_dependencies(odf_name: String, layered_index: Dictionary
 			"contentReadable": false,
 			"contentParsed": false,
 			"dependenciesResolved": false,
+			"inheritanceComplete": false,
 			"inspectionStatus": INSPECT_MISSING,
 			"readError": "ODF not found in mounted asset roots.",
 			"unverifiedReasons": ["ODF '%s' not found." % key],
@@ -974,9 +1049,11 @@ static func inspect_odf_dependencies(odf_name: String, layered_index: Dictionary
 			"baseClass": "",
 			"geometryName": "",
 			"meshPath": "",
+			"meshReadStatus": INSPECT_MISSING,
 			"meshMissing": false,
-			"missingTextures": [],
-			"missingSounds": [],
+				"missingTextures": [],
+				"requiredMissingTextures": [],
+				"missingSounds": [],
 			"missingParents": [],
 			"unitName": "",
 			"parentChain": [],
@@ -985,6 +1062,7 @@ static func inspect_odf_dependencies(odf_name: String, layered_index: Dictionary
 	var source_id := String(first_source.get(key, "unknown"))
 	var parsed := parse_odf_file(resolved_path)
 	var parent_chain: Array[String] = [key]
+	var inheritance_complete := true
 	var class_label := String(parsed["classLabel"])
 	var geom := String(parsed["geometryName"])
 	var unit_name := String(parsed["unitName"])
@@ -1011,6 +1089,9 @@ static func inspect_odf_dependencies(odf_name: String, layered_index: Dictionary
 	var unverified_reasons: Array[String] = []
 	var missing_parents: Array[String] = []
 	var parent_corrupt := false
+	var material_missing_textures: Array[String] = []
+	var missing_textures: Array[String] = []
+	var required_texture_reasons: Array[String] = []
 
 	if not content_readable:
 		if not read_error.is_empty():
@@ -1023,10 +1104,12 @@ static func inspect_odf_dependencies(odf_name: String, layered_index: Dictionary
 	var next_visited := visited.duplicate()
 	next_visited[key] = true
 
-	if content_parsed and depth < 12 and not class_label.is_empty():
+	if content_parsed and depth < MAX_ODF_INHERITANCE_DEPTH and not class_label.is_empty():
 		var parent_key := normalize_key(class_label, "odf")
+		var native_terminal := class_label.to_lower() in ENGINE_NATIVE_CLASS_LABELS
 		if parent_key != key and not next_visited.has(parent_key) and first_hit.has(parent_key):
 			var parent_info := inspect_odf_dependencies(parent_key, layered_index, depth + 1, next_visited)
+			inheritance_complete = inheritance_complete and bool(parent_info.get("inheritanceComplete", false))
 			if geom.is_empty():
 				geom = String(parent_info.get("geometryName", ""))
 			if unit_name.is_empty():
@@ -1042,41 +1125,68 @@ static func inspect_odf_dependencies(odf_name: String, layered_index: Dictionary
 				if not seen_sounds.has(ps):
 					seen_sounds[ps] = true
 					sounds.append(ps)
+			for pt_v in parent_info.get("missingTextures", []):
+				var pt := String(pt_v)
+				if not (pt in missing_textures):
+					missing_textures.append(pt)
+			for rt_v in parent_info.get("requiredMissingTextures", []):
+				var rt := String(rt_v)
+				if not (rt in material_missing_textures):
+					material_missing_textures.append(rt)
+					required_texture_reasons.append("Missing required inherited texture '%s'." % rt)
+			for pp_v in parent_info.get("missingParents", []):
+				var pp := String(pp_v)
+				if not (pp in missing_parents):
+					missing_parents.append(pp)
 			var p_status := String(parent_info.get("inspectionStatus", ""))
-			if p_status == INSPECT_ENTRY_CORRUPT:
+			if p_status == INSPECT_ENTRY_CORRUPT and String(parent_info.get("meshReadStatus", "")) != INSPECT_ENTRY_CORRUPT:
 				parent_corrupt = true
 				unverified_reasons.append("Parent ODF '%s' is corrupt: %s" % [parent_key, String(parent_info.get("readError", ""))])
-			elif p_status in [INSPECT_ENTRY_INDEXED, INSPECT_CONTENT_READABLE, INSPECT_DEPENDENCIES_UNVERIFIED]:
+			elif p_status in [INSPECT_ENTRY_INDEXED, INSPECT_CONTENT_READABLE, INSPECT_DEPENDENCIES_UNVERIFIED, INSPECT_ENTRY_CORRUPT]:
 				for pr_v in parent_info.get("unverifiedReasons", []):
 					var pr := String(pr_v)
 					if not (pr in unverified_reasons):
 						unverified_reasons.append(pr)
-		elif parent_key != key and next_visited.has(parent_key):
+		elif parent_key != key and next_visited.has(parent_key) and not native_terminal:
+			inheritance_complete = false
 			unverified_reasons.append("Circular ODF inheritance detected at '%s'." % parent_key)
 		elif parent_key != key and not first_hit.has(parent_key):
-			missing_parents.append(parent_key)
-			unverified_reasons.append("Parent ODF '%s' named by classLabel is missing from mounted roots." % parent_key)
+			if not (class_label.to_lower() in ENGINE_NATIVE_CLASS_LABELS):
+				missing_parents.append(parent_key)
+				unverified_reasons.append("Parent ODF '%s' named by classLabel is missing from mounted roots." % parent_key)
+	elif content_parsed and depth >= MAX_ODF_INHERITANCE_DEPTH and not class_label.is_empty():
+		if not (class_label.to_lower() in ENGINE_NATIVE_CLASS_LABELS):
+			inheritance_complete = false
+			unverified_reasons.append("ODF inheritance depth limit %d exhausted at '%s'." % [MAX_ODF_INHERITANCE_DEPTH, key])
 
 	var mesh_path := ""
 	var mesh_missing := false
-	var missing_textures: Array[String] = []
+	var mesh_read_status := INSPECT_MISSING
+	var required_failure := false
 	if content_parsed and not geom.is_empty():
 		var geom_lower := geom.replace("\\", "/").get_file().to_lower()
 		var geom_stem := geom_lower.get_basename()
-		var msh_key := geom_stem + ".msh"
-		if first_hit.has(msh_key):
-			mesh_path = String(first_hit[msh_key])
+		var mesh_key := geom_stem + ".msh"
+		if first_hit.has(mesh_key):
+			mesh_path = String(first_hit[mesh_key])
 		elif first_hit.has(geom_lower):
 			mesh_path = String(first_hit[geom_lower])
 		else:
 			mesh_missing = true
 			unverified_reasons.append("Missing geometry mesh '%s'." % geom)
-		# Check optional companion .material file diffuse textures (both loose AND packed!)
+		if not mesh_missing:
+			var mesh_inspection := inspect_mesh_content(mesh_path)
+			mesh_read_status = String(mesh_inspection["status"])
+			if mesh_read_status in [INSPECT_ENTRY_CORRUPT, INSPECT_MISSING]:
+				required_failure = true
+				unverified_reasons.append("Geometry '%s' is indexed but not decodable: %s" % [geom, String(mesh_inspection["error"])])
+		# Optional companion .material diffuse textures (both loose AND packed).
 		var mat_key := geom_stem + ".material"
 		if first_hit.has(mat_key):
 			var mat_path := String(first_hit[mat_key])
 			var mat_read := _extract_material_textures_checked(mat_path)
 			if not bool(mat_read["ok"]):
+				required_failure = true
 				unverified_reasons.append("Material '%s' unreadable (%s)." % [mat_key, String(mat_read["error"])])
 			else:
 				for tex_name in mat_read["textures"]:
@@ -1084,30 +1194,83 @@ static func inspect_odf_dependencies(odf_name: String, layered_index: Dictionary
 					if not first_hit.has(tk) and not first_hit.has(tk.get_basename() + ".dds") and not first_hit.has(tk.get_basename() + ".tga") and not first_hit.has(tk.get_basename() + ".png"):
 						if not (String(tex_name) in missing_textures):
 							missing_textures.append(String(tex_name))
+						if not (String(tex_name) in material_missing_textures):
+							material_missing_textures.append(String(tex_name))
+							required_texture_reasons.append("Missing required texture '%s'." % String(tex_name))
 
 	for odf_tex in odf_textures:
-		if not first_hit.has(odf_tex) and not first_hit.has(odf_tex.get_basename() + ".dds") and not first_hit.has(odf_tex.get_basename() + ".tga") and not first_hit.has(odf_tex.get_basename() + ".png"):
+		if odf_tex.get_extension() == "material":
+			var material_path := _resolve_texture_path(first_hit, odf_tex)
+			var material_read := _extract_material_textures_checked(material_path)
+			if not bool(material_read.get("ok", false)):
+				required_failure = true
+				unverified_reasons.append("Texture material '%s' unreadable (%s)." % [odf_tex, String(material_read.get("error", ""))])
+				continue
+			for material_tex in material_read.get("textures", []):
+				var material_key := String(material_tex).to_lower()
+				var material_texture_path := _resolve_texture_path(first_hit, material_key)
+				if material_texture_path.is_empty():
+					if not (material_key in missing_textures):
+						missing_textures.append(material_key)
+					if not (material_key in material_missing_textures):
+						material_missing_textures.append(material_key)
+						required_texture_reasons.append("Missing required texture '%s'." % material_key)
+					continue
+				var material_texture := inspect_texture_content(material_texture_path)
+				if String(material_texture["status"]) == INSPECT_ENTRY_CORRUPT:
+					required_failure = true
+					required_texture_reasons.append("Corrupt required texture '%s' (%s)." % [material_key, String(material_texture["error"])])
+			continue
+		var texture_path := _resolve_texture_path(first_hit, odf_tex)
+		if texture_path.is_empty():
 			if not (odf_tex in missing_textures):
 				missing_textures.append(odf_tex)
+			# An explicitly named image file that is absent is a hard dependency;
+			# a bare basename reference stays optional and only stays visible.
+			if odf_tex.get_extension() in ["dds", "tga", "png"]:
+				required_failure = true
+				if not (odf_tex in material_missing_textures):
+					material_missing_textures.append(odf_tex)
+					required_texture_reasons.append("Missing required texture '%s'." % odf_tex)
+			continue
+		var texture_inspection := inspect_texture_content(texture_path)
+		if String(texture_inspection["status"]) == INSPECT_ENTRY_CORRUPT:
+			required_failure = true
+			var corrupt_reason := "Texture '%s' is indexed but corrupt (%s)." % [odf_tex, String(texture_inspection["error"])]
+			if not (corrupt_reason in unverified_reasons):
+				unverified_reasons.append(corrupt_reason)
 
 	var missing_sounds: Array[String] = []
 	for snd in sounds:
 		if not first_hit.has(snd):
 			missing_sounds.append(snd)
+		else:
+			var sound_head := read_asset_head(String(first_hit[snd]), 16)
+			if not bool(sound_head.get("ok", false)) and String(sound_head.get("status", "")) == INSPECT_MISSING:
+				unverified_reasons.append("Sound '%s' is indexed but unreadable (%s)." % [snd, String(sound_head.get("error", ""))])
 
-	if not missing_textures.is_empty():
-		unverified_reasons.append("Missing texture(s): %s." % ", ".join(missing_textures))
+	unverified_reasons.append_array(required_texture_reasons)
+	if not material_missing_textures.is_empty():
+		missing_textures.append_array(material_missing_textures)
+	var optional_textures: Array[String] = []
+	for texture in missing_textures:
+		if not (texture in material_missing_textures) and not (texture in optional_textures):
+			optional_textures.append(texture)
+	if not optional_textures.is_empty():
+		unverified_reasons.append("Missing optional texture(s): %s." % ", ".join(optional_textures))
 	if not missing_sounds.is_empty():
-		unverified_reasons.append("Missing sound(s): %s." % ", ".join(missing_sounds))
+		unverified_reasons.append("Missing optional sound(s): %s." % ", ".join(missing_sounds))
 
 	var final_status := INSPECT_DEPENDENCIES_RESOLVED
-	if read_status == INSPECT_ENTRY_CORRUPT or parent_corrupt:
+	if required_failure:
+		final_status = INSPECT_DEPENDENCIES_UNVERIFIED
+	elif read_status == INSPECT_ENTRY_CORRUPT or parent_corrupt:
 		final_status = INSPECT_ENTRY_CORRUPT
 	elif not content_readable:
 		final_status = INSPECT_ENTRY_INDEXED
 	elif not content_parsed:
 		final_status = INSPECT_CONTENT_READABLE
-	elif mesh_missing or not missing_textures.is_empty() or not missing_sounds.is_empty() or not missing_parents.is_empty() or not unverified_reasons.is_empty():
+	elif mesh_missing or not material_missing_textures.is_empty() or not missing_parents.is_empty() or not inheritance_complete:
 		final_status = INSPECT_DEPENDENCIES_UNVERIFIED
 
 	return {
@@ -1117,6 +1280,7 @@ static func inspect_odf_dependencies(odf_name: String, layered_index: Dictionary
 		"contentReadable": content_readable,
 		"contentParsed": content_parsed,
 		"dependenciesResolved": final_status == INSPECT_DEPENDENCIES_RESOLVED,
+		"inheritanceComplete": inheritance_complete,
 		"inspectionStatus": final_status,
 		"readError": read_error,
 		"unverifiedReasons": unverified_reasons,
@@ -1128,8 +1292,10 @@ static func inspect_odf_dependencies(odf_name: String, layered_index: Dictionary
 		"baseClass": base_class,
 		"geometryName": geom,
 		"meshPath": mesh_path,
+		"meshReadStatus": mesh_read_status,
 		"meshMissing": mesh_missing,
 		"missingTextures": missing_textures,
+		"requiredMissingTextures": material_missing_textures,
 		"missingSounds": missing_sounds,
 		"missingParents": missing_parents,
 		"unitName": unit_name,
@@ -1151,6 +1317,19 @@ static func _extract_material_textures_text(text: String) -> Array[String]:
 				if not v.is_empty() and not (v in out):
 					out.append(v)
 	return out
+
+
+## Resolves an ODF texture or material reference through the layered index: the
+## exact key first, then the common image extensions. Empty means unresolved.
+static func _resolve_texture_path(first_hit: Dictionary, name: String) -> String:
+	var key := name.replace("\\", "/").get_file().to_lower()
+	if first_hit.has(key):
+		return String(first_hit[key])
+	var stem := key.get_basename()
+	for ext in [".dds", ".tga", ".png"]:
+		if first_hit.has(stem + ext):
+			return String(first_hit[stem + ext])
+	return ""
 
 
 static func _extract_material_textures_checked(mat_path: String) -> Dictionary:

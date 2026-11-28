@@ -310,6 +310,22 @@ func run() -> void:
 	check(not tool.rotate_mode and doc.object_count() == count_before_delete,
 		"Esc then cancels the rotation with the object still present")
 
+	# Lost translation release must cancel rather than leave a live draft orphaned.
+	tool.set_selection(single, 0)
+	var lost_move_base: Transform3D = doc.object_transform(0)
+	var lost_move_undo := doc.undo_stack.size()
+	panel.sample = Vector2(256, 256)
+	check(tool.begin_move(panel, Vector2(100, 100)), "a translation starts before its release is lost")
+	panel.sample = Vector2(272, 256)
+	tool.preview(Vector2(140, 100), panel.sample, false)
+	check(tool.draft.is_finite(), "the translation has a live preview before the lost release")
+	editor._process(0.016)
+	check(tool.drag_view == null and not tool.draft.is_finite(),
+		"the missed-release fallback ends translation ownership")
+	check(doc.object_transform(0) == lost_move_base,
+		"the missed-release fallback restores the original transform")
+	check(doc.undo_stack.size() == lost_move_undo, "the missed-release fallback records no Undo entry")
+
 	print("Object gesture suite complete.")
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

@@ -8,6 +8,8 @@ extends SceneTree
 
 const AssetIndex := preload("res://core/asset_index.gd")
 const ObjectBrowser := preload("res://tools/object_browser.gd")
+const NativeModels := preload("res://render/native_models.gd")
+const ThumbCache := preload("res://render/object_thumbnail_cache.gd")
 
 var failures := 0
 
@@ -57,8 +59,36 @@ func run() -> void:
 	_write(root.path_join("t81empty.odf"), "")
 	_write(root.path_join("t81brokenparent.odf"),
 		"[GameObjectClass]\nclassLabel = \"t81absentparent\"\nunitName = \"NO PARENT\"\n")
-	_write_bytes(root.path_join("t81good.msh"), PackedByteArray([1, 2, 3, 4]))
-	_write_bytes(root.path_join("t81tex.dds"), PackedByteArray([68, 68, 83, 32]))
+	_write_bytes(root.path_join("t81good.msh"), _valid_bzm1())
+	_write_bytes(root.path_join("t81tex.dds"), _valid_dds())
+	_write(root.path_join("t81optional.odf"),
+		"[GameObjectClass]\nclassLabel = \"t81base\"\nunitName = \"OPTIONAL\"\ngeometryName = \"t81good.fbx\"\nmapTexture = \"t81tex.dds\"\nfireSound = \"t81absent.wav\"\n")
+	_write(root.path_join("t81inherited.odf"),
+		"[GameObjectClass]\nclassLabel = \"t81parent\"\nunitName = \"INHERITED\"\n")
+	_write(root.path_join("t81parent.odf"),
+		"[GameObjectClass]\nclassLabel = \"t81base\"\ngeometryName = \"t81good.fbx\"\nmapTexture = \"t81missing-inherited.dds\"\n")
+	_write(root.path_join("t81nativeclass.odf"),
+		"[GameObjectClass]\nclassLabel = \"powerplant\"\nunitName = \"NATIVE CLASS\"\ngeometryName = \"t81good.fbx\"\n")
+	_write(root.path_join("t81material.odf"),
+		"[GameObjectClass]\nclassLabel = \"t81base\"\nunitName = \"MATERIAL\"\ngeometryName = \"t81good.fbx\"\nmapTexture = \"t81bad.material\"\n")
+	_write(root.path_join("t81bad.material"), "[Texture]\ndiffuse = \"t81missing-material.dds\"\n")
+	_write(root.path_join("t81cyclea.odf"), "[GameObjectClass]\nclassLabel = \"t81cycleb\"\n")
+	_write(root.path_join("t81cycleb.odf"), "[GameObjectClass]\nclassLabel = \"t81cyclea\"\n")
+	_write_bytes(root.path_join("t81truncated.msh"), _valid_bzm1().slice(0, 20))
+	_write_bytes(root.path_join("t81unsupported.msh"), "NOT-A-MESH".to_ascii_buffer())
+	_write_bytes(root.path_join("t81truncated.dds"), _valid_dds().slice(0, 64))
+	_write(root.path_join("t81truncated.odf"),
+		"[GameObjectClass]\nclassLabel = \"t81base\"\nunitName = \"TRUNCATED\"\ngeometryName = \"t81truncated.fbx\"\n")
+	_write(root.path_join("t81unsupported.odf"),
+		"[GameObjectClass]\nclassLabel = \"t81base\"\nunitName = \"UNSUPPORTED\"\ngeometryName = \"t81unsupported.fbx\"\n")
+	_write(root.path_join("t81truncatedtexture.odf"),
+		"[GameObjectClass]\nclassLabel = \"t81base\"\nunitName = \"TRUNCATED TEXTURE\"\ngeometryName = \"t81good.fbx\"\nmapTexture = \"t81truncated.dds\"\n")
+	for i in 70:
+		var suffix := "t81depth%02d" % i
+		var parent := "t81base" if i == 69 else "t81depth%02d" % (i + 1)
+		_write(root.path_join(suffix + ".odf"), "[GameObjectClass]\nclassLabel = \"%s\"\n" % parent)
+	_write_test_docp_pak(root.path_join("t81corrupt.pak"), "t81packed.odf",
+		"[GameObjectClass]\nclassLabel = \"t81base\"\ngeometryName = \"t81good.fbx\"\n".to_ascii_buffer(), true)
 
 	var layered := AssetIndex.index_layered_roots([
 		{"path": root, "source": "t81-base", "recurse": true, "volatile": false},
@@ -81,6 +111,8 @@ func run() -> void:
 		"B: a complete ODF resolves -> DEPENDENCIES_RESOLVED (got '%s')" % String(good["inspectionStatus"]))
 	check(not String(good["meshPath"]).is_empty() and not bool(good["meshMissing"]),
 		"B: the resolved ODF names its existing mesh")
+	check(String(good.get("meshReadStatus", "")) == AssetIndex.INSPECT_CONTENT_PARSED,
+		"B: a valid BZM1 fixture reaches the decoded-mesh stage")
 	check((good["missingTextures"] as Array).is_empty() and (good["missingSounds"] as Array).is_empty(),
 		"B: a complete ODF reports no missing textures or sounds")
 
@@ -95,9 +127,10 @@ func run() -> void:
 		and "t81absent.dds" in (notex["missingTextures"] as Array),
 		"C: a missing texture -> DEPENDENCIES_UNVERIFIED + missingTextures")
 	var nosnd := AssetIndex.inspect_odf_dependencies("t81nosnd.odf", layered)
-	check(String(nosnd["inspectionStatus"]) == AssetIndex.INSPECT_DEPENDENCIES_UNVERIFIED
-		and "t81absent.wav" in (nosnd["missingSounds"] as Array),
-		"C: a missing sound -> DEPENDENCIES_UNVERIFIED + missingSounds")
+	check("t81absent.wav" in (nosnd["missingSounds"] as Array),
+		"C: a missing optional sound remains visible in dependency details")
+	check(String(nosnd["inspectionStatus"]) == AssetIndex.INSPECT_DEPENDENCIES_RESOLVED,
+		"C: a missing optional sound stays visible without rejecting runtime admission")
 	var noparent := AssetIndex.inspect_odf_dependencies("t81brokenparent.odf", layered)
 	check(String(noparent["inspectionStatus"]) == AssetIndex.INSPECT_DEPENDENCIES_UNVERIFIED
 		and "t81absentparent.odf" in (noparent["missingParents"] as Array),
@@ -111,6 +144,44 @@ func run() -> void:
 		"D: an empty ODF is readable but not parsed")
 	check(String(empty["inspectionStatus"]) != AssetIndex.INSPECT_DEPENDENCIES_RESOLVED,
 		"D: an unparsed ODF never reports DEPENDENCIES_RESOLVED (got '%s')" % String(empty["inspectionStatus"]))
+
+	var truncated := AssetIndex.inspect_odf_dependencies("t81truncated.odf", layered)
+	check(String(truncated.get("meshReadStatus", "")) == AssetIndex.INSPECT_ENTRY_CORRUPT,
+		"D: a truncated BZM1 mesh is classified as corrupt, not decoded")
+	check(String(truncated["inspectionStatus"]) == AssetIndex.INSPECT_DEPENDENCIES_UNVERIFIED,
+		"D: a truncated mesh blocks runtime admission")
+	var unsupported := AssetIndex.inspect_odf_dependencies("t81unsupported.odf", layered)
+	check(String(unsupported.get("meshReadStatus", "")) == AssetIndex.INSPECT_CONTENT_READABLE,
+		"D: an unsupported mesh format stays distinct from a decoded mesh")
+	var truncated_texture := AssetIndex.inspect_odf_dependencies("t81truncatedtexture.odf", layered)
+	check(String(truncated_texture["inspectionStatus"]) != AssetIndex.INSPECT_DEPENDENCIES_RESOLVED,
+		"D: a truncated indexed texture is not accepted as readable content")
+	var texture_bytes := AssetIndex.read_asset_bytes(String(layered["firstHit"]["t81truncated.dds"]))
+	check(bool(texture_bytes["ok"]) and (texture_bytes["bytes"] as PackedByteArray).size() == 64,
+		"D: the truncated DDS fixture is a readable byte-level negative control")
+	var packed_corrupt := AssetIndex.inspect_odf_dependencies("t81packed.odf", layered)
+	check(String(packed_corrupt["inspectionStatus"]) == AssetIndex.INSPECT_ENTRY_CORRUPT,
+		"D: a corrupt packed ODF entry stays ENTRY_CORRUPT")
+	var inherited := AssetIndex.inspect_odf_dependencies("t81inherited.odf", layered)
+	check("t81missing-inherited.dds" in (inherited["missingTextures"] as Array),
+		"D: missing inherited textures propagate through the parent chain")
+	var cycle := AssetIndex.inspect_odf_dependencies("t81cyclea.odf", layered)
+	check(String(cycle["inspectionStatus"]) != AssetIndex.INSPECT_DEPENDENCIES_RESOLVED
+		and not (cycle["unverifiedReasons"] as Array).is_empty(),
+		"D: a parent cycle never resolves silently")
+	var deep := AssetIndex.inspect_odf_dependencies("t81depth00.odf", layered)
+	check(String(deep["inspectionStatus"]) != AssetIndex.INSPECT_DEPENDENCIES_RESOLVED,
+		"D: inheritance depth exhaustion never resolves silently")
+	var native_class := AssetIndex.inspect_odf_dependencies("t81nativeclass.odf", layered)
+	check(String(native_class["inspectionStatus"]) == AssetIndex.INSPECT_DEPENDENCIES_RESOLVED
+		and (native_class["missingParents"] as Array).is_empty(),
+		"D: an engine-native terminal classLabel does not require a parent ODF")
+	var optional := AssetIndex.inspect_odf_dependencies("t81optional.odf", layered)
+	check(String(optional["inspectionStatus"]) == AssetIndex.INSPECT_DEPENDENCIES_RESOLVED,
+		"D: absent optional resources stay visible without blocking admission")
+	var material := AssetIndex.inspect_odf_dependencies("t81material.odf", layered)
+	check(String(material["inspectionStatus"]) == AssetIndex.INSPECT_DEPENDENCIES_UNVERIFIED,
+		"D: a missing material texture is a required dependency failure")
 
 	# ---------------------------------------------------------------------
 	# E. ObjectBrowser capability mapping keeps MISSING, PREVIEW_ONLY and
@@ -147,8 +218,130 @@ func run() -> void:
 	check(String(nomesh_caps["preview"]) == ObjectBrowser.PREVIEW_MISSING_MESH,
 		"E: an ODF without a previewable mesh maps to preview=MISSING_MESH (got '%s')" % String(nomesh_caps["preview"]))
 
+	var unresolved_entry := {"stem": "t81notex", "serialization": ObjectBrowser.SER_TEMPLATE_CLONE, "assetAvailability": ObjectBrowser.ASSET_AVAILABLE}
+	var unresolved_caps := browser.inspect_entry_capabilities(unresolved_entry)
+	check(String(unresolved_caps["runtime"]) == ObjectBrowser.RUNTIME_UNRESOLVED_DEPS
+		and String(unresolved_caps["placement"]) == ObjectBrowser.PLACE_DISABLED,
+		"E: per-object missing dependencies override a complete mod environment")
+	var corrupt_entry := {"stem": "t81packed", "serialization": ObjectBrowser.SER_TEMPLATE_CLONE, "assetAvailability": ObjectBrowser.ASSET_AVAILABLE_PACKED}
+	var corrupt_caps := browser.inspect_entry_capabilities(corrupt_entry)
+	check(String(corrupt_caps["assetAvailability"]) == ObjectBrowser.ASSET_CORRUPT
+		and String(corrupt_caps["placement"]) == ObjectBrowser.PLACE_DISABLED,
+		"E: corrupt packed content is never READY or placeable")
+	var unsupported_entry := {"stem": "t81unsupported", "serialization": ObjectBrowser.SER_UNSUPPORTED, "assetAvailability": ObjectBrowser.ASSET_AVAILABLE}
+	var unsupported_caps := browser.inspect_entry_capabilities(unsupported_entry)
+	check(String(unsupported_caps["preview"]) == ObjectBrowser.PREVIEW_DECODER_UNSUPPORTED,
+		"E: an indexed unsupported mesh is not labeled decoded or previewable")
+	var native_entry := {"stem": "t81nativeclass", "serialization": ObjectBrowser.SER_NATIVE_WRITER, "assetAvailability": ObjectBrowser.ASSET_AVAILABLE}
+	var native_caps := browser.inspect_entry_capabilities(native_entry)
+	check(String(native_caps["runtime"]) == ObjectBrowser.RUNTIME_READY
+		and String(native_caps["placement"]) == ObjectBrowser.PLACE_ENABLED,
+		"E: a genuine native terminal class with complete dependencies is admissible")
+
+	# The same valid bytes must decode through the production mesh reader.
+	var decoder := NativeModels.new()
+	var fixture := _valid_bzm1()
+	var decoded := decoder.read_mesh(fixture, {})
+	check(decoded != null and decoded.get_surface_count() == 1,
+		"F: the valid mesh fixture decodes through NativeModels")
+	if decoded != null:
+		check(decoded.surface_get_array_len(0) == 3, "F: the decoded fixture has three real vertices")
+	check(decoder.read_mesh(_valid_bzm1().slice(0, 20), {}) == null,
+		"F: the truncated mesh fixture is rejected by the production decoder")
+	check(decoder.read_mesh("NOT-A-MESH".to_ascii_buffer(), {}) == null,
+		"F: the unsupported mesh fixture is rejected by the production decoder")
+	check(ThumbCache.STATE_DECODE_FAILED != ThumbCache.STATE_NO_MESH
+		and ThumbCache.STATE_PREVIEW_FAILED != ThumbCache.STATE_RENDERED,
+		"F: decode failure, preview failure and successful rendering are distinct states")
+
 	browser.free()
 
 	print("T-81 asset availability truth verification complete.")
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
+
+
+func _valid_bzm1() -> PackedByteArray:
+	var bytes := PackedByteArray()
+	bytes.resize(124)
+	bytes[0] = 66
+	bytes[1] = 90
+	bytes[2] = 77
+	bytes[3] = 49
+	bytes.encode_u32(4, 1)
+	bytes.encode_u32(8, 4)
+	bytes[12] = 110
+	bytes[13] = 111
+	bytes[14] = 110
+	bytes[15] = 101
+	bytes[16] = 3
+	bytes[17] = 0
+	bytes[18] = 0
+	bytes[19] = 0
+	bytes[20] = 0
+	bytes[21] = 0
+	bytes[22] = 0
+	bytes[23] = 0
+	bytes.encode_float(20, 1.0)
+	bytes.encode_float(24, 1.0)
+	bytes.encode_float(28, 1.0)
+	var vertices := [Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0)]
+	for i in vertices.size():
+		var vertex: Vector3 = vertices[i]
+		var offset := 32 + i * 32
+		bytes.resize(offset + 32)
+		bytes.encode_float(offset, vertex.x)
+		bytes.encode_float(offset + 4, vertex.y)
+		bytes.encode_float(offset + 8, vertex.z)
+		bytes.encode_float(offset + 12, 0.0)
+		bytes.encode_float(offset + 16, 1.0)
+		bytes.encode_float(offset + 20, 0.0)
+		bytes.encode_float(offset + 24, vertex.x)
+		bytes.encode_float(offset + 28, vertex.y)
+	return bytes
+
+
+func _valid_dds() -> PackedByteArray:
+	var bytes := PackedByteArray()
+	bytes.resize(128)
+	bytes.encode_u32(0, 0x20534444)  # "DDS "
+	bytes.encode_u32(4, 124)
+	bytes.encode_u32(8, 0x1007)
+	bytes.encode_u32(12, 1)
+	bytes.encode_u32(16, 1)
+	bytes.encode_u32(28, 4)
+	bytes.encode_u32(76, 32)
+	var pixel := PackedByteArray([255, 0, 0, 255])
+	bytes.append_array(pixel)
+	return bytes
+
+
+func _write_test_docp_pak(path: String, entry_name: String, payload: PackedByteArray, corrupt := false) -> void:
+	var full := PackedByteArray()
+	full.resize(56)
+	var offset := full.size()
+	full.append_array(payload)
+	var dir_offset := full.size()
+	var nb := entry_name.to_ascii_buffer()
+	var hdr := PackedByteArray()
+	hdr.resize(5)
+	hdr.encode_u32(0, 0)
+	hdr[4] = nb.size()
+	full.append_array(hdr)
+	full.append_array(nb)
+	var tail := PackedByteArray()
+	tail.resize(12)
+	tail.encode_u32(0, offset + 1 if corrupt else offset)
+	tail.encode_u32(4, payload.size())
+	tail.encode_u32(8, payload.size())
+	full.append_array(tail)
+	full[0] = 68
+	full[1] = 79
+	full[2] = 67
+	full[3] = 80
+	full.encode_u32(4, 2)
+	full.encode_u32(16, 1)
+	full.encode_u32(20, dir_offset)
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_buffer(full)
+	file.close()

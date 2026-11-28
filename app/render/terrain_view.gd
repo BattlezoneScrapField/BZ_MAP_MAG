@@ -337,6 +337,13 @@ func _request_wire_build() -> void:
 	_refresh_process()
 
 
+func _chunk_wire_ready(start: Vector2i) -> bool:
+	if not wire_meshes.has(start):
+		return false
+	var instance := wire_meshes[start] as MeshInstance3D
+	return instance != null and instance.mesh != null and instance.visible
+
+
 func _step_wire_build() -> void:
 	if not wire_build_active():
 		return
@@ -356,7 +363,7 @@ func _step_wire_build() -> void:
 	_wire_build_queue.clear()
 	_wire_build_cursor = 0
 	for start: Vector2i in meshes:
-		meshes[start].visible = false
+		meshes[start].visible = not _chunk_wire_ready(start)
 	wire_build_finished.emit()
 	_refresh_process()
 
@@ -779,7 +786,7 @@ func build_chunk(start: Vector2i, step_override: int = 0) -> void:
 		world.add_child(instance)
 		meshes[start] = instance
 	meshes[start].mesh = mesh
-	meshes[start].visible = not wire_enabled
+	meshes[start].visible = not wire_enabled or not _chunk_wire_ready(start)
 	if wire_enabled:
 		_update_chunk_wire(start, step, points, nx, nz)
 	total_chunk_rebuilds += 1

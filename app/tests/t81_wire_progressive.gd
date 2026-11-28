@@ -116,6 +116,9 @@ func _pitch_mismatch(view, expected: int) -> int:
 func run() -> void:
 	root.size = Vector2i(1280, 720)
 	var editor := EditorScene.instantiate()
+	editor.settings_path = "user://t81-wire-progressive.cfg"
+	if FileAccess.file_exists(editor.settings_path):
+		DirAccess.remove_absolute(editor.settings_path)
 	root.add_child(editor)
 	editor.size = Vector2(1280, 720)
 	for _i in 3:
@@ -154,6 +157,7 @@ func run() -> void:
 	print("METRIC 2048 static2m request_ms=%d frames=%d first_visible_ms=%.1f max_frame_ms=%.1f total_ms=%.1f" % [
 		request_ms, int(stats["frames"]), float(stats["first_visible_ms"]), float(stats["max_ms"]), float(stats["total_ms"])])
 	check(int(stats["frames"]) > 1, "A: the build is spread over multiple frames (got %d)" % int(stats["frames"]))
+	check(int(stats["frames"]) < 900, "A: the progressive build completes before the watchdog bound")
 	check(float(stats["first_visible_ms"]) >= 0.0 and float(stats["first_visible_ms"]) < 100.0,
 		"A: the first wire chunk becomes visible within the next frames (%.1f ms)" % float(stats["first_visible_ms"]))
 	check(float(stats["max_ms"]) < FRAME_LIMIT_MS,
@@ -180,6 +184,7 @@ func run() -> void:
 	check(_wire_active(view), "B: the rebuilt pitch is queued progressively")
 	var stats_b: Dictionary = await _drain_wire(view)
 	check(int(stats_b["frames"]) > 1, "B: the pitch rebuild is spread over frames (got %d)" % int(stats_b["frames"]))
+	check(int(stats_b["frames"]) < 900, "B: the pitch rebuild completes before the watchdog bound")
 	check(float(stats_b["max_ms"]) < FRAME_LIMIT_MS,
 		"B: the worst rebuild frame stays bounded (%.1f ms)" % float(stats_b["max_ms"]))
 	check(_pitch_mismatch(view, 2) == 0, "B: every chunk carries exactly the requested 4 m pitch")
@@ -223,6 +228,43 @@ func run() -> void:
 	check(int(view.meshes.size()) == 64, "D: the 512² document has the expected 64 chunks")
 	await _drain_wire(view)
 	check(_pitch_mismatch(view, 2) == 0, "D: the switched document finishes at the configured pitch")
+
+	# A refresh during progressive construction must not let queue completion hide
+	# the solid fallback for a chunk whose wire has not been generated yet.
+	editor.set_wire_grid_step(4, false)
+	await _drain_wire(view)
+	editor.set_wire_grid_step(8, false)
+	check(_wire_active(view), "E: the pitch change starts a progressive rebuild")
+	view.refresh(Rect2i(Vector2i.ZERO, Vector2i(64, 64)))
+	view.meshes[Vector2i(64, 0)].visible = true
+	await _drain_wire(view)
+	var stranded := 0
+	for start: Vector2i in view.meshes:
+		if view.wire_meshes.get(start) == null or (view.wire_meshes[start] as MeshInstance3D).mesh == null:
+			if not (view.meshes[start] as MeshInstance3D).visible:
+				stranded += 1
+	check(stranded == 0, "E: a refresh during construction never leaves a hidden chunk without wire")
+	check(_pitch_mismatch(view, 8) == 0, "E: every refreshed and queued chunk finishes at the requested pitch")
+	# A later synchronous solid rebuild (camera/LOD path) must retain a visible
+	# fallback while the progressive wire queue owns that chunk.
+	editor.set_wire_grid_step(16, false)
+	view.build_chunk(Vector2i(64, 0))
+	check((view.meshes[Vector2i(64, 0)] as MeshInstance3D).visible,
+		"E: a synchronous solid rebuild keeps the chunk visible until its wire exists")
+	await _drain_wire(view)
+	check(_pitch_mismatch(view, 16) == 0, "E: the queued wire repairs the synchronously rebuilt chunk")
+
+	# Disabling mid-build cancels immediately and restores every solid surface.
+	editor.set_wire_grid_step(32, false)
+	check(_wire_active(view), "E: another active build exists before cancellation")
+	editor.show_wire(false)
+	check(not _wire_active(view), "E: disabling during construction cancels the queue")
+	check(_visible_wire_count(view) == 0, "E: no wire remains visible after mid-build cancellation")
+	var solids_cancelled := 0
+	for start: Vector2i in view.meshes:
+		if (view.meshes[start] as MeshInstance3D).visible:
+			solids_cancelled += 1
+	check(solids_cancelled == int(view.meshes.size()), "E: every solid surface returns after mid-build cancellation")
 
 	editor.free()
 	await process_frame

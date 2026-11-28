@@ -1449,10 +1449,15 @@ func _build_allowed_dialogs() -> void:
 	confirmation.confirmed.connect(func():
 		var target := pending_path
 		var draft := recovered_draft
+		var draft_slot := recovered_draft_slot
 		pending_path = ""
+		if not open_map(target, draft):
+			recovered_draft = draft
+			recovered_draft_slot = draft_slot
+			return
 		recovered_draft = {}
 		recovered_draft_slot = ""
-		open_map(target, draft))
+	)
 	# Cancelling the switch must leave no armed target behind, and the live edit
 	# stays exactly as it was: nothing was torn down before this answer arrived.
 	confirmation.canceled.connect(func(): pending_path = "")
@@ -2549,6 +2554,9 @@ func _build_magnetic_drop_targets() -> Array[Dictionary]:
 	left_r.position -= origin
 	right_r.position -= origin
 	center_r.position -= origin
+	# The bottom drawer band stays exclusive: an overlapping center rectangle made
+	# the Bottom zone unreachable by drag whenever the 3D view reached the band.
+	center_r.size.y = maxf(120.0, center_r.size.y - 90.0)
 	out.append({"zone": DockLayout.ZONE_LEFT_TOP, "label": "Left Dock (Tab)", "rect": Rect2(left_r.position, Vector2(left_r.size.x, left_r.size.y * 0.62)), "mode": "tab"})
 	out.append({"zone": DockLayout.ZONE_LEFT_BOTTOM, "label": "Left Bottom (Split / Tab)", "rect": Rect2(left_r.position + Vector2(0, left_r.size.y * 0.64), Vector2(left_r.size.x, maxf(100.0, sz.y - (left_r.position.y + left_r.size.y * 0.64) - 80.0))), "mode": "dock"})
 	out.append({"zone": DockLayout.ZONE_CENTER_PRIMARY, "label": "Center Primary", "rect": Rect2(center_r.position, Vector2(center_r.size.x * 0.55, center_r.size.y)), "mode": "dock"})
@@ -4792,7 +4800,9 @@ func _process(time: float) -> void:
 		scene_view.refresh_material(region, layer)
 	pending_materials.clear()
 	if path_drag_view != null and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-		finish_point_drag(true)
+		finish_point_drag(false)
+	if object_tool.drag_view != null and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		finish_object_drag(false)
 
 
 func step_hold_paint(delta: float, fly_moved: bool = false) -> bool:
@@ -5649,10 +5659,7 @@ func cancel_active_paint_gesture(notify: bool = true) -> bool:
 			document.cancel_stroke()
 			cancelled = true
 		if document.water_stroke_active:
-			var layer := 0
-			if water_tools != null:
-				layer = water_tools.current_layer()
-			document.cancel_water_stroke(layer)
+			document.cancel_water_stroke()
 			if water_tools != null:
 				water_tools.refresh_layers()
 			cancelled = true
@@ -5715,7 +5722,7 @@ func water_paint(point: Vector2) -> void:
 func finish_water_stroke() -> void:
 	if paint_view == null or not document.water_stroke_active:
 		return
-	var layer := water_tools.current_layer()
+	var layer := document.water_stroke_layer if document.water_stroke_layer >= 0 else water_tools.current_layer()
 	paint_view = null
 	document.end_water_stroke(layer)
 	water_tools.refresh_layers()

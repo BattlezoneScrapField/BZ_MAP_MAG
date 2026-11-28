@@ -30,7 +30,12 @@ const ASSET_CORRUPT := "CORRUPT"
 const PREVIEW_AVAILABLE := "AVAILABLE"
 const PREVIEW_MISSING_MESH := "MISSING_MESH"
 const PREVIEW_PACKED_UNVERIFIED := "PACKED_UNVERIFIED"
+const PREVIEW_CONTENT_READABLE := "CONTENT_READABLE"
+const PREVIEW_DECODER_UNSUPPORTED := "DECODER_UNSUPPORTED"
+const PREVIEW_DECODE_FAILED := "DECODE_FAILED"
 const PREVIEW_UNKNOWN := "UNKNOWN"
+const PREVIEW_GENERATED := "GENERATED"
+const PREVIEW_FAILED := "FAILED"
 
 const RUNTIME_READY := "READY"
 const RUNTIME_MISSING_ASSETS := "MISSING_ASSETS"
@@ -512,10 +517,10 @@ func refresh_catalog() -> void:
 	rebuild_list()
 
 
-static func _compute_runtime_status(asset_avail: String, serialization: String, mod_usable: bool, deps_complete: bool) -> String:
+static func _compute_runtime_status(asset_avail: String, serialization: String, mod_usable: bool, deps_complete: bool, object_deps_resolved: bool = true) -> String:
 	if asset_avail in [ASSET_MISSING, ASSET_CORRUPT]:
 		return RUNTIME_MISSING_ASSETS
-	if not mod_usable or not deps_complete:
+	if not mod_usable or not deps_complete or not object_deps_resolved:
 		return RUNTIME_UNRESOLVED_DEPS
 	if serialization in [SER_NATIVE_WRITER, SER_TEMPLATE_CLONE]:
 		return RUNTIME_READY
@@ -735,12 +740,21 @@ func inspect_entry_capabilities(entry: Dictionary) -> Dictionary:
 
 	var preview_st := PREVIEW_UNKNOWN
 	if not dep_info.is_empty() and bool(dep_info.get("found", false)):
-		if not String(dep_info.get("meshPath", "")).is_empty():
-			preview_st = PREVIEW_AVAILABLE
-		elif bool(dep_info.get("meshMissing", false)):
-			preview_st = PREVIEW_MISSING_MESH
-		elif bool(dep_info.get("packed", false)) and not bool(dep_info.get("contentParsed", false)):
-			preview_st = PREVIEW_PACKED_UNVERIFIED
+		var mesh_path := String(dep_info.get("meshPath", ""))
+		if mesh_path.is_empty():
+			preview_st = PREVIEW_MISSING_MESH if bool(dep_info.get("meshMissing", false)) else PREVIEW_UNKNOWN
+		else:
+			match String(dep_info.get("meshReadStatus", AssetIndex.INSPECT_ENTRY_INDEXED)):
+				AssetIndex.INSPECT_CONTENT_PARSED:
+					preview_st = PREVIEW_AVAILABLE
+				AssetIndex.INSPECT_CONTENT_READABLE:
+					preview_st = PREVIEW_DECODER_UNSUPPORTED
+				AssetIndex.INSPECT_ENTRY_CORRUPT:
+					preview_st = PREVIEW_DECODE_FAILED
+				AssetIndex.INSPECT_ENTRY_INDEXED:
+					preview_st = PREVIEW_PACKED_UNVERIFIED if bool(dep_info.get("packed", false)) else PREVIEW_CONTENT_READABLE
+				_:
+					preview_st = PREVIEW_UNKNOWN
 
 	var serialization := String(entry.get("serialization", SER_UNSUPPORTED))
 	var mod_id := String(active_env.get("modProfile", document.mod_profile if document != null else "stock"))
@@ -751,8 +765,9 @@ func inspect_entry_capabilities(entry: Dictionary) -> Dictionary:
 	var deps_complete := bool(active_env.get("dependenciesComplete", false))
 	var mod_usable := known_profile and mod_id != "custom:unknown" and mod_installed and disabled_deps.is_empty() and dep_cycles.is_empty()
 
-	var runtime_st := _compute_runtime_status(asset_avail, serialization, mod_usable, deps_complete)
-	var place_st := PLACE_ENABLED if (serialization in [SER_NATIVE_WRITER, SER_TEMPLATE_CLONE] and asset_avail in [ASSET_AVAILABLE, ASSET_AVAILABLE_PACKED] and mod_usable) else PLACE_DISABLED
+	var object_deps_resolved := String(insp_status) == AssetIndex.INSPECT_DEPENDENCIES_RESOLVED
+	var runtime_st := _compute_runtime_status(asset_avail, serialization, mod_usable, deps_complete, object_deps_resolved)
+	var place_st := PLACE_ENABLED if (serialization in [SER_NATIVE_WRITER, SER_TEMPLATE_CLONE] and asset_avail in [ASSET_AVAILABLE, ASSET_AVAILABLE_PACKED] and mod_usable and object_deps_resolved) else PLACE_DISABLED
 
 	entry["assetAvailability"] = asset_avail
 	entry["preview"] = preview_st

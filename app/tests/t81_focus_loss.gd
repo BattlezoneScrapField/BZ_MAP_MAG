@@ -221,13 +221,14 @@ func run() -> void:
 		undo0 = doc.undo_stack.size()
 		var water0: Dictionary = doc.water_edits.duplicate(true)
 		check(doc.begin_water_stroke(), "water: stroke begins")
-		doc.water_dab(Vector2(64, 64), 48.0, 0, true)
+		doc.water_dab(Vector2(64, 64), 48.0, 2, true)
 		check(doc.water_edits != water0, "water: the dab staged cover edits")
 		_own_stroke(editor.top, Vector2(64, 64))
+		editor.water_tools.layer_button.select(0)
 		await _focus_out()
 		check(not doc.water_stroke_active, "water: focus loss cancels the stroke")
 		_assert_clean("water", undo0)
-		check(doc.water_edits == water0, "water: cover edits were restored")
+		check(doc.water_edits == water0, "water: the originating layer is restored after selection changes")
 		_reset_preview()
 
 	# ---------------------------------------------------------------------

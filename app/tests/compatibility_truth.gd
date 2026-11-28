@@ -584,8 +584,9 @@ func run() -> void:
 	check(String(d_mmesh["inspectionStatus"]) == AssetIndex.INSPECT_DEPENDENCIES_UNVERIFIED and bool(d_mmesh["meshMissing"]),
 		"W2 packed ODF with missing mesh -> DEPENDENCIES_UNVERIFIED + meshMissing=true")
 	var d_msnd := AssetIndex.inspect_odf_dependencies("miss_snd.odf", w2_layered)
-	check(String(d_msnd["inspectionStatus"]) == AssetIndex.INSPECT_DEPENDENCIES_UNVERIFIED and "absent_snd.wav" in (d_msnd["missingSounds"] as Array),
-		"W2 packed ODF with missing sound -> DEPENDENCIES_UNVERIFIED + missingSounds")
+	check("absent_snd.wav" in (d_msnd["missingSounds"] as Array)
+		and String(d_msnd["inspectionStatus"]) == AssetIndex.INSPECT_DEPENDENCIES_RESOLVED,
+		"W2 packed ODF with a missing optional sound stays visible without blocking admission")
 	var d_mtex := AssetIndex.inspect_odf_dependencies("miss_tex.odf", w2_layered)
 	check(String(d_mtex["inspectionStatus"]) == AssetIndex.INSPECT_DEPENDENCIES_UNVERIFIED and "absent_tex.dds" in (d_mtex["missingTextures"] as Array),
 		"W2 packed ODF + zlib-packed .material with missing diffuse texture -> DEPENDENCIES_UNVERIFIED + missingTextures")
