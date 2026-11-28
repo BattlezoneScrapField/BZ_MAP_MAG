@@ -610,7 +610,7 @@ if ($runGame) {
     } elseif (Get-Process battlezone2 -ErrorAction SilentlyContinue) {
         $extBz = Get-Process battlezone2 -ErrorAction SilentlyContinue | Select-Object -First 1
         Add-StageResult 'tile-texture-playtest' 'GAME' 'BLOCKED' -1 'tools/Test-TileTextureGame.ps1' 0 '' "External battlezone2.exe session already running (PID $($extBz.Id)); refusing to disturb the user session."
-    } elseif (-not (Test-Path -LiteralPath $paintedBzn -PathType Leaf) -or -not (Test-Path -LiteralPath $controlBzn -PathType Leaf)) {
+    } elseif (-not $paintedBzn -or -not $controlBzn -or -not (Test-Path -LiteralPath $paintedBzn -PathType Leaf) -or -not (Test-Path -LiteralPath $controlBzn -PathType Leaf)) {
         Add-StageResult 'tile-texture-playtest' 'GAME' 'BLOCKED' -1 'tools/Test-TileTextureGame.ps1' 0 '' 'Tile fixtures missing: env-and-mission did not print EXPORTED_TILE_PAINTED_BZN / TILE_CONTROL_BZN.'
     } else {
         $tileOut = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'tile-texture-proof') -Force).FullName
