@@ -266,7 +266,11 @@ if ($runCore) {
     if (-not (Test-Path -LiteralPath $Game -PathType Container) -or -not (Test-Path -LiteralPath $VrvSource -PathType Container)) {
         Add-StageResult 'playtest-assets' 'FAST' 'BLOCKED' -1 'tools/Test-PlaytestAssets.ps1' 0 '' 'Missing BZCC game dir or VRV checkout required by Test-PlaytestAssets.ps1.'
     } else {
-        Invoke-PsScriptStage 'playtest-assets' 'FAST' (Join-Path $PSScriptRoot 'Test-PlaytestAssets.ps1') @('-Game', $Game, '-Godot', $Godot, '-VrvSource', $VrvSource)
+        # This stage traverses real Workshop dependency graphs on the installed
+        # game; it measures ~230 s on the reference host, so the FAST default of
+        # 240 s sits inside normal variance. Give it its own bound instead of
+        # letting load turn a slow pass into a TIMEOUT.
+        Invoke-PsScriptStage 'playtest-assets' 'FAST' (Join-Path $PSScriptRoot 'Test-PlaytestAssets.ps1') @('-Game', $Game, '-Godot', $Godot, '-VrvSource', $VrvSource) 480000
     }
     Invoke-PsScriptStage 'run-hygiene' 'FAST' (Join-Path $PSScriptRoot 'Test-RunHygiene.ps1') @()
 } else {

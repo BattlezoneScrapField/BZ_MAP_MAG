@@ -750,6 +750,10 @@ func configure_graph_materials(studio: Control, tint: int, tile: int) -> void:
 func check_graph_views(editor: Control, focus: Vector2i, layer: int, expected: Color) -> void:
 	check(editor.top.preview_layer == layer and editor.scene_view.graph_preview_layer == layer, "both viewports select graph channel " + str(layer))
 	if DisplayServer.get_name() != "headless":
+		# Channel colours are baked per vertex; the view now rebuilds surfaces under
+		# a per-frame budget, so finish that queue before reading a chunk mesh.
+		if editor.scene_view.has_method("drain_surface_rebuild"):
+			editor.scene_view.drain_surface_rebuild()
 		var chunk: Vector2i = (focus / editor.scene_view.CHUNK) * editor.scene_view.CHUNK
 		var arrays: Array = editor.scene_view.meshes[chunk].mesh.surface_get_arrays(0)
 		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
