@@ -207,3 +207,26 @@ function Exit-AcceptanceLock($Lock) {
         Remove-Item -LiteralPath $Lock.Path -Force -ErrorAction SilentlyContinue
     }
 }
+
+# The pair the runner needs: the checkout lock always, the game slot only for a
+# game-capable level. A slot refusal must not leave the checkout lock behind with
+# nobody owning the failed attempt, so that half is released here (T-86).
+function Enter-AcceptanceLocks([string] $Repo, [bool] $WithGameSlot, [string] $CheckoutPath = '', [string] $SlotPath = '') {
+    if (-not $CheckoutPath) { $CheckoutPath = Get-AcceptanceLockPath $Repo }
+    if (-not $SlotPath) { $SlotPath = Get-AcceptanceSlotLockPath }
+    $checkout = Enter-AcceptanceLock $CheckoutPath $Repo
+    if (-not $WithGameSlot) { return @{ Checkout = $checkout; Slot = $null } }
+    try {
+        $slot = Enter-AcceptanceLock $SlotPath $Repo 'the BZCC game slot'
+    } catch {
+        Exit-AcceptanceLock $checkout
+        throw
+    }
+    return @{ Checkout = $checkout; Slot = $slot }
+}
+
+function Exit-AcceptanceLocks($Locks) {
+    if ($Locks -eq $null) { return }
+    Exit-AcceptanceLock $Locks.Slot
+    Exit-AcceptanceLock $Locks.Checkout
+}

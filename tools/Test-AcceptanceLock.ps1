@@ -104,6 +104,47 @@ try { $null = Enter-AcceptanceLock $slotPath '' 'the BZCC game slot' } catch { $
 Check ($slotRefusal -like '*the BZCC game slot*') 'the machine-wide game slot stays serialized'
 Check ($slotRefusal -match 'PID \d+') 'the slot refusal names the holding PID'
 Exit-AcceptanceLock $slot
+
+# 11. A FOREIGN process holds a recordless lock: the refusal names THAT process,
+# which only the Restart Manager lookup can do (T-86).
+$foreignPath = Join-Path $dir 'foreign.lock'
+$holderScript = Join-Path $dir 'hold.ps1'
+@'
+param([string] $Path)
+$s = [IO.File]::Open($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+Start-Sleep -Seconds 40
+$s.Dispose()
+'@ | Set-Content -LiteralPath $holderScript -Encoding UTF8
+$child = Start-Process -FilePath 'powershell.exe' -PassThru -WindowStyle Hidden -ArgumentList @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $holderScript, $foreignPath)
+try {
+    $waited = 0
+    while (-not (Test-Path -LiteralPath $foreignPath -PathType Leaf) -and $waited -lt 100) {
+        Start-Sleep -Milliseconds 100
+        $waited++
+    }
+    $foreignRefusal = ''
+    try { $null = Enter-AcceptanceLock $foreignPath } catch { $foreignRefusal = $_.Exception.Message }
+    Check ($foreignRefusal -like 'CONCURRENT_RUN:*') 'a lock held by a foreign process refuses'
+    Check ($foreignRefusal -match ('PID \d+')) "the refusal names some PID"
+    Check ($foreignRefusal -match ("PID " + $child.Id + "(,| |$)")) 'the refusal names the FOREIGN holder PID'
+    Check (Test-Path -LiteralPath $foreignPath -PathType Leaf) 'the foreign holder keeps its lock file'
+} finally {
+    if (-not $child.HasExited) { Stop-Process -Id $child.Id -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $foreignPath -Force -ErrorAction SilentlyContinue
+}
+
+# 12. A slot refusal releases the checkout half: no orphan checkout lock is left
+# behind by the failed attempt (T-86).
+$pairCheckout = Join-Path $dir 'pair-checkout.lock'
+$pairSlot = Join-Path $dir 'pair-slot.lock'
+$slotHolder = Enter-AcceptanceLock $pairSlot '' 'the BZCC game slot'
+$pairRefusal = ''
+try { $null = Enter-AcceptanceLocks 'V:/one/checkout' $true $pairCheckout $pairSlot } catch { $pairRefusal = $_.Exception.Message }
+Check ($pairRefusal -like '*the BZCC game slot*') 'the paired acquisition refuses on a held slot'
+Check (-not (Test-Path -LiteralPath $pairCheckout -PathType Leaf)) 'a slot refusal leaves no checkout lock behind'
+Exit-AcceptanceLock $slotHolder
+
 Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Output ("FAILURES: " + $failures)

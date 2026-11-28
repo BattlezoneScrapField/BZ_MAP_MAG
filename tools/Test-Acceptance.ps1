@@ -28,13 +28,7 @@ $app = Join-Path $repo 'app'
 # fought over the single BZCC process slot, producing FAILs and BLOCKED GAME rows
 # that were not product defects. One run owns the checkout at a time; a lock left
 # by a dead or recycled process is reclaimed instead of wedging every later run.
-$acceptanceLock = Enter-AcceptanceLock (Get-AcceptanceLockPath $repo) $repo
-$gameSlotLock = $null
-if ($Level -in @('GAME', 'RELEASE') -or $IncludeGame) {
-    # The checkout lock is per repository; battlezone2.exe is machine-wide, so a
-    # game-capable level also takes the shared slot before it stages anything.
-    $gameSlotLock = Enter-AcceptanceLock (Get-AcceptanceSlotLockPath) $repo 'the BZCC game slot'
-}
+$locks = Enter-AcceptanceLocks $repo ($Level -in @('GAME', 'RELEASE') -or $IncludeGame)
 $runRoot = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('bzmag-accept-' + [guid]::NewGuid().ToString('N'))) -Force).FullName
 $masterLog = Join-Path $runRoot 'godot.log'
 $runRecord = New-BzmagRunRecord $repo $runRoot $null
@@ -700,8 +694,7 @@ $logSummary = @(
 [IO.File]::WriteAllLines($masterLog, $logSummary, [Text.Encoding]::UTF8)
 Complete-BzmagRunRecord $runRecord $masterLog ($counts.fail -eq 0 -and $counts.blocked -eq 0 -and $counts.timeout -eq 0)
 
-Exit-AcceptanceLock $gameSlotLock
-Exit-AcceptanceLock $acceptanceLock
+Exit-AcceptanceLocks $locks
 
 Write-Output "VERDICT=$verdict PASS=$($counts.pass) FAIL=$($counts.fail) TIMEOUT=$($counts.timeout) BLOCKED=$($counts.blocked) SKIPPED=$($counts.skipped)"
 Write-Output "REPORT=$finalReportPath"
