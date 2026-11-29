@@ -1527,3 +1527,9 @@ build provenance in this ledger, and the `-dirty-<hash>` snapshots are one-shot 
 builds that cannot be rebuilt from a commit. They stay until a policy decision retires those
 citations; the dry run and its keep reasons are reproducible with
 `powershell -NoProfile -ExecutionPolicy Bypass -File tools/Clean-Releases.ps1 -Keep 2`.
+
+**Oracle control.** Same `Test-RunHygiene.ps1` against the pre-fix
+`tools/Clean-Build.ps1` (`520c8ee` bytes, fixture `V:/_TEMP_/t89-red-917a11570540429cb313245120a945d3`,
+now removed) stops at `Wrong build retention for Keep 0.` — the widened fourth group is invisible
+to the old predicate. The current tree reports `PASS: build, profile, temp, concurrency lock, and
+ownership-safe cleanup`, and a repeated `Clean-Build.ps1 -Keep 0` plans zero folders.
