@@ -23,8 +23,17 @@ Clean them as part of finishing any session, and opportunistically during long o
    Release snapshots under `build/releases/` are pruned by
    `tools/Clean-Releases.ps1 -Keep N` (dry run by default); it protects the newest N,
    the release named by `BZ_MAP_MAG.release.json`, and every folder cited in
-   `docs/EVIDENCE.md`. A `-dirty` snapshot is a one-shot uncommitted build and is not
-   reproducible, so it is cited before it is ever pruned.
+   `docs/EVIDENCE.md`. The store is content-addressed: identical files are hardlinked
+   to read-only blobs under `build/releases/.blobs/` by
+   `tools/Optimize-ReleaseStore.ps1` (dry run by default, `-Apply` to dedupe). Never
+   edit a release file in place; use the inventory tool
+   (`tools/Get-ArtifactInventory.ps1`), which reports logical/unique/duplicate bytes
+   and each folder's current/evidence/active/reconstructable status. A `-dirty`
+   snapshot is a one-shot uncommitted build and is not reproducible, so it is cited
+   before it is ever pruned. `tools/Test-BuildPublication.ps1` is the publication
+   oracle (immutable identity, publication graph, interrupted-publication recovery);
+   `tools/Test-ReleaseStore.ps1` is the storage oracle (dedupe, corrupt blob,
+   junction, active executable, cleanup).
    Never leave scratch scripts, one-off logs or ad-hoc fixtures as loose files in
    `build/` or the repo root: put them inside a generated run folder or `V:/_TEMP_/`.
 2. Prune suite output under `V:/_TEMP_/` with

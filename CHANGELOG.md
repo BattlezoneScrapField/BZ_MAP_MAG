@@ -2,6 +2,26 @@
 
 ## Unreleased (2026-11-29)
 
+- `build-manifest/5` adds an `artifactDigest` over PCK+EXE+helper bytes and a
+  `publicationId`; release directories are content-addressed, reused only after a full byte
+  re-verification, and the release pointer is published last inside a journaled transaction with
+  rollback and crash recovery (`tools/Publication.ps1`, `tools/Test-BuildPublication.ps1`).
+- `build-integrity` now verifies the complete publication graph (root manifest, pointer, referenced
+  release directory, its manifest, PCK/EXE bytes and packaged helper hashes) instead of only the root
+  files.
+- Standalone `Build-Desktop.ps1` acquires the checkout lock for its whole lifetime; destructive
+  cleanup reserves the checkout and game-slot locks for the entire deletion, and an unreadable record
+  held by a live process fails closed.
+- A game-capable operation requires the shared ProgramData lock root (SID-based `BUILTIN\Users`
+  ACE); an unavailable shared root refuses with `SHARED_LOCK_UNAVAILABLE` instead of falling back to
+  a per-account lock. Delegated launch siblings are serialized by an exclusive launch gate, and a
+  live different game PID is never overwritten.
+- The release store is deduplicated with read-only hardlinked blobs under `build/releases/.blobs/`
+  (`tools/Optimize-ReleaseStore.ps1`, `tools/Test-ReleaseStore.ps1`); the measured store dropped
+  from 4 132.14 MiB logical / 4.1 GiB on disk to 276 MiB physical while every release folder and byte
+  remains readable. `tools/Get-ArtifactInventory.ps1` reports logical, unique and duplicate bytes plus
+  current/evidence/active/reconstructable status.
+- Acceptance stage results now record CPU seconds and peak working set alongside wall time.
 - Canonical `RELEASE -WithGpu -IncludeGame -RequireGame` on clean `0d4275a`: `READY_FOR_RELEASE`
   with 27/27 PASS, real BZCC MISSION/RUN, normal exit, zero `SAVEGAME CORRUPT`, and both the Color
   Layer and TileTexture pixel witnesses passing.
