@@ -1412,3 +1412,41 @@ launcher killed in the microseconds between `Start-Process` and recording the ga
 leave a live game unnamed; the pre-launch `battlezone2` check remains the backstop. (3) An operator
 `battlezone2.exe` session was running during part of this work, so no GAME/RELEASE acceptance was
 attempted at that time and none is claimed here.
+
+### T-88/C — PCK byte identity is import-cache dependent; identities are now separate
+
+**Reproduction.** Four exports of the same committed source (`sourceDigest 3b388f6f38ac…`,
+`importDigest d63a79ee6ff1…`, Godot `4.7.2.stable.official.ed1daf0bf`, template
+`d34d36f3be1a…`) were compared with the PCK v4 directory table
+(`V:/_TEMP_/t88-evidence/pck_diff.py`):
+
+| Export route | PCK SHA-256 |
+| --- | --- |
+| Main checkout, export 1 (warm `.godot` cache) | `b356b1f74809f4d7cd15c31fab889a1f5e3358b18fdb17258ecb467fbe15cfae` |
+| Main checkout, export 2 (same cache) | `b356b1f74809f4d7cd15c31fab889a1f5e3358b18fdb17258ecb467fbe15cfae` |
+| Isolated worktree, first import (its own cache) | `e1747208d89639f07970d497bea05b41c4b6a8c81788d1e675d66a078ffc0348` |
+| Same worktree after deleting `.godot`, fresh import | `d920de8fa838a95e5fecc903b0463ca92d55e90b367674e55539e9cf2a52e7b8` |
+
+All four share the identical entry table (150 paths, same order, same sizes, same offsets) and the
+EXE hash `ae29b51b12e607fe…`. Exactly two entries differ: `.godot/exported/…-startup.scn` and
+`…-editor.scn`, four bytes each, inside the `node_ids` array of the scene state. Godot assigns those
+node identifiers at import; a second import (even of the same source) re-creates them. Two exports
+from one warm cache are byte-identical; any independent import cache produces different PCK bytes.
+
+**Conclusion.** Deterministic PCK packaging would require normalizing engine-internal scene state
+after export (or an engine change), which is not a safe product-level transformation. The two
+historical hashes (`93d85fc9…` main tree, `8b8cbf2f…` worktree) are therefore the same phenomenon,
+not a build defect.
+
+**Delivered contract.** `build-manifest/4` now carries three separate identities: source
+(`sourceDigest`, `importDigest`), build environment (`buildEnvironment.godotExecutableSha256`,
+`exportTemplateSha256`, `importDigest`, PowerShell/OS versions) and artifact bytes (`pckSha256`,
+`exeSha256`). `tools/Test-Acceptance.ps1` records the root package's `artifact` block
+(`buildRevision`, hashes, `verified`) and a RELEASE verdict now requires
+`artifact.verified`: the root PCK/EXE must match the manifest and the manifest's source and helper
+digests must match the live workspace. A PASS can therefore never be transferred from one binary to
+another. `Acceptance-Lock.ps1` is also part of the packaged helper set and `helpersDigest`, because
+`Start-Playtest.ps1` imports it.
+
+**Not claimed.** The PCK is not reproducible across independent caches, and the release remains
+bound to the exact tested artifact rather than to source alone.
