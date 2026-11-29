@@ -754,6 +754,10 @@ func check_graph_views(editor: Control, focus: Vector2i, layer: int, expected: C
 		# a per-frame budget, so finish that queue before reading a chunk mesh.
 		if editor.scene_view.has_method("drain_surface_rebuild"):
 			editor.scene_view.drain_surface_rebuild()
+		# The 2D Top View queue is budgeted the same way (T-83); read its tiles only
+		# after that queue has drained, or the check samples stale rasters.
+		if editor.top.has_method("drain_surface_rebuild"):
+			editor.top.drain_surface_rebuild()
 		var chunk: Vector2i = (focus / editor.scene_view.CHUNK) * editor.scene_view.CHUNK
 		var arrays: Array = editor.scene_view.meshes[chunk].mesh.surface_get_arrays(0)
 		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
