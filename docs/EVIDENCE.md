@@ -1555,3 +1555,16 @@ decision (E-1387). T-87/T-15/T-33 already recorded the same conclusion. Do not r
 in later sessions: the hint repeats because no accepted-debt record exists, and only the operator
 Decision B (or a released engine change exempting sealed pre-mechanization shards) can clear it.
 `saipen recover` is clean and the worktree is clean.
+
+**Declared suite on the post-cleanup tree (T-89 follow-up).** `saipen test suite run` executed the
+declared INTEGRATION command (`Test-Acceptance.ps1 -Level INTEGRATION -StageTimeoutMs 420000`) on
+`sourceRevision 7bf03d7e6ef643be41d85725206b093bdb8e8f6e` with `gitDirty=false` and the tree frozen
+for the run: `VERDICT=PASS_PARTIAL`, 24 PASS / 0 FAIL / 0 TIMEOUT / 0 BLOCKED / 3 SKIPPED_WITH_REASON
+(`perf-and-ui-battery` omitted at INTEGRATION; `game-playtest` and `tile-texture-playtest` need
+`-IncludeGame`). The FAST `run-hygiene` stage PASSes the widened `Test-RunHygiene.ps1`, and the
+acceptance runner's own `Clean-Build.ps1 -Keep 0 -Apply` exercised the widened tool;
+`tree_changed_during_run=false`. Suite record
+`.saipen/evidence/suite/cf60ece0538d32ac-20261129T093223088116Z.json` (sha256
+`bff5d92ef3b1837c877197a40338300a8acd2805e925bae44930cfab29e3f1e0`), run root
+`V:/_TEMP_/bzmag-accept-acac3632218c4191a56508c53299d634`, LOG event E-1388. The conformance gate is
+unchanged: the single E-134 finding remains operator-gated.
