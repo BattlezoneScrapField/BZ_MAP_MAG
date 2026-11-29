@@ -59,7 +59,7 @@ Historical T-88/T-89 results are not inherited as proof for the current tree.
 | D1 | Instrument every acceptance stage with wall time, CPU, peak memory; Godot startups; cache hits | IMPLEMENTED (wall/CPU/peak) | `Add-StageResult` now records `durationSec`, `cpuSec`, `peakWorkingSetMB` for both process runners. Disk I/O bytes, cache hit counters and asset-index duration are not instrumented. |
 | D2 | Reduce redundant work without weakening thresholds; content-addressed caches with invalidation; keep uncached RELEASE route | DEFERRED | Profiling data collected; no cache change was made in this pass because invalidation could silently weaken RELEASE coverage. |
 | D3 | Reduce 3.8 GiB temporary footprint safely | DEFERRED | Inventory shows 25 GiB under `V:/_TEMP_`, dominated by two acceptance roots; cleanup retention decision below. |
-| D4 | Routine INTEGRATION below 8 minutes; multiple comparable runs; report median/range | NOT MET (reported honestly) | FAST `PASS=11` in 658.2 s of stage time; INTEGRATION `PASS_PARTIAL 24/0/3` in 1 192.6 s of stage time on `af1db58`/dirty predecessor. The target is not reached; the dominant costs are the unchanged FAST battery (`playtest-assets` 357.6 s, `draft-safety` 180.3 s) and `workspace-dock` 144.2 s. No threshold was weakened. |
+| D4 | Routine INTEGRATION below 8 minutes; multiple comparable runs; report median/range | NOT MET (reported honestly) | FAST `PASS=11` in 658.2 s of stage time; INTEGRATION `PASS_PARTIAL 24/0/3` in 1 192.6 s; final RELEASE `25 PASS / 0 FAIL / 2 external-blocked` in 1 044.3 s. The target is not reached; the dominant costs are the unchanged FAST battery (`playtest-assets` 311–358 s, `draft-safety` 136–180 s) and `workspace-dock` 125–144 s. No threshold was weakened. |
 
 ## Wave E — desktop interaction verification
 
@@ -102,5 +102,6 @@ Historical T-88/T-89 results are not inherited as proof for the current tree.
 | Artifact identity collision and interrupted-publication recovery | DONE — publication oracle |
 | Cleanup ownership and retention | DONE — lock/store oracles |
 | Storage measurement | DONE — before/after recorded |
-| Comparable performance runs | DONE — FAST `PASS=11` (658.2 s stage time) and INTEGRATION `PASS_PARTIAL 24/0/3` (1 192.6 s) recorded |
-| RELEASE + GAME canonical acceptance | PENDING — requires the external operator `battlezone2.exe` session to exit; the game stages refuse to disturb it. Non-game RELEASE evidence is recorded only when it is actually run. |
+| Comparable performance runs | DONE — FAST `PASS=11` (658.2 s), INTEGRATION `PASS_PARTIAL 24/0/3` (1 192.6 s), final RELEASE 25 PASS / 0 FAIL / 2 BLOCKED (1 044.3 s) |
+| Exact tested artifact identity | VERIFIED — `1702561-3b388f6f38ac-clean-27abb8d21fe7`, PCK/EXE artifact digest `27abb8d2…`, clean tree, graph zero problems |
+| RELEASE + GAME canonical acceptance | BLOCKED (external) — 25 PASS / 0 FAIL / 0 TIMEOUT / 2 BLOCKED; both game stages refuse to disturb the operator's `battlezone2.exe` PID 7336. `READY_FOR_RELEASE` is not claimed until that session exits and the canonical run is repeated on a matching clean artifact. |

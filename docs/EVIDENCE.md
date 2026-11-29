@@ -1568,3 +1568,87 @@ acceptance runner's own `Clean-Build.ps1 -Keep 0 -Apply` exercised the widened t
 `bff5d92ef3b1837c877197a40338300a8acd2805e925bae44930cfab29e3f1e0`), run root
 `V:/_TEMP_/bzmag-accept-acac3632218c4191a56508c53299d634`, LOG event E-1388. The conformance gate is
 unchanged: the single E-134 finding remains operator-gated.
+
+### T-91 — Night Shift 6: publication integrity, concurrency, storage (2026-11-29)
+
+**Subject.** Clean artifact `1702561-3b388f6f38ac-clean-27abb8d21fe7` built from
+`17025611a2b4955c14d7d87cdbd7c776e7787edc` with `gitDirty=false`:
+`bzmag.build-manifest/5`, `artifactDigest 27abb8d2…`, PCK
+`b356b1f74809f4d7cd15c31fab889a1f5e3358b18fdb17258ecb467fbe15cfae`, EXE
+`ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`, helpers
+`9323effa…`. The release pointer is `bzmag.release-pointer/2` and points at
+`build/releases/1702561-3b388f6f38ac-clean-27abb8d21fe7`; `Test-BzmagPublicationGraph`
+reports zero problems on the real tree.
+
+**A1/A2/A3 — artifact identity and publication.** The pre-fix revision was
+`gitShort-source12-clean|dirty` and did not include artifact bytes; the oracle keeps a RED
+assertion that this source-only formula collides for two different payloads. The fix derives
+`artifactDigest` from PCK+EXE+helper hashes and appends it to `buildRevision`. Identical payloads
+reuse an immutable directory only after every byte re-verifies; a directory with the same identity
+but different bytes raises `IMMUTABLE_RELEASE_CONFLICT`. Root publication is a journaled transaction:
+all payloads and backups are staged before any swap, the release pointer is swapped last, and
+rollback restores the previous complete set. `tools/Test-BuildPublication.ps1` covers first-ever and
+replacement publication, interruption before the first swap and after each of the four swaps, a
+locked executable, a hard process kill after two swaps (`rolled-back-mixed`) and after all four
+(`completed-new`), a pre-swap journal, and a substituted release PCK / escaping pointer. Oracle log
+`V:/_TEMP_/t91-publication-oracle.log` sha256
+`547f672fc582da8fae9fabb5ada425969a598b2b1df9c83fb67a2e7a9fdf3488` ends `FAILURES: 0`.
+
+**B1–B6 — owned builds, cleanup, shared slot, delegated launch.** Standalone
+`Build-Desktop.ps1` now holds the checkout lock from staging through publication; a nested build
+reuses an inherited token. `Clean-Build.ps1`, `Clean-Releases.ps1` and
+`Clean-TempEvidence.ps1` reserve the checkout and game-slot locks for the whole destructive
+operation. `Get-BzmagLockForeignState` treats a held unreadable record as foreign, while an empty
+record nobody holds is stale and reclaimable. Game-capable routes require the shared ProgramData
+root and fail with `SHARED_LOCK_UNAVAILABLE` instead of a per-account fallback; the ACL is
+identified by SID `S-1-5-32-545` and provisioned under a named mutex. The launch gate is held with
+`FileShare.None` from the pre-launch check until the game PID is recorded, and
+`Set-BzmagGameSlotGame` refuses to overwrite a live different PID. `tools/Test-AcceptanceLock.ps1`
+now has 25 scenarios; log `V:/_TEMP_/t91-lock-oracle.log` sha256
+`69c9a876865f90b277aa2f8487413c7634ad106537228b0128f800a1158fb4a3` ends `FAILURES: 0`.
+A literal cross-account end-to-end game launch remains unproven on this host.
+
+**C — storage.** Before dedupe: 38 release folders, 344 files, 4 132.14 MiB logical, 274.78 MiB
+unique content, 3 857.36 MiB duplicated across 16 groups. `tools/Optimize-ReleaseStore.ps1 -Apply`
+hardlinked 257 files to read-only blobs under `build/releases/.blobs/`, reclaimed 3 857.36 MiB, and
+left a 219.22 MiB blob store; `du -sh build/releases` reports **276 MiB physical**, a 93.3 %
+reduction. Every release folder and its exact bytes remain readable and the publication graph still
+verifies. `tools/Test-ReleaseStore.ps1` covers inventory totals, reuse, corrupt-blob refusal,
+junctions, an active executable (skipped with its bytes intact), repeated no-op dedupe and cleanup
+that keeps `.blobs`; log `V:/_TEMP_/t91-release-store-oracle.log` sha256
+`1f8bf292b31008bfe0c6dd299498ea0d3bc5403bab629dcb5add2fab6f955cf7` ends `FAILURES: 0`. Unique
+historical folders cited in this ledger are left intact; retiring their bytes needs operator policy.
+
+**D — measured performance.** FAST `PASS=11`, 658.2 s of stage time, master log
+`V:/_TEMP_/bzmag-accept-8b846fbfcce6487f8adcaf68df362900/godot.log` sha256
+`5fba4e4da269e2fb457c0e1ea99796a645005f703cefa32f1716fde2482314c0`. INTEGRATION
+`PASS_PARTIAL 24/0/3`, 1 192.6 s, run `bzmag-accept-5e0555cc6d054f33a0a912dc7bd0d2df`, master log
+sha256 `7bd4157d1adf4f9bc7bfeca2851d4b3da69f27122eb4b771d4fcf7da0f5d7349`. Final RELEASE (25 PASS,
+0 FAIL, 2 external-blocked game stages) took 1 044.3 s; run
+`bzmag-accept-ff80f68b01ba4d46b97f712f5be2d5b0`, master log sha256
+`964d0839efc0cb2d543ba7e5dbb2ac84cb87636af9586b19cdd7a0cd037d5f73`. Stage results now carry
+`cpuSec` and `peakWorkingSetMB` (for example `playtest-assets` 311.5 s wall / 112.2 s CPU /
+77.2 MB peak, `workspace-dock` 124.9 s / 120.2 s / 65.3 MB). The 8-minute INTEGRATION target is
+**not met** on this host; no threshold was weakened and no cache semantics changed in this pass.
+
+**E/F — coverage limits.** OS-level Alt+Tab, DPI, multi-monitor and monitor-disconnect cases were
+not automated; the GPU suites cover dock/focus/open-cancel behavior and the TileTexture oracle owns
+real window capture, but that oracle is blocked in this session by the operator's game. Pitch/Roll/
+Scale remain read-only because the verified writer contract is origin+yaw and no native game witness
+was produced. `vrv_sndpoint` construction, VRV playback, new SKY chunks, external change detection
+and three-way merge remain deferred for the stated environment/capability reasons. The detailed
+per-clause status is in `docs/NIGHT_SHIFT_6_LEDGER.md`.
+
+**G — SAIPEN lifecycle.** E-134 was not retried and no sealed line was edited; T-81 was not
+recreated. The launcher is `C:\Users\vacster\AppData\Local\saipen\scheduled-source\bin\saipen.cmd`
+(protocol 8.1.2). The sanctioned `saipen rebind-home --auto` answered `HOME_ALREADY_BOUND` with
+`saipen_home` resolving to a usable install, so the persisted runtime hash was not hand-edited.
+The SRC-037 granularity loss is recorded by the per-obligation ledger rather than inherited status.
+
+**Final acceptance state.** Canonical `RELEASE -WithGpu -IncludeGame -RequireGame` ran on the clean
+artifact above: **25 PASS, 0 FAIL, 0 TIMEOUT, 2 BLOCKED, VERDICT=NOT_READY**. Both blocked rows are
+the game stages refusing to disturb an external operator session (`battlezone2.exe` PID 7336,
+created 14:04:57, launched from the installed game). No product failure occurred, `artifact.verified`
+is true, and every non-game stage passed. `READY_FOR_RELEASE` is **not** claimed: the canonical run
+must be repeated after that operator game exits, and historical game evidence from earlier artifacts
+is not transferred. The ledger remains open on exactly that external item.
