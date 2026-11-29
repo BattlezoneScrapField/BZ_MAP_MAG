@@ -1613,7 +1613,10 @@ unique content, 3 857.36 MiB duplicated across 16 groups. `tools/Optimize-Releas
 hardlinked 257 files to read-only blobs under `build/releases/.blobs/`, reclaimed 3 857.36 MiB, and
 left a 219.22 MiB blob store; `du -sh build/releases` reports **276 MiB physical**, a 93.3 %
 reduction. Every release folder and its exact bytes remain readable and the publication graph still
-verifies. `tools/Test-ReleaseStore.ps1` covers inventory totals, reuse, corrupt-blob refusal,
+verifies. Three validation snapshots were then added by this session (dirty `5d0a053`, clean
+`af1db58`, clean `1702561`); a second `-Apply` reclaimed 327.23 MiB across 26 files and the store
+stayed at 276 MiB physical with 41 folders, graph zero problems. `tools/Test-ReleaseStore.ps1`
+covers inventory totals, reuse, corrupt-blob refusal,
 junctions, an active executable (skipped with its bytes intact), repeated no-op dedupe and cleanup
 that keeps `.blobs`; log `V:/_TEMP_/t91-release-store-oracle.log` sha256
 `1f8bf292b31008bfe0c6dd299498ea0d3bc5403bab629dcb5add2fab6f955cf7` ends `FAILURES: 0`. Unique
