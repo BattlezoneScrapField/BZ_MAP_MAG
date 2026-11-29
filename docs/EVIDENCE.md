@@ -1450,3 +1450,53 @@ another. `Acceptance-Lock.ps1` is also part of the packaged helper set and `help
 
 **Not claimed.** The PCK is not reproducible across independent caches, and the release remains
 bound to the exact tested artifact rather than to source alone.
+
+### T-88/E — Route regressions found by the real suite, and the final RELEASE run
+
+**Nested-slot regression (found by the first RELEASE run).** `Exit-BzmagGameSlot` cleared
+`BZMAG_GAME_SLOT_OWNER` even when the handle was delegated. The first nested `Start-Playtest`
+inside the FAST asset stage therefore dropped the inheritance, and a later nested launch in the same
+process saw the parent's live slot and refused: `CONCURRENT_RUN: acceptance run PID 28204 (game PID
+123) owns the BZCC game slot` (run `ba81ccfa`, master `godot.log` SHA-256
+`e780a7d1bd52f9eb290a8093d9eb81b6e0529d36865d7b948359c7120c454bc5`). Delegated release is now a
+no-op; the lock oracle's child enters twice and requires `FIRST=True SECOND=True`. The subsequent
+full run's `playtest-assets` stage PASSes (run `d3353101`), and the final run repeats it.
+
+**Deferred 2D repaint vs the graph-channel sample (found by the same run).** T-83 moved Top View's
+full-map repaint behind a per-frame budget, but `terrain_workflow.gd` still sampled
+`editor.top.tiles` immediately after `studio.preview()`; the 3D half passed and the 2D half failed
+twice with `2D graph pixels show the evaluated channel`. The check now drains the 2D queue the same
+way it already drained the 3D surface queue. `tools/Test-Terrain.ps1` then reports three chained
+`FAILURES: 0` blocks (terrain `godot.log` SHA-256
+`534afb14475c7a49a1fbd849e92088739114e2d92a26013211d94115b230a815`, layout
+`a6ee4fdfe9f42d6af90f8f2da3bcf9d9006aba02abb26fc0dee2984ec960e19b`, autosave
+`8867116d52b29b691793f208ac01fd40149e606ab270fd58f3d8256d20db86c4`), and `terrain-workflow`
+PASSes in the later full runs.
+
+**Host incident, recorded rather than hidden.** The next RELEASE attempt (`0724408c`) aborted while
+writing its report with `There is not enough space on the disk.` Each RELEASE run stages ~3.8 GiB
+and the temp volume had reached 100 %. Recorded evidence runs were pruned through
+`Clean-TempEvidence.ps1 -Apply` (4 runs, 14 358.50 MiB), old releases through
+`Clean-Releases.ps1 -Keep 2 -Apply` (218.2 MiB), and the experiment worktree was removed. One retry
+(`d3353101`) then passed 26 of 27 stages, the only FAIL being `draft-safety` at its 240 s cap
+(`Timed out after 240000 ms`) while the file indexer was re-scanning the deleted tree; the same
+stage took 145–166 s when idle and PASSed on retry. No product check failed in that run.
+
+**Final canonical run.** Clean tree, `Head 0d4275a`, artifact
+`0d4275a-3b388f6f38ac-clean` (`build-manifest/4`, `pckSha256 b356b1f7…`,
+`exeSha256 ae29b51b…`, `helpersDigest 1665923a…`, `artifact.verified=true`):
+
+- `VERDICT=READY_FOR_RELEASE PASS=27 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0`
+  (`V:/_TEMP_/bzmag-accept-07f275640d8d42c48723527c6d3a0db8`; master `godot.log` SHA-256
+  `550f848c47fd5f5f4011d01f4a3b33c83dba9e148cf3b52b32d588bc4ae5bfa4`, report
+  SHA-256 `88d52037f7ea60bd424a86bab37bbbbf8dc3a355bc8fcc53491b2e7582858995`).
+- `game-playtest` PASS: `Battlezone 2026-11-29 08.30.34.3328.log` SHA-256
+  `47a98447811458f34fd793c915fd642da6ad513b5fefc530b6f169bc93721e6f`, `FF8080` at sample
+  `102600`, `reachedRun=True`, `normalExit=True`, zero `SAVEGAME CORRUPT`.
+- `tile-texture-playtest` PASS: reproducibility control 0.09 % and painted 0.02 % within the 3.00 %
+  ceiling, painted tile change 46.75 % against the 6.00 % requirement, bbox `0,0,1912,1054`.
+- `build-integrity` PASS admits the packaged `Start-Playtest.ps1 -ValidateOnly` without `-Godot`,
+  so the new `Acceptance-Lock.ps1` dependency is present in the released tool set.
+
+The earlier successful run on the same artifact (`ba81ccfa`) and the timeout run (`d3353101`) are
+kept as separate evidence; none of their non-product failures is reported as a product PASS.
