@@ -14,6 +14,9 @@
   the exact verified PCK/EXE; the PCK's import-cache dependence is documented rather than hidden.
 - Budgeted asynchronous 2D Top View repaint (T-83) and its test drain paths; asset truth, focus-loss
   gesture cancellation and non-destructive Open/Cancel oracles remain green.
+- `Clean-Build.ps1` now matches every generated folder shape (`obj-playtest`, `t71-focused-*`,
+  `duel_map_*_autosave_*-stock`, fixed `T-60-probe`/`bzn-probe-obj`), and loose scratch files are no
+  longer kept in `build/`.
 
 ## 0.0.1
 
