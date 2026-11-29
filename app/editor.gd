@@ -29,6 +29,7 @@ const ObjectBrowser := preload("res://tools/object_browser.gd")
 const EnvironmentStudio := preload("res://tools/environment_studio.gd")
 const SoundEditor := preload("res://tools/sound_editor.gd")
 const AutoSaveStore := preload("res://core/autosave_store.gd")
+const ExternalChange := preload("res://core/external_change.gd")
 const WorkspaceState := preload("res://ui/workspace_state.gd")
 const DockLayout := preload("res://ui/dock_layout.gd")
 const DockDropOverlay := preload("res://ui/dock_drop_overlay.gd")
@@ -199,6 +200,12 @@ var autosave_custom_root := ""
 var last_autosave := ""
 var recovered_draft: Dictionary = {}
 var recovered_draft_slot := ""
+## External-change detection for the open package. The watcher never writes and
+## never reloads on its own: it reports, the user decides.
+var map_watch := ExternalChange.new()
+var external_change_state := ExternalChange.STATE_UNCHANGED
+var external_change_report: Dictionary = {}
+var external_change_announced := ""
 var autosave_picker := FileDialog.new()
 var autosave_root_field := LineEdit.new()
 var recover_dialog := ConfirmationDialog.new()
@@ -575,6 +582,7 @@ func _build_top_bar(parent: Control) -> void:
 		["Open Map / Project… (Ctrl+O)", func(): open_dialog.popup_centered_ratio(0.72)],
 		["New Map…", open_new_map_wizard],
 		["Save Project… (Ctrl+S)", request_save],
+		["Reload From Disk (external changes)", reload_from_disk],
 		["Recover Autosave…", recover_autosaves],
 		["Export Native…", request_export],
 		["---", Callable()],
@@ -3413,6 +3421,12 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	move_path_button.set_pressed_no_signal(false)
 	move_objects_button.set_pressed_no_signal(false)
 	remember_saved_changes()
+	# The package's own member hashes are the baseline: anything that changes one
+	# of them after this point came from outside the editor.
+	map_watch.watch(document.package.source_path.get_base_dir(), document.package.files)
+	external_change_state = ExternalChange.STATE_UNCHANGED
+	external_change_report = {}
+	external_change_announced = ""
 	asset_profile_path.text = document.asset_profile
 	asset_profile_path.editable = true
 	asset_profile_browse.disabled = false
@@ -3953,6 +3967,12 @@ func save_project(path: String) -> void:
 	var writer := Snapshots.new()
 	if writer.save_project(document, path):
 		remember_saved_changes()
+		# Our own bytes are now on disk; adopt them so the watcher never reports
+		# our save as an external modification.
+		if String(path) == document.package.source_path:
+			map_watch.adopt_current_state()
+		else:
+			map_watch.watch(document.package.source_path.get_base_dir(), document.package.files)
 		add_favorite(path.get_base_dir())
 		sync_actions()
 		if studio.document == document and studio.has_uncommitted_draft():
@@ -4112,6 +4132,51 @@ func start_asset_scan(kind: String, button: Button) -> void:
 		report("Unable to start native asset preview.")
 		button.set_pressed_no_signal(false)
 	sync_actions()
+
+
+## Reports external changes to the open package without ever acting on them. The
+## watcher is interval-gated and debounces a candidate until it is stable, so a
+## half-written file from another tool is never announced.
+func poll_external_change() -> void:
+	if document == null:
+		return
+	var report_now: Dictionary = map_watch.poll(Time.get_ticks_msec())
+	if not bool(report_now.get("scanned", false)):
+		return
+	external_change_report = report_now
+	external_change_state = String(report_now.get("state", ExternalChange.STATE_UNCHANGED))
+	if external_change_state == ExternalChange.STATE_SELF_WRITTEN or external_change_state == ExternalChange.STATE_UNCHANGED:
+		return
+	if external_change_state == ExternalChange.STATE_PENDING:
+		return
+	var findings := map_watch.describe(report_now)
+	var summary := "; ".join(Array(findings))
+	# Announce each distinct settled change once. A later change to the same set
+	# gets a new summary because the member list or its content differs.
+	if summary == external_change_announced:
+		return
+	external_change_announced = summary
+	var conflict := has_unsaved_changes()
+	if conflict:
+		report("External changes detected (%s). Your unsaved edits are untouched; use File > Reload From Disk to discard them, or save your work first." % summary)
+	else:
+		report("External changes detected (%s). Use File > Reload From Disk to load the version on disk." % summary)
+
+
+## Reloads the open package from disk. Non-destructive by contract: it refuses to
+## throw away unsaved work without an explicit confirmation, and never runs while
+## a gesture is in flight.
+func reload_from_disk() -> void:
+	if document == null:
+		return
+	if has_pending_edit_context():
+		report("Reload from disk refused: finish the active edit or save your changes first.")
+		return
+	var path := document.package.source_path
+	if not open_map(path):
+		return
+	external_change_announced = ""
+	report("Reloaded %s from disk." % path.get_file())
 
 
 func poll_objects() -> void:
@@ -4830,6 +4895,7 @@ func _on_child_window_focus_changed(focused: bool) -> void:
 func _process(time: float) -> void:
 	poll_playtest()
 	poll_objects()
+	poll_external_change()
 	var camera_moved := false
 	# WASD moves the active 3D camera by default. Fly keeps free-flight (Q/E altitude,
 	# no ground clamp); Orbit/RTS pan the ground plane along the camera yaw. A text or
