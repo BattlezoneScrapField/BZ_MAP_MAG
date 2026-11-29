@@ -1756,4 +1756,7 @@ record because it is the oracle working as designed, not a product defect.
 **What this closes.** T-91 (Night Shift 6 waves A-D) carried one open clause: native MISSION/RUN
 verification for its artifact. It now has one, on a clean reproducible artifact, so the ticket is
 closed with its own evidence rather than inherited history. The Night Shift 7 work (T-92) shares the
-same artifact and the same run.
+same artifact and the same run. T-81 (night shift 3 reliability) had no file changes of its own and
+was refused earlier for the same reason; with this committed run covering `t81-focus-loss` (20.7 s,
+`FAILURES: 0`), `t81-open-cancel` (24.1 s, `FAILURES: 0`), `t81-wire-progressive`, `t81-asset-truth`
+and the real TileTexture witness, it is closed against this evidence too.
