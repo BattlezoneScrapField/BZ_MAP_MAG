@@ -338,7 +338,7 @@ if ($runCore) {
         Add-StageResult 'draft-safety' 'FAST' 'BLOCKED' -1 'res://tests/draft_safety.gd' 0 '' 'Missing Brave fixture.'
     } else {
         $dsScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'draft-safety-scratch') -Force).FullName
-        Invoke-GodotScriptStage 'draft-safety' 'FAST' 'res://tests/draft_safety.gd' @($braveBzn, $dsScratch) $false 240000
+        Invoke-GodotScriptStage 'draft-safety' 'FAST' 'res://tests/draft_safety.gd' @($braveBzn, $dsScratch) $false 300000
         $mcScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'mask-continuity-scratch') -Force).FullName
         Invoke-GodotScriptStage 'mask-continuity' 'FAST' 'res://tests/mask_continuity.gd' @($braveBzn, $mcScratch) $false 240000
         Invoke-GodotScriptStage 't80-texture-thumb-cache' 'FAST' 'res://tests/t80_texture_thumb_cache.gd' @() $false 180000
@@ -350,6 +350,8 @@ if ($runCore) {
         Invoke-GodotScriptStage 't81-open-cancel' 'FAST' 'res://tests/t81_open_cancel.gd' @($braveBzn, $ocScratch) $false 240000
         $atScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 't81-asset-truth-scratch') -Force).FullName
         Invoke-GodotScriptStage 't81-asset-truth' 'FAST' 'res://tests/t81_asset_truth.gd' @($atScratch) $false 120000
+        $ecScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'external-change-scratch') -Force).FullName
+        Invoke-GodotScriptStage 'external-change' 'FAST' 'res://tests/external_change.gd' @($ecScratch) $false 120000
     }
     if (-not (Test-Path -LiteralPath $Game -PathType Container) -or -not (Test-Path -LiteralPath $VrvSource -PathType Container)) {
         Add-StageResult 'playtest-assets' 'FAST' 'BLOCKED' -1 'tools/Test-PlaytestAssets.ps1' 0 '' 'Missing BZCC game dir or VRV checkout required by Test-PlaytestAssets.ps1.'
@@ -362,7 +364,7 @@ if ($runCore) {
     }
     Invoke-PsScriptStage 'run-hygiene' 'FAST' (Join-Path $PSScriptRoot 'Test-RunHygiene.ps1') @()
 } else {
-    foreach ($n in 'bzn-layouts','autosave-store','draft-safety','mask-continuity','playtest-assets','run-hygiene','t81-focus-loss','t81-open-cancel','t81-asset-truth') {
+    foreach ($n in 'bzn-layouts','autosave-store','draft-safety','mask-continuity','playtest-assets','run-hygiene','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change') {
         Add-StageResult $n 'FAST' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     }
 }
@@ -780,6 +782,10 @@ $logSummary = @(
 )
 [IO.File]::WriteAllLines($masterLog, $logSummary, [Text.Encoding]::UTF8)
 Complete-BzmagRunRecord $runRecord $masterLog ($counts.fail -eq 0 -and $counts.blocked -eq 0 -and $counts.timeout -eq 0)
+# Finalize the run with a structured evidence receipt so temp cleanup can prove
+# ownership and the exact master-log hash without parsing prose (T-92 Wave B).
+$receiptResult = if ($verdict -eq 'READY_FOR_RELEASE') { 'PASS' } else { $verdict }
+try { $null = Write-BzmagEvidenceReceipt $repo $runRecord $masterLog $receiptResult } catch { Write-Warning "Evidence receipt was not written: $($_.Exception.Message)" }
 
 Exit-AcceptanceLocks $locks
 

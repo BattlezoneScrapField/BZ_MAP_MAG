@@ -515,6 +515,37 @@ function Get-AssetRootStamp([string] $Root, [bool] $Recurse = $true) {
     return Get-StringSha256 ($parts -join '|')
 }
 
+# The ODF index is a PATH inventory: it maps a lowercase leaf name to loose files
+# and packages that exist under a root. File CONTENT does not change that
+# mapping, so the index cache is keyed by a structural signature (relative paths,
+# sizes, directory and file timestamps) instead of hashing every tracked file.
+# That removes a full-tree content read from every preflight while keeping the
+# property the index needs: any add, remove, rename or rewrite of a candidate
+# file changes the signature. Get-AssetRootStamp stays content-sensitive for
+# callers that must detect an in-place rewrite with a preserved timestamp.
+function Get-AssetRootStructureStamp([string] $Root, [bool] $Recurse = $true) {
+    if (-not (Test-Path -LiteralPath $Root -PathType Container)) { return 'missing' }
+    $resolvedRoot = (Resolve-Path -LiteralPath $Root).Path
+    $parts = [System.Collections.Generic.List[string]]::new()
+    $rootItem = [IO.DirectoryInfo]::new($resolvedRoot)
+    $parts.Add("root:$($resolvedRoot.ToLowerInvariant()):$($rootItem.LastWriteTimeUtc.Ticks)")
+    $searchOption = if ($Recurse) { [IO.SearchOption]::AllDirectories } else { [IO.SearchOption]::TopDirectoryOnly }
+    if ($Recurse) {
+        foreach ($dirPath in ([IO.Directory]::EnumerateDirectories($resolvedRoot, '*', $searchOption) | Sort-Object)) {
+            $dirInfo = [IO.DirectoryInfo]::new($dirPath)
+            $parts.Add("d:$($dirPath.Substring($resolvedRoot.Length).Replace('\','/').ToLowerInvariant()):$($dirInfo.LastWriteTimeUtc.Ticks)")
+        }
+    }
+    foreach ($filePath in ([IO.Directory]::EnumerateFiles($resolvedRoot, '*', $searchOption) | Sort-Object)) {
+        $ext = [IO.Path]::GetExtension($filePath)
+        if ($ext -ine '.odf' -and $ext -ine '.pak') { continue }
+        $fi = [IO.FileInfo]::new($filePath)
+        $rel = $filePath.Substring($resolvedRoot.Length).Replace('\','/').TrimStart('/').ToLowerInvariant()
+        $parts.Add("f:${rel}:$($fi.Length):$($fi.LastWriteTimeUtc.Ticks)")
+    }
+    return Get-StringSha256 ($parts -join '|')
+}
+
 function Get-DocpPakDirectory([string] $PakPath) {
     $res = [pscustomobject]@{
         Ok = $false; PakPath = $PakPath; Entries = @{}; EntryList = @()
@@ -697,7 +728,9 @@ function Build-AssetRootOdfIndex([string] $Root, [bool] $Recurse = $true) {
 function Get-CachedAssetRootOdfIndex([string] $Root, [string] $CacheRoot, [ref] $CacheStats, [bool] $Recurse = $true, [bool] $BypassCache = $false) {
     if (-not (Test-Path -LiteralPath $Root -PathType Container)) { return @{} }
     $resolved = (Resolve-Path -LiteralPath $Root).Path
-    $stamp = Get-AssetRootStamp $resolved $Recurse
+    # Structural key: the index records which candidate paths exist, so content
+    # hashes are not part of its validity. See Get-AssetRootStructureStamp.
+    $stamp = Get-AssetRootStructureStamp $resolved $Recurse
     if (-not $BypassCache) {
         if ($script:PlaytestAssetIndexMemoryCache.ContainsKey($resolved)) {
             $mem = $script:PlaytestAssetIndexMemoryCache[$resolved]
@@ -711,7 +744,7 @@ function Get-CachedAssetRootOdfIndex([string] $Root, [string] $CacheRoot, [ref] 
         if (Test-Path -LiteralPath $cacheFile -PathType Leaf) {
             try {
                 $disk = [IO.File]::ReadAllText($cacheFile) | ConvertFrom-Json
-                if ($disk.Version -eq 1 -and $disk.Root -eq $resolved -and $disk.Stamp -eq $stamp -and $disk.Odfs) {
+                if ($disk.Version -eq 2 -and $disk.Root -eq $resolved -and $disk.Stamp -eq $stamp -and $disk.Odfs) {
                     $odfTable = @{}
                     foreach ($prop in $disk.Odfs.PSObject.Properties) {
                         $odfTable[$prop.Name] = @($prop.Value)
@@ -736,7 +769,7 @@ function Get-CachedAssetRootOdfIndex([string] $Root, [string] $CacheRoot, [ref] 
             $null = [IO.Directory]::CreateDirectory($cacheDir)
             $cacheFile = Join-Path $cacheDir ((Get-StringSha256 "$resolved|$Recurse") + '.json')
             $stage = "$cacheFile.$([guid]::NewGuid().ToString('N')).tmp"
-            $payload = @{ Version = 1; Root = $resolved; Stamp = $stamp; Odfs = $built } | ConvertTo-Json -Depth 4 -Compress
+            $payload = @{ Version = 2; Root = $resolved; Stamp = $stamp; Odfs = $built } | ConvertTo-Json -Depth 4 -Compress
             [IO.File]::WriteAllText($stage, $payload, [Text.Encoding]::UTF8)
             if (Test-Path -LiteralPath $cacheFile) { Remove-Item -LiteralPath $cacheFile -Force }
             [IO.File]::Move($stage, $cacheFile)

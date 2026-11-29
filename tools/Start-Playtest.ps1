@@ -15,7 +15,9 @@ param(
     [switch] $KeepBznLayout,
     [switch] $StartInEditor,
     [switch] $WithoutMissionScript,
-    [switch] $ValidateOnly
+    [switch] $ValidateOnly,
+    [string] $ValidatorCache,
+    [switch] $NoValidatorCache
 )
 
 $ErrorActionPreference = 'Stop'
@@ -116,11 +118,77 @@ function Clear-OwnedRunIfComplete {
     Remove-BzmagRunDirectory $run
 }
 
+# The packaged Playtest validator is a full headless engine process (~12 s per
+# launch). Repeated validation of the SAME subject with the SAME environment is
+# pure waste, so a caller may opt in to a content-keyed result cache. The key
+# covers everything the validator reads: the mission bytes, every sidecar in the
+# mission folder, the validator identity, the app source and import digests, the
+# asset profile, the asset roots, the game install's bounded discovery surface
+# (Missions/mods/Workshop ini and DLL listings) and the converter checkout.
+# Production callers pass nothing and always run a real process.
+function Add-BzmagShallowListing([System.Collections.Generic.List[string]] $Parts, [string] $Directory, [string] $Tag) {
+    if (-not $Directory -or -not (Test-Path -LiteralPath $Directory -PathType Container)) {
+        $Parts.Add("$Tag=$Directory|missing")
+        return
+    }
+    $Parts.Add("$Tag=$Directory")
+    foreach ($entry in @([IO.Directory]::GetFileSystemEntries($Directory) | Sort-Object)) {
+        $info = [IO.FileInfo]::new($entry)
+        if ($info.Attributes -band [IO.FileAttributes]::Directory) {
+            $Parts.Add("$Tag|d:$($info.Name):$($info.LastWriteTimeUtc.Ticks)")
+        } else {
+            $Parts.Add("$Tag|f:$($info.Name):$($info.Length):$($info.LastWriteTimeUtc.Ticks)")
+        }
+    }
+}
+
+function Get-BzmagValidatorSubjectKey([string] $MissionPath, [string] $ValidatorPath, [string] $ValidatorIdentity, [string] $AppDigest, [string] $ImportDigest, [string[]] $Arguments) {
+    $parts = [System.Collections.Generic.List[string]]::new()
+    $parts.Add("mission=$MissionPath")
+    $parts.Add("missionSha=$((Get-BzmagFileSha256 $MissionPath).ToLowerInvariant())")
+    # check_sources() reads the sidecars the BZN references, all in this folder.
+    Add-BzmagShallowListing $parts (Split-Path -Parent $MissionPath) 'missionDir'
+    foreach ($sidecar in @(Get-ChildItem -LiteralPath (Split-Path -Parent $MissionPath) -File | Sort-Object Name)) {
+        if ($sidecar.Length -le 4194304) {
+            $parts.Add("sidecar:$($sidecar.Name)=$((Get-BzmagFileSha256 $sidecar.FullName).ToLowerInvariant())")
+        }
+    }
+    $parts.Add("validator=$ValidatorPath")
+    $parts.Add("validatorIdentity=$ValidatorIdentity")
+    $parts.Add("appDigest=$AppDigest")
+    $parts.Add("importDigest=$ImportDigest")
+    foreach ($argument in $Arguments) { $parts.Add("arg=$argument") }
+    if ($Game) {
+        Add-BzmagShallowListing $parts $Game 'game'
+        Add-BzmagShallowListing $parts (Join-Path $Game 'Missions') 'gameMissions'
+        Add-BzmagShallowListing $parts (Join-Path $Game 'mods') 'gameMods'
+        Add-BzmagShallowListing $parts (Join-Path $Game 'VRV') 'gameVrv'
+        $ws = [IO.Path]::GetFullPath((Join-Path $Game '../../workshop/content/624970'))
+        if (Test-Path -LiteralPath $ws -PathType Container) {
+            foreach ($item in @(Get-ChildItem -LiteralPath $ws -Directory | Sort-Object Name)) {
+                $parts.Add("wsItem:$($item.Name):$($item.LastWriteTimeUtc.Ticks)")
+                foreach ($ini in @(Get-ChildItem -LiteralPath $item.FullName -File -Filter '*.ini' -ErrorAction SilentlyContinue)) {
+                    $parts.Add("wsIni:$($item.Name)/$($ini.Name)=$((Get-BzmagFileSha256 $ini.FullName).ToLowerInvariant())")
+                }
+            }
+        }
+    }
+    if ($AssetProfile) {
+        $profilePath = if (Test-Path -LiteralPath $AssetProfile -PathType Leaf) { $AssetProfile } else { '' }
+        $parts.Add("assetProfile=$profilePath")
+        if ($profilePath) { $parts.Add("assetProfileSha=$((Get-BzmagFileSha256 $profilePath).ToLowerInvariant())") }
+    }
+    return (Get-StringSha256 ($parts -join "`n"))
+}
+
 function Get-ValidatedPackage([string] $MissionPath) {
     $root = Split-Path -Parent $PSScriptRoot
     $app = Join-Path $root 'app'
     $validator = $Godot
     $project = ''
+    $validatorIdentity = ''
+    $appDigestForCache = ''
+    $importDigestForCache = ''
     if (Test-Path -LiteralPath (Join-Path $app 'project.godot') -PathType Leaf) {
         if (-not $validator) {
             $rootExe = Join-Path $root 'BZ_MAP_MAG.exe'
@@ -150,11 +218,20 @@ function Get-ValidatedPackage([string] $MissionPath) {
             if ($manifest.sourceDigest -ne $liveDigest -or $manifest.pckSha256 -ne $livePckHash -or $exeMismatch -or $helperMismatch) {
                 throw 'Stale or unverified packaged validator: BZ_MAP_MAG.pck, BZ_MAP_MAG.exe or runtime helpers do not match live workspace sources. Rebuild with tools/Build-Desktop.ps1 -ToRoot or pass -Godot.'
             }
+            $validatorIdentity = "packaged|$liveExeHash|$livePckHash"
+            $appDigestForCache = [string]$manifest.sourceDigest
         }
     } elseif (-not $validator) {
         $validator = Join-Path $root 'BZ_MAP_MAG.exe'
     }
     $validator = (Resolve-Path -LiteralPath $validator).Path
+    if (-not $validatorIdentity) {
+        $validatorIdentity = "engine|$((Get-BzmagFileSha256 $validator).ToLowerInvariant())"
+        if (Test-Path -LiteralPath (Join-Path $app 'project.godot') -PathType Leaf) {
+            $appDigestForCache = Get-BzmagAppSourceDigest $app
+            $importDigestForCache = Get-BzmagImportDigest $app
+        }
+    }
     $response = [IO.Path]::GetTempFileName()
     $log = "$response.log"
     try {
@@ -168,6 +245,27 @@ function Get-ValidatedPackage([string] $MissionPath) {
         if ($AssetRoots -and $AssetRoots.Count -gt 0) { $extraValArgs += "--asset-roots `"$($AssetRoots -join ';')`"" }
         if ($WithoutMissionScript) { $extraValArgs += '--noscript' }
         $extraJoined = if ($extraValArgs.Count -gt 0) { ' ' + ($extraValArgs -join ' ') } else { '' }
+        $subjectArgs = @(
+            "game=$Game", "vrv=$(if ($Converter) { $Converter } else { $VrvSource })", "mod=$ModProfile",
+            "missionProfile=$MissionProfile", "assetProfile=$AssetProfile", "assetRoots=$($AssetRoots -join ';')",
+            "noscript=$([bool]$WithoutMissionScript)"
+        )
+        $cacheFile = ''
+        if ($ValidatorCache -and -not $NoValidatorCache) {
+            $subjectKey = Get-BzmagValidatorSubjectKey $MissionPath $validator $validatorIdentity $appDigestForCache $importDigestForCache $subjectArgs
+            $null = [IO.Directory]::CreateDirectory($ValidatorCache)
+            $cacheFile = Join-Path $ValidatorCache ($subjectKey + '.json')
+            if (Test-Path -LiteralPath $cacheFile -PathType Leaf) {
+                try {
+                    $cached = Get-Content -LiteralPath $cacheFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                    if ($cached.schema -eq 'bzmag.validator-result-cache/1' -and [string]$cached.subjectKey -eq $subjectKey -and $cached.response) {
+                        return $cached.response
+                    }
+                } catch {
+                    # An unreadable cache entry is a miss, never a result.
+                }
+            }
+        }
         $argsLine = "--headless $project --log-file `"$log`" -- --validate-playtest `"$MissionPath`" `"$response`"$extraJoined"
         $process = Start-Process -FilePath $validator -ArgumentList $argsLine -WorkingDirectory $root -WindowStyle Hidden -PassThru
         if (-not $process.WaitForExit(30000)) {
@@ -179,7 +277,18 @@ function Get-ValidatedPackage([string] $MissionPath) {
             $detail = if (Test-Path -LiteralPath $log) { (Get-Content -LiteralPath $log -Tail 6) -join ' ' }
             throw "Playtest package validator failed. $detail"
         }
-        return Get-Content -LiteralPath $response -Raw -Encoding UTF8 | ConvertFrom-Json
+        $parsed = Get-Content -LiteralPath $response -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($cacheFile) {
+            try {
+                $stage = "$cacheFile.$([guid]::NewGuid().ToString('N')).tmp"
+                $payload = @{ schema = 'bzmag.validator-result-cache/1'; subjectKey = $subjectKey; response = $parsed } | ConvertTo-Json -Depth 8 -Compress
+                [IO.File]::WriteAllText($stage, $payload, [Text.Encoding]::UTF8)
+                [IO.File]::Move($stage, $cacheFile)
+            } catch {
+                # A cache write failure never changes the validated result.
+            }
+        }
+        return $parsed
     } finally {
         Remove-Item -LiteralPath $response,$log -Force -ErrorAction SilentlyContinue
     }

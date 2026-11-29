@@ -110,14 +110,36 @@ const MISSION_CANONICAL_DLL := {
 static var _root_cache: Dictionary = {}
 static var _pak_dir_cache: Dictionary = {}
 static var _loc_inf_cache: Dictionary = {}
+## A root stamp costs one stat call per tracked file, and one compatibility
+## evaluation asks for the same root several times in a row. An explicit
+## evaluation SESSION reuses a stamp inside its own scope and nothing else: a
+## caller that is not inside a session always gets a freshly computed stamp, so
+## write-then-restamp callers (the cache-invalidation matrix) keep exact
+## semantics.
+static var _stamp_cache: Dictionary = {}
+static var _stamp_session: bool = false
 static var _cache_hits: int = 0
 static var _cache_misses: int = 0
+
+
+## Opens a bounded evaluation scope. Stamps are reused only until the matching
+## end_stamp_session(); a new session never sees the previous session's stamps.
+static func begin_stamp_session() -> void:
+	_stamp_cache.clear()
+	_stamp_session = true
+
+
+static func end_stamp_session() -> void:
+	_stamp_session = false
+	_stamp_cache.clear()
 
 
 static func clear_cache() -> void:
 	_root_cache.clear()
 	_pak_dir_cache.clear()
 	_loc_inf_cache.clear()
+	_stamp_cache.clear()
+	_stamp_session = false
 	_cache_hits = 0
 	_cache_misses = 0
 
@@ -236,6 +258,16 @@ static func compute_root_stamp(root: String, recurse: bool = true) -> String:
 	if root.is_empty() or not DirAccess.dir_exists_absolute(root):
 		return "missing"
 	var norm := root.simplify_path()
+	var stamp_key := "%s|%s" % [norm.to_lower(), "1" if recurse else "0"]
+	if _stamp_session and _stamp_cache.has(stamp_key):
+		return String(_stamp_cache[stamp_key])
+	var computed := _compute_root_stamp_uncached(norm, recurse)
+	if _stamp_session:
+		_stamp_cache[stamp_key] = computed
+	return computed
+
+
+static func _compute_root_stamp_uncached(norm: String, recurse: bool) -> String:
 	var now_sec := int(Time.get_unix_time_from_system())
 	var parts := PackedStringArray()
 	parts.append("root:%s:%d" % [norm.to_lower(), FileAccess.get_modified_time(norm)])

@@ -8,14 +8,49 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $launcher = Join-Path $PSScriptRoot 'Start-Playtest.ps1'
-$common = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource }
+$validatorCache = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-validator-cache-' + [guid]::NewGuid().ToString('N'))
+$null = [IO.Directory]::CreateDirectory($validatorCache)
+$common = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $validatorCache }
 $source = Join-Path $repo 'map_references/Brave Lil Toaster/braveliltoaster.bzn'
 $stock = & $launcher @common -Mission $source -ValidateOnly
 if ($stock.ScriptCheck -ne 'resolved' -or (Split-Path -Leaf $stock.MissionDll) -ne 'strategy02.dll') {
     throw 'The stock mission DLL did not resolve.'
 }
+# Validator result cache: the first call of a subject must execute a real
+# validator process and record its result; an identical repeat must reuse the
+# recorded result; a cache-disabled call must still work; and a content change
+# to the same mission path must produce a NEW entry rather than a stale hit.
+$cacheEntriesAfterFirst = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json').Count
+if ($cacheEntriesAfterFirst -lt 1) { throw 'The first validation did not record a validator result cache entry.' }
+$cacheStampBefore = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json' | Sort-Object Name | ForEach-Object { $_.Name + ':' + $_.LastWriteTimeUtc.Ticks })
+$repeat = & $launcher @common -Mission $source -ValidateOnly
+$cacheStampAfter = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json' | Sort-Object Name | ForEach-Object { $_.Name + ':' + $_.LastWriteTimeUtc.Ticks })
+if (($cacheStampBefore -join '|') -ne ($cacheStampAfter -join '|')) {
+    throw 'A repeated identical validation rewrote the cache instead of reusing the recorded result.'
+}
+if ($repeat.LaunchRoute -ne $stock.LaunchRoute -or $repeat.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
+    throw 'A cached validation result did not match the process-produced result for the same subject.'
+}
+$uncached = & $launcher @common -Mission $source -ValidateOnly -NoValidatorCache
+if ($uncached.LaunchRoute -ne $stock.LaunchRoute -or $uncached.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
+    throw 'The cache-disabled route disagreed with the cached result for the same subject.'
+}
 $parent = [IO.Directory]::CreateDirectory((Join-Path $repo 'build')).FullName
 $root = [IO.Directory]::CreateDirectory((Join-Path $parent ('asset-test-' + [guid]::NewGuid().ToString('N')))).FullName
+$cacheSubjectDir = [IO.Directory]::CreateDirectory((Join-Path $root 'cache-subject')).FullName
+foreach ($item in Get-ChildItem -LiteralPath (Split-Path -Parent $source) -File) { Copy-Item -LiteralPath $item.FullName -Destination $cacheSubjectDir }
+$cacheSubjectCopy = Join-Path $cacheSubjectDir 'braveliltoaster.bzn'
+$null = & $launcher @common -Mission $cacheSubjectCopy -ValidateOnly
+$copyEntries = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json').Count
+$cacheSubjectBytes = [IO.File]::ReadAllBytes($cacheSubjectCopy)
+$cacheSubjectBytes[24] = [byte](($cacheSubjectBytes[24] + 1) % 256)
+[IO.File]::WriteAllBytes($cacheSubjectCopy, $cacheSubjectBytes)
+$mutatedRejected = $false
+try { $null = & $launcher @common -Mission $cacheSubjectCopy -ValidateOnly; $mutatedRejected = $false } catch { $mutatedRejected = $true }
+$mutatedEntries = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json').Count
+if (-not $mutatedRejected -and $mutatedEntries -le $copyEntries) {
+    throw 'A modified mission reused the old validator result instead of validating its new bytes.'
+}
 $map = [IO.Directory]::CreateDirectory((Join-Path $root 'map')).FullName
 foreach ($item in Get-ChildItem -LiteralPath (Split-Path -Parent $source) -File) { Copy-Item -LiteralPath $item.FullName -Destination $map }
 $mission = Join-Path $map 'braveliltoaster.bzn'
@@ -53,7 +88,7 @@ if (Test-Path -LiteralPath $vsrDeps -PathType Container) {
     }
     # Semicolon-delimited -AssetRoots across PowerShell -File process boundary (editor.gd OS.create_process contract, T-17).
     $multiJoined = (@($assetRoot) + @($native.VrvFolders)) -join ';'
-    $cliOut = & powershell.exe -NoProfile -NonInteractive -File $launcher -Game $Game -Godot $Godot -AssetRoots $multiJoined -Mission $flat -ValidateOnly 2>&1
+    $cliOut = & powershell.exe -NoProfile -NonInteractive -File $launcher -Game $Game -Godot $Godot -AssetRoots $multiJoined -Mission $flat -ValidatorCache $validatorCache -ValidateOnly 2>&1
     if ($LASTEXITCODE -ne 0) {
         throw ("powershell.exe -File failed to parse semicolon-delimited -AssetRoots: " + ($cliOut | Out-String))
     }

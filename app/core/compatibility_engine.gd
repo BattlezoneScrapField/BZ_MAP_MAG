@@ -69,7 +69,18 @@ static func valid_game_dir(path: String) -> bool:
 
 
 ## Evaluates compatibility for an open MapDocument OR a MapPackage.
+## One evaluation is one asset-index stamp session: the same root is stamped
+## once even though the stock index and the layered index both ask for it. The
+## session is closed before returning, so any later write is seen by the next
+## evaluation exactly as before.
 static func evaluate(subject: Object, registry: ModRegistry, target_mod: String = "", target_mission: String = "", target_engine: String = "", game_dir: String = "", vrv_dir: String = "", manual_map: Dictionary = {}, without_mission_script: bool = false, mission_profiles_script: Script = null, asset_profile_override: String = "", extra_roots_override: Array = []) -> Dictionary:
+	AssetIndex.begin_stamp_session()
+	var result := _evaluate_scoped(subject, registry, target_mod, target_mission, target_engine, game_dir, vrv_dir, manual_map, without_mission_script, mission_profiles_script, asset_profile_override, extra_roots_override)
+	AssetIndex.end_stamp_session()
+	return result
+
+
+static func _evaluate_scoped(subject: Object, registry: ModRegistry, target_mod: String, target_mission: String, target_engine: String, game_dir: String, vrv_dir: String, manual_map: Dictionary, without_mission_script: bool, mission_profiles_script: Script, asset_profile_override: String, extra_roots_override: Array) -> Dictionary:
 	var mp_script: Script = mission_profiles_script if mission_profiles_script != null else MissionProfiles
 	var reg: ModRegistry = registry if registry != null else ModRegistry.new()
 	var is_doc := subject != null and ("package" in subject) and subject.has_method("object_count")
