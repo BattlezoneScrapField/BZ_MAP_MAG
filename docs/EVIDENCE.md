@@ -1336,3 +1336,79 @@ witness as `operator_carrier` / `resolve-gate`), or a released engine change exe
 pre-mechanization shards. The CLI's post-closure hint (`saipen ticket add P1 "log_provenance_marker
 E-134"`) was deliberately not followed: E-465/E-476 (T-15) and E-524 (T-33) already recorded the
 same conclusion, and re-adding the ticket is the maintenance loop those decisions contraindicated.
+
+## T-88 — One machine-wide game slot for every route, and cleanup that respects it (2026-11-29)
+
+**Scope.** The residual recorded under T-85 (a standalone `Start-Playtest.ps1` or
+`Test-TileTextureGame.ps1` launch did not take the acceptance game slot; two launches in the same
+instant could both pass the `Get-Process battlezone2` check) is fixed, together with the lock
+mechanisms the slot relies on.
+
+**Universal slot.** `tools/Acceptance-Lock.ps1` now owns the slot for all three ingress routes:
+the acceptance runner (`Enter-AcceptanceLocks`), standalone `Start-Playtest.ps1` (taken before it
+mutates `build/`) and `Test-TileTextureGame.ps1` (held across its four launches). A nested launcher
+reuses the ancestor's claim through `BZMAG_GAME_SLOT_OWNER`; the delegation is trusted only while
+the named lock record still exists, carries the same token and belongs to a live process, so an
+orphaned shell cannot launch a second game. A launcher that exits while its game runs leaves the
+record naming the game PID; a newcomer is refused by name until that game exits. `-ValidateOnly`
+still returns before any slot is claimed.
+
+**Lock defects reproduced, then fixed (RED -> GREEN).** The probe is
+`V:/_TEMP_/t88-lock-red/probe.ps1`, run against `git show HEAD:tools/Acceptance-Lock.ps1` and the
+delivered module; logs are `red.log` SHA-256 `9b13635f30281e1b3fc7718c9c035b021085d0aefb65022a012f698a5cfdaac7`
+and `green.log` SHA-256 `746f5a5a043cd708dc07904339f4fc289ba7d06d7fd084e7de6db883fbf9164f`:
+
+| Scenario | HEAD module | Delivered module |
+| --- | --- | --- |
+| Live owner whose start time cannot be parsed | `RECLAIMED` (access-denied/uncertainty read as death) | `REFUSED` naming PID, treated as live |
+| Contender deletes a live holder's file | `DELETED_BY_CONTENDER` (holder shared delete) | `BLOCKED` |
+| Release after the record token was replaced | `DELETED` (PID-only check) | `PRESERVED` |
+| Machine slot location | `V:\_TEMP_\bzmag-acceptance-game-slot.lock` (per-account TEMP) | `C:\ProgramData\BZ_MAP_MAG\bzmag-acceptance-game-slot.lock` |
+
+The holder now opens with `FileShare.ReadWrite` and no delete share, so a contender that decided
+"stale" from an older read cannot delete a lock that was re-created in between; a failed delete
+re-reads and names the new owner. Records carry a GUID token, and release deletes only its own
+token. Checkout keys resolve junctions, symbolic links, 8.3 names and path spellings through
+`GetFinalPathNameByHandle`.
+
+**Cross-account contract.** Both locks live under ProgramData, with an explicit
+`BUILTIN\Users:Modify` inheriting ACE, because `[IO.Path]::GetTempPath()` is per-account and two
+agents under different accounts used to hold two different "machine-wide" slots. This host has a
+single interactive account, so the ACL path, the account-independent location, and the
+process-level races are verified; a literal second-account launch was not available to witness.
+`tools/Test-AcceptanceLock.ps1` asserts the shared root, the ACL and both lock paths.
+
+**Concurrency matrix (independent OS processes).** `tools/Test-AcceptanceLock.ps1` now also runs
+five separate `powershell.exe` contenders racing (a) to reclaim a stale record and (b) for an
+unheld lock: exactly one wins in each, every loser refuses with `CONCURRENT_RUN` naming the
+winner's PID, and the winner's file survives until it releases. Additional groups cover the
+foreign-holder delete attempt, fail-closed unreadable owner, token-replaced release, junction
+aliases, delegated versus undelegated nested launchers, and a launcher that exits while its game
+lives. Result: `FAILURES: 0` (`V:/_TEMP_/t88-evidence/lock-oracle.log` SHA-256
+`9aaa415bf30f837312d689d2edd2f96e894430b177912d4207c85004e0dfc658`).
+
+**Cleanup ownership.** `Clean-Build.ps1`, `Clean-TempEvidence.ps1` and `Clean-Releases.ps1` call
+`Assert-BzmagNoForeignOwner` before deleting with `-Apply`: a live acceptance run or game slot held
+by another session/account refuses the cleanup. The owning run publishes
+`BZMAG_CHECKOUT_LOCK_TOKEN` so its own child tools still clean. `Clean-Build` also skips a generated
+folder whose `.bzmag-run.json` names a live process. The oracle proves a foreign lock refuses
+`Clean-Build -Keep 0 -Apply` and leaves the folder intact, then removes it after the holder exits,
+and that the owning run may clean its own folder. `tools/Test-RunHygiene.ps1` passes with the
+copied lock module (`V:/_TEMP_/t88-evidence/hygiene.log` SHA-256
+`ca328d359c203775f49d5941f50eec2f35deb78391f2a01ea2c54f3e07281d35`).
+
+**Route regression.** The previously failing FAST stage now passes standalone:
+`tools/Test-PlaytestAssets.ps1` returns
+`PASS: BZN admission, adapter requirements, linked DLL/Lua, constant BZMAG_Playtest profile,
+ownership-safe run cleanup, and prepared launch through the process boundary`
+(`V:/_TEMP_/t88-evidence/playtest-assets.log` SHA-256
+`22c861e467be956a0456ac487402c1fcff6ce2dd3ae089bf4a069a06c83db7c8`). It initially failed because
+`Test-PlaytestAssets.ps1` shadows `Get-Process`; the lock now reads its own identity through
+`[Diagnostics.Process]` instead of the caller's function table.
+
+**Honest residuals.** (1) A second Windows account was not available to execute the cross-account
+case end to end; the shared path, ACL and same-account process races are what is proven. (2) A
+launcher killed in the microseconds between `Start-Process` and recording the game PID can still
+leave a live game unnamed; the pre-launch `battlezone2` check remains the backstop. (3) An operator
+`battlezone2.exe` session was running during part of this work, so no GAME/RELEASE acceptance was
+attempted at that time and none is claimed here.
