@@ -38,6 +38,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1')
 $startPlaytest = Join-Path $PSScriptRoot 'Start-Playtest.ps1'
 $stopOwned = Join-Path $PSScriptRoot 'Stop-OwnedProcesses.ps1'
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
@@ -73,6 +74,11 @@ if (Get-Process battlezone2 -ErrorAction SilentlyContinue) {
     $ext = Get-Process battlezone2 -ErrorAction SilentlyContinue | Select-Object -First 1
     throw "External battlezone2.exe session already running (PID $($ext.Id)); refusing to disturb the operator session."
 }
+
+# The witness launches four real games; it owns the machine-wide slot for the
+# whole sequence so another acceptance or standalone Playtest cannot interleave
+# a fifth. Nested launches inherit the delegation and do not take it again.
+$gameSlot = Enter-BzmagGameSlot (Split-Path -Parent $PSScriptRoot) 'tile-texture'
 
 if (-not ('BzTileWin32' -as [type])) {
     Add-Type -TypeDefinition @"
@@ -425,10 +431,14 @@ function Compare-Sets([string[]] $SetA, [string[]] $SetB, [string] $prefix) {
     }
 }
 
-$control1 = Invoke-WitnessRun 'control-a' $ControlBzn
-$control2 = Invoke-WitnessRun 'control-b' $ControlBzn
-$painted = Invoke-WitnessRun 'painted' $PaintedBzn
-$painted2 = Invoke-WitnessRun 'painted-b' $PaintedBzn
+try {
+    $control1 = Invoke-WitnessRun 'control-a' $ControlBzn
+    $control2 = Invoke-WitnessRun 'control-b' $ControlBzn
+    $painted = Invoke-WitnessRun 'painted' $PaintedBzn
+    $painted2 = Invoke-WitnessRun 'painted-b' $PaintedBzn
+} finally {
+    Exit-BzmagGameSlot $gameSlot
+}
 
 $noise = Compare-Sets @($control1.frames | ForEach-Object { $_.path }) @($control2.frames | ForEach-Object { $_.path }) 'noise'
 $paintedNoise = Compare-Sets @($painted.frames | ForEach-Object { $_.path }) @($painted2.frames | ForEach-Object { $_.path }) 'painted-noise'

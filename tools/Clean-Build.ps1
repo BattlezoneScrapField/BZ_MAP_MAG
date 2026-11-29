@@ -12,6 +12,8 @@ param(
 # mistyped -Keep from silently hoarding everything.
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Run-Ownership.ps1')
+. (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1')
 $repo = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
 $root = Join-Path $repo 'build'
 if (-not (Test-Path -LiteralPath $root -PathType Container)) { return }
@@ -19,6 +21,11 @@ $build = Get-Item -LiteralPath $root -Force
 if ($build.FullName -ne $root -or ($build.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
     throw 'The build directory must be local to this workspace.'
 }
+
+# A cleanup command from another session must not delete a run that owns this
+# checkout or the game slot. The owning run passes its token through the
+# environment, so its own internal Clean-Build calls remain allowed (T-88).
+if ($Apply) { Assert-BzmagNoForeignOwner $repo }
 
 function Get-BuildTree([string] $Directory) {
     $folders = [System.Collections.Generic.Stack[string]]::new()
@@ -54,6 +61,11 @@ foreach ($folder in $expired) {
         throw "Could not verify generated folder $($folder.FullName)."
     }
     $prefix = $checked.FullName + [IO.Path]::DirectorySeparatorChar
+    $record = Read-BzmagRunRecord $checked $repo
+    if ($record -and [int]$record.process_id -gt 0 -and (Test-BzmagProcessAlive ([int]$record.process_id) ([string]$record.started))) {
+        Write-Warning "A recorded run (PID $($record.process_id)) still owns $($folder.Name)."
+        continue
+    }
     if (@($livePaths | Where-Object { $_.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }).Count -or
         @($liveTools | Where-Object { $_.IndexOf($prefix, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count) {
         Write-Warning "A process is using $($folder.Name)."

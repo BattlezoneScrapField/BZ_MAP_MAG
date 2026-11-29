@@ -18,7 +18,7 @@ $workspace = New-FixtureDirectory (Join-Path $fixture 'workspace')
 $bin = New-FixtureDirectory (Join-Path $workspace 'tools')
 $docs = New-FixtureDirectory (Join-Path $workspace 'docs')
 $evidence = Join-Path $docs 'EVIDENCE.md'
-foreach ($script in 'Clean-Build.ps1','Clean-TempEvidence.ps1','Clean-PlaytestProfiles.ps1','Stop-OwnedProcesses.ps1','Run-Ownership.ps1') {
+foreach ($script in 'Clean-Build.ps1','Clean-TempEvidence.ps1','Clean-PlaytestProfiles.ps1','Stop-OwnedProcesses.ps1','Run-Ownership.ps1','Acceptance-Lock.ps1') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $script) -Destination $bin
 }
 $cleanBuild = Join-Path $bin 'Clean-Build.ps1'

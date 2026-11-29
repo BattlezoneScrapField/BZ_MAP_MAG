@@ -86,6 +86,20 @@ Check ((Get-AcceptanceLockPath 'V:/one/checkout') -ne (Get-AcceptanceLockPath 'V
 Check ((Get-AcceptanceLockPath 'V:/one/checkout') -eq (Get-AcceptanceLockPath 'v:\one\checkout\')) 'the checkout key ignores case and trailing separators'
 Check ((Get-AcceptanceSlotLockPath) -ne (Get-AcceptanceLockPath 'V:/one/checkout')) 'the game slot has its own machine-wide lock'
 
+# 9b. The machine-wide lock is shared by every supported Windows account. The
+# per-account temp path cannot do that, so the slot lives under ProgramData with
+# an explicit BUILTIN\Users Modify ACE that inherited files receive.
+$sharedRoot = Get-BzmagSharedLockRoot
+Check ([IO.Path]::GetFullPath((Split-Path -Parent (Get-AcceptanceSlotLockPath))) -eq [IO.Path]::GetFullPath($sharedRoot)) 'the game slot lives in the shared ProgramData root'
+Check ([IO.Path]::GetFullPath((Split-Path -Parent (Get-AcceptanceLockPath 'V:/one/checkout'))) -eq [IO.Path]::GetFullPath($sharedRoot)) 'the checkout lock lives in the shared ProgramData root'
+Check ([IO.Path]::GetFullPath($sharedRoot) -ne [IO.Path]::GetFullPath([IO.Path]::GetTempPath())) 'the shared root is not the per-account temp path'
+$sharedAcl = Get-Acl -LiteralPath (Split-Path -Parent (Get-AcceptanceSlotLockPath))
+$usersModify = @($sharedAcl.Access | Where-Object {
+    $_.IdentityReference -match '^BUILTIN\\Users$|^NT AUTHORITY\\Users$' -and
+    ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::Modify) -eq [Security.AccessControl.FileSystemRights]::Modify
+}).Count -gt 0
+Check $usersModify 'the shared lock root grants BUILTIN\Users Modify for cross-account ownership'
+
 # 10. Behaviour, not just names: another checkout runs alongside, the game slot does not.
 $lockA = Join-Path $dir 'checkout-a.lock'
 $lockB = Join-Path $dir 'checkout-b.lock'
@@ -143,6 +157,213 @@ try { $null = Enter-AcceptanceLocks 'V:/one/checkout' $true $pairCheckout $pairS
 Check ($pairRefusal -like '*the BZCC game slot*') 'the paired acquisition refuses on a held slot'
 Check (-not (Test-Path -LiteralPath $pairCheckout -PathType Leaf)) 'a slot refusal leaves no checkout lock behind'
 Exit-AcceptanceLock $slotHolder
+
+# 13. A live holder's file cannot be deleted by a contender. The reclaim path
+# used to read a stale record and then delete the path, so a holder that had
+# re-created the file in between lost its lock. The holder now shares reads and
+# writes but not delete, which turns that race into a failed delete (T-88).
+$livePath = Join-Path $dir 'live.lock'
+$live = Enter-AcceptanceLock $livePath
+$deleteBlocked = $false
+try { [IO.File]::Delete($livePath) } catch { $deleteBlocked = $true }
+Check $deleteBlocked 'a live holder denies deletion of its lock file'
+Check (Test-Path -LiteralPath $livePath -PathType Leaf) 'the live lock survives a contender delete attempt'
+Exit-AcceptanceLock $live
+
+# 14. Uncertainty is not death: a live PID whose start time cannot be parsed is
+# refused, because an unreadable owner may be another account or an elevated
+# process, and reclaiming on that guess would start a second owner.
+$uncertain = @{ schema = 2; token = 'uncertain'; pid = $PID; processStartedUtc = 'not-a-timestamp'; head = 'unknown'; acquiredUtc = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress
+[IO.File]::WriteAllText($lockPath, $uncertain, [Text.Encoding]::UTF8)
+$uncertainRefusal = ''
+try { $null = Enter-AcceptanceLock $lockPath } catch { $uncertainRefusal = $_.Exception.Message }
+Check ($uncertainRefusal -like 'CONCURRENT_RUN:*') 'an unreadable live owner is refused instead of reclaimed'
+Check ($uncertainRefusal -like ("*PID " + $PID + "*")) 'the fail-closed refusal names the owner PID'
+Check (Test-Path -LiteralPath $lockPath -PathType Leaf) 'the uncertain owner keeps its lock file'
+Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+
+# 15. Release uses unique ownership identity: a token replaced between acquire
+# and exit is somebody else's lock, so this process must not delete it.
+$tokenPath = Join-Path $dir 'token.lock'
+$tokenHeld = Enter-AcceptanceLock $tokenPath
+$tokenRecord = Read-AcceptanceLockRecord $tokenPath
+$tokenRecord.token = 'replacement-owner'
+$writer = [IO.File]::Open($tokenPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite)
+try { Write-AcceptanceLockRecord $writer $tokenRecord } finally { $writer.Dispose() }
+Exit-AcceptanceLock $tokenHeld
+Check (Test-Path -LiteralPath $tokenPath -PathType Leaf) 'release does not delete a lock whose token changed'
+Remove-Item -LiteralPath $tokenPath -Force -ErrorAction SilentlyContinue
+
+# 16. Junction aliases of one checkout share one lock key, so two spellings of
+# the same build/ directory cannot both run acceptance.
+$realDir = Join-Path $dir 'real-checkout'
+$aliasDir = Join-Path $dir 'alias-checkout'
+$null = New-Item -ItemType Directory -Path $realDir -Force
+$null = New-Item -ItemType Junction -Path $aliasDir -Target $realDir -Force
+Check ((Get-AcceptanceLockPath $realDir) -eq (Get-AcceptanceLockPath $aliasDir)) 'a junction alias resolves to the same checkout lock key'
+
+# 17. Independent OS processes race for one lock, and race to reclaim a stale
+# record. Exactly one may win, every loser must name the winner, and no loser
+# may delete the winner's live file (T-88 concurrency matrix at process level).
+$attemptScript = Join-Path $dir 'attempt.ps1'
+@'
+param([string] $LockScript, [string] $Path, [string] $StartFlag, [string] $Out, [int] $HoldMs)
+$ErrorActionPreference = 'Stop'
+. $LockScript
+while (-not (Test-Path -LiteralPath $StartFlag)) { Start-Sleep -Milliseconds 20 }
+$result = 'WON'
+$held = $null
+try { $held = Enter-AcceptanceLock $Path '' 'the shared test checkout' } catch { $result = 'REFUSED: ' + $_.Exception.Message }
+[IO.File]::WriteAllText($Out, $result)
+if ($result -eq 'WON') {
+    Start-Sleep -Milliseconds $HoldMs
+    Exit-AcceptanceLock $held
+}
+'@ | Set-Content -LiteralPath $attemptScript -Encoding UTF8
+foreach ($scenario in @('stale-record', 'existing-live')) {
+    $racePath = Join-Path $dir ("race-$scenario.lock")
+    if ($scenario -eq 'stale-record') {
+        $stale = @{ schema = 2; token = 'stale'; pid = 2147483000; processStartedUtc = [DateTime]::UtcNow.AddHours(-2).ToString('o'); head = 'dead'; acquiredUtc = [DateTime]::UtcNow.AddHours(-2).ToString('o') } | ConvertTo-Json -Compress
+        [IO.File]::WriteAllText($racePath, $stale, [Text.Encoding]::UTF8)
+    }
+    $startFlag = Join-Path $dir ("race-$scenario.start")
+    $outs = @()
+    $procs = @()
+    for ($i = 0; $i -lt 5; $i++) {
+        $out = Join-Path $dir ("race-$scenario-$i.txt")
+        $outs += $out
+        $procs += Start-Process -FilePath 'powershell.exe' -PassThru -WindowStyle Hidden -ArgumentList @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $attemptScript, (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1'), $racePath, $startFlag, $out, '5000')
+    }
+    Start-Sleep -Milliseconds 300
+    [IO.File]::WriteAllText($startFlag, 'go')
+    $allExited = $true
+    foreach ($proc in $procs) { if (-not $proc.WaitForExit(60000)) { $allExited = $false } }
+    Check $allExited "all contenders in the $scenario race finish"
+    $results = @($outs | ForEach-Object { if (Test-Path -LiteralPath $_) { (Get-Content -LiteralPath $_ -Raw).Trim() } else { 'MISSING' } })
+    $winners = @($results | Where-Object { $_ -eq 'WON' })
+    Check ($winners.Count -eq 1) "exactly one contender wins the $scenario race (got $($winners.Count))"
+    $winnerPid = 0
+    for ($i = 0; $i -lt $procs.Count; $i++) { if ($results[$i] -eq 'WON') { $winnerPid = $procs[$i].Id } }
+    foreach ($refusal in @($results | Where-Object { $_ -ne 'WON' })) {
+        Check ($refusal -like 'REFUSED: CONCURRENT_RUN:*') "a $scenario loser refuses with CONCURRENT_RUN"
+        Check ($winnerPid -gt 0 -and $refusal -match ('\b' + $winnerPid.ToString() + '\b')) "a $scenario loser names the winning PID"
+    }
+    Check (-not (Test-Path -LiteralPath $racePath -PathType Leaf)) "the $scenario winner releases its lock after the race"
+    Remove-Item -LiteralPath $startFlag -Force -ErrorAction SilentlyContinue
+}
+
+# 18. The launcher may exit while its game lives: the slot record names the game
+# PID and refuses a newcomer until that game is gone, then a dead owner plus a
+# dead game is reclaimable. The owner must be a separate process, because this
+# oracle is itself alive; otherwise the record would still name a live owner.
+$orphanScript = Join-Path $dir 'orphan-launcher.ps1'
+@'
+param([string] $LockScript, [string] $Out)
+$ErrorActionPreference = 'Stop'
+. $LockScript
+$slot = Enter-BzmagGameSlot '' 'oracle-orphan-launcher'
+$sleeper = Start-Process -FilePath 'powershell.exe' -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Seconds 120')
+$sleeperStart = ''
+try { $sleeperStart = (Get-Process -Id $sleeper.Id).StartTime.ToUniversalTime().ToString('o') } catch {}
+Set-BzmagGameSlotGame $slot $sleeper.Id $sleeperStart
+[IO.File]::WriteAllText($Out, ($sleeper.Id.ToString() + '|' + $slot.Path))
+Exit-BzmagGameSlot $slot -KeepGameRecord
+'@ | Set-Content -LiteralPath $orphanScript -Encoding UTF8
+$orphanOut = Join-Path $dir 'orphan.txt'
+$orphanLauncher = Start-Process -FilePath 'powershell.exe' -PassThru -WindowStyle Hidden -ArgumentList @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $orphanScript, (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1'), $orphanOut)
+Check ($orphanLauncher.WaitForExit(60000)) 'the orphan launcher exits while its game lives'
+$orphanParts = if (Test-Path -LiteralPath $orphanOut) { (Get-Content -LiteralPath $orphanOut -Raw).Trim() -split '\|' } else { @() }
+$sleeperPid = if ($orphanParts.Count -eq 2) { [int]$orphanParts[0] } else { 0 }
+Check ($sleeperPid -gt 0) 'the orphan launcher recorded the live game PID'
+$orphanRefusal = ''
+$orphanProbe = $null
+try { $orphanProbe = Enter-BzmagGameSlot '' 'oracle-newcomer' } catch { $orphanRefusal = $_.Exception.Message }
+if ($orphanProbe) { Exit-BzmagGameSlot $orphanProbe }
+Check ($orphanRefusal -like 'CONCURRENT_RUN:*') 'a slot record naming a live game refuses a newcomer after launcher exit'
+Check ($sleeperPid -gt 0 -and $orphanRefusal -match ('\b' + $sleeperPid.ToString() + '\b')) 'the orphan refusal names the live game PID'
+$sleeperProcess = Get-Process -Id $sleeperPid -ErrorAction SilentlyContinue
+if ($sleeperProcess -and -not $sleeperProcess.HasExited) { Stop-Process -Id $sleeperPid -Force -ErrorAction SilentlyContinue }
+if ($sleeperProcess) { [void]$sleeperProcess.WaitForExit(10000) }
+$reclaimedSlot = Enter-BzmagGameSlot '' 'oracle-reclaim'
+Check ($reclaimedSlot -ne $null -and -not $reclaimedSlot.Delegated) 'a dead owner and a dead game are reclaimed'
+Exit-BzmagGameSlot $reclaimedSlot
+
+# 19. Delegated ownership: a nested launcher reuses the ancestor's slot, and a
+# process that dropped the inherited variable is refused with the owner named.
+$slotOwner = Enter-BzmagGameSlot '' 'oracle-parent'
+$delegationScript = Join-Path $dir 'delegation.ps1'
+@'
+param([string] $LockScript, [string] $Mode, [string] $Out)
+$ErrorActionPreference = 'Stop'
+. $LockScript
+if ($Mode -eq 'drop') { [Environment]::SetEnvironmentVariable('BZMAG_GAME_SLOT_OWNER', $null) }
+$text = ''
+try { $slot = Enter-BzmagGameSlot '' 'oracle-child'; $text = 'DELEGATED=' + $slot.Delegated; Exit-BzmagGameSlot $slot }
+catch { $text = 'REFUSED: ' + $_.Exception.Message }
+[IO.File]::WriteAllText($Out, $text)
+'@ | Set-Content -LiteralPath $delegationScript -Encoding UTF8
+$inheritedOut = Join-Path $dir 'delegation-inherited.txt'
+$inherited = Start-Process -FilePath 'powershell.exe' -PassThru -WindowStyle Hidden -ArgumentList @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $delegationScript, (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1'), 'keep', $inheritedOut)
+Check ($inherited.WaitForExit(60000)) 'the delegated child finishes'
+$inheritedText = if (Test-Path -LiteralPath $inheritedOut) { (Get-Content -LiteralPath $inheritedOut -Raw).Trim() } else { '' }
+Check ($inheritedText -eq 'DELEGATED=True') 'a nested launcher inherits the ancestor game slot'
+$droppedOut = Join-Path $dir 'delegation-dropped.txt'
+$dropped = Start-Process -FilePath 'powershell.exe' -PassThru -WindowStyle Hidden -ArgumentList @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $delegationScript, (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1'), 'drop', $droppedOut)
+Check ($dropped.WaitForExit(60000)) 'the undelegated child finishes'
+$droppedText = if (Test-Path -LiteralPath $droppedOut) { (Get-Content -LiteralPath $droppedOut -Raw).Trim() } else { '' }
+Check ($droppedText -like 'REFUSED: CONCURRENT_RUN:*') 'a process without delegation is refused by the held slot'
+Check ($droppedText -match ('\b' + $PID.ToString() + '\b')) 'the undelegated refusal names the holding PID'
+Exit-BzmagGameSlot $slotOwner
+
+# 20. Destructive cleanup respects live run ownership: a live checkout lock in
+# another process makes Clean-Build refuse, while the owning run's inherited
+# token lets its own calls proceed (T-88). Everything runs in a throwaway repo
+# layout so the real build/ directory is never touched.
+$fakeRepo = Join-Path $dir 'fake-repo'
+$fakeTools = Join-Path $fakeRepo 'tools'
+$null = New-Item -ItemType Directory -Path $fakeTools -Force
+$null = New-Item -ItemType Directory -Path (Join-Path $fakeRepo 'build') -Force
+foreach ($module in 'Clean-Build.ps1', 'Run-Ownership.ps1', 'Acceptance-Lock.ps1') {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $module) -Destination $fakeTools -Force
+}
+$cleanupScript = Join-Path $fakeTools 'Clean-Build.ps1'
+$probeName = 'test-' + [guid]::NewGuid().ToString('N')
+$probeDir = Join-Path $fakeRepo ('build/' + $probeName)
+$null = New-Item -ItemType Directory -Path $probeDir -Force
+$folderScript = Join-Path $dir 'hold-checkout.ps1'
+@'
+param([string] $LockScript, [string] $Repo, [string] $Ready, [int] $HoldMs)
+$ErrorActionPreference = 'Stop'
+. $LockScript
+$held = Enter-AcceptanceLock (Get-AcceptanceLockPath $Repo) $Repo
+[IO.File]::WriteAllText($Ready, 'ready')
+Start-Sleep -Milliseconds $HoldMs
+Exit-AcceptanceLock $held
+'@ | Set-Content -LiteralPath $folderScript -Encoding UTF8
+$readyFile = Join-Path $dir 'checkout-ready.txt'
+$checkoutHolder = Start-Process -FilePath 'powershell.exe' -PassThru -WindowStyle Hidden -ArgumentList @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $folderScript, (Join-Path $fakeTools 'Acceptance-Lock.ps1'), $fakeRepo, $readyFile, '12000')
+$waited = 0
+while (-not (Test-Path -LiteralPath $readyFile) -and $waited -lt 200) { Start-Sleep -Milliseconds 100; $waited++ }
+$cleanRefusal = ''
+try { & $cleanupScript -Keep 0 -Apply 2>&1 | Out-Null } catch { $cleanRefusal = $_.Exception.Message }
+Check ($cleanRefusal -like 'CONCURRENT_RUN:*') 'Clean-Build refuses while another process owns the checkout'
+Check (Test-Path -LiteralPath $probeDir -PathType Container) 'a refused cleanup leaves the generated folder intact'
+Check ($checkoutHolder.WaitForExit(60000)) 'the foreign checkout holder exits'
+$null = & $cleanupScript -Keep 0 -Apply 2>&1
+Check (-not (Test-Path -LiteralPath $probeDir -PathType Container)) 'Clean-Build removes the folder once the owner is gone'
+$probeName2 = 'test-' + [guid]::NewGuid().ToString('N')
+$probeDir2 = Join-Path $fakeRepo ('build/' + $probeName2)
+$null = New-Item -ItemType Directory -Path $probeDir2 -Force
+$ownLocks = Enter-AcceptanceLocks $fakeRepo $false
+Check ([bool][Environment]::GetEnvironmentVariable('BZMAG_CHECKOUT_LOCK_TOKEN')) 'the owning run publishes its checkout token to child tools'
+$null = & $cleanupScript -Keep 0 -Apply 2>&1
+Check (-not (Test-Path -LiteralPath $probeDir2 -PathType Container)) 'the owning run may clean its own generated folders'
+Exit-AcceptanceLocks $ownLocks
 
 Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
 

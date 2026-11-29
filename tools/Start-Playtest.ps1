@@ -21,11 +21,13 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Playtest-Assets.ps1')
 . (Join-Path $PSScriptRoot 'Run-Ownership.ps1')
+. (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1')
 $preparedRuntime = $null
 $junctions = [System.Collections.Generic.List[string]]::new()
 $script:PlaytestProfileName = 'BZMAG_Playtest'
 $script:PlaytestLockHandle = $null
 $script:OwnedRunRecord = $null
+$script:GameSlotHandle = $null
 
 function Acquire-BzmagPlaytestProfileLock([string] $ProfileDir, [string] $Workspace, [string] $RunDir) {
     $script:PlaytestLockHandle = Acquire-BzmagPlaytestLock $ProfileDir $script:PlaytestProfileName $Workspace $RunDir
@@ -191,6 +193,7 @@ trap {
     }
     if (-not $gameProcess -or $gameProcess.HasExited) {
         Release-BzmagPlaytestProfileLock $true
+        Exit-BzmagGameSlot $script:GameSlotHandle
         if ($script:OwnedRunRecord) {
             try { Complete-BzmagRunRecord $script:OwnedRunRecord '' $false } catch {}
         }
@@ -198,6 +201,7 @@ trap {
         Clear-OwnedRunIfComplete
     } else {
         Release-BzmagPlaytestProfileLock $false
+        Exit-BzmagGameSlot $script:GameSlotHandle -KeepGameRecord
     }
     throw $failure
 }
@@ -297,6 +301,12 @@ if (-not $WithoutMissionScript) {
 }
 if (Get-Process battlezone2 -ErrorAction SilentlyContinue) { throw 'Close your current Battlezone session before Playtest.' }
 if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw 'Start Steam before launching this installation.' }
+
+# The slot is taken before this launcher mutates build/: a run folder that exists
+# while no game has started yet is still live work, and a sibling cleanup command
+# must be able to see an owner (T-88).
+$repoRootPath = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
+$script:GameSlotHandle = Enter-BzmagGameSlot $repoRootPath 'playtest'
 
 if (-not $PreparedRun) {
     $repo = Split-Path -Parent $PSScriptRoot
@@ -398,12 +408,14 @@ if ($StartInEditor) { $mode = '/startedit' } else { $mode = '' }
 $scriptMode = if ($WithoutMissionScript) { '/noscript' } else { '' }
 $arguments = "/win /nointro /binarymesh 0 /config bzmag.cfg /logconsole $mode $scriptMode `"$missionName`""
 $profile = Join-Path ([Environment]::GetFolderPath('MyDocuments')) "My Games/Battlezone Combat Commander/$script:PlaytestProfileName"
-$repoRootPath = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
 Acquire-BzmagPlaytestProfileLock $profile $repoRootPath $run
 $gameProcess = Start-Process -FilePath (Join-Path $clone 'battlezone2.exe') -WorkingDirectory $clone -ArgumentList $arguments -WindowStyle Normal -PassThru
 $gameStartUtc = ''
 try { $gameStartUtc = $gameProcess.StartTime.ToFileTimeUtc().ToString() } catch {}
+$gameStartIso = ''
+try { $gameStartIso = $gameProcess.StartTime.ToUniversalTime().ToString('o') } catch {}
 Update-BzmagPlaytestProfileLock $gameProcess.Id $gameStartUtc $repoRootPath $run
+Set-BzmagGameSlotGame $script:GameSlotHandle $gameProcess.Id $gameStartIso
 try {
     $script:OwnedRunRecord = New-BzmagRunRecord $repoRootPath $run $gameProcess
 } catch {
@@ -426,7 +438,15 @@ if ($WaitForGame) {
         Write-BzmagJsonFile $ResultFile $result
     }
     Release-BzmagPlaytestProfileLock $true
+    Exit-BzmagGameSlot $script:GameSlotHandle
     Clear-OwnedRunIfComplete
 } else {
     Release-BzmagPlaytestProfileLock $false
+    $gameExited = $true
+    try { $gameExited = [bool]$gameProcess.HasExited } catch { $gameExited = $true }
+    if ($gameExited) {
+        Exit-BzmagGameSlot $script:GameSlotHandle
+    } else {
+        Exit-BzmagGameSlot $script:GameSlotHandle -KeepGameRecord
+    }
 }

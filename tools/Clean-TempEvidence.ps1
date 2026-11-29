@@ -7,7 +7,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Run-Ownership.ps1')
+. (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1')
 $workspace = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
+if ($Apply) { Assert-BzmagNoForeignOwner $workspace }
 $parent = Get-Item -LiteralPath $TempRoot -Force -ErrorAction SilentlyContinue
 if (-not $parent -or -not $parent.PSIsContainer) { return }
 if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Temp evidence root must be a local directory.' }

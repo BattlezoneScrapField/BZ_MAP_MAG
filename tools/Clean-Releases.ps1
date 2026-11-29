@@ -38,6 +38,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1')
 
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
     $RepoRoot = Split-Path -Parent $PSScriptRoot
@@ -46,6 +47,11 @@ $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
 $releasesRoot = Join-Path $RepoRoot 'build/releases'
 $evidencePath = Join-Path $RepoRoot 'docs/EVIDENCE.md'
 $pointerPath = Join-Path $RepoRoot 'BZ_MAP_MAG.release.json'
+
+# A live acceptance run or game slot in another session means a packaged binary
+# or staged export under this tree may currently be executing; deletion is
+# refused instead of racing it. The owning run passes its own token (T-88).
+if ($Apply) { Assert-BzmagNoForeignOwner $RepoRoot }
 
 if (-not (Test-Path -LiteralPath $releasesRoot -PathType Container)) {
     Write-Output "No build/releases directory at $releasesRoot; nothing to do."
@@ -103,6 +109,13 @@ function Get-FolderSizeMb([string] $Path) {
 }
 
 $totalMb = 0.0
+$livePaths = @()
+$liveTools = @()
+if ($Apply) {
+    $livePaths = @(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Path } catch {} } | Where-Object { $_ })
+    $liveTools = @(Get-CimInstance Win32_Process -Filter "Name LIKE 'Godot%' OR Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction SilentlyContinue |
+        ForEach-Object CommandLine | Where-Object { $_ })
+}
 Write-Output ("build/releases: {0} folder(s), keep>={1}, apply={2}" -f $candidates.Count, $Keep, [bool]$Apply)
 foreach ($entry in $kept) {
     Write-Output ("  KEEP   {0}  ({1})" -f $entry.Name, $entry.Reason)
@@ -110,6 +123,12 @@ foreach ($entry in $kept) {
 
 $failures = 0
 foreach ($folder in $removable) {
+    $prefix = $folder.FullName + [IO.Path]::DirectorySeparatorChar
+    if (@($livePaths | Where-Object { $_.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }).Count -or
+        @($liveTools | Where-Object { $_.IndexOf($prefix, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count) {
+        Write-Output ("  IN USE {0}" -f $folder.Name)
+        continue
+    }
     $sizeMb = Get-FolderSizeMb $folder.FullName
     $totalMb += $sizeMb
     if (-not $Apply) {
