@@ -30,3 +30,6 @@
 .saipen/recovery/board-terminal.json
 .saipen/recovery/legacy-staged-swept
 .saipen/snapshots/
+
+# ZAICODE session scratch (quality challenges, never product source).
+/.zaicode/
