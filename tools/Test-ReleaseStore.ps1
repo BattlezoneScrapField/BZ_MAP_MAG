@@ -112,6 +112,12 @@ Check ((Get-Sha $toolA) -eq $toolSha -and (Get-Sha $toolB) -eq $toolSha) 'both h
 Check ((Get-Item -LiteralPath $blobExe).IsReadOnly) 'the deduplicated blob is read-only'
 Check ([BzFileIdentityTest]::Id($exeA) -eq [BzFileIdentityTest]::Id($exeB)) 'both executable names share one file identity'
 Check ([BzFileIdentityTest]::Id($exeA) -eq [BzFileIdentityTest]::Id($blobExe)) 'the executable names are links to the blob'
+# Mutation through any linked name must be refused by the shared file object, not
+# merely by the name that happens to be inspected.
+$mutationRefused = $false
+try { [IO.File]::WriteAllText($exeB, 'mutated-through-link') } catch { $mutationRefused = $true }
+Check $mutationRefused 'a write through a linked release name is refused'
+Check ((Get-Sha $blobExe) -eq $exeSha -and (Get-Sha $exeA) -eq $exeSha) 'a refused write leaves the blob and its links byte-identical'
 
 # 4. A repeated run is a no-op.
 $repeatOutput = (& (Join-Path $PSScriptRoot 'Optimize-ReleaseStore.ps1') -RepoRoot $repo -Apply 2>&1) -join "`n"
@@ -125,6 +131,9 @@ try { & (Join-Path $PSScriptRoot 'Optimize-ReleaseStore.ps1') -RepoRoot $repo -A
 Check ($corruptRefusal -like 'CORRUPT_BLOB:*') 'a corrupt blob is refused'
 [IO.File]::WriteAllText($blobExe, 'shared-exe-bytes', [Text.Encoding]::UTF8)
 Check ((Get-Sha $blobExe) -eq $exeSha) 'the corrupt blob fixture is restored'
+# Restore the immutability contract of the fixture as well: leaving it writable
+# here would mask the very property the later failed-swap assertions prove.
+(Get-Item -LiteralPath $blobExe).IsReadOnly = $true
 
 # 6. A reparse point is ignored and cannot redirect the store.
 $outside = Join-Path $dir 'outside'
@@ -148,6 +157,14 @@ try {
     Check ($activeOutput -like '*skipped=1*') 'an active executable is skipped by dedupe'
 } finally { $activeHandle.Dispose() }
 Check ((Get-Sha (Join-Path $relC 'BZ_MAP_MAG.exe')) -eq $exeSha) 'the active executable keeps its exact bytes'
+# A failed swap must never leave accepted history writable. The replacement temp
+# link is the SAME file object as the blob, so clearing its ReadOnly attribute -
+# the pre-fix behaviour - would make the blob and every artifact already linked
+# to it writable, permanently, because the error path only restored the
+# duplicate's own object.
+Check ((Get-Item -LiteralPath $blobExe).IsReadOnly) 'a failed dedupe leaves the blob read-only'
+Check ((Get-Item -LiteralPath $exeA).IsReadOnly -and (Get-Item -LiteralPath $exeB).IsReadOnly) 'a failed dedupe leaves every existing link read-only'
+Check ((Get-Item -LiteralPath (Join-Path $relC 'BZ_MAP_MAG.exe')).IsReadOnly) 'a skipped duplicate is left read-only'
 
 # 7. Cleanup keeps the blob store and only deletes release folders.
 $cleanOutput = ''

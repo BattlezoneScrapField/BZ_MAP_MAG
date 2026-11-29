@@ -1760,3 +1760,29 @@ same artifact and the same run. T-81 (night shift 3 reliability) had no file cha
 was refused earlier for the same reason; with this committed run covering `t81-focus-loss` (20.7 s,
 `FAILURES: 0`), `t81-open-cancel` (24.1 s, `FAILURES: 0`), `t81-wire-progressive`, `t81-asset-truth`
 and the real TileTexture witness, it is closed against this evidence too.
+
+### T-92 follow-up — hardlink immutability (C3) confirmed and fixed (2026-11-29)
+
+**The concern was real.** `tools/Optimize-ReleaseStore.ps1` swapped a duplicate
+onto its blob with `[IO.File]::Replace`, which refuses a read-only source. It
+therefore cleared `ReadOnly` on a staging hardlink — one and the same file object
+as the blob — so the blob and every artifact already linked to it became writable
+for the length of the swap, and permanently when the swap failed: the error path
+restored only the duplicate's own object.
+
+**RED.** With the pre-fix script, `tools/Test-ReleaseStore.ps1` reports
+`FAIL: a failed dedupe leaves the blob read-only` and `FAIL: a failed dedupe
+leaves every existing link read-only` (`FAILURES: 2`), using a duplicate held open
+without delete sharing.
+
+**GREEN.** The duplicate's own entry is deleted and the hardlink is then created
+at its final name, so no staging link exists and no cleanup path can touch the
+shared attribute; a failure restores the bytes from the blob and re-verifies the
+SHA-256. `tools/Test-ReleaseStore.ps1` now returns `FAILURES: 0` with added
+controls: a failed dedupe leaves the blob and every existing link read-only, a
+skipped duplicate is left read-only, and a write through a linked release name is
+refused while the blob and its links stay byte-identical. `Test-BuildPublication`
+stays `FAILURES: 0` and the real store is unchanged (the tool was not applied to
+it, so no bytes moved). The read-only attribute is still not cryptographic
+immutability: the store's guarantee remains byte re-verification on every link
+plus the oracle above, and `Clean-Releases` still never touches `.blobs`.

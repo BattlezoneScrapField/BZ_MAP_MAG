@@ -130,7 +130,6 @@ foreach ($group in $groups) {
             $linked++
             continue
         }
-        $tempLink = $dup.Path + '.dedupe-' + [guid]::NewGuid().ToString('N')
         try {
             if (-not $blobReady) {
                 $null = New-Item -ItemType HardLink -Path $blobPath -Target $canonical.Path -Force
@@ -139,21 +138,50 @@ foreach ($group in $groups) {
                 (Get-Item -LiteralPath $blobPath).IsReadOnly = $true
                 $blobReady = $true
             }
-            $null = New-Item -ItemType HardLink -Path $tempLink -Target $blobPath -Force
-            $tempItem = Get-Item -LiteralPath $tempLink -Force
-            if ($tempItem.IsReadOnly) { $tempItem.IsReadOnly = $false }
+            # Already this same file object as the blob: nothing to move, and
+            # touching its attributes would touch the blob's and every other
+            # link's. Only confirm the immutability contract.
+            if ([BzFileIdentity]::Identity($dup.Path) -eq [BzFileIdentity]::Identity($blobPath)) {
+                $linkedItem = Get-Item -LiteralPath $dup.Path -Force
+                if (-not $linkedItem.IsReadOnly) { $linkedItem.IsReadOnly = $true }
+                $linked++
+                continue
+            }
+            # A hardlink and its target are ONE file object, so its attributes
+            # are shared: clearing ReadOnly on a staging link (which is how
+            # File.Replace is made to accept a read-only source) would make the
+            # blob and every already-linked artifact writable for the length of
+            # the swap, and permanently if the swap then failed. Delete the
+            # duplicate's own entry first, then link the final name straight to
+            # the blob. No staging link exists, so no cleanup path can touch the
+            # shared attribute either.
             $targetItem = Get-Item -LiteralPath $dup.Path -Force
             if ($targetItem.IsReadOnly) { $targetItem.IsReadOnly = $false }
-            [IO.File]::Replace($tempLink, $dup.Path, [NullString]::Value)
+            [IO.File]::Delete($dup.Path)
+            $null = New-Item -ItemType HardLink -Path $dup.Path -Target $blobPath -Force
             $after = (Get-FileHash -LiteralPath $dup.Path -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($after -ne $sha) { throw "post-link hash $after != $sha" }
-            (Get-Item -LiteralPath $dup.Path).IsReadOnly = $true
+            $linkedItem = Get-Item -LiteralPath $dup.Path -Force
+            if (-not $linkedItem.IsReadOnly) { $linkedItem.IsReadOnly = $true }
             $reclaimed += $dup.Bytes
             $linked++
         } catch {
             Write-Warning ("Could not dedupe {0}: {1}" -f $dup.Path, $_.Exception.Message)
-            if (Test-Path -LiteralPath $tempLink) { Remove-Item -LiteralPath $tempLink -Force -ErrorAction SilentlyContinue }
-            try { if (Test-Path -LiteralPath $dup.Path -PathType Leaf) { (Get-Item -LiteralPath $dup.Path).IsReadOnly = $true } } catch {}
+            # The entry may be gone because the delete succeeded and the link did
+            # not. The blob holds the identical bytes, so restore them and prove
+            # the hash. The blob itself is never modified.
+            try {
+                if (-not (Test-Path -LiteralPath $dup.Path -PathType Leaf) -and (Test-Path -LiteralPath $blobPath -PathType Leaf)) {
+                    Copy-Item -LiteralPath $blobPath -Destination $dup.Path -Force
+                    if ((Get-FileHash -LiteralPath $dup.Path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha) {
+                        throw 'restored duplicate does not match the blob hash'
+                    }
+                }
+                if (Test-Path -LiteralPath $dup.Path -PathType Leaf) {
+                    $restored = Get-Item -LiteralPath $dup.Path -Force
+                    if (-not $restored.IsReadOnly) { $restored.IsReadOnly = $true }
+                }
+            } catch {}
             $skipped++
         }
     }
