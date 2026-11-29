@@ -1727,7 +1727,7 @@ and no game process was touched, so native MISSION/RUN verification is not claim
 
 **Decision that unblocked the ticket.** The recorded blocker named a historical PID 7336. The live
 machine-wide slot was re-discovered instead of trusting that observation: no `battlezone2.exe`
-process and no `C:\ProgramData\BZ_MAP_MAGzmag-acceptance-game-slot.lock` record existed at
+process and no `C:/ProgramData/BZ_MAP_MAG/bzmag-acceptance-game-slot.lock` record existed at
 check time. The earlier blocked attempt was explained, not ignored: the three Battlezone sessions
 visible at 20:49-20:53 were VRV-client launches (`stnaturalbzcc.bzn`, `vrv_new_blank.bzn`,
 `VRV_T1058_*.cfg`, `@rootdir` resource roots) from outside this repository's suite, and they had
