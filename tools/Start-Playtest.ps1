@@ -409,13 +409,18 @@ $scriptMode = if ($WithoutMissionScript) { '/noscript' } else { '' }
 $arguments = "/win /nointro /binarymesh 0 /config bzmag.cfg /logconsole $mode $scriptMode `"$missionName`""
 $profile = Join-Path ([Environment]::GetFolderPath('MyDocuments')) "My Games/Battlezone Combat Commander/$script:PlaytestProfileName"
 Acquire-BzmagPlaytestProfileLock $profile $repoRootPath $run
+# Exclusive launch window: two delegated siblings inheriting one slot cannot
+# both create a game process. The gate is released when the PID is recorded.
+$null = Enter-BzmagGameLaunchGate $script:GameSlotHandle
 $gameProcess = Start-Process -FilePath (Join-Path $clone 'battlezone2.exe') -WorkingDirectory $clone -ArgumentList $arguments -WindowStyle Normal -PassThru
 $gameStartUtc = ''
 try { $gameStartUtc = $gameProcess.StartTime.ToFileTimeUtc().ToString() } catch {}
 $gameStartIso = ''
 try { $gameStartIso = $gameProcess.StartTime.ToUniversalTime().ToString('o') } catch {}
 Update-BzmagPlaytestProfileLock $gameProcess.Id $gameStartUtc $repoRootPath $run
-Set-BzmagGameSlotGame $script:GameSlotHandle $gameProcess.Id $gameStartIso
+if (-not (Set-BzmagGameSlotGame $script:GameSlotHandle $gameProcess.Id $gameStartIso)) {
+    throw "COULD_NOT_RECORD_GAME: Battlezone started (PID $($gameProcess.Id)) but the machine-wide slot record could not name it. Close that game before the next launch."
+}
 try {
     $script:OwnedRunRecord = New-BzmagRunRecord $repoRootPath $run $gameProcess
 } catch {

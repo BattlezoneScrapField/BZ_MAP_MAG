@@ -19,6 +19,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Run-Ownership.ps1')
 . (Join-Path $PSScriptRoot 'Playtest-Assets.ps1')
 . (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1')
+. (Join-Path $PSScriptRoot 'Publication.ps1')
 
 $repo = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
 $app = Join-Path $repo 'app'
@@ -38,6 +39,25 @@ function Get-OptionalFileSha256([string] $Path) {
         return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
     }
     return ''
+}
+
+# PeakWorkingSet64 is only readable while the process object is alive; after
+# exit it is empty on this host. Poll while waiting so the reported peak is a
+# measurement rather than a zero placeholder.
+function Wait-BzmagStageExit($Process, [int] $TimeoutMs, [ref] $PeakBytes) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $Process.WaitForExit(250)) {
+        try {
+            $sample = [long]$Process.PeakWorkingSet64
+            if ($sample -gt $PeakBytes.Value) { $PeakBytes.Value = $sample }
+        } catch {}
+        if ($clock.ElapsedMilliseconds -ge $TimeoutMs) { return $false }
+    }
+    try {
+        $sample = [long]$Process.PeakWorkingSet64
+        if ($sample -gt $PeakBytes.Value) { $PeakBytes.Value = $sample }
+    } catch {}
+    return $true
 }
 
 function Get-GitStateInfo([string] $RepoRoot) {
@@ -72,7 +92,9 @@ $artifact = [ordered]@{
     present = $false
     schema = ''
     buildRevision = ''
+    sourceRevision = ''
     sourceDigest = ''
+    artifactDigest = ''
     pckSha256 = ''
     exeSha256 = ''
     helpersDigest = ''
@@ -87,7 +109,9 @@ if (Test-Path -LiteralPath $rootManifest -PathType Leaf) {
         $artifact.present = $true
         $artifact.schema = [string]$am.schema
         $artifact.buildRevision = [string]$am.buildRevision
+        $artifact.sourceRevision = [string]$am.sourceRevision
         $artifact.sourceDigest = [string]$am.sourceDigest
+        if ($am.PSObject.Properties.Name -contains 'artifactDigest') { $artifact.artifactDigest = [string]$am.artifactDigest }
         $artifact.pckSha256 = [string]$am.pckSha256
         $artifact.exeSha256 = [string]$am.exeSha256
         $artifact.helpersDigest = [string]$am.helpersDigest
@@ -101,6 +125,10 @@ if (Test-Path -LiteralPath $rootManifest -PathType Leaf) {
             $artifact.pckSha256 -and ($artifact.pckSha256 -eq $livePck) -and
             $artifact.exeSha256 -and ($artifact.exeSha256 -eq $liveExe) -and
             $artifact.helpersDigest -and ($artifact.helpersDigest -eq $helperProv.Digest)
+        if ($artifact.artifactDigest) {
+            $artifact.verified = $artifact.verified -and
+                ([string]$artifact.artifactDigest -eq (Get-BzmagArtifactDigest $artifact.pckSha256 $artifact.exeSha256 $artifact.helpersDigest))
+        }
     } catch {
         $artifact.verified = $false
     }
@@ -139,7 +167,9 @@ function Add-StageResult(
     [string] $Command,
     [double] $DurationSec,
     [string] $LogPath,
-    [string] $Reason = ''
+    [string] $Reason = '',
+    [double] $CpuSec = 0,
+    [long] $PeakWorkingSetBytes = 0
 ) {
     $sha = Get-OptionalFileSha256 $LogPath
     $entry = [ordered]@{
@@ -149,6 +179,8 @@ function Add-StageResult(
         exitCode = $ExitCode
         command = $Command
         durationSec = [Math]::Round($DurationSec, 2)
+        cpuSec = [Math]::Round($CpuSec, 2)
+        peakWorkingSetMB = [Math]::Round($PeakWorkingSetBytes / 1MB, 1)
         logPath = $LogPath
         logSha256 = $sha
         reason = $Reason
@@ -178,13 +210,16 @@ function Invoke-GodotScriptStage(
     $argLine = "$mode --path `"$app`" --log-file `"$logFile`" --script $ScriptRes -- $quotedArgs"
     $cmdDisplay = "`"$Godot`" $argLine"
     $sw = [Diagnostics.Stopwatch]::StartNew()
+    $peakBytes = 0L
     $proc = Start-Process -FilePath $Godot -ArgumentList $argLine -WindowStyle Hidden -PassThru
-    $timedOut = -not $proc.WaitForExit($TimeoutMs)
+    $timedOut = -not (Wait-BzmagStageExit $proc $TimeoutMs ([ref]$peakBytes))
     if ($timedOut) {
         $proc.Kill()
         $null = $proc.WaitForExit(10000)
     }
     $sw.Stop()
+    $cpuSec = 0.0
+    try { $cpuSec = $proc.TotalProcessorTime.TotalSeconds } catch {}
     $lines = if (Test-Path -LiteralPath $logFile -PathType Leaf) { @(Get-Content -LiteralPath $logFile) } else { @() }
     $hasScriptErr = (@($lines -match 'SCRIPT ERROR')).Count -gt 0
     $hasEngineErr = if ($AllowExpectedEngineError) { $false } else { (@($lines -match '^ERROR:')).Count -gt 0 }
@@ -196,7 +231,7 @@ function Invoke-GodotScriptStage(
             $failLines = @($lines | Where-Object { $_ -match '^FAIL:|SCRIPT ERROR|^ERROR:|FAILURES:' } | Select-Object -First 4) -join ' | '
             if ($failLines) { $failLines } else { "ExitCode=$($proc.ExitCode)" }
         }
-    Add-StageResult $Name $StageLevel $(if ($ok) { 'PASS' } else { 'FAIL' }) $(if ($timedOut) { 124 } else { $proc.ExitCode }) $cmdDisplay $sw.Elapsed.TotalSeconds $logFile $reason
+    Add-StageResult $Name $StageLevel $(if ($ok) { 'PASS' } else { 'FAIL' }) $(if ($timedOut) { 124 } else { $proc.ExitCode }) $cmdDisplay $sw.Elapsed.TotalSeconds $logFile $reason $cpuSec $peakBytes
 }
 
 function Quote-PsNativeArgument([string] $Value) {
@@ -238,11 +273,12 @@ function Invoke-PsScriptStage(
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $proc = [Diagnostics.Process]::new()
     $proc.StartInfo = $psi
+    $peakBytes = 0L
     $null = $proc.Start()
     $childPid = $proc.Id
     $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
     $stderrTask = $proc.StandardError.ReadToEndAsync()
-    $timedOut = -not $proc.WaitForExit($StageTimeoutMs)
+    $timedOut = -not (Wait-BzmagStageExit $proc $StageTimeoutMs ([ref]$peakBytes))
     if ($timedOut) {
         # Owned child only: never kill unrelated PowerShell/Steam/Game processes.
         # The .NET Process handle proves identity (PID + start time are bound by
@@ -260,6 +296,8 @@ function Invoke-PsScriptStage(
         $null = $proc.WaitForExit()
     }
     $exitCode = if ($timedOut) { 124 } else { $proc.ExitCode }
+    $cpuSec = 0.0
+    try { $cpuSec = $proc.TotalProcessorTime.TotalSeconds } catch {}
     [IO.File]::WriteAllText($outFile, $stdoutTask.GetAwaiter().GetResult(), [Text.Encoding]::UTF8)
     [IO.File]::WriteAllText($errFile, $stderrTask.GetAwaiter().GetResult(), [Text.Encoding]::UTF8)
     $proc.Dispose()
@@ -280,7 +318,7 @@ function Invoke-PsScriptStage(
     } else {
         ($textLines | Select-Object -Last 4) -join ' | '
     }
-    Add-StageResult $Name $StageLevel $(if ($timedOut) { 'TIMEOUT' } elseif ($ok) { 'PASS' } else { 'FAIL' }) $exitCode $cmdDisplay $sw.Elapsed.TotalSeconds $logFile $reason
+    Add-StageResult $Name $StageLevel $(if ($timedOut) { 'TIMEOUT' } elseif ($ok) { 'PASS' } else { 'FAIL' }) $exitCode $cmdDisplay $sw.Elapsed.TotalSeconds $logFile $reason $cpuSec $peakBytes
 }
 
 $useGpuEffective = [bool]$WithGpu -or ($Level -in 'GUI','PERFORMANCE','RELEASE')
@@ -435,15 +473,19 @@ if ($runBuild) {
         }
         $man = Get-Content -LiteralPath $rootMan -Raw -Encoding UTF8 | ConvertFrom-Json
         $rel = Get-Content -LiteralPath $rootRel -Raw -Encoding UTF8 | ConvertFrom-Json
-        $livePck = Get-OptionalFileSha256 $rootPck
-        $liveExe = Get-OptionalFileSha256 $rootExe
-        if ($man.schema -notin 'bzmag.build-manifest/3','bzmag.build-manifest/4') { throw "Unexpected manifest schema: $($man.schema)" }
+        if ($man.schema -notin @('bzmag.build-manifest/3', 'bzmag.build-manifest/4', 'bzmag.build-manifest/5')) { throw "Unexpected manifest schema: $($man.schema)" }
         if ($man.sourceDigest -ne $srcDigest) { throw "Stale BZ_MAP_MAG.pck: manifest sourceDigest $($man.sourceDigest) != live $srcDigest" }
         if ($man.helpersDigest -ne $helperProv.Digest) { throw "Stale helpersDigest: manifest $($man.helpersDigest) != live $($helperProv.Digest)" }
-        if ($man.pckSha256 -ne $livePck) { throw "PCK SHA-256 mismatch" }
-        if ($man.exeSha256 -ne $liveExe) { throw "EXE SHA-256 mismatch" }
-        if ($rel.buildRevision -ne $man.buildRevision -or $rel.pckSha256 -ne $livePck) { throw "Release pointer mismatch vs manifest" }
-        $bNotes.Add("Manifest v3 & release pointer verified: buildRevision=$($man.buildRevision)")
+        # Verify the complete publication graph, not only the root files: the
+        # pointer, the immutable release directory, its manifest, and every
+        # packaged helper byte. A root PCK that differs from the referenced
+        # release directory is exactly the artifact-identity collision the old
+        # source-only buildRevision allowed (T-91).
+        $graphProblems = @(Test-BzmagPublicationGraph $repo)
+        if ($graphProblems.Count -gt 0) {
+            throw ("Publication graph invalid: " + ($graphProblems -join '; '))
+        }
+        $bNotes.Add("Publication graph verified: buildRevision=$($man.buildRevision) releaseDir=$($rel.releaseDir) artifactDigest=$($man.artifactDigest)")
 
         $smokeLog = Join-Path $runRoot 'build-smoke.log'
         $smoke = Start-Process -FilePath $rootExe -ArgumentList "--headless --log-file `"$smokeLog`" --quit" -WorkingDirectory $repo -WindowStyle Hidden -PassThru

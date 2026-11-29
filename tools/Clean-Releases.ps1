@@ -49,13 +49,15 @@ $evidencePath = Join-Path $RepoRoot 'docs/EVIDENCE.md'
 $pointerPath = Join-Path $RepoRoot 'BZ_MAP_MAG.release.json'
 
 # A live acceptance run or game slot in another session means a packaged binary
-# or staged export under this tree may currently be executing; deletion is
-# refused instead of racing it. The owning run passes its own token (T-88).
-if ($Apply) { Assert-BzmagNoForeignOwner $RepoRoot }
-
+# or staged export under this tree may currently be executing. The cleanup
+# reserves both locks for the whole destructive operation instead of probing
+# once; the owning run passes its own token (T-88, T-91).
+$cleanupOwnership = $null
+if ($Apply) { $cleanupOwnership = Enter-BzmagCleanupOwnership $RepoRoot }
+try {
 if (-not (Test-Path -LiteralPath $releasesRoot -PathType Container)) {
     Write-Output "No build/releases directory at $releasesRoot; nothing to do."
-    exit 0
+    return
 }
 
 $resolvedReleases = (Resolve-Path -LiteralPath $releasesRoot).Path
@@ -85,7 +87,7 @@ if (Test-Path -LiteralPath $pointerPath -PathType Leaf) {
 }
 
 $candidates = @(Get-ChildItem -LiteralPath $resolvedReleases -Directory -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -notlike '.stage-*' } |
+    Where-Object { $_.Name -notlike '.*' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
     Sort-Object -Property LastWriteTimeUtc -Descending)
 
 $kept = @()
@@ -146,5 +148,7 @@ foreach ($folder in $removable) {
 
 Write-Output ("Total {0}: {1} MB across {2} folder(s); failures={3}." -f
     $(if ($Apply) { 'removed' } else { 'planned' }), $totalMb, $removable.Count, $failures)
-if ($Apply -and $failures -gt 0) { exit 1 }
-exit 0
+if ($Apply -and $failures -gt 0) { throw ("Clean-Releases removed no folder for $failures item(s); see the FAILED lines above.") }
+} finally {
+    Exit-BzmagCleanupOwnership $cleanupOwnership
+}

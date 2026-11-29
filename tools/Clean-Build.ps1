@@ -15,6 +15,14 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Run-Ownership.ps1')
 . (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1')
 $repo = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
+
+# Reserve ownership for the whole destructive operation, not just a probe: a
+# new acceptance run or build must not acquire the checkout between the check
+# and the first deletion (T-91). The owning run's token lets its own calls
+# proceed without re-acquiring.
+$cleanupOwnership = $null
+if ($Apply) { $cleanupOwnership = Enter-BzmagCleanupOwnership $repo }
+try {
 $root = Join-Path $repo 'build'
 if (-not (Test-Path -LiteralPath $root -PathType Container)) { return }
 $build = Get-Item -LiteralPath $root -Force
@@ -25,7 +33,6 @@ if ($build.FullName -ne $root -or ($build.Attributes -band [IO.FileAttributes]::
 # A cleanup command from another session must not delete a run that owns this
 # checkout or the game slot. The owning run passes its token through the
 # environment, so its own internal Clean-Build calls remain allowed (T-88).
-if ($Apply) { Assert-BzmagNoForeignOwner $repo }
 
 function Get-BuildTree([string] $Directory) {
     $folders = [System.Collections.Generic.Stack[string]]::new()
@@ -97,3 +104,6 @@ foreach ($folder in $expired) {
     [pscustomobject]@{ Artifact = $folder.Name; MiB = [Math]::Round($bytes / 1MB, 2); Present = Test-Path -LiteralPath $folder.FullName }
 }
 if ($Apply) { Write-Host ('Removed {0:N2} MiB of generated files.' -f ($removedBytes / 1MB)) }
+} finally {
+    Exit-BzmagCleanupOwnership $cleanupOwnership
+}

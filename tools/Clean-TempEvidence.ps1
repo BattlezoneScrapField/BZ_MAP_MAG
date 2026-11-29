@@ -9,7 +9,9 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Run-Ownership.ps1')
 . (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1')
 $workspace = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
-if ($Apply) { Assert-BzmagNoForeignOwner $workspace }
+$cleanupOwnership = $null
+if ($Apply) { $cleanupOwnership = Enter-BzmagCleanupOwnership $workspace }
+try {
 $parent = Get-Item -LiteralPath $TempRoot -Force -ErrorAction SilentlyContinue
 if (-not $parent -or -not $parent.PSIsContainer) { return }
 if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Temp evidence root must be a local directory.' }
@@ -122,3 +124,6 @@ foreach ($group in $owned | Group-Object Group) {
     }
 }
 if ($Apply) { Write-Host ("Removed {0} folder(s), freed {1:N2} MiB." -f $removed, ($bytes / 1MB)) }
+} finally {
+    Exit-BzmagCleanupOwnership $cleanupOwnership
+}

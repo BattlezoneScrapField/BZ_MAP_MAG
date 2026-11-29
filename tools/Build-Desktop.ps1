@@ -4,13 +4,17 @@ param(
     [string] $WindowsReleaseTemplate,
     [switch] $ToRoot,
     [switch] $RequireClean,
-    [switch] $SimulatePublishFailure
+    [switch] $SimulatePublishFailure,
+    [int] $SimulatePublishFailureAt = 0
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Playtest-Assets.ps1')
+. (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1')
+. (Join-Path $PSScriptRoot 'Publication.ps1')
 $repo = Split-Path -Parent $PSScriptRoot
 $app = Join-Path $repo 'app'
+$runtimeHelpers = @('Start-Playtest.ps1','Playtest-Assets.ps1','Run-Ownership.ps1','Acceptance-Lock.ps1','Find-Bzcc.ps1','New-FlatTerrainSnapshot.ps1','Publication.ps1')
 if (-not $WindowsReleaseTemplate) {
     $candidate = Join-Path $env:APPDATA 'Godot\export_templates\4.7.2.stable\windows_release_x86_64.exe'
     if (Test-Path -LiteralPath $candidate -PathType Leaf) {
@@ -31,6 +35,14 @@ if (-not $WindowsReleaseTemplate) {
         }
     }
 }
+
+# A standalone build owns the checkout for its whole lifetime: it shares the
+# Godot import cache, writes build/desktop-* staging and publishes root files
+# that an acceptance run may be verifying. The lock also protects the staging
+# directory from a sibling Clean-Build. A build started by an already-authorized
+# parent reuses the inherited token instead of deadlocking on its own lock.
+$buildOwnership = Enter-BzmagBuildOwnership $repo
+try {
 $stage = (New-Item -ItemType Directory -Path (Join-Path $repo ('build/desktop-' + [guid]::NewGuid().ToString('N'))) -Force).FullName
 $pack = Join-Path $stage 'BZ_MAP_MAG.pck'
 $stageExe = Join-Path $stage 'BZ_MAP_MAG.exe'
@@ -103,18 +115,23 @@ $impDigest = Get-BzmagImportDigest $app
 $helperProv = Get-BzmagHelperProvenance $repo
 $pckHash = (Get-FileHash -LiteralPath $pack -Algorithm SHA256).Hash.ToLowerInvariant()
 $exeHash = (Get-FileHash -LiteralPath $stageExe -Algorithm SHA256).Hash.ToLowerInvariant()
+$artifactDigest = Get-BzmagArtifactDigest $pckHash $exeHash $helperProv.Digest
 $stateTag = if ($gitDirty) { 'dirty-' + $dirtyFingerprint.Substring(0, 8) } else { 'clean' }
-$buildRev = "$gitShort-$($srcDigest.Substring(0, 12))-$stateTag"
+$buildRev = Get-BzmagPublicationRevision $gitShort $srcDigest $stateTag $artifactDigest
 $builtAtUtc = [DateTime]::UtcNow.ToString('o')
 $manifest = [ordered]@{
-    schema = 'bzmag.build-manifest/4'
+    schema = 'bzmag.build-manifest/5'
     buildRevision = $buildRev
+    publicationId = $buildRev
+    sourceRevision = $gitHead
     sourceDigest = $srcDigest
+    artifactDigest = $artifactDigest
     importDigest = $impDigest
     helpersDigest = $helperProv.Digest
     helpers = $helperProv.Helpers
     schemas = [ordered]@{
-        manifest = 'bzmag.build-manifest/4'
+        manifest = 'bzmag.build-manifest/5'
+        releasePointer = 'bzmag.release-pointer/2'
         compatibility = 'bzmag.compatibility-result/1'
         project = 1
     }
@@ -125,12 +142,12 @@ $manifest = [ordered]@{
     gitDirtyCount = $dirtyRaw.Count
     dirtyFingerprint = $dirtyFingerprint
     godotVersion = $godotVer
-    # Source identity (sourceDigest), build environment identity (this block)
-    # and artifact byte identity (pckSha256/exeSha256) are separate facts.
-    # Godot re-imports two embedded .scn resources with new node_ids, so the PCK
-    # bytes depend on the import cache even for identical source; never move a
-    # pckSha256 between two different builds, and never treat equal source as
-    # equal artifact.
+    # Source identity (sourceDigest), build environment identity (this block),
+    # artifact byte identity (artifactDigest/pckSha256/exeSha256) and publication
+    # identity (buildRevision) are separate facts. Godot re-imports two embedded
+    # .scn resources with new node_ids, so the PCK bytes depend on the import
+    # cache even for identical source; never move a pckSha256 between two builds,
+    # and never treat equal source as equal artifact.
     buildEnvironment = [ordered]@{
         godotVersion = $godotVer
         godotExecutableSha256 = $godotExeHash
@@ -153,116 +170,72 @@ if ($smokeProc.ExitCode -ne 0) {
 }
 
 if ($ToRoot) {
-    # Stage an immutable versioned release directory before publishing root pointers
     $releasesRoot = (New-Item -ItemType Directory -Path (Join-Path $repo 'build/releases') -Force).FullName
-    $releaseDir = Join-Path $releasesRoot $buildRev
-    if (-not $SimulatePublishFailure -and -not (Test-Path -LiteralPath $releaseDir -PathType Container)) {
-        $relTemp = Join-Path $releasesRoot ('.stage-' + [guid]::NewGuid().ToString('N'))
-        $null = New-Item -ItemType Directory -Path $relTemp -Force
-        try {
-            Copy-Item -LiteralPath $pack -Destination (Join-Path $relTemp 'BZ_MAP_MAG.pck') -Force
-            Copy-Item -LiteralPath $stageExe -Destination (Join-Path $relTemp 'BZ_MAP_MAG.exe') -Force
-            Copy-Item -LiteralPath $manifestPath -Destination (Join-Path $relTemp 'BZ_MAP_MAG.manifest.json') -Force
-            $relTools = (New-Item -ItemType Directory -Path (Join-Path $relTemp 'tools') -Force).FullName
-            foreach ($name in 'Start-Playtest.ps1','Playtest-Assets.ps1','Run-Ownership.ps1','Acceptance-Lock.ps1','Find-Bzcc.ps1','New-FlatTerrainSnapshot.ps1') {
-                Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $relTools -Force
+    $immutableFiles = [ordered]@{
+        'BZ_MAP_MAG.pck' = $pack
+        'BZ_MAP_MAG.exe' = $stageExe
+    }
+    foreach ($name in $runtimeHelpers) {
+        $source = Join-Path $PSScriptRoot $name
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing runtime helper $source; a release must carry the launcher tool set." }
+        $immutableFiles["tools/$name"] = $source
+    }
+    $meshPreview = Join-Path $repo 'build/object-preview/mesh-preview.exe'
+    if (Test-Path -LiteralPath $meshPreview -PathType Leaf) {
+        $immutableFiles['tools/mesh-preview.exe'] = $meshPreview
+    }
+    $metadataFiles = @{ 'BZ_MAP_MAG.manifest.json' = $manifestPath }
+    $publication = Publish-BzmagReleaseDirectory -ReleasesRoot $releasesRoot -BuildRevision $buildRev -Files $immutableFiles -MetadataFiles $metadataFiles
+    if ($publication.Reused) {
+        # Identical artifact payloads are reusable, but only when the immutable
+        # directory's own manifest describes the same identity. builtAtUtc may
+        # differ because it is provenance, not identity.
+        $publishedManifest = Get-Content -LiteralPath (Join-Path $publication.ReleaseDir 'BZ_MAP_MAG.manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($field in @('buildRevision', 'sourceDigest', 'helpersDigest', 'pckSha256', 'exeSha256')) {
+            if ([string]$publishedManifest.$field -ne [string]$manifest.$field) {
+                throw ("IMMUTABLE_RELEASE_CONFLICT: {0} manifest $field does not match this build." -f $publication.ReleaseDir)
             }
-            $meshPreview = Join-Path $repo 'build/object-preview/mesh-preview.exe'
-            if (Test-Path -LiteralPath $meshPreview -PathType Leaf) {
-                Copy-Item -LiteralPath $meshPreview -Destination $relTools -Force
-            }
-            Move-Item -LiteralPath $relTemp -Destination $releaseDir
-        } catch {
-            Remove-Item -LiteralPath $relTemp -Recurse -Force -ErrorAction SilentlyContinue
-            throw
+        }
+        if ($publishedManifest.PSObject.Properties.Name -contains 'artifactDigest' -and [string]$publishedManifest.artifactDigest -and
+            [string]$publishedManifest.artifactDigest -ne $artifactDigest) {
+            throw ("IMMUTABLE_RELEASE_CONFLICT: {0} manifest artifactDigest does not match this build." -f $publication.ReleaseDir)
         }
     }
     $releasePointerPath = Join-Path $stage 'BZ_MAP_MAG.release.json'
     $releasePointer = [ordered]@{
-        schema = 'bzmag.release-pointer/1'
+        schema = 'bzmag.release-pointer/2'
         buildRevision = $buildRev
+        publicationId = $buildRev
         releaseDir = "build/releases/$buildRev"
+        artifactDigest = $artifactDigest
         pckSha256 = $pckHash
         exeSha256 = $exeHash
+        sourceRevision = $gitHead
         sourceDigest = $srcDigest
         helpersDigest = $helperProv.Digest
+        manifestSha256 = (Get-BzmagSha256 $manifestPath)
         publishedAtUtc = $builtAtUtc
     }
     [IO.File]::WriteAllText($releasePointerPath, ($releasePointer | ConvertTo-Json -Depth 4), [Text.Encoding]::UTF8)
 
+    # The pointer is published last: a live pointer never names a mixed set.
     $items = @(
-        @{ Name = 'BZ_MAP_MAG.pck'; Staged = $pack; Hash = $pckHash },
-        @{ Name = 'BZ_MAP_MAG.exe'; Staged = $stageExe; Hash = $exeHash },
-        @{ Name = 'BZ_MAP_MAG.manifest.json'; Staged = $manifestPath; Hash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant() },
-        @{ Name = 'BZ_MAP_MAG.release.json'; Staged = $releasePointerPath; Hash = (Get-FileHash -LiteralPath $releasePointerPath -Algorithm SHA256).Hash.ToLowerInvariant() }
+        @{ Name = 'BZ_MAP_MAG.pck'; Staged = $pack; Sha256 = $pckHash },
+        @{ Name = 'BZ_MAP_MAG.exe'; Staged = $stageExe; Sha256 = $exeHash },
+        @{ Name = 'BZ_MAP_MAG.manifest.json'; Staged = $manifestPath; Sha256 = (Get-BzmagSha256 $manifestPath) },
+        @{ Name = 'BZ_MAP_MAG.release.json'; Staged = $releasePointerPath; Sha256 = (Get-BzmagSha256 $releasePointerPath) }
     )
-    $hadExisting = @{}
-    try {
-        foreach ($it in $items) {
-            $newPath = Join-Path $repo ($it.Name + '.new')
-            Copy-Item -LiteralPath $it.Staged -Destination $newPath -Force
-            if ((Get-FileHash -LiteralPath $newPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $it.Hash) {
-                throw "Staged root copy hash mismatch for $($it.Name)."
-            }
-        }
-        foreach ($it in $items) {
-            $livePath = Join-Path $repo $it.Name
-            $bakPath = Join-Path $repo ($it.Name + '.bak')
-            if (Test-Path -LiteralPath $bakPath) { Remove-Item -LiteralPath $bakPath -Force }
-            if (Test-Path -LiteralPath $livePath -PathType Leaf) {
-                Copy-Item -LiteralPath $livePath -Destination $bakPath -Force
-                $hadExisting[$it.Name] = $true
-            } else {
-                $hadExisting[$it.Name] = $false
-            }
-        }
-        $stepIdx = 0
-        foreach ($it in $items) {
-            $stepIdx++
-            if ($SimulatePublishFailure -and $stepIdx -eq 2) {
-                throw 'Simulated root deployment interruption after first file swap.'
-            }
-            $livePath = Join-Path $repo $it.Name
-            $newPath = Join-Path $repo ($it.Name + '.new')
-            if (Test-Path -LiteralPath $livePath) {
-                [IO.File]::Replace($newPath, $livePath, [NullString]::Value)
-            } else {
-                [IO.File]::Move($newPath, $livePath)
-            }
-        }
-        foreach ($it in $items) {
-            $livePath = Join-Path $repo $it.Name
-            if (-not (Test-Path -LiteralPath $livePath -PathType Leaf) -or
-                (Get-FileHash -LiteralPath $livePath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $it.Hash) {
-                throw "Post-publish verification failed for $($it.Name)."
-            }
-        }
-        foreach ($it in $items) {
-            $bakPath = Join-Path $repo ($it.Name + '.bak')
-            if (Test-Path -LiteralPath $bakPath) { Remove-Item -LiteralPath $bakPath -Force -ErrorAction SilentlyContinue }
-        }
-    } catch {
-        $publishErr = $_
-        foreach ($it in $items) {
-            $livePath = Join-Path $repo $it.Name
-            $newPath = Join-Path $repo ($it.Name + '.new')
-            $bakPath = Join-Path $repo ($it.Name + '.bak')
-            if (Test-Path -LiteralPath $newPath) { Remove-Item -LiteralPath $newPath -Force -ErrorAction SilentlyContinue }
-            if ($hadExisting[$it.Name] -and (Test-Path -LiteralPath $bakPath -PathType Leaf)) {
-                Move-Item -LiteralPath $bakPath -Destination $livePath -Force -ErrorAction SilentlyContinue
-            }
-        }
-        throw $publishErr
-    } finally {
-        Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-    }
+    $failureAt = $SimulatePublishFailureAt
+    if ($SimulatePublishFailure -and $failureAt -eq 0) { $failureAt = 2 }
+    $null = Publish-BzmagRootArtifact -RepoRoot $repo -Items $items -BuildRevision $buildRev -SimulateFailureAt $failureAt
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
     Get-Item -LiteralPath (Join-Path $repo 'BZ_MAP_MAG.exe'), (Join-Path $repo 'BZ_MAP_MAG.pck'), (Join-Path $repo 'BZ_MAP_MAG.manifest.json'), (Join-Path $repo 'BZ_MAP_MAG.release.json') | Select-Object Name,Length
     $repo
     return
 }
 $target = $stage
 $tools = (New-Item -ItemType Directory -Path (Join-Path $target 'tools')).FullName
-foreach ($name in 'Start-Playtest.ps1','Playtest-Assets.ps1','Run-Ownership.ps1','Acceptance-Lock.ps1','Find-Bzcc.ps1','New-FlatTerrainSnapshot.ps1') {
+foreach ($name in $runtimeHelpers) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $tools
 }
 $meshPreview = Join-Path $repo 'build/object-preview/mesh-preview.exe'
@@ -271,3 +244,6 @@ if (Test-Path -LiteralPath $meshPreview -PathType Leaf) {
 }
 Get-ChildItem -LiteralPath $target -File | Select-Object Name,Length
 $target
+} finally {
+    Exit-BzmagBuildOwnership $buildOwnership
+}

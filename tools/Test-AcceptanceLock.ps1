@@ -373,6 +373,145 @@ $null = & $cleanupScript -Keep 0 -Apply 2>&1
 Check (-not (Test-Path -LiteralPath $probeDir2 -PathType Container)) 'the owning run may clean its own generated folders'
 Exit-AcceptanceLocks $ownLocks
 
+# 21. Cleanup reserves ownership for the whole operation: once a cleanup holds
+# the checkout, a newcomer cannot acquire it mid-deletion (T-91 check-to-use).
+$reserveScript = Join-Path $dir 'reserve-cleanup.ps1'
+@'
+param([string] $LockScript, [string] $Repo, [string] $Ready, [int] $HoldMs)
+$ErrorActionPreference = 'Stop'
+. $LockScript
+$handle = Enter-BzmagCleanupOwnership $Repo
+[IO.File]::WriteAllText($Ready, 'ready')
+Start-Sleep -Milliseconds $HoldMs
+Exit-BzmagCleanupOwnership $handle
+'@ | Set-Content -LiteralPath $reserveScript -Encoding UTF8
+$reserveRepo = Join-Path $dir 'reserve-repo'
+$null = New-Item -ItemType Directory -Path (Join-Path $reserveRepo 'build') -Force
+$reserveReady = Join-Path $dir 'reserve-ready.txt'
+$reserver = Start-Process -FilePath 'powershell.exe' -PassThru -WindowStyle Hidden -ArgumentList @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $reserveScript, (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1'), $reserveRepo, $reserveReady, '12000')
+$waited = 0
+while (-not (Test-Path -LiteralPath $reserveReady) -and $waited -lt 200) { Start-Sleep -Milliseconds 100; $waited++ }
+$reserveRefusal = ''
+try { $null = Enter-AcceptanceLock (Get-AcceptanceLockPath $reserveRepo) $reserveRepo } catch { $reserveRefusal = $_.Exception.Message }
+Check ($reserveRefusal -like 'CONCURRENT_RUN:*') 'a cleanup reservation refuses a new acceptance run'
+Check ($reserver.WaitForExit(60000)) 'the cleanup reservation holder exits'
+$afterReserve = Enter-AcceptanceLock (Get-AcceptanceLockPath $reserveRepo) $reserveRepo
+Check ($afterReserve -ne $null) 'the checkout is acquireable after the cleanup releases it'
+Exit-AcceptanceLock $afterReserve
+
+# 22. An unreadable record held by a live foreign process fails closed; an
+# empty record that nobody holds is stale and reclaimable (T-91).
+$garbageRepo = Join-Path $dir 'garbage-repo'
+$garbageTools = Join-Path $garbageRepo 'tools'
+$null = New-Item -ItemType Directory -Path $garbageTools -Force
+$null = New-Item -ItemType Directory -Path (Join-Path $garbageRepo 'build') -Force
+foreach ($module in 'Clean-Build.ps1', 'Run-Ownership.ps1', 'Acceptance-Lock.ps1') {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $module) -Destination $garbageTools -Force
+}
+$garbageProbe = Join-Path $garbageRepo ('build/test-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $garbageProbe -Force
+$garbageLockPath = Get-AcceptanceLockPath $garbageRepo
+$garbageHolder = [IO.File]::Open($garbageLockPath, [IO.FileMode]::Create, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+try {
+    $garbageHolder.Write([Text.Encoding]::UTF8.GetBytes('{not json'), 0, 9)
+    $garbageHolder.Flush()
+    $garbageRefusal = ''
+    try { & (Join-Path $garbageTools 'Clean-Build.ps1') -Keep 0 -Apply 2>&1 | Out-Null } catch { $garbageRefusal = $_.Exception.Message }
+    Check ($garbageRefusal -like 'CONCURRENT_RUN:*') 'cleanup refuses a live but unreadable owner record'
+    Check (Test-Path -LiteralPath $garbageProbe -PathType Container) 'an unreadable-owner refusal leaves the generated folder intact'
+} finally { $garbageHolder.Dispose() }
+[IO.File]::WriteAllText($garbageLockPath, '', [Text.Encoding]::UTF8)
+$null = & (Join-Path $garbageTools 'Clean-Build.ps1') -Keep 0 -Apply 2>&1
+Check (-not (Test-Path -LiteralPath $garbageProbe -PathType Container)) 'an empty lock file with no holder is reclaimed and cleanup proceeds'
+
+# 23. An unavailable shared lock root is a hard failure for a game-capable
+# operation, while the checkout lock may still use its documented scoped
+# fallback (T-91).
+$sharedProbe = Join-Path $dir 'shared-probe.ps1'
+@'
+param([string] $LockScript, [string] $Out)
+$ErrorActionPreference = 'Stop'
+. $LockScript
+$text = ''
+try { $null = Get-AcceptanceSlotLockPath; $text = 'SLOT_ALLOWED' } catch { $text = 'SLOT_REFUSED: ' + $_.Exception.Message }
+$checkout = Get-AcceptanceLockPath 'V:/fallback/checkout'
+$text += ' CHECKOUT=' + $checkout
+[IO.File]::WriteAllText($Out, $text)
+'@ | Set-Content -LiteralPath $sharedProbe -Encoding UTF8
+$notADirectory = Join-Path $dir 'shared-root-is-a-file'
+[IO.File]::WriteAllText($notADirectory, 'x', [Text.Encoding]::UTF8)
+$sharedOut = Join-Path $dir 'shared-probe.txt'
+$previousOverride = [Environment]::GetEnvironmentVariable('BZMAG_SHARED_LOCK_ROOT')
+[Environment]::SetEnvironmentVariable('BZMAG_SHARED_LOCK_ROOT', $notADirectory)
+$sharedChild = Start-Process -FilePath 'powershell.exe' -PassThru -WindowStyle Hidden -ArgumentList @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $sharedProbe, (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1'), $sharedOut)
+Check ($sharedChild.WaitForExit(60000)) 'the unavailable-shared-root probe finishes'
+$sharedText = if (Test-Path -LiteralPath $sharedOut) { (Get-Content -LiteralPath $sharedOut -Raw).Trim() } else { '' }
+Check ($sharedText -like 'SLOT_REFUSED: SHARED_LOCK_UNAVAILABLE:*') 'an unavailable shared root refuses a game slot instead of falling back'
+Check ($sharedText -match 'CHECKOUT=.*bzmag-acceptance-') 'the checkout lock still resolves its documented scoped fallback'
+[Environment]::SetEnvironmentVariable('BZMAG_SHARED_LOCK_ROOT', $previousOverride)
+
+# 24. Two delegated siblings inheriting one slot cannot both enter the launch
+# gate; exactly one records a game (T-91).
+$slotRaceOwner = Enter-BzmagGameSlot '' 'oracle-slot-race-parent'
+$siblingScript = Join-Path $dir 'delegated-sibling.ps1'
+@'
+param([string] $LockScript, [string] $StartFlag, [string] $Out)
+$ErrorActionPreference = 'Stop'
+. $LockScript
+while (-not (Test-Path -LiteralPath $StartFlag)) { Start-Sleep -Milliseconds 20 }
+$text = ''
+$sleeper = $null
+try {
+    $slot = Enter-BzmagGameSlot '' 'oracle-sibling'
+    $null = Enter-BzmagGameLaunchGate $slot
+    $sleeper = Start-Process -FilePath 'powershell.exe' -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Seconds 60')
+    $started = (Get-Process -Id $sleeper.Id).StartTime.ToUniversalTime().ToString('o')
+    if (Set-BzmagGameSlotGame $slot $sleeper.Id $started) { $text = 'RECORDED ' + $sleeper.Id } else { $text = 'REFUSED: could not record' }
+} catch { $text = 'REFUSED: ' + $_.Exception.Message }
+[IO.File]::WriteAllText($Out, $text)
+'@ | Set-Content -LiteralPath $siblingScript -Encoding UTF8
+$raceStart = Join-Path $dir 'delegated-race.start'
+$raceOuts = @()
+$raceProcs = @()
+for ($i = 0; $i -lt 2; $i++) {
+    $out = Join-Path $dir ("delegated-race-$i.txt")
+    $raceOuts += $out
+    $raceProcs += Start-Process -FilePath 'powershell.exe' -PassThru -WindowStyle Hidden -ArgumentList @(
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $siblingScript, (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1'), $raceStart, $out)
+}
+Start-Sleep -Milliseconds 300
+[IO.File]::WriteAllText($raceStart, 'go')
+foreach ($proc in $raceProcs) { $null = $proc.WaitForExit(60000) }
+$raceResults = @($raceOuts | ForEach-Object { if (Test-Path -LiteralPath $_) { (Get-Content -LiteralPath $_ -Raw).Trim() } else { 'MISSING' } })
+$recorded = @($raceResults | Where-Object { $_ -like 'RECORDED*' })
+Check ($recorded.Count -eq 1) "exactly one delegated sibling enters the launch gate (got $($recorded.Count): $($raceResults -join ' | '))"
+foreach ($refusal in @($raceResults | Where-Object { $_ -like 'REFUSED:*' })) {
+    Check ($refusal -like 'REFUSED: CONCURRENT_RUN:*') 'a delegated sibling loser refuses with CONCURRENT_RUN'
+}
+$raceRecord = Read-AcceptanceLockRecord $slotRaceOwner.Path
+$recordedPid = if ($recorded.Count -eq 1) { [int](($recorded[0] -split ' ')[1]) } else { 0 }
+Check ($recordedPid -gt 0 -and [int]$raceRecord.game_pid -eq $recordedPid) 'the slot record names exactly the winning game PID'
+$sleeperAfter = Get-Process -Id $recordedPid -ErrorAction SilentlyContinue
+if ($sleeperAfter -and -not $sleeperAfter.HasExited) { Stop-Process -Id $recordedPid -Force -ErrorAction SilentlyContinue }
+if ($sleeperAfter) { [void]$sleeperAfter.WaitForExit(10000) }
+Exit-BzmagGameSlot $slotRaceOwner
+Remove-Item -LiteralPath $raceStart -Force -ErrorAction SilentlyContinue
+
+# 25. A live different game PID in the slot is never overwritten.
+$overwriteOwner = Enter-BzmagGameSlot '' 'oracle-overwrite-parent'
+$sleeper = Start-Process -FilePath 'powershell.exe' -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Seconds 60')
+$sleeperStart = (Get-Process -Id $sleeper.Id).StartTime.ToUniversalTime().ToString('o')
+$null = Set-BzmagGameSlotGame $overwriteOwner $sleeper.Id $sleeperStart
+$overwriteRecordBefore = Read-AcceptanceLockRecord $overwriteOwner.Path
+$overwrite = Set-BzmagGameSlotGame $overwriteOwner 999999 'not-a-real-process'
+$overwriteRecordAfter = Read-AcceptanceLockRecord $overwriteOwner.Path
+Check (-not $overwrite) 'recording a second live game PID is refused'
+Check ([int]$overwriteRecordAfter.game_pid -eq [int]$sleeper.Id) 'the refused overwrite leaves the original game PID intact'
+Stop-Process -Id $sleeper.Id -Force -ErrorAction SilentlyContinue
+Exit-BzmagGameSlot $overwriteOwner
+
 Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Output ("FAILURES: " + $failures)
