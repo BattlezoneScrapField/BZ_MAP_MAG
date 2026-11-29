@@ -129,6 +129,11 @@ if (Test-Path -LiteralPath $rootManifest -PathType Leaf) {
             $artifact.verified = $artifact.verified -and
                 ([string]$artifact.artifactDigest -eq (Get-BzmagArtifactDigest $artifact.pckSha256 $artifact.exeSha256 $artifact.helpersDigest))
         }
+        # A clean artifact names the exact commit it was built from; a later
+        # commit cannot inherit its verification even when app/ is unchanged.
+        if ($am.PSObject.Properties.Name -contains 'gitHead' -and -not [bool]$am.gitDirty) {
+            $artifact.verified = $artifact.verified -and ([string]$am.gitHead -eq [string]$gitInfo.head)
+        }
     } catch {
         $artifact.verified = $false
     }

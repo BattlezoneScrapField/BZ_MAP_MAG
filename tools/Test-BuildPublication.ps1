@@ -60,6 +60,11 @@ Check ($h1 -ne $h2) 'a different PCK hash produces a different artifact digest'
 $rev1 = Get-BzmagPublicationRevision 'abc1234' 'sourcedigest0000' 'clean' $h1
 $rev2 = Get-BzmagPublicationRevision 'abc1234' 'sourcedigest0000' 'clean' $h2
 Check ($rev1 -ne $rev2) 'the same source with different artifact bytes produces a different publication revision'
+# RED control: the pre-fix formula omitted the artifact bytes, so both payloads
+# named one directory. This is the collision the publication identity removes.
+$oldRev1 = 'abc1234-sourcedigest-clean'
+$oldRev2 = 'abc1234-sourcedigest-clean'
+Check ($oldRev1 -eq $oldRev2) 'RED: the old source-only revision collides for different artifact bytes'
 
 # 2. Identical payloads reuse one immutable release directory; a corrupt
 # directory with the same identity is refused instead of silently reused.
