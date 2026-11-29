@@ -300,8 +300,16 @@ $ErrorActionPreference = 'Stop'
 . $LockScript
 if ($Mode -eq 'drop') { [Environment]::SetEnvironmentVariable('BZMAG_GAME_SLOT_OWNER', $null) }
 $text = ''
-try { $slot = Enter-BzmagGameSlot '' 'oracle-child'; $text = 'DELEGATED=' + $slot.Delegated; Exit-BzmagGameSlot $slot }
-catch { $text = 'REFUSED: ' + $_.Exception.Message }
+try {
+    $first = Enter-BzmagGameSlot '' 'oracle-child-1'
+    $text = 'FIRST=' + $first.Delegated
+    Exit-BzmagGameSlot $first
+    # A delegated child must not clear the ancestor's variable: a second nested
+    # launch in the same process (TileTexture runs four) stays delegated.
+    $second = Enter-BzmagGameSlot '' 'oracle-child-2'
+    $text += ' SECOND=' + $second.Delegated
+    Exit-BzmagGameSlot $second
+} catch { $text = 'REFUSED: ' + $_.Exception.Message }
 [IO.File]::WriteAllText($Out, $text)
 '@ | Set-Content -LiteralPath $delegationScript -Encoding UTF8
 $inheritedOut = Join-Path $dir 'delegation-inherited.txt'
@@ -309,7 +317,7 @@ $inherited = Start-Process -FilePath 'powershell.exe' -PassThru -WindowStyle Hid
     '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $delegationScript, (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1'), 'keep', $inheritedOut)
 Check ($inherited.WaitForExit(60000)) 'the delegated child finishes'
 $inheritedText = if (Test-Path -LiteralPath $inheritedOut) { (Get-Content -LiteralPath $inheritedOut -Raw).Trim() } else { '' }
-Check ($inheritedText -eq 'DELEGATED=True') 'a nested launcher inherits the ancestor game slot'
+Check ($inheritedText -eq 'FIRST=True SECOND=True') 'a nested launcher inherits the ancestor game slot across repeated launches'
 $droppedOut = Join-Path $dir 'delegation-dropped.txt'
 $dropped = Start-Process -FilePath 'powershell.exe' -PassThru -WindowStyle Hidden -ArgumentList @(
     '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $delegationScript, (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1'), 'drop', $droppedOut)

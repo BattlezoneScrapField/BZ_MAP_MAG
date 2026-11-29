@@ -445,8 +445,12 @@ function Enter-BzmagGameSlot([string] $RepoRoot = '', [string] $Purpose = 'game'
 # and reclaims only after that game exits.
 function Exit-BzmagGameSlot($Slot, [switch] $KeepGameRecord) {
     if ($null -eq $Slot) { return }
+    if ($Slot.Delegated) {
+        # The inherited variable belongs to the ancestor and to any later nested
+        # launch in this same process; a delegated child never clears it (T-88).
+        return
+    }
     [Environment]::SetEnvironmentVariable($script:BzmagGameSlotEnvName, $null)
-    if ($Slot.Delegated) { return }
     if ($KeepGameRecord) {
         try { $Slot.Lock.Stream.Dispose() } catch {}
         $Slot.Lock.Stream = $null
