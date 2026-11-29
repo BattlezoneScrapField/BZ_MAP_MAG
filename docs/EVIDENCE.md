@@ -1719,3 +1719,41 @@ tree still reports zero graph problems.
 **Lifecycle.** No sealed log was edited, T-81/T-90 were not recreated, no E-134 ticket was added, and
 no authority or publication receipt was fabricated. The external game slot was not probed or bypassed
 and no game process was touched, so native MISSION/RUN verification is not claimed for this tree.
+
+### T-91 closure — canonical RELEASE with native game stages (2026-11-29)
+
+**Subject.** Clean artifact `b81e9be-3ba7d9543829-clean-01884e69d39b` from source `b81e9be`,
+`artifact.verified=true`, publication graph zero problems under the strict mandatory-field rules.
+
+**Decision that unblocked the ticket.** The recorded blocker named a historical PID 7336. The live
+machine-wide slot was re-discovered instead of trusting that observation: no `battlezone2.exe`
+process and no `C:\ProgramData\BZ_MAP_MAGzmag-acceptance-game-slot.lock` record existed at
+check time. The earlier blocked attempt was explained, not ignored: the three Battlezone sessions
+visible at 20:49-20:53 were VRV-client launches (`stnaturalbzcc.bzn`, `vrv_new_blank.bzn`,
+`VRV_T1058_*.cfg`, `@rootdir` resource roots) from outside this repository's suite, and they had
+exited. No operator process was terminated, interrupted or manipulated at any point.
+
+**Canonical command and outcome.**
+`powershell -NoProfile -ExecutionPolicy Bypass -File tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu
+-IncludeGame -RequireGame -StageTimeoutMs 480000` →
+**VERDICT=READY_FOR_RELEASE, PASS=28, FAIL=0, TIMEOUT=0, BLOCKED=0, SKIPPED=0**, run
+`bzmag-accept-cff0b91b08d74a4c95b5f90aad81c14f`, master log sha256
+`01e908c71549bd3053546c8c7bdbda05fc51b9a7a4b4ce40b97306506097aaf6`.
+
+**Native witness.** `game-playtest` PASS (31.0 s): `colorLayerRgb=FF8080 sample=102600`, engine log
+`Battlezone 2026-11-29 22.19.14.1437.log` sha256
+`22204d88e86eac791ad0400204dfae018f00c612f048d32e1d042f4c77c8f081` records
+`[Main] Entering run code [MISSION]`, `[Mission] Entering run code [RUN]`, `QUIT requested` and
+`System shutdown normally`, with **zero** `SAVEGAME CORRUPT` lines.
+
+**Tile witness.** `tile-texture-playtest` PASS (154.7 s): reproducibility control 1.98 % and painted
+0.08 % within the 3.00 % ceiling, painted tile change 47.73 % >= 6.00 % at bbox `0,0,1912,1054`. The
+first attempt of this same stage in the previous canonical run FAILED with control 21.11 % > 3.00 %
+while a VRV client had been live minutes earlier; the oracle correctly refused to attribute the
+difference, and the same fixtures passed once the desktop was quiet. That failure is kept in the
+record because it is the oracle working as designed, not a product defect.
+
+**What this closes.** T-91 (Night Shift 6 waves A-D) carried one open clause: native MISSION/RUN
+verification for its artifact. It now has one, on a clean reproducible artifact, so the ticket is
+closed with its own evidence rather than inherited history. The Night Shift 7 work (T-92) shares the
+same artifact and the same run.
