@@ -29,7 +29,7 @@ $build = New-FixtureDirectory (Join-Path $workspace 'build')
 $preview = New-FixtureDirectory (Join-Path $build 'object-preview')
 $oracle = Join-Path $build 'terrain_oracle.exe'
 [IO.File]::WriteAllText($oracle, 'protected')
-foreach ($group in 'BZMAG','bzn-185','sdk') {
+foreach ($group in 'BZMAG','bzn-185','sdk','t71-focused') {
     for ($index = 0; $index -lt 3; $index++) {
         $path = New-FixtureDirectory (Join-Path $build ($group + '-' + [guid]::NewGuid().ToString('N')))
         [IO.Directory]::SetLastWriteTimeUtc($path, [DateTime]::UtcNow.AddHours(-$index))
@@ -37,11 +37,11 @@ foreach ($group in 'BZMAG','bzn-185','sdk') {
 }
 foreach ($keep in 0, 1, 2) {
     $expired = @(& $cleanBuild -Keep $keep)
-    Assert-Hygiene ($expired.Count -eq 3 * (3 - $keep)) "Wrong build retention for Keep $keep."
+    Assert-Hygiene ($expired.Count -eq 4 * (3 - $keep)) "Wrong build retention for Keep $keep."
     Assert-Hygiene (@($expired | Where-Object Present).Count -eq $expired.Count) 'Build dry-run deleted a fixture.'
 }
 $null = & $cleanBuild -Keep 1 -Apply
-Assert-Hygiene (@(& $cleanBuild -Keep 0).Count -eq 3) 'Build Keep 1 did not protect one member per group.'
+Assert-Hygiene (@(& $cleanBuild -Keep 0).Count -eq 4) 'Build Keep 1 did not protect one member per group.'
 $null = & $cleanBuild -Keep 0 -Apply
 Assert-Hygiene (@(& $cleanBuild).Count -eq 0) 'Build cleanup is not idempotent.'
 Assert-Hygiene ((Test-Path -LiteralPath $preview) -and (Test-Path -LiteralPath $oracle)) 'Build cleanup touched protected tools.'

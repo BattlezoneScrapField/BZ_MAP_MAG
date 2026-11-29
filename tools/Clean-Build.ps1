@@ -41,12 +41,17 @@ function Get-BuildTree([string] $Directory) {
     }
 }
 
+# Per-run suffixes are 32 hex; the duel-map autosave runs use 16 and the
+# older ticket probes are fixed names, so both shapes are covered here.
+$groups = 'asset-test|bzn-185|bzn-probe|BZMAG|desktop|duel_map_[0-9]+_autosave_[0-9]+-stock|flat|obj-playtest|path-profiles|sdk|t71-focused|test|ui-bridge'
 $known = Get-ChildItem -LiteralPath $root -Directory -Force |
     Where-Object {
-        -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
-        $_.Name -match '^(asset-test|bzn-185|bzn-probe|BZMAG|desktop|flat|path-profiles|sdk|test|ui-bridge)-[0-9a-f]{32}$'
+        -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and (
+            $_.Name -match ('^(' + $groups + ')-[0-9a-f]{8,32}$') -or
+            $_.Name -in 'bzn-probe-obj', 'obj-playtest', 'T-60-probe'
+        )
     }
-$expired = foreach ($group in $known | Group-Object { $_.Name -replace '-[0-9a-f]{32}$', '' }) {
+$expired = foreach ($group in $known | Group-Object { $_.Name -replace '-[0-9a-f]{8,32}$', '' }) {
     $ordered = $group.Group | Sort-Object LastWriteTimeUtc -Descending
     if ($Keep -eq 0) { $ordered }
     else { $ordered | Select-Object -Skip $Keep }
