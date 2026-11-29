@@ -1533,3 +1533,25 @@ citations; the dry run and its keep reasons are reproducible with
 now removed) stops at `Wrong build retention for Keep 0.` — the widened fourth group is invisible
 to the old predicate. The current tree reports `PASS: build, profile, temp, concurrency lock, and
 ownership-safe cleanup`, and a repeated `Clean-Build.ps1 -Keep 0` plans zero folders.
+
+### T-90 — E-134 conformance remediation: diagnosis and operator gate (2026-11-29)
+
+**Finding.** `saipen validate` (receipt `758e950809fc`) reports exactly one blocking finding:
+`.saipen/logs/LOG-001.md:135 E-134` is a structural `RUN: transition to SHIP` event without an
+`[op: ...]` marker after the first provenanced event (E-1). The line bytes hash to
+`2b3c3329da82da2998127ef81c9b1fd0de845ccd719674aa5be73c5b9b2dd811`, and the sealed shard was
+only read, never edited.
+
+**Sanctioned route tested.** The runtime's canonical tool
+`tools/accept_legacy_debt.py --project-root . --events E-134 --preview` (read-only) answers
+`PLAN` with `authority_status: UNKNOWN` and the exact capsule scope (`check_id
+log_provenance_marker`, `check_version 1`, `events ["E-134"]`, `event_hashes.E-134
+2b3c3329…`, `project_lineage lineage-f667d49fb5fb4a0394a6d5cbac5e1b90`). Registration refuses
+without an original operator-carrier Decision B Source; a model-written Source grants nothing,
+and editing the sealed line would forge provenance.
+
+**Disposition.** T-90 (E-1384, from the CLI's own canonical hint) is blocked on that operator
+decision (E-1387). T-87/T-15/T-33 already recorded the same conclusion. Do not re-add the ticket
+in later sessions: the hint repeats because no accepted-debt record exists, and only the operator
+Decision B (or a released engine change exempting sealed pre-mechanization shards) can clear it.
+`saipen recover` is clean and the worktree is clean.
