@@ -199,8 +199,9 @@ Check ($repair3.Recovered -and $repair3.Action -eq 'rolled-back-old') 'a journal
 Check (Test-AllContent $repo 'v1') 'an unswapped journal leaves the old release intact'
 Check (Test-NoScratch $repo) 'an unswapped journal removes its scratch'
 
-# 9. Publication graph verification: a consistent fake graph passes, each
-# substitution is rejected.
+# 9. Publication graph verification: a consistent current-schema graph passes,
+# and every mandatory identity field is enforced rather than compared only when
+# it happens to exist.
 $graphRepo = Join-Path $dir 'graph-root'
 $graphRelease = Join-Path $graphRepo 'build/releases/graph1'
 $null = New-Item -ItemType Directory -Path (Join-Path $graphRelease 'tools') -Force
@@ -209,33 +210,116 @@ New-FileContent (Join-Path $graphRepo 'BZ_MAP_MAG.exe') 'graph-exe'
 New-FileContent (Join-Path $graphRelease 'BZ_MAP_MAG.pck') 'graph-pck'
 New-FileContent (Join-Path $graphRelease 'BZ_MAP_MAG.exe') 'graph-exe'
 New-FileContent (Join-Path $graphRelease 'tools/Start-Playtest.ps1') 'graph-tool'
-$graphHelpersDigest = 'helpers-digest'
-$graphArtifact = Get-BzmagArtifactDigest (Get-BzmagSha256 (Join-Path $graphRepo 'BZ_MAP_MAG.pck')) (Get-BzmagSha256 (Join-Path $graphRepo 'BZ_MAP_MAG.exe')) $graphHelpersDigest
+$graphPck = Get-BzmagSha256 (Join-Path $graphRepo 'BZ_MAP_MAG.pck')
+$graphExe = Get-BzmagSha256 (Join-Path $graphRepo 'BZ_MAP_MAG.exe')
+$graphHelpersDigest = Get-BzmagSha256 (Join-Path $graphRelease 'tools/Start-Playtest.ps1')
+$graphArtifact = Get-BzmagArtifactDigest $graphPck $graphExe $graphHelpersDigest
 $graphManifest = [ordered]@{
     schema = 'bzmag.build-manifest/5'
     buildRevision = 'graph1'
-    sourceDigest = 'graph-source'
+    publicationId = 'graph1'
+    sourceRevision = 'graph-source-revision'
+    sourceDigest = $graphPck
     artifactDigest = $graphArtifact
     helpersDigest = $graphHelpersDigest
-    helpers = [ordered]@{ 'tools/Start-Playtest.ps1' = (Get-BzmagSha256 (Join-Path $graphRelease 'tools/Start-Playtest.ps1')) }
-    pckSha256 = (Get-BzmagSha256 (Join-Path $graphRepo 'BZ_MAP_MAG.pck'))
-    exeSha256 = (Get-BzmagSha256 (Join-Path $graphRepo 'BZ_MAP_MAG.exe'))
+    helpers = [ordered]@{ 'tools/Start-Playtest.ps1' = $graphHelpersDigest }
+    buildEnvironment = [ordered]@{
+        godotVersion = '4.7.2.stable'
+        godotExecutableSha256 = $graphPck
+        exportTemplateSha256 = $graphPck
+        importDigest = $graphPck
+        powershellVersion = '5.1'
+        osVersion = 'test'
+    }
+    pckSha256 = $graphPck
+    exeSha256 = $graphExe
 }
 $graphPointer = [ordered]@{
     schema = 'bzmag.release-pointer/2'
     buildRevision = 'graph1'
+    publicationId = 'graph1'
     releaseDir = 'build/releases/graph1'
     artifactDigest = $graphArtifact
-    pckSha256 = $graphManifest.pckSha256
-    exeSha256 = $graphManifest.exeSha256
-    sourceDigest = 'graph-source'
+    pckSha256 = $graphPck
+    exeSha256 = $graphExe
+    sourceRevision = 'graph-source-revision'
+    sourceDigest = $graphPck
     helpersDigest = $graphHelpersDigest
+    manifestSha256 = $graphPck
 }
-New-FileContent (Join-Path $graphRepo 'BZ_MAP_MAG.manifest.json') ($graphManifest | ConvertTo-Json -Depth 6)
-New-FileContent (Join-Path $graphRelease 'BZ_MAP_MAG.manifest.json') ($graphManifest | ConvertTo-Json -Depth 6)
-New-FileContent (Join-Path $graphRepo 'BZ_MAP_MAG.release.json') ($graphPointer | ConvertTo-Json -Depth 6)
+function Write-GraphFixture($Manifest, $Pointer) {
+    New-FileContent (Join-Path $graphRepo 'BZ_MAP_MAG.manifest.json') ($Manifest | ConvertTo-Json -Depth 6)
+    New-FileContent (Join-Path $graphRelease 'BZ_MAP_MAG.manifest.json') ($Manifest | ConvertTo-Json -Depth 6)
+    New-FileContent (Join-Path $graphRepo 'BZ_MAP_MAG.release.json') ($Pointer | ConvertTo-Json -Depth 6)
+}
+function Copy-GraphRecord($Record) {
+    $copy = [ordered]@{}
+    foreach ($key in $Record.Keys) { $copy[$key] = $Record[$key] }
+    return $copy
+}
+Write-GraphFixture $graphManifest $graphPointer
 $graphOk = @(Test-BzmagPublicationGraph $graphRepo)
 Check ($graphOk.Count -eq 0) ('a consistent publication graph verifies (' + ($graphOk -join '; ') + ')')
+
+# Every mandatory current-schema field: removal, empty value and wrong type must
+# fail closed with a precise problem.
+foreach ($field in @('artifactDigest', 'publicationId', 'sourceRevision', 'sourceDigest', 'helpersDigest', 'pckSha256', 'exeSha256')) {
+    $removed = Copy-GraphRecord $graphManifest
+    $removed.Remove($field)
+    Write-GraphFixture $removed $graphPointer
+    $problems = @(Test-BzmagPublicationGraph $graphRepo)
+    Check (@($problems | Where-Object { $_ -like "*mandatory field $field*" }).Count -gt 0) "removing manifest $field is rejected"
+
+    $empty = Copy-GraphRecord $graphManifest
+    $empty[$field] = ''
+    Write-GraphFixture $empty $graphPointer
+    $problems = @(Test-BzmagPublicationGraph $graphRepo)
+    Check (@($problems | Where-Object { $_ -like "*field $field*" }).Count -gt 0) "an empty manifest $field is rejected"
+
+    $typed = Copy-GraphRecord $graphManifest
+    $typed[$field] = [ordered]@{ nested = 'not-a-string' }
+    Write-GraphFixture $typed $graphPointer
+    $problems = @(Test-BzmagPublicationGraph $graphRepo)
+    Check (@($problems | Where-Object { $_ -like "*field $field*" }).Count -gt 0) "a non-string manifest $field is rejected"
+}
+$noHelpers = Copy-GraphRecord $graphManifest
+$noHelpers.Remove('helpers')
+Write-GraphFixture $noHelpers $graphPointer
+$problems = @(Test-BzmagPublicationGraph $graphRepo)
+Check (@($problems | Where-Object { $_ -like '*mandatory helpers map*' }).Count -gt 0) 'removing the manifest helpers map is rejected'
+$noEnv = Copy-GraphRecord $graphManifest
+$noEnv.Remove('buildEnvironment')
+Write-GraphFixture $noEnv $graphPointer
+$problems = @(Test-BzmagPublicationGraph $graphRepo)
+Check (@($problems | Where-Object { $_ -like '*mandatory buildEnvironment*' }).Count -gt 0) 'removing the manifest buildEnvironment is rejected'
+# A pointer field removal is rejected too: the pointer carries the tested identity.
+$pointerRemoved = Copy-GraphRecord $graphPointer
+$pointerRemoved.Remove('artifactDigest')
+Write-GraphFixture $graphManifest $pointerRemoved
+$problems = @(Test-BzmagPublicationGraph $graphRepo)
+Check (@($problems | Where-Object { $_ -like '*pointer*mandatory field artifactDigest*' }).Count -gt 0) 'removing pointer artifactDigest is rejected'
+# A mismatched directory identity is rejected.
+$wrongIdentity = Copy-GraphRecord $graphManifest
+$wrongIdentity['publicationId'] = 'graph-other'
+Write-GraphFixture $wrongIdentity $graphPointer
+$problems = @(Test-BzmagPublicationGraph $graphRepo)
+Check (@($problems | Where-Object { $_ -like '*publicationId does not match*' }).Count -gt 0) 'a mismatched manifest publicationId is rejected'
+# Historical schema support is separately defined and must not weaken the current one.
+$historical = Copy-GraphRecord $graphManifest
+$historical['schema'] = 'bzmag.build-manifest/3'
+foreach ($optional in @('publicationId', 'sourceRevision', 'artifactDigest', 'helpersDigest', 'helpers', 'buildEnvironment')) { $historical.Remove($optional) }
+$historicalPointer = [ordered]@{
+    schema = 'bzmag.release-pointer/1'
+    buildRevision = 'graph1'
+    releaseDir = 'build/releases/graph1'
+    pckSha256 = $graphPck
+    exeSha256 = $graphExe
+}
+Write-GraphFixture $historical $historicalPointer
+$problems = @(Test-BzmagPublicationGraph $graphRepo)
+Check ($problems.Count -eq 0) ('a historical schema-3 graph verifies by its own narrow rule (' + ($problems -join '; ') + ')')
+
+Write-GraphFixture $graphManifest $graphPointer
 New-FileContent (Join-Path $graphRelease 'BZ_MAP_MAG.pck') 'graph-pck-substituted'
 $graphBad = @(Test-BzmagPublicationGraph $graphRepo)
 Check (@($graphBad | Where-Object { $_ -like 'release PCK hash*' }).Count -gt 0) 'a substituted release PCK is rejected'
@@ -244,6 +328,48 @@ $graphPointer.releaseDir = 'build/releases/../graph-escape'
 New-FileContent (Join-Path $graphRepo 'BZ_MAP_MAG.release.json') ($graphPointer | ConvertTo-Json -Depth 6)
 $graphEscape = @(Test-BzmagPublicationGraph $graphRepo)
 Check (@($graphEscape | Where-Object { $_ -like 'release pointer*' }).Count -gt 0) 'a pointer that escapes build/releases is rejected'
+
+# 10. Physical containment: a junction inside the root whose target is outside
+# must be refused, while a store root that is itself a junction is the caller's
+# choice and defines the physical boundary.
+$containRoot = Join-Path $dir 'contain-root'
+$containOutside = Join-Path $dir 'contain-outside'
+$null = New-Item -ItemType Directory -Path $containRoot, $containOutside -Force
+New-FileContent (Join-Path $containOutside 'payload.bin') 'outside-payload'
+$nestedOk = $null
+try { $nestedOk = Resolve-BzmagContainedPath $containRoot 'normal/leaf.txt' } catch { $nestedOk = "THREW: $($_.Exception.Message)" }
+Check ($nestedOk -like (Join-Path $containRoot 'normal\leaf.txt')) 'a plain contained path resolves'
+$junction = Join-Path $containRoot 'link'
+$null = New-Item -ItemType Junction -Path $junction -Target $containOutside
+$nestedRejected = $false
+try { $null = Resolve-BzmagContainedPath $containRoot 'link/payload.bin'; $nestedRejected = $false } catch { $nestedRejected = $true }
+Check $nestedRejected 'a nested junction that leaves the root is refused'
+$rootAsJunction = Join-Path $dir 'store-link'
+$null = New-Item -ItemType Junction -Path $rootAsJunction -Target $containRoot
+$throughStoreRoot = $null
+try { $throughStoreRoot = Resolve-BzmagContainedPath $rootAsJunction 'normal/leaf.txt' } catch { $throughStoreRoot = "THREW: $($_.Exception.Message)" }
+Check ($throughStoreRoot -like (Join-Path $containRoot 'normal\leaf.txt')) 'a store root that is itself a junction resolves to its physical target'
+$linkDirRejected = $false
+try { $null = Resolve-BzmagContainedPath $rootAsJunction 'link/payload.bin'; $linkDirRejected = $false } catch { $linkDirRejected = $true }
+Check $linkDirRejected 'the same nested junction is still refused through a junction store root'
+$absoluteRejected = $false
+try { $null = Resolve-BzmagContainedPath $containRoot (Join-Path $containOutside 'payload.bin'); $absoluteRejected = $false } catch { $absoluteRejected = $true }
+Check $absoluteRejected 'an absolute path is refused as a contained path'
+# A release directory that is a junction to outside is refused during graph
+# verification itself, before any payload is read.
+$junctionRelease = Join-Path $graphRepo 'build/releases/graph2'
+$outsideRelease = Join-Path $dir 'outside-release'
+$null = New-Item -ItemType Directory -Path $outsideRelease -Force
+$null = New-Item -ItemType Junction -Path $junctionRelease -Target $outsideRelease
+$junctionPointer = Copy-GraphRecord $graphPointer
+$junctionPointer['releaseDir'] = 'build/releases/graph2'
+$junctionPointer['buildRevision'] = 'graph2'
+$junctionManifest = Copy-GraphRecord $graphManifest
+$junctionManifest['buildRevision'] = 'graph2'
+$junctionManifest['publicationId'] = 'graph2'
+Write-GraphFixture $junctionManifest $junctionPointer
+$problems = @(Test-BzmagPublicationGraph $graphRepo)
+Check (@($problems | Where-Object { $_ -like '*outside*' }).Count -gt 0) ('a release directory junction that leaves the store is refused (' + ($problems -join '; ') + ')')
 
 Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
 Write-Output ("FAILURES: " + $failures)
