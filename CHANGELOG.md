@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (2026-11-29)
+
+- Canonical `RELEASE -WithGpu -IncludeGame -RequireGame` on clean `0d4275a`: `READY_FOR_RELEASE`
+  with 27/27 PASS, real BZCC MISSION/RUN, normal exit, zero `SAVEGAME CORRUPT`, and both the Color
+  Layer and TileTexture pixel witnesses passing.
+- One machine-wide game slot now covers the acceptance runner, standalone Playtest and the
+  TileTexture witness, with delegation-aware nesting, token ownership, fail-closed liveness and a
+  cross-account ProgramData location; destructive cleanup refuses a foreign live owner.
+- Concurrent acceptance runs refuse with a named holder instead of deleting each other's staged
+  scratch; the lock reclaim path no longer deletes a live file.
+- `build-manifest/4` separates source, build-environment and artifact identity, and RELEASE requires
+  the exact verified PCK/EXE; the PCK's import-cache dependence is documented rather than hidden.
+- Budgeted asynchronous 2D Top View repaint (T-83) and its test drain paths; asset truth, focus-loss
+  gesture cancellation and non-destructive Open/Cancel oracles remain green.
+
 ## 0.0.1
 
 - First versioned release of the native Battlezone Combat Commander terrain editor.
