@@ -2,6 +2,27 @@
 
 ## Unreleased (2026-11-29)
 
+- The editor detects changes another tool made to the open map package: BZN, TER, INF and tracked
+  sidecars are compared by content identity, a write the editor itself performed is adopted silently,
+  and a candidate is reported only after it stays stable for a debounce window. Reload is an explicit
+  File-menu action that refuses while a gesture or unsaved edits exist (`app/core/external_change.gd`,
+  24-case oracle in `app/tests/external_change.gd`).
+- The playtest asset index is keyed by a structural signature instead of hashing every tracked file in
+  every root, one compatibility evaluation stamps each root once, and `Start-Playtest` accepts an
+  opt-in content-keyed validator result cache; the measured FAST `playtest-assets` stage dropped from
+  311-358 s to 278-299 s cold (176 s warm), with the remaining cost being 14 genuinely distinct
+  validator processes.
+- `draft_safety` prints per-scenario time under `BZMAG_PROFILE_TESTS` and releases its per-test
+  fixtures, which were 3.3 GiB of staging per acceptance run.
+- Publication containment is physical, not lexical: a junction inside the store that resolves outside
+  it is refused, a reparse point that cannot be resolved fails closed, and release tree walks never
+  traverse one. The publication graph now requires every current-schema identity field, the helper
+  map and the build environment instead of comparing only fields that happen to exist.
+- `Clean-TempEvidence.ps1` parses `docs/EVIDENCE.md` into evidence records instead of matching one
+  physical line, accepts a `bzmag.evidence-receipt/1` receipt only when it matches the folder, the run
+  record bytes, the verdict and the actual log hash, and has a 26-case `-SelfTest`. Acceptance runs
+  write that receipt.
+
 - `build-manifest/5` adds an `artifactDigest` over PCK+EXE+helper bytes and a
   `publicationId`; release directories are content-addressed, reused only after a full byte
   re-verification, and the release pointer is published last inside a journaled transaction with

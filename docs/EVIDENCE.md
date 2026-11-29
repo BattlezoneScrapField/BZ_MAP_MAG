@@ -1655,3 +1655,67 @@ created 14:04:57, launched from the installed game). No product failure occurred
 is true, and every non-game stage passed. `READY_FOR_RELEASE` is **not** claimed: the canonical run
 must be repeated after that operator game exits, and historical game evidence from earlier artifacts
 is not transferred. The ledger remains open on exactly that external item.
+
+### T-92 — Night Shift 7: external change detection, containment, evidence receipts (2026-11-29)
+
+**Subject.** Working tree at source head `b81e9be` on top of `956414a`, `gitDirty=false` at build
+time. Clean artifact `b81e9be-3ba7d9543829-clean-01884e69d39b`: `artifactDigest
+01884e69d39b…`, PCK `18a3e438dc21…`, EXE `ae29b51b12e6…`, publication graph zero problems under the
+new strict mandatory-field rules.
+
+**D1 — external map change detection (new editor capability).**
+`app/core/external_change.gd` compares package members by content identity, hashes a member only when
+its size or mtime moved, adopts the editor's own recorded writes, and reports a candidate only after
+it stays stable for the debounce window. `app/tests/external_change.gd` runs 24 named cases headless
+and ends `FAILURES: 0`: untouched package unchanged; poll interval honoured; an external BZN edit is
+`PENDING` during the debounce and then `EXTERNAL_MODIFIED` with the member named and its siblings not;
+a settled change is not re-announced; reload adopts it; an editor write is `SELF_WRITTEN` and quiet
+afterwards; a same-content rewrite is never reported as modified; deletion is debounced then reported;
+a new tracked sidecar is reported; an unrelated file is ignored; a save adopts the new bytes; a
+missing folder does not crash. The editor polls once per second from `_process`, reports the findings
+on the status line, and exposes `File > Reload From Disk`, which refuses while a gesture or unsaved
+edits exist. No modal window was added and nothing reloads automatically.
+
+**A2 — measured performance.** FAST `playtest-assets` measured 278.4 s inside the canonical run and
+299.0 s in a second isolated run, against the historical 311–358 s; a warm-cache isolated run reached
+176 s and is reported as an outlier, not as the achievement. Three measured causes were removed: the
+ODF index cache is keyed by a structural signature instead of hashing every tracked file in every
+root (8.1 s → ~1.3 s per plan), one compatibility evaluation now opens a stamp session so the stock
+and layered indexes walk a root once (validator 10.1 s → 7.4 s), and `Start-Playtest` accepts an
+opt-in content-keyed validator result cache whose key covers mission bytes, every sidecar, validator
+identity, app source and import digests, the bounded game/mods/Workshop/Missions/VRV discovery
+surface, Workshop ini hashes, the asset profile, the roots and the mod profiles; a cache hit costs
+~2 s instead of ~14 s. Production passes no cache and `-NoValidatorCache` forces a real process; the
+oracle proves the first call of a subject really recorded an entry, that an identical repeat does not
+rewrite it, that the cache-disabled route agrees, and that a modified mission does not reuse a stale
+result. The remaining cost is 14 genuinely distinct validator subjects, each a real engine process.
+The 60 % target and the FAST/INTEGRATION time targets are **not** met and are recorded as such in
+`docs/NIGHT_SHIFT_7_LEDGER.md`.
+
+**B — evidence recognition and staging.** `Clean-TempEvidence.ps1 -SelfTest` passes 26 of 26 cases:
+single-line and multiline citations are both honoured, a hash only credits the run named in the same
+evidence record, a duplicate name is not cross-credited, a wrong or missing hash is refused, a hash
+belonging to another run is refused, and PASS_PARTIAL/NOT_READY/BLOCKED/FAIL receipts are reclaimable
+only when ownership is proven; a tampered or copied receipt keeps the folder; `-Apply` removes exactly
+the eligible fixture and a repeated `-Apply` is a no-op. `Test-Acceptance.ps1` now writes a
+`bzmag.evidence-receipt/1` after completing the run record. `draft_safety.gd` releases its per-test
+fixtures (verified: 0 entries left) instead of leaving 3 335 MiB per acceptance run.
+Inventory before cleanup: `V:/_TEMP_/` held 23 `bzmag-*` entries totalling 21 770 MiB logical, of
+which four acceptance roots account for 14 680 MiB and `build/releases` is 4 679 MiB logical against
+≈276 MiB physical.
+
+**C — containment and manifest identity.** `Resolve-BzmagContainedPath` now resolves the root and
+every existing component through its own handle and refuses any component whose physical target
+leaves the physical root; an unresolvable reparse point fails closed, and release tree walks never
+traverse one. Writing the oracle exposed a second defect that was fixed: the walk truncated at the
+first missing component, so a nonexistent leaf resolved to its parent. `Test-BzmagPublicationGraph`
+now requires every current-schema identity field, a non-empty helper map and a complete
+`buildEnvironment`, each a non-empty string with SHA-256 fields in lowercase hex, and
+`publicationId == buildRevision`; schema 3/4 keep a separately defined narrow rule proven by its own
+case. `tools/Test-BuildPublication.ps1` ends `FAILURES: 0` with the new junction, absolute-path,
+field-removal, empty-value, wrong-type, mismatched-identity and historical-schema cases, and the real
+tree still reports zero graph problems.
+
+**Lifecycle.** No sealed log was edited, T-81/T-90 were not recreated, no E-134 ticket was added, and
+no authority or publication receipt was fabricated. The external game slot was not probed or bypassed
+and no game process was touched, so native MISSION/RUN verification is not claimed for this tree.
