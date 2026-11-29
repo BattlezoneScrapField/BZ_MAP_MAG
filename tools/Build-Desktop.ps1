@@ -96,6 +96,8 @@ if ($gitDirty) {
     } finally { $sha.Dispose() }
 }
 $godotVer = try { (& $Godot --version 2>$null | Out-String).Trim() } catch { '4.7.2.stable' }
+$godotExeHash = try { (Get-FileHash -LiteralPath $Godot -Algorithm SHA256).Hash.ToLowerInvariant() } catch { '' }
+$templateHash = try { (Get-FileHash -LiteralPath $WindowsReleaseTemplate -Algorithm SHA256).Hash.ToLowerInvariant() } catch { '' }
 $srcDigest = Get-BzmagAppSourceDigest $app
 $impDigest = Get-BzmagImportDigest $app
 $helperProv = Get-BzmagHelperProvenance $repo
@@ -105,14 +107,14 @@ $stateTag = if ($gitDirty) { 'dirty-' + $dirtyFingerprint.Substring(0, 8) } else
 $buildRev = "$gitShort-$($srcDigest.Substring(0, 12))-$stateTag"
 $builtAtUtc = [DateTime]::UtcNow.ToString('o')
 $manifest = [ordered]@{
-    schema = 'bzmag.build-manifest/3'
+    schema = 'bzmag.build-manifest/4'
     buildRevision = $buildRev
     sourceDigest = $srcDigest
     importDigest = $impDigest
     helpersDigest = $helperProv.Digest
     helpers = $helperProv.Helpers
     schemas = [ordered]@{
-        manifest = 'bzmag.build-manifest/3'
+        manifest = 'bzmag.build-manifest/4'
         compatibility = 'bzmag.compatibility-result/1'
         project = 1
     }
@@ -123,6 +125,20 @@ $manifest = [ordered]@{
     gitDirtyCount = $dirtyRaw.Count
     dirtyFingerprint = $dirtyFingerprint
     godotVersion = $godotVer
+    # Source identity (sourceDigest), build environment identity (this block)
+    # and artifact byte identity (pckSha256/exeSha256) are separate facts.
+    # Godot re-imports two embedded .scn resources with new node_ids, so the PCK
+    # bytes depend on the import cache even for identical source; never move a
+    # pckSha256 between two different builds, and never treat equal source as
+    # equal artifact.
+    buildEnvironment = [ordered]@{
+        godotVersion = $godotVer
+        godotExecutableSha256 = $godotExeHash
+        exportTemplateSha256 = $templateHash
+        importDigest = $impDigest
+        powershellVersion = $PSVersionTable.PSVersion.ToString()
+        osVersion = [Environment]::OSVersion.VersionString
+    }
     buildMode = 'release'
     buildTarget = if ($ToRoot) { 'root-executable' } else { 'portable-desktop' }
     builtAtUtc = $builtAtUtc
@@ -148,7 +164,7 @@ if ($ToRoot) {
             Copy-Item -LiteralPath $stageExe -Destination (Join-Path $relTemp 'BZ_MAP_MAG.exe') -Force
             Copy-Item -LiteralPath $manifestPath -Destination (Join-Path $relTemp 'BZ_MAP_MAG.manifest.json') -Force
             $relTools = (New-Item -ItemType Directory -Path (Join-Path $relTemp 'tools') -Force).FullName
-            foreach ($name in 'Start-Playtest.ps1','Playtest-Assets.ps1','Run-Ownership.ps1','Find-Bzcc.ps1','New-FlatTerrainSnapshot.ps1') {
+            foreach ($name in 'Start-Playtest.ps1','Playtest-Assets.ps1','Run-Ownership.ps1','Acceptance-Lock.ps1','Find-Bzcc.ps1','New-FlatTerrainSnapshot.ps1') {
                 Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $relTools -Force
             }
             $meshPreview = Join-Path $repo 'build/object-preview/mesh-preview.exe'
@@ -246,7 +262,7 @@ if ($ToRoot) {
 }
 $target = $stage
 $tools = (New-Item -ItemType Directory -Path (Join-Path $target 'tools')).FullName
-foreach ($name in 'Start-Playtest.ps1','Playtest-Assets.ps1','Run-Ownership.ps1','Find-Bzcc.ps1','New-FlatTerrainSnapshot.ps1') {
+foreach ($name in 'Start-Playtest.ps1','Playtest-Assets.ps1','Run-Ownership.ps1','Acceptance-Lock.ps1','Find-Bzcc.ps1','New-FlatTerrainSnapshot.ps1') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $tools
 }
 $meshPreview = Join-Path $repo 'build/object-preview/mesh-preview.exe'

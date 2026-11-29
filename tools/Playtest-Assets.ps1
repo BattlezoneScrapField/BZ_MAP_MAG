@@ -43,6 +43,7 @@ function Get-BzmagHelperProvenance([string] $RepoRoot) {
         'tools/Start-Playtest.ps1',
         'tools/Playtest-Assets.ps1',
         'tools/Run-Ownership.ps1',
+        'tools/Acceptance-Lock.ps1',
         'tools/Find-Bzcc.ps1',
         'tools/New-FlatTerrainSnapshot.ps1'
     )

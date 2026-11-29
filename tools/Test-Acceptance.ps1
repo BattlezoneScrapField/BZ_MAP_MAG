@@ -63,6 +63,48 @@ function Get-GitStateInfo([string] $RepoRoot) {
 $gitInfo = Get-GitStateInfo $repo
 $srcDigest = Get-BzmagAppSourceDigest $app
 $helperProv = Get-BzmagHelperProvenance $repo
+
+# Artifact identity is a separate fact from source identity: Godot's import
+# cache changes a few node_ids inside two exported scenes, so equal source does
+# not imply equal PCK bytes. A RELEASE verdict binds the exact package whose
+# pck/exe bytes match this manifest and whose source digest matches this tree.
+$artifact = [ordered]@{
+    present = $false
+    schema = ''
+    buildRevision = ''
+    sourceDigest = ''
+    pckSha256 = ''
+    exeSha256 = ''
+    helpersDigest = ''
+    godotVersion = ''
+    buildEnvironment = $null
+    verified = $false
+}
+$rootManifest = Join-Path $repo 'BZ_MAP_MAG.manifest.json'
+if (Test-Path -LiteralPath $rootManifest -PathType Leaf) {
+    try {
+        $am = Get-Content -LiteralPath $rootManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+        $artifact.present = $true
+        $artifact.schema = [string]$am.schema
+        $artifact.buildRevision = [string]$am.buildRevision
+        $artifact.sourceDigest = [string]$am.sourceDigest
+        $artifact.pckSha256 = [string]$am.pckSha256
+        $artifact.exeSha256 = [string]$am.exeSha256
+        $artifact.helpersDigest = [string]$am.helpersDigest
+        $artifact.godotVersion = [string]$am.godotVersion
+        if ($am.PSObject.Properties.Name -contains 'buildEnvironment') { $artifact.buildEnvironment = $am.buildEnvironment }
+        $rootPck = Join-Path $repo 'BZ_MAP_MAG.pck'
+        $rootExe = Join-Path $repo 'BZ_MAP_MAG.exe'
+        $livePck = if (Test-Path -LiteralPath $rootPck -PathType Leaf) { (Get-FileHash -LiteralPath $rootPck -Algorithm SHA256).Hash.ToLowerInvariant() } else { '' }
+        $liveExe = if (Test-Path -LiteralPath $rootExe -PathType Leaf) { (Get-FileHash -LiteralPath $rootExe -Algorithm SHA256).Hash.ToLowerInvariant() } else { '' }
+        $artifact.verified = $artifact.sourceDigest -and ($artifact.sourceDigest -eq $srcDigest) -and
+            $artifact.pckSha256 -and ($artifact.pckSha256 -eq $livePck) -and
+            $artifact.exeSha256 -and ($artifact.exeSha256 -eq $liveExe) -and
+            $artifact.helpersDigest -and ($artifact.helpersDigest -eq $helperProv.Digest)
+    } catch {
+        $artifact.verified = $false
+    }
+}
 $godotVer = if (Test-Path -LiteralPath $Godot -PathType Leaf) {
     try { (& $Godot --version 2>$null | Out-String).Trim() } catch { '' }
 } else { '' }
@@ -395,7 +437,7 @@ if ($runBuild) {
         $rel = Get-Content -LiteralPath $rootRel -Raw -Encoding UTF8 | ConvertFrom-Json
         $livePck = Get-OptionalFileSha256 $rootPck
         $liveExe = Get-OptionalFileSha256 $rootExe
-        if ($man.schema -ne 'bzmag.build-manifest/3') { throw "Unexpected manifest schema: $($man.schema)" }
+        if ($man.schema -notin 'bzmag.build-manifest/3','bzmag.build-manifest/4') { throw "Unexpected manifest schema: $($man.schema)" }
         if ($man.sourceDigest -ne $srcDigest) { throw "Stale BZ_MAP_MAG.pck: manifest sourceDigest $($man.sourceDigest) != live $srcDigest" }
         if ($man.helpersDigest -ne $helperProv.Digest) { throw "Stale helpersDigest: manifest $($man.helpersDigest) != live $($helperProv.Digest)" }
         if ($man.pckSha256 -ne $livePck) { throw "PCK SHA-256 mismatch" }
@@ -644,6 +686,7 @@ $releaseReady = (
     $counts.blocked -eq 0 -and
     (-not $gitInfo.dirty) -and
     $useGpuEffective -and
+    $artifact.verified -and
     ((-not $RequireGame) -or $counts.skipped -eq 0)
 )
 $verdict = if ($counts.fail -gt 0 -or $counts.blocked -gt 0 -or $counts.timeout -gt 0) {
@@ -668,6 +711,7 @@ $report = [ordered]@{
     dirtyFingerprint = $gitInfo.dirtyFingerprint
     sourceDigest = $srcDigest
     helpersDigest = $helperProv.Digest
+    artifact = $artifact
     toolVersions = [ordered]@{
         godot = $godotVer
         powershell = $PSVersionTable.PSVersion.ToString()
@@ -686,6 +730,7 @@ $reportJson = $report | ConvertTo-Json -Depth 6
 $logSummary = @(
     "BZ_MAP_MAG Acceptance Report ($verdict)"
     "Level=$Level GPU=$useGpuEffective Head=$($gitInfo.head) Dirty=$($gitInfo.dirty) SourceDigest=$srcDigest"
+    "Artifact=$($artifact.buildRevision) Pck=$($artifact.pckSha256) Exe=$($artifact.exeSha256) Verified=$($artifact.verified)"
     "Counts: PASS=$($counts.pass) FAIL=$($counts.fail) TIMEOUT=$($counts.timeout) BLOCKED=$($counts.blocked) SKIPPED=$($counts.skipped)"
     "Report: $finalReportPath"
 ) + @($stages | ForEach-Object { "$($_.status) $($_.name) exit=$($_.exitCode) log=$($_.logPath) sha=$($_.logSha256) $($_.reason)" }) + @(
