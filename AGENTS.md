@@ -13,11 +13,20 @@ Clean them as part of finishing any session, and opportunistically during long o
    `powershell -NoProfile -ExecutionPolicy Bypass -File tools/Clean-Build.ps1 -Apply`
    Uniform keep contract, no hidden per-group exceptions: `-Keep 0` removes **every**
    generated run folder (`BZMAG-*`, `test-*`, `desktop-*`, `asset-test-*`,
-   `path-profiles-*`, `flat-*`, `ui-bridge-*`, `bzn-185-*`, `bzn-probe-*`, `sdk-*`);
+   `path-profiles-*`, `flat-*`, `ui-bridge-*`, `bzn-185-*`, `bzn-probe-*`, `sdk-*`,
+   `obj-playtest*`, `t71-focused-*`, `duel_map_*_autosave_*-stock*`, plus the fixed
+   `T-60-probe` / `bzn-probe-obj` probe folders);
    `-Keep N` (0–5) keeps the newest N of each group and removes older ones. Without
    `-Apply` it is a dry run. The tool skips in-use runtimes and unlinks junctions
    before recursing. It never touches `build/object-preview/` or
    `build/terrain_oracle.exe` (compiled local tools). A repeated run is a no-op.
+   Release snapshots under `build/releases/` are pruned by
+   `tools/Clean-Releases.ps1 -Keep N` (dry run by default); it protects the newest N,
+   the release named by `BZ_MAP_MAG.release.json`, and every folder cited in
+   `docs/EVIDENCE.md`. A `-dirty` snapshot is a one-shot uncommitted build and is not
+   reproducible, so it is cited before it is ever pruned.
+   Never leave scratch scripts, one-off logs or ad-hoc fixtures as loose files in
+   `build/` or the repo root: put them inside a generated run folder or `V:/_TEMP_/`.
 2. Prune suite output under `V:/_TEMP_/` with
    `powershell -NoProfile -ExecutionPolicy Bypass -File tools/Clean-TempEvidence.ps1`
    (dry run by default, `-Apply` to remove). A deletion requires a matching

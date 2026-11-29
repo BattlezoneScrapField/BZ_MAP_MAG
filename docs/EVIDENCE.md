@@ -1500,3 +1500,30 @@ stage took 145–166 s when idle and PASSed on retry. No product check failed in
 
 The earlier successful run on the same artifact (`ba81ccfa`) and the timeout run (`d3353101`) are
 kept as separate evidence; none of their non-product failures is reported as a product PASS.
+
+### T-89 — General cleanup of generated run output
+
+**What was removed.** `tools/Clean-Build.ps1 -Keep 0 -Apply` removed 73.86 MiB of stale run
+folders under `build/` (`obj-playtest` 35.98 MiB, `asset-test-1a128109…` 19.76 MiB,
+`bzn-probe-obj` 17.90 MiB, `duel_map_27_autosave_01-stock-080717bd` 0.08 MiB, nine empty
+`t71-focused-*` folders, one `test-*` run, the empty `T-60-probe`). Two loose unreferenced
+scratch files, `build/T-61-append-tests.py` and `build/t71-run-focused.ps1`, were deleted. Two
+empty acceptance scratch trees under `V:/_TEMP_/`
+(`bzmag-accept-a04c06e3825f495ea86e98882faf4d37`, `bzmag-accept-a2055aa457b44d039b9bb11503d5f7ec`)
+contained no files and no run record and were removed; `Clean-PlaytestProfiles.ps1` found no
+legacy `BZMAG-<32hex>` profiles, and `Stop-OwnedProcesses.ps1` reported no live owned process.
+
+**Durable fix.** `tools/Clean-Build.ps1` matched only 32-hex-suffixed groups, so the
+`t71-focused-*` probes, the 16-hex `duel_map_…-stock` run and the fixed-name probe folders were
+invisible to every cleanup. Its group set now also covers `obj-playtest`, `t71-focused`,
+`duel_map_<id>_autosave_<id>-stock` (8–32 hex suffix) and the fixed `T-60-probe` /
+`bzn-probe-obj` folders; `tools/Test-RunHygiene.ps1` exercises the fourth group and reports
+**`PASS: build, profile, temp, concurrency lock, and ownership-safe cleanup`**. `AGENTS.md`
+records the added groups and forbids loose scratch files in `build/`.
+
+**Kept on purpose.** `build/releases/` still holds 38 snapshots (4 132.14 MiB).
+`tools/Clean-Releases.ps1 -Keep 2` plans zero deletions because every folder name is cited as
+build provenance in this ledger, and the `-dirty-<hash>` snapshots are one-shot uncommitted
+builds that cannot be rebuilt from a commit. They stay until a policy decision retires those
+citations; the dry run and its keep reasons are reproducible with
+`powershell -NoProfile -ExecutionPolicy Bypass -File tools/Clean-Releases.ps1 -Keep 2`.
