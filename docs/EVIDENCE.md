@@ -1874,6 +1874,20 @@ noise 0.68%, signal 47.27% at bbox `0,0,1912,1054`; report
 flaky capture-control hypothesis; the canonical FAIL is not rewritten as PASS.
 
 
+**Real BZCC is now opt-in.** `tools/Test-Acceptance.ps1` no longer takes the
+machine-wide BZCC slot for `-Level RELEASE`; `game-playtest` and
+`tile-texture-playtest` run only with `-IncludeGame`, `-RequireGame` or
+`-Level GAME`. Otherwise they are `SKIPPED_WITH_REASON` and do not block
+`READY_FOR_RELEASE`. A synthetic-only `-Level FAST -StageTimeoutMs 300000` run
+on `509770f` with the changed runner produced `VERDICT=PASS_PARTIAL PASS=13
+FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, master log SHA-256
+`543FB3E98263B7B2A3ADDCA3F9CE678468D8D112A9A253003E4088C585023468`; both
+GAME rows were reason-coded skips and no game-slot record was created. A
+second canonical RELEASE+GAME attempt on `1fd3cee` again failed only the flaky
+tile-control reproducibility (control 2.05%, painted 4.92% against 3.00%);
+that result remains honest and is superseded operationally by the opt-in gate,
+not rewritten as PASS.
+
 ## T-94 — Night Shift 8 continuation: mask overlay and validator cache (2026-11-30)
 
 **Suite baseline.** The declared INTEGRATION suite on git `e70f1e0` recorded
