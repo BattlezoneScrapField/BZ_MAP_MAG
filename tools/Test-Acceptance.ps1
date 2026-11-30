@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Playtest-Assets.ps1')
 . (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1')
 . (Join-Path $PSScriptRoot 'Publication.ps1')
+. (Join-Path $PSScriptRoot 'Acceptance-Verdict.ps1')
 
 $repo = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
 $app = Join-Path $repo 'app'
@@ -333,6 +334,7 @@ Write-Output "BZ_MAP_MAG Canonical Acceptance Runner | Level=$Level | GPU=$useGp
 
 # 1. FAST: BZN Layouts, Autosave Store, Playtest Asset Safety, Run Hygiene
 if ($runCore) {
+    Invoke-PsScriptStage 'acceptance-verdict' 'FAST' (Join-Path $PSScriptRoot 'Test-AcceptanceVerdict.ps1') @()
     Invoke-PsScriptStage 'bzn-layouts' 'FAST' (Join-Path $PSScriptRoot 'Test-BznLayouts.ps1') @('-Godot', $Godot)
     Invoke-PsScriptStage 'autosave-store' 'FAST' (Join-Path $PSScriptRoot 'Test-AutosaveStore.ps1') @('-Godot', $Godot)
     if (-not (Test-Path -LiteralPath $braveBzn -PathType Leaf)) {
@@ -367,7 +369,7 @@ if ($runCore) {
     }
     Invoke-PsScriptStage 'run-hygiene' 'FAST' (Join-Path $PSScriptRoot 'Test-RunHygiene.ps1') @()
 } else {
-    foreach ($n in 'bzn-layouts','autosave-store','draft-safety','mask-continuity','playtest-assets','run-hygiene','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change','conflict-recovery') {
+    foreach ($n in 'acceptance-verdict','bzn-layouts','autosave-store','draft-safety','mask-continuity','t80-texture-thumb-cache','t80-close-guard','playtest-assets','run-hygiene','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change','conflict-recovery') {
         Add-StageResult $n 'FAST' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     }
 }
@@ -718,36 +720,12 @@ if ($runGame) {
     Add-StageResult 'tile-texture-playtest' 'GAME' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Real BZCC Playtest omitted; pass -IncludeGame, -RequireGame or -Level GAME."
 }
 
-$counts = [ordered]@{
-    pass = (@($stages | Where-Object { $_.status -eq 'PASS' })).Count
-    fail = (@($stages | Where-Object { $_.status -eq 'FAIL' })).Count
-    timeout = (@($stages | Where-Object { $_.status -eq 'TIMEOUT' })).Count
-    blocked = (@($stages | Where-Object { $_.status -eq 'BLOCKED' })).Count
-    skipped = (@($stages | Where-Object { $_.status -eq 'SKIPPED_WITH_REASON' })).Count
-}
-
-$releaseReady = (
-    $Level -eq 'RELEASE' -and
-    $counts.fail -eq 0 -and
-    $counts.timeout -eq 0 -and
-    $counts.blocked -eq 0 -and
-    (-not $gitInfo.dirty) -and
-    $useGpuEffective -and
-    $artifact.verified -and
-    # Game stages are opt-in: their reason-coded SKIPs never block the
-    # synthetic/GPU/build READY_FOR_RELEASE gate. -RequireGame still forces
-    # them to run; a real FAIL/BLOCKED/TIMEOUT still blocks the verdict above.
-    (-not $RequireGame)
-)
-$verdict = if ($counts.fail -gt 0 -or $counts.blocked -gt 0 -or $counts.timeout -gt 0) {
-    'NOT_READY'
-} elseif ($releaseReady) {
-    'READY_FOR_RELEASE'
-} elseif ($counts.skipped -gt 0 -or $gitInfo.dirty) {
-    'PASS_PARTIAL'
-} else {
-    'PASS'
-}
+$verdictInfo = Get-BzmagAcceptanceVerdict -Level $Level -Stages $stages.ToArray() `
+    -GameRequested $withGameSlot -GameSlotAcquired $withGameSlot `
+    -GpuEffective ([bool]$useGpuEffective) -ArtifactVerified ([bool]$artifact.verified) `
+    -GitDirty ([bool]$gitInfo.dirty)
+$counts = $verdictInfo.counts
+$verdict = $verdictInfo.verdict
 
 $report = [ordered]@{
     schema = 'bzmag.acceptance-report/1'
@@ -771,6 +749,32 @@ $report = [ordered]@{
     counts = $counts
     runRoot = $runRoot
     stages = $stages
+    # Readiness is split into the two facts a consumer actually needs: the
+    # synthetic gate (stages, tree, GPU, artifact) and the separately requested
+    # native witnesses. Routine RELEASE keeps the GAME witnesses opt-in.
+    syntheticReadiness = [ordered]@{
+        ready = $verdictInfo.syntheticReady
+        missingStages = $verdictInfo.missingStages
+        skippedRequiredStages = $verdictInfo.skippedRequiredStages
+        duplicateStages = $verdictInfo.duplicateStages
+        unexpectedStatuses = $verdictInfo.unexpectedStatuses
+    }
+    nativeVerification = $verdictInfo.nativeVerification
+    requiredStages = $verdictInfo.requiredStages
+    optionalStages = $verdictInfo.optionalStages
+    missingStages = $verdictInfo.missingStages
+    verificationPolicy = [ordered]@{
+        schema = 'bzmag.verification-policy/1'
+        level = $Level
+        syntheticOnly = (-not $withGameSlot)
+        gameRequested = [bool]$withGameSlot
+        gameSlotAcquired = [bool]$withGameSlot
+        gameOptIn = [bool]($IncludeGame -or $RequireGame)
+        permittedGameSkips = (-not $withGameSlot)
+        requireCleanTree = ($Level -eq 'RELEASE')
+        requireGpu = ($Level -eq 'RELEASE')
+        requireVerifiedArtifact = ($Level -eq 'RELEASE')
+    }
 }
 
 $finalReportPath = if ($ReportPath) { $ReportPath } else { Join-Path $runRoot 'acceptance-report.json' }
