@@ -1980,3 +1980,56 @@ historical READY_FOR_RELEASE artifact `f334645` remains scoped to its bytes.
 from PERFORMANCE/GAME reports. They are now recorded as reason-coded skips. The
 RELEASE report gains one new PASS row (`acceptance-verdict`); no threshold was
 relaxed and no existing check was removed.
+
+## T-94 continuation — watcher conflict truthfulness (2026-11-30)
+
+**RED.** `app/tests/external_change.gd` gained scenarios for a second critical
+revalidation, a persistent deletion, a post-watch package addition, and a
+second distinct change to the same member. Before the watcher fix the same
+oracle reported 7 failures (log `V:/_TEMP_/bzmag-t94-a2-red.log`,
+SHA-256 `1e0937d65878574bdbe90a8db776f44d62c93be39c7b67aeb90727ff8e6dd206`):
+`verify_now re-reports an already-known conflict`; `a confirmed deletion stays
+unresolved after it is announced once`; `the deleted member is held in the
+unresolved set`; `verify_now reports a newly added package companion`; `the
+added companion is held as an unresolved conflict`; `the added companion joins
+the observed baseline for recovery`; `a second distinct change produces a
+different conflict signature`. The signature case initially used equal-size
+same-tick rewrites, which this volume correctly hides until the bounded audit;
+the scenario now uses distinct sizes so it exercises the signature path rather
+than the audit path.
+
+**GREEN.** After the fix the same oracle exits 0 with `FAILURES: 0` (log
+`V:/_TEMP_/bzmag-t94-a2-green.log`, SHA-256
+`16f9022c6ecf8f919c0fc3dd964bd8505220958a6043301cf58173ad8dfc61d3`).
+`app/tests/conflict_recovery.gd` on the Brave fixture also exits 0 with
+`FAILURES: 0` (log `V:/_TEMP_/bzmag-t94-a2-conflict.log`, SHA-256
+`d69e621a7f3f3f61bbb611180b59d438444e3b544db028c858da45ed28451d12`).
+
+**Fixes.** `poll()` records a confirmed deletion in `unresolved`, so a
+persistent deletion remains a conflict after its one-shot announcement.
+`verify_now()` reports the full unresolved set on every critical revalidation
+instead of only newly detected members, scans the authoritative package
+membership for additions, adopts them into the observed baseline, and clears a
+modification conflict only when the disk content is restored to the bytes the
+document opened. `_confirm_candidate()` re-hashes at the debounce boundary, so
+a second write inside the window restarts it instead of confirming stale bytes.
+`conflict_signature()` gives the caller a content-bearing suppression key.
+`editor.save_project()` now refuses whenever `has_unresolved_conflict()` is
+true, builds `observedFiles` from the members that actually exist (a deletion
+is absent, not `V:/__UNSET__`), and writes the recovery snapshot to the selected
+save folder with a per-user writable fallback. `poll_external_change()`
+suppresses an announcement only while the conflict signature is unchanged.
+
+**Remaining.** Explicit informed discard and safe reload while retaining the
+recovery (A3), generation-bound protection against newer edits, semantic merge
+(A4), and a real desktop witness remain open.
+
+**FAST integration.** `-Level FAST -StageTimeoutMs 480000` on the changed tree
+reported `VERDICT=PASS_PARTIAL PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`
+(master log `V:\_TEMP_\bzmag-accept-8ea4600a4f9242feb77fe2f20e45547f\godot.log`,
+SHA-256 `5F124A5E6613C9D68882210C4470689BEA7602D0151B20E6FD40A5F02ED0A25F`).
+The editor-loading stages (`t80-close-guard`, `t81-open-cancel`,
+`t81-focus-loss`) stayed green after the `editor.gd` change, and the
+`external-change` and `conflict-recovery` stages each report `FAILURES: 0`.
+The report's artifact is unverified because `app/` changed and the root package
+was not rebuilt; that is expected at FAST and is not a release claim.

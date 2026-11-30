@@ -122,3 +122,19 @@ Reconciliation note for the "Final acceptance (this pass)" table above: it
 describes the earlier pass on `9c2f2f8` plus `2aa0d7a` and stays as history.
 The rows here supersede nothing by inheritance; the still-open rows
 (RELEASE + GAME NOT RUN, Waves E/F/G) remain open.
+
+## T-94 continuation — watcher conflict truthfulness (2026-11-30)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| A2-1 | `verify_now()` must not ignore an already-known unresolved conflict | VERIFIED | `verify_now()` reports the full unresolved set. RED/GREEN `external_change.gd`: `verify_now re-reports an already-known conflict`, 7 failures before, `FAILURES: 0` after. |
+| A2-2 | Automatic recovery must not depend only on newly detected entries | VERIFIED | `editor.save_project()` refuses on `has_unresolved_conflict()`, not on the new-report arrays, so a second save after a conflict still captures a recovery snapshot. |
+| A2-3 | Persistent deletion represented in unresolved state | VERIFIED | `poll()` holds a confirmed deletion in `unresolved`; RED/GREEN deletion cases. |
+| A2-4 | Newly added package members in critical revalidation | VERIFIED | `verify_now()` scans `package_members_for()` additions and adopts them into the observed baseline; RED/GREEN addition cases. |
+| A2-6 | Recovery destination honors the selected writable location | IMPLEMENTED | Snapshot is written to the selected save folder and falls back to the per-user `user://autosaves` root; no oracle drives a read-only source through the editor yet. |
+| A2-7 | Repeated changes not suppressed by textual summary | VERIFIED | `conflict_signature()` (content-bearing) replaces the prose comparison in `poll_external_change()`; RED/GREEN signature case. |
+| A2-8 | Audit candidate confirmation verifies fresh content | IMPLEMENTED | `_confirm_candidate()` re-hashes at the debounce boundary and restarts on changed bytes; no dedicated stale-confirmation oracle. |
+| A2-5 | Reload after successful recovery | NOT RUN | `reload_from_disk()` still refuses while unsaved edits exist; explicit discard/reload while retaining recovery belongs to A3. |
+| A2-9 | Duplicate MapPackage membership implementations | PARTIAL | The watcher uses the single `MapPackage.package_members_for` resolver. `open()` keeps its loader-specific INF companion loop, which agrees with the resolver but is still a second implementation. |
+| A2-10 | Unbounded or ambiguous INF resolver | PARTIAL | The resolver accepts bare same-folder names only and rejects paths/colons/dot names; duplicate-key and case-collision ambiguity are not separately witnessed. |
+| A2-fast | FAST integration after the watcher/editor change | VERIFIED | `VERDICT=PASS_PARTIAL PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`; master log SHA-256 `5F124A5E6613C9D68882210C4470689BEA7602D0151B20E6FD40A5F02ED0A25F`. Artifact unverified at FAST because `app/` changed; not a release claim. |
