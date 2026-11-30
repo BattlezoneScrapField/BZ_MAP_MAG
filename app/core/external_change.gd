@@ -138,7 +138,8 @@ func poll(now_ms: int) -> Dictionary:
 			if _confirm_candidate(name, "", true, now_ms):
 				report["deleted"].append(name)
 				# A confirmed deletion leaves the baseline so it is announced once;
-				# a reappearing file is then reported as an addition.
+				# the conflict itself stays unresolved until a reload.
+				unresolved[name] = ""
 				baseline.erase(name)
 				_meta[name] = stat
 			elif _candidates.has(name):
@@ -245,6 +246,18 @@ func _confirm_candidate(name: String, sha: String, deleted: bool, now_ms: int) -
 		return false
 	if now_ms - int(candidate.get("first_seen_ms", now_ms)) < debounce_ms:
 		return false
+	if not deleted:
+		# The caller observed this sha on an earlier poll. Re-read the file now:
+		# a second write inside the debounce window must restart the window
+		# rather than confirm bytes that are already stale.
+		var path := folder.path_join(name)
+		if not FileAccess.file_exists(path):
+			_candidates[name] = {"sha": "", "deleted": true, "first_seen_ms": now_ms}
+			return false
+		var fresh := FileAccess.get_sha256(path)
+		if fresh != sha:
+			_candidates[name] = {"sha": fresh, "deleted": false, "first_seen_ms": now_ms}
+			return false
 	# The change is stable. Remember the observation and drop the candidate so a
 	# second poll reports the same settled state rather than re-announcing it.
 	_meta[name] = _observe(folder.path_join(name))
@@ -297,7 +310,9 @@ func _audit_content(report: Dictionary, now_ms: int) -> void:
 
 
 ## Mandatory revalidation before a critical operation (save, reload, export).
-## Unlike the periodic audit this hashes every member immediately.
+## Unlike the periodic audit this hashes every member immediately, reports the
+## full unresolved set rather than only newly detected entries, and includes
+## package members that appeared after the watch started.
 func verify_now() -> Dictionary:
 	var report := {
 		"state": STATE_UNCHANGED, "modified": PackedStringArray(), "deleted": PackedStringArray(),
@@ -306,23 +321,51 @@ func verify_now() -> Dictionary:
 	for name: String in baseline.keys():
 		var path := folder.path_join(name)
 		if not FileAccess.file_exists(path):
-			if not unresolved.has(name):
-				report["deleted"].append(name)
-				unresolved[name] = ""
+			report["deleted"].append(name)
+			unresolved[name] = ""
 			continue
 		var sha := FileAccess.get_sha256(path)
-		if sha != String(baseline.get(name, "")) and not unresolved.has(name):
+		var baseline_sha := String(baseline.get(name, ""))
+		if sha != baseline_sha:
 			report["modified"].append(name)
 			unresolved[name] = sha
+		elif unresolved.has(name) and original_baseline.has(name) \
+			and sha == String(original_baseline.get(name, "")):
+			# The disk was restored to the bytes this document opened.
+			unresolved.erase(name)
+	for name: String in _scan_additions(_membership()):
+		if baseline.has(name):
+			continue
+		var observation := _observe(folder.path_join(name))
+		if not bool(observation.get("exists", false)):
+			continue
+		var sha := String(observation.get("sha", ""))
+		report["added"].append(name)
+		unresolved[name] = sha
+		baseline[name] = sha
+		_meta[name] = observation
 	if not report["modified"].is_empty():
 		report["state"] = STATE_EXTERNAL_MODIFIED
 	elif not report["deleted"].is_empty():
 		report["state"] = STATE_EXTERNAL_DELETED
+	elif not report["added"].is_empty():
+		report["state"] = STATE_EXTERNAL_ADDED
 	return report
 
 
 func has_unresolved_conflict() -> bool:
 	return not unresolved.is_empty()
+
+
+## Stable identity of the current unresolved set. A caller may suppress a
+## repeated announcement only while this value is unchanged; unlike prose it
+## changes when the same member changes to different bytes again.
+func conflict_signature() -> String:
+	var parts := PackedStringArray()
+	for name: String in unresolved.keys():
+		parts.append("%s=%s" % [name, String(unresolved[name])])
+	parts.sort()
+	return "|".join(parts)
 
 
 ## An acknowledged notification does not clear the conflict; an explicit

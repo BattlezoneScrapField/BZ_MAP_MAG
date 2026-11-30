@@ -3972,25 +3972,40 @@ func request_export() -> void:
 
 func save_project(path: String) -> void:
 	# Mandatory content revalidation: a timestamp-preserving external edit must
-	# be caught before a save silently adopts those bytes as ours.
+	# be caught before a save silently adopts those bytes as ours. A conflict
+	# already announced by the watcher stays a conflict until reload, so a
+	# second save cannot slip through just because this poll found nothing new.
 	var verification := map_watch.verify_now()
-	if not verification["modified"].is_empty() or not verification["deleted"].is_empty():
+	if map_watch.has_unresolved_conflict():
 		# Auto-capture a recovery snapshot before refusing: local edits survive
 		# even if the user cannot save through the ordinary source-guarded path.
 		var writer_recovery := Snapshots.new()
-		var folder := document.package.source_path.get_base_dir()
-		var recovery_path := folder.path_join("recovery-%s.bzmag" % str(Time.get_unix_time_from_system()).replace(".", ""))
-		var observed: Dictionary = map_watch.baseline.duplicate()
-		for name: String in map_watch.unresolved:
-			observed[name] = map_watch.unresolved[name]
-		for name: String in observed.keys():
-			var current := "V:/__UNSET__"
-			var member_path := folder.path_join(name)
+		var source_folder := document.package.source_path.get_base_dir()
+		var recovery_name := "recovery-%s-%s.bzmag" % [str(Time.get_unix_time_from_system()).replace(".", ""), writer_recovery.nonce().left(8)]
+		var recovery_path := path.get_base_dir().path_join(recovery_name)
+		# The recovery record validates against the members that exist now; a
+		# removed member is absent from both sides, never a placeholder hash.
+		var observed := {}
+		for name: String in map_watch.baseline:
+			var member_path := source_folder.path_join(name)
 			if FileAccess.file_exists(member_path):
-				current = FileAccess.get_sha256(member_path)
-			observed[name] = current
-		if writer_recovery.save_recovery_snapshot(document, recovery_path, observed):
-			report("Save refused: external changes on disk (%s). Local edits preserved in %s. Reload from disk to take the disk version, then reopen this recovery snapshot to restore your work." % ["; ".join(Array(map_watch.describe(verification))), recovery_path.get_file()])
+				observed[name] = FileAccess.get_sha256(member_path)
+		for name: String in map_watch.unresolved:
+			var member_path := source_folder.path_join(name)
+			if FileAccess.file_exists(member_path):
+				observed[name] = FileAccess.get_sha256(member_path)
+		var saved_recovery := writer_recovery.save_recovery_snapshot(document, recovery_path, observed)
+		if not saved_recovery:
+			# The selected folder may be read-only (a game install or a locked
+			# Workshop map). Keep the local edits in the writable per-user
+			# recovery store instead of losing them with the refused save.
+			var fallback := ProjectSettings.globalize_path("user://autosaves").path_join(recovery_name)
+			DirAccess.make_dir_recursive_absolute(fallback.get_base_dir())
+			if writer_recovery.save_recovery_snapshot(document, fallback, observed):
+				recovery_path = fallback
+				saved_recovery = true
+		if saved_recovery:
+			report("Save refused: external changes on disk (%s). Local edits preserved in %s. Reload from disk to take the disk version, then reopen this recovery snapshot to restore your work." % ["; ".join(Array(map_watch.describe(verification))), recovery_path])
 		else:
 			report("Save refused: external changes on disk (%s). Recovery snapshot failed: %s" % ["; ".join(Array(map_watch.describe(verification))), writer_recovery.error])
 		return
@@ -4190,11 +4205,13 @@ func poll_external_change() -> void:
 		return
 	var findings := map_watch.describe(report_now)
 	var summary := "; ".join(Array(findings))
-	# Announce each distinct settled change once. A later change to the same set
-	# gets a new summary because the member list or its content differs.
-	if summary == external_change_announced:
+	# Announce each distinct settled conflict set once. The signature carries the
+	# observed bytes, so a second distinct change to the same member is never
+	# hidden behind identical prose.
+	var signature := map_watch.conflict_signature()
+	if signature == external_change_announced:
 		return
-	external_change_announced = summary
+	external_change_announced = signature
 	var conflict := has_unsaved_changes()
 	if conflict:
 		report("External changes detected (%s). Your unsaved edits are untouched; use File > Reload From Disk to discard them, or save your work first." % summary)

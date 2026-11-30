@@ -186,7 +186,50 @@ func run_matrix() -> void:
 	check(Array(vr["modified"]).has("map.bzn"), "verify_now detects a hidden content change without polling")
 	check(watchv.has_unresolved_conflict(), "verify_now records the unresolved conflict")
 
-	# 10. A corrupt/foreign folder never crashes the watcher.
+	# 14. A known conflict is still reported by every critical revalidation, and
+	# a persistent deletion stays unresolved instead of vanishing with the poll.
+	write_text(dirv.path_join("map.bzn"), "EEEE")
+	var vr2 := watchv.verify_now()
+	check(Array(vr2["modified"]).has("map.bzn"), "verify_now re-reports an already-known conflict")
+	var dirq := prepare("delete-conflict", {"map.bzn": "BZN", "map.ter": "TER", "map.trn": "TRN", "map.inf": "INF"})
+	var watchq := Watch.new()
+	watchq.watch(dirq, baseline_of(dirq, ["map.bzn", "map.ter", "map.trn", "map.inf"]), dirq.path_join("map.bzn"))
+	watchq.poll(60000)
+	DirAccess.remove_absolute(dirq.path_join("map.inf"))
+	watchq.poll(62000)
+	watchq.poll(64000)
+	check(watchq.has_unresolved_conflict(), "a confirmed deletion stays unresolved after it is announced once")
+	check(watchq.unresolved.has("map.inf"), "the deleted member is held in the unresolved set")
+
+	# 15. A package member added after the watch started is visible to the
+	# mandatory revalidation, not only to the next periodic poll.
+	var dirw := prepare("verify-addition", {"map.bzn": "BZN-W", "map.ter": "TER-W", "map.trn": "TRN-W", "map.inf": "INF-W"})
+	var watchw := Watch.new()
+	watchw.watch(dirw, baseline_of(dirw, ["map.bzn", "map.ter", "map.trn", "map.inf"]), dirw.path_join("map.bzn"))
+	write_text(dirw.path_join("map.wat"), "WAT-NEW")
+	var vw := watchw.verify_now()
+	check(Array(vw["added"]).has("map.wat"), "verify_now reports a newly added package companion")
+	check(watchw.unresolved.has("map.wat"), "the added companion is held as an unresolved conflict")
+	check(watchw.baseline.has("map.wat"), "the added companion joins the observed baseline for recovery")
+
+	# 16. The conflict signature changes when the same member changes again, so
+	# identical prose cannot suppress a second distinct change. Different sizes
+	# force the metadata path; an equal-size same-tick rewrite is the audit case.
+	var dirs := prepare("signature", {"map.bzn": "SIG-1", "map.ter": "T", "map.trn": "R", "map.inf": "I"})
+	var watchs := Watch.new()
+	watchs.watch(dirs, baseline_of(dirs, ["map.bzn", "map.ter", "map.trn", "map.inf"]), dirs.path_join("map.bzn"))
+	write_text(dirs.path_join("map.bzn"), "SIG-VALUE-2")
+	watchs.poll(70000)
+	watchs.poll(72000)
+	var sig1 := watchs.conflict_signature()
+	write_text(dirs.path_join("map.bzn"), "SIG-VALUE-THREE")
+	watchs.poll(74000)
+	watchs.poll(76000)
+	var sig2 := watchs.conflict_signature()
+	check(sig1 != "" and sig2 != "" and sig1 != sig2, "a second distinct change produces a different conflict signature")
+	check(watchs.verify_now()["state"] == Watch.STATE_EXTERNAL_MODIFIED, "the revalidated change is still EXTERNAL_MODIFIED")
+
+	# 17. A corrupt/foreign folder never crashes the watcher.
 	var watch3 := Watch.new()
 	watch3.watch(scratch.path_join("does-not-exist"), {"map.bzn": "whatever"})
 	report = watch3.poll(10000)
