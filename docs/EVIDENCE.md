@@ -1842,3 +1842,19 @@ failures are recorded, not hidden: `playtest-assets` hit
 correctly reported the stale root `.pck` (`sourceDigest 3ba7d954… != live
 a204d1e3…`). Every INTEGRATION-level stage passed; a clean artifact must be
 built and re-verified before any RELEASE claim.
+
+
+**Clean artifact and final INTEGRATION.** `Build-Desktop.ps1 -Godot '<4.7.2-stable>'
+-RequireClean -ToRoot` published artifact
+`2aa0d7a-a204d1e31e9c-clean-73378dfff2ff` from git `2aa0d7a` (sourceDigest
+`a204d1e31e9c…`, artifactDigest `73378dfff2ff…`). The final
+`Test-Acceptance.ps1 -Level INTEGRATION -StageTimeoutMs 480000` in run
+`bzmag-accept-540b995a41e04361920665d7384a4cb3` returned
+`VERDICT=NOT_READY PASS=25 FAIL=0 TIMEOUT=1 BLOCKED=0 SKIPPED=3`, master log
+sha256 `a9df53618b27bbcabe812bc58b91bc721276f486aba7098b2f8c69c59192183e`.
+The single TIMEOUT was `run-hygiene` at 480 s while an external `battlezone2.exe`
+(PID 1660, not this session's process) was live; an isolated rerun of
+`tools/Test-RunHygiene.ps1` returned `PASS: build, profile, timeout, concurrency
+lock, and ownership-safe cleanup`. The TIMEOUT is not rewritten as a suite PASS.
+No RELEASE+GAME was run: the game slot was occupied and no operator process was
+disturbed.
