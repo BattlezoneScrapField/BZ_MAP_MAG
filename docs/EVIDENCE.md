@@ -1858,3 +1858,33 @@ The single TIMEOUT was `run-hygiene` at 480 s while an external `battlezone2.exe
 lock, and ownership-safe cleanup`. The TIMEOUT is not rewritten as a suite PASS.
 No RELEASE+GAME was run: the game slot was occupied and no operator process was
 disturbed.
+
+## T-94 — Night Shift 8 continuation: mask overlay and validator cache (2026-11-30)
+
+**Suite baseline.** The declared INTEGRATION suite on git `e70f1e0` recorded
+PASS `.saipen/evidence/suite/cf60ece0538d32ac-20261130T103114910843Z.json`
+(`26 PASS / 0 FAIL / 0 TIMEOUT / 0 BLOCKED / 3 reason-coded SKIPPED`,
+master log SHA-256 `4C8279190A1B41CE8B11592F7EB59DA16E2C6858B6A12640248C31471ABA995F`).
+That identity predates the T-94 edits and is not transferred to them.
+
+**Grayscale sparse overlay.** `show_mask_grayscale()` now fills a
+`PackedByteArray` with the quantized default strength and writes only sparse
+sample indices. With `BZMAG_PROFILE_TESTS=1`, the same `draft_safety.gd` oracle
+reported `FAILURES: 0` before (all 104 tests 169,426 ms; 37 mask/grayscale tests
+86,071 ms; named tests 3,309/12,369/7,830/7,313 ms) and after (120,338 ms;
+40,633 ms; 494/628/2,588/2,755 ms). Logs: `V:/_TEMP_/bzmag-gray-bench-pre/godot.log`
+and `V:/_TEMP_/bzmag-gray-bench-post/godot.log`. The 45–60 s full-stage target
+remains unmet; no dirty-rectangle or packed-buffer optimization is claimed.
+
+**Validator cache RED/GREEN.** `tools/Test-PlaytestAssets.ps1` was extended
+with a 5 MiB same-stem sidecar rewritten with its original mtime. Before the fix
+the launcher reused one cache entry and the oracle threw
+`A >4 MiB sidecar changed with preserved size and mtime reused the stale validator cache entry.`
+After removing the hash cap in `tools/Start-Playtest.ps1`, adding strict cache
+and compatibility-result field/verdict validation, reaping owned stale `.tmp`
+stages and replacing rejected entries by staged rename, the same oracle reported
+`PASS: BZN admission, adapter requirements, linked DLL/Lua, constant BZMAG_Playtest profile,
+ownership-safe run cleanup, and prepared launch through the process boundary`
+with exit 0. A tampered cached `validationStatus` is now revalidated rather than
+trusted. Nested asset roots, inherited ODF changes, converter dependency hashes
+and resolved mod precedence are still open.

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased (2026-11-30)
+
+- Gray View builds its mask overlay from a quantized bulk fill plus sparse sample writes instead of
+  traversing every terrain sample (`app/core/map_document.gd`). The profiled `draft_safety` oracle
+  dropped from 169,426 ms to 120,338 ms overall and from 86,071 ms to 40,633 ms across the 37
+  mask/grayscale scenarios, with `FAILURES: 0` before and after.
+- The opt-in validator result cache now keys every sidecar, rejects malformed or tampered responses,
+  reaps old owned staging files and repairs rejected entries by staged replacement
+  (`tools/Start-Playtest.ps1`). The 5 MiB timestamp-preserving sidecar RED case and tampered-verdict
+  case pass in `tools/Test-PlaytestAssets.ps1`.
+
 ## Unreleased (2026-11-29)
 
 - The editor detects changes another tool made to the open map package: BZN, TER, INF and tracked

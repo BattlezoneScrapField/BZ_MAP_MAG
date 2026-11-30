@@ -35,17 +35,36 @@ subject, not proof for this tree.
 
 ## Wave B — mask engine optimization
 
-Carried forward from `docs/NIGHT_SHIFT_7_LEDGER.md`, Wave A: Draft Safety still
-measured 193.1 s in this tree's FAST run, against the 45–60 s engineering target.
-Grayscale hot paths, dirty rectangles, packed buffers and GPU-assisted composition
-were NOT_RUN in this pass. No performance numbers were manufactured and no test
-coverage was weakened.
+T-94 advanced the measured grayscale hot path. `show_mask_grayscale()` in
+`app/core/map_document.gd` now fills a `PackedByteArray` with the quantized
+default strength and overwrites only the sparse sample dictionary, preserving
+the exact `roundf(strength * 255.0)` quantization and the same sparse-over-default
+precedence. No layer data, history, preview ownership or native export path changed.
+
+`BZMAG_PROFILE_TESTS=1 res://tests/draft_safety.gd` was run before and after on
+the Brave fixture. Baseline: 104 tests 169,426 ms, 37 mask/grayscale tests
+86,071 ms; named tests `test_mask_grayscale_visualization` 3,309 ms,
+`test_grayscale_live_mask_edits` 12,369 ms, `test_grayscale_export_after_edits`
+7,830 ms, `test_top_view_grayscale_parity` 7,313 ms. After: 120,338 ms (-29%),
+40,633 ms (-53%), and 494 / 628 / 2,588 / 2,755 ms. Both logs report
+`FAILURES: 0`: `V:/_TEMP_/bzmag-gray-bench-pre/godot.log` and
+`V:/_TEMP_/bzmag-gray-bench-post/godot.log`. Dirty rectangles, packed composition
+buffers and GPU-assisted composition remain NOT_RUN; the 45–60 s full-stage target
+is not yet met.
 
 ## Wave C — validator and asset cache correctness
 
-Carried forward from NS7: C1–C5 remain open as stated. `Test-Acceptance.ps1 -Level
-FAST` reran the existing playtest-assets stage without changing its cache logic;
-this is not new evidence of cache correctness.
+T-94 fixed a concrete stale-cache defect. The validator subject key in
+`tools/Start-Playtest.ps1` previously hashed sidecars only up to 4 MiB while
+`MapPackage.check_sources()` verifies every package member up to 128 MiB. RED:
+a 5 MiB sidecar rewritten with its original timestamp reused the same cache
+entry. GREEN: unbounded sidecar hashing, strict validation of the cached
+`bzmag.validator-result-cache/1` and `bzmag.compatibility-result/1` shapes,
+10-minute reaping of owned stale `.tmp` stages, and reject-and-replace staged
+publication. `tools/Test-PlaytestAssets.ps1` passed with the new large-sidecar,
+tampered-verdict and repeated-call cases. Nested asset roots, inherited ODF
+changes, converter dependency hashes, resolved mod precedence and lock-free
+concurrent writers remain open.
 
 ## Wave D — workspace dock and editor responsiveness
 
