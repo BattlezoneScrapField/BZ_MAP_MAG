@@ -1786,3 +1786,59 @@ stays `FAILURES: 0` and the real store is unchanged (the tool was not applied to
 it, so no bytes moved). The read-only attribute is still not cryptographic
 immutability: the store's guarantee remains byte re-verification on every link
 plus the oracle above, and `Clean-Releases` still never touches `.blobs`.
+
+### T-93 — Night Shift 8: conflict-safe editing core (2026-11-30)
+
+**Intake truth.** The native projection of the handoff was 346 characters, one
+requirement. The full handoff was preserved verbatim as `SRC-042` (103 clauses,
+T-94) through `saipen source append --to SRC-041 --file ...`, then projected with
+`saipen source apply-append SRC-042`. `docs/NIGHT_SHIFT_8_LEDGER.md` is the
+project-local clause matrix; a passing suite is not treated as mission VERIFIED.
+
+**RED, before the fix.** A temporary GDScript oracle on `git HEAD 9c2f2f8`
+produced `FAILURES: 7`: an unrelated `other.bzn` in the same folder was reported
+as an addition to the open map; same-stem `wat/des/tga/odf/aip` companions were
+not recognised; a same-size rapid rewrite with preserved metadata was invisible.
+Root causes were read directly from `app/core/external_change.gd` (private
+extension list, whole-directory scan, `unchanged_meta` early return) and
+`app/formats/map_package.gd` (`MAP_EXTENSIONS` used only inside `open()`).
+
+**GREEN, after the fix.** `res://tests/external_change.gd` now runs named cases
+for all six companion extensions, unrelated-map rejection, bounded content audit,
+persistent unresolved conflict, original-baseline preservation, and mandatory
+`verify_now()`; it reports `FAILURES: 0`. `res://tests/conflict_recovery.gd`
+runs 10 named cases on a real Brave native fixture: local height edit, external
+BZN rewrite, ordinary-save refusal naming `Source changed or disappeared`,
+schema-2 recovery snapshot, and reopen with the local edit and edit journal
+intact; it reports `FAILURES: 0`.
+
+**Canonical FAST.** `powershell -NoProfile -ExecutionPolicy Bypass -File
+tools/Test-Acceptance.ps1 -Level FAST -StageTimeoutMs 480000` on the dirty tree
+at HEAD `9c2f2f8` returned `VERDICT=PASS_PARTIAL PASS=13 FAIL=0 TIMEOUT=0 BLOCKED=0
+SKIPPED=16` in run `bzmag-accept-8653f7ce70d4469e9a2f85bebd4cdf73`. New stage
+`conflict-recovery` PASS (4.1 s in the INTEGRATION rerun); `external-change` PASS.
+
+**Test-Terrain.** `powershell -NoProfile -ExecutionPolicy Bypass -File
+tools/Test-Terrain.ps1 -Godot '<4.7.2-stable>'` ended in three chained
+`FAILURES: 0` blocks: workflow `bzmag-terrain-c178352610ff4297979fe6b4f79b584a`,
+layout `bzmag-layout-e6573e62beaf4df490441b5f0d1d8143`, autosave
+`bzmag-autosave-18fb64d22d294af59c2f4a7bdb40c8f7`. The recorded autosave
+`Parse JSON failed` and directory errors are the intentional injection cases,
+not suite failures.
+
+**Not claimed.** No native RELEASE/GAME witness, no artifact rebuild, no real
+desktop witness, no three-way merge, no mask-performance improvement and no
+validator-cache correctness proof was produced for this tree. Draft Safety
+remains ~186–193 s. Wave B–G obligations stay open in the ledger.
+
+**INTEGRATION (dirty tree, before rebuild).** `powershell -NoProfile -ExecutionPolicy
+Bypass -File tools/Test-Acceptance.ps1 -Level INTEGRATION -StageTimeoutMs 480000`
+in run `bzmag-accept-2290e0b4bd504a3eb999e6212017f964` returned
+`VERDICT=NOT_READY PASS=24 FAIL=2 TIMEOUT=0 BLOCKED=0 SKIPPED=3`, master log
+`bzmag-accept-2290e0b4bd504a3eb999e6212017f964/godot.log` sha256
+`2869fa1a0bb67de4d958ba65d4a6c21ae0c5c41fc1f38a3a7709bfd38d5aba83`. Both
+failures are recorded, not hidden: `playtest-assets` hit
+`Playtest package validation timed out.` after 322.3 s, and `build-integrity`
+correctly reported the stale root `.pck` (`sourceDigest 3ba7d954… != live
+a204d1e3…`). Every INTEGRATION-level stage passed; a clean artifact must be
+built and re-verified before any RELEASE claim.
