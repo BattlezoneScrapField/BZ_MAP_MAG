@@ -1859,6 +1859,21 @@ lock, and ownership-safe cleanup`. The TIMEOUT is not rewritten as a suite PASS.
 No RELEASE+GAME was run: the game slot was occupied and no operator process was
 disturbed.
 
+**Canonical RELEASE+GAME (T-94 clean artifact).** The first canonical run on
+`1fd3cee-3319dba08316-clean-d982d562c44c` returned `VERDICT=NOT_READY PASS=28
+FAIL=1 TIMEOUT=0 BLOCKED=0 SKIPPED=0`, master log SHA-256
+`796C3C4E68963CE85C7F93036C12E21387C58C413734F482E4A30BA8AD3932BA`.
+`game-playtest` reached RUN with a normal BZCC exit and zero `SAVEGAME CORRUPT`;
+`colorLayerRgb=FF8080`, log SHA-256 `bf74828c2de2ec39b9d1912dabb9afd52e911841d800b61bc93195fbe6cc7520`.
+The sole FAIL was `tile-texture-playtest`: its control reproducibility measured
+20.41% against the 3.00% ceiling, while all four runs reached RUN, exited
+normally and recorded zero `SAVEGAME CORRUPT`. A standalone rerun on the exact
+same painted/control fixtures returned `VERDICT=PASS`: control 0.86%, painted
+noise 0.68%, signal 47.27% at bbox `0,0,1912,1054`; report
+`V:/_TEMP_/bzmag-t94-tile-rerun/tile-texture-proof.json`. The discrepancy is a
+flaky capture-control hypothesis; the canonical FAIL is not rewritten as PASS.
+
+
 ## T-94 — Night Shift 8 continuation: mask overlay and validator cache (2026-11-30)
 
 **Suite baseline.** The declared INTEGRATION suite on git `e70f1e0` recorded
