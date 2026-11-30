@@ -1929,3 +1929,54 @@ ownership-safe run cleanup, and prepared launch through the process boundary`
 with exit 0. A tampered cached `validationStatus` is now revalidated rather than
 trusted. Nested asset roots, inherited ODF changes, converter dependency hashes
 and resolved mod precedence are still open.
+
+## T-94 continuation — RELEASE verdict gate repair (2026-11-30)
+
+**Defect.** `tools/Test-Acceptance.ps1` required `(-not $RequireGame)` inside the
+`READY_FOR_RELEASE` predicate, so an explicitly requested native RELEASE could
+never be ready even when both GAME witnesses passed. The same predicate had no
+explicit mandatory-stage check after the former skip-count restriction was
+removed: a skipped non-game stage, a stage missing from the record, or a
+duplicated stage identity did not prevent readiness.
+
+**Policy.** The verdict is now a pure function in `tools/Acceptance-Verdict.ps1`
+(`Get-BzmagAcceptanceVerdict`). It computes counts, required stages, optional
+GAME stages, missing stages, skipped-required stages, duplicate identities and
+unexpected statuses from the stage records, then applies the level policy. At
+RELEASE every one of the 28 non-game stages must be present and PASS; the two
+GAME witnesses are required only when `-IncludeGame`, `-RequireGame` or
+`-Level GAME` requested them. A dirty tree alone yields `PASS_PARTIAL`;
+missing/skipped required stages, an unverified artifact, a disabled GPU or a
+requested-but-unproven native witness yield `NOT_READY`. Routine RELEASE still
+permits exactly the two reason-coded opt-in GAME skips and never acquires the
+game slot.
+
+**Synthetic matrix.** `powershell -File tools/Test-AcceptanceVerdict.ps1`
+exercises 18 synthetic scenarios (routine RELEASE; explicit native
+PASS/FAIL/missing/skipped; required skip; missing stage; duplicate identity;
+dirty tree; GPU/artifact prerequisites; FAIL/TIMEOUT/BLOCKED; unknown status;
+FAST/INTEGRATION/GAME partial levels) plus the stage-inventory sizes. Result:
+`PASS: acceptance verdict matrix ...` and `FAILURES: 0`, exit code 0. No suite
+stage and no game launch is involved. The matrix is also wired into the FAST
+suite as the `acceptance-verdict` stage (2.2 s in the run below), so every
+acceptance run re-proves the predicate.
+
+**FAST.** `tools/Test-Acceptance.ps1 -Level FAST -StageTimeoutMs 480000` on the
+changed working tree (HEAD `13dcf11`, dirty) produced
+`VERDICT=PASS_PARTIAL PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`. All 14
+required FAST stages passed, including the new `acceptance-verdict`; the 16
+skips are the non-FAST levels plus the two opt-in GAME rows. The report exposes
+`syntheticReadiness.ready=true`, `nativeVerification.status=NOT_REQUESTED`,
+`missingStages=[]` and `verificationPolicy.syntheticOnly=true`. Runner master
+log `V:\_TEMP_\bzmag-accept-682a4bc8964f4f8b96a8ff5b5e1453f7\godot.log`
+SHA-256 `ABBAB28FE1D42D745D2E46AB84AAF54182103757EF7630F9A8EFC740E22364A1`;
+stdout transcript `V:/_TEMP_/bzmag-fast-t94-verdict-20261130T134528Z.log`
+SHA-256 `a043fbf420269a2a9df8527bf1c021533d6acc382043d5efc9b8ab6cdaafde66`.
+The dirty-tree partial verdict is expected and is not a release claim; the
+historical READY_FOR_RELEASE artifact `f334645` remains scoped to its bytes.
+
+**Skip-list repair.** The non-FAST skip branch omitted
+`t80-texture-thumb-cache` and `t80-close-guard`, so those identities vanished
+from PERFORMANCE/GAME reports. They are now recorded as reason-coded skips. The
+RELEASE report gains one new PASS row (`acceptance-verdict`); no threshold was
+relaxed and no existing check was removed.

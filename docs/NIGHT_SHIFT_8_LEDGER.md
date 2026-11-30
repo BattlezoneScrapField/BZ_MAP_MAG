@@ -106,3 +106,19 @@ the full handoff obligations.
 | INTEGRATION (first dirty run) | PARTIAL | `bzmag-accept-2290e0b4bd504a3eb999e6212017f964`: 24 PASS, 2 FAIL. `playtest-assets` timed out and `build-integrity` correctly refused the stale root artifact. Not claimed as green. |
 | INTEGRATION (final clean artifact) | PARTIAL (no product FAIL) | `bzmag-accept-540b995a41e04361920665d7384a4cb3`: 25 PASS, 0 FAIL, 1 TIMEOUT, 0 BLOCKED, 3 SKIPPED. The only TIMEOUT was `run-hygiene` (480 s under an external game session's machine load); the same oracle rerun standalone returned `PASS: build, profile, temp, concurrency lock, and ownership-safe cleanup`. Master log sha256 `a9df53618b27bbcabe812bc58b91bc721276f486aba7098b2f8c69c59192183e`. NOT_READY is reported honestly because the TIMEOUT is not inherited as PASS. |
 | RELEASE + GAME | NOT RUN | No new artifact was built or published for this dirty tree; historical RELEASE does not transfer. |
+
+## T-94 continuation — acceptance verdict gate repair (2026-11-30)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| D-gate | Explicit `-RequireGame`/`-IncludeGame` RELEASE can reach READY_FOR_RELEASE | VERIFIED | `tools/Acceptance-Verdict.ps1`; synthetic matrix case 2 returns READY_FOR_RELEASE with native PASS. The old `(-not $RequireGame)` clause is gone. |
+| D-required | Required non-game SKIPPED, a missing stage or a duplicate identity blocks readiness | VERIFIED | Synthetic matrix cases 4-6 return NOT_READY and name the offending stage; FAST/INTEGRATION/GAME partial semantics unchanged (case 10). |
+| D-report | Synthetic readiness and native status reported separately | VERIFIED | FAST report `V:\_TEMP_\bzmag-accept-682a4bc8964f4f8b96a8ff5b5e1453f7\acceptance-report.json`: `syntheticReadiness.ready=true`, `nativeVerification.status=NOT_REQUESTED`, `requiredStages=14`, `missingStages=[]`, `verificationPolicy.syntheticOnly=true`. |
+| D-matrix | Complete synthetic verdict matrix without launching BZCC | VERIFIED | `tools/Test-AcceptanceVerdict.ps1` 18 scenarios, `FAILURES: 0`; wired as FAST stage `acceptance-verdict` (PASS, 2.2 s). |
+| D-fast | FAST suite on the changed tree | VERIFIED | `VERDICT=PASS_PARTIAL PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`; master log SHA-256 `ABBAB28FE1D42D745D2E46AB84AAF54182103757EF7630F9A8EFC740E22364A1`. Dirty-tree partial is not a release claim. |
+| D-release | Canonical synthetic RELEASE on a clean rebuilt artifact | NOT RUN | Source and helper bytes changed; the historical `f334645` READY does not transfer. The verdict repair must be re-proven by the next clean artifact run. |
+
+Reconciliation note for the "Final acceptance (this pass)" table above: it
+describes the earlier pass on `9c2f2f8` plus `2aa0d7a` and stays as history.
+The rows here supersede nothing by inheritance; the still-open rows
+(RELEASE + GAME NOT RUN, Waves E/F/G) remain open.
