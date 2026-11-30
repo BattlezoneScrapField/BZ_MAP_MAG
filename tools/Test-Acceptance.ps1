@@ -352,6 +352,8 @@ if ($runCore) {
         Invoke-GodotScriptStage 't81-asset-truth' 'FAST' 'res://tests/t81_asset_truth.gd' @($atScratch) $false 120000
         $ecScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'external-change-scratch') -Force).FullName
         Invoke-GodotScriptStage 'external-change' 'FAST' 'res://tests/external_change.gd' @($ecScratch) $false 120000
+        $crScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'conflict-recovery-scratch') -Force).FullName
+        Invoke-GodotScriptStage 'conflict-recovery' 'FAST' 'res://tests/conflict_recovery.gd' @($braveBzn, $crScratch) $false 180000
     }
     if (-not (Test-Path -LiteralPath $Game -PathType Container) -or -not (Test-Path -LiteralPath $VrvSource -PathType Container)) {
         Add-StageResult 'playtest-assets' 'FAST' 'BLOCKED' -1 'tools/Test-PlaytestAssets.ps1' 0 '' 'Missing BZCC game dir or VRV checkout required by Test-PlaytestAssets.ps1.'
@@ -364,7 +366,7 @@ if ($runCore) {
     }
     Invoke-PsScriptStage 'run-hygiene' 'FAST' (Join-Path $PSScriptRoot 'Test-RunHygiene.ps1') @()
 } else {
-    foreach ($n in 'bzn-layouts','autosave-store','draft-safety','mask-continuity','playtest-assets','run-hygiene','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change') {
+    foreach ($n in 'bzn-layouts','autosave-store','draft-safety','mask-continuity','playtest-assets','run-hygiene','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change','conflict-recovery') {
         Add-StageResult $n 'FAST' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     }
 }

@@ -27,11 +27,23 @@ const STATE_SELF_WRITTEN := "SELF_WRITTEN"
 
 ## Package members the editor reads or preserves. A file outside this set is not
 ## part of the package contract and is never reported as an external addition.
-const TRACKED_SIDECAR_EXTENSIONS := ["bzn", "ter", "inf", "lua", "dll", "trn", "dds", "png", "material", "sky", "env"]
+const Package := preload("res://formats/map_package.gd")
+
+## Audit interval: even a timestamp-preserving change is caught within this
+## many polls, without hashing large terrain members on every poll.
+const CONTENT_AUDIT_POLLS := 60
 
 var folder := ""
+var source_path := ""
 ## member name -> SHA-256 captured at open or after the last self-write.
 var baseline: Dictionary = {}
+## The bytes the document was opened from. Never overwritten by a confirmed
+## external change; only an explicit reload or accepted replacement resets it.
+var original_baseline: Dictionary = {}
+## Member names with an unresolved external change since the last reload.
+var unresolved: Dictionary = {}
+var _audit_pending: Dictionary = {}
+var _poll_count := 0
 ## member name -> {size, mtime} observed last time the content matched.
 var _meta: Dictionary = {}
 ## member name -> SHA-256 this editor wrote and has not yet adopted as baseline.
@@ -46,9 +58,13 @@ var _last_state := STATE_UNCHANGED
 
 
 ## Starts watching `dir` for the members in `files` (name -> SHA-256).
-func watch(dir: String, files: Dictionary) -> void:
+func watch(dir: String, files: Dictionary, map_path: String = "") -> void:
 	folder = dir.simplify_path()
+	source_path = map_path
 	baseline = files.duplicate()
+	original_baseline = files.duplicate()
+	unresolved.clear()
+	_poll_count = 0
 	self_writes.clear()
 	_candidates.clear()
 	_meta.clear()
@@ -112,6 +128,7 @@ func poll(now_ms: int) -> Dictionary:
 		return report
 	_last_poll_ms = now_ms
 	report["scanned"] = true
+	var membership := _membership()
 
 	for name: String in baseline.keys():
 		var path := folder.path_join(name)
@@ -131,6 +148,16 @@ func poll(now_ms: int) -> Dictionary:
 		var unchanged_meta := int(known.get("size", -1)) == int(stat.get("size", -2)) \
 			and int(known.get("mtime", -1)) == int(stat.get("mtime", -2))
 		if unchanged_meta:
+			# A content audit may have found a change that preserved both size
+			# and mtime. Keep that candidate until its debounce window closes.
+			if _audit_pending.has(name):
+				if _confirm_candidate(name, String(_audit_pending[name]), false, now_ms):
+					report["modified"].append(name)
+					unresolved[name] = String(_audit_pending[name])
+					_audit_pending.erase(name)
+				else:
+					report["pending"].append(name)
+				continue
 			_candidates.erase(name)
 			continue
 		var sha := FileAccess.get_sha256(path)
@@ -152,15 +179,21 @@ func poll(now_ms: int) -> Dictionary:
 			continue
 		if _confirm_candidate(name, sha, false, now_ms):
 			report["modified"].append(name)
+			unresolved[name] = sha
 		else:
 			report["pending"].append(name)
 
-	for name: String in _scan_additions():
+	_poll_count += 1
+	if _poll_count % CONTENT_AUDIT_POLLS == 0:
+		_audit_content(report, now_ms)
+
+	for name: String in _scan_additions(membership):
 		if baseline.has(name):
 			continue
 		var observation := _observe(folder.path_join(name))
 		if _confirm_candidate(name, String(observation.get("sha", "")), false, now_ms):
 			report["added"].append(name)
+			unresolved[name] = String(observation.get("sha", ""))
 			# Adopt the addition so the same file is announced once. A later edit
 			# of it is then compared against what was reported.
 			baseline[name] = String(observation.get("sha", ""))
@@ -219,18 +252,83 @@ func _confirm_candidate(name: String, sha: String, deleted: bool, now_ms: int) -
 	return true
 
 
-func _scan_additions() -> PackedStringArray:
+func _membership() -> Dictionary:
+	if source_path.is_empty():
+		# Fallback for a bare folder without a nominal map file: only the files
+		# explicitly handed to watch() belong to the package.
+		var fallback := {}
+		for name: String in baseline:
+			fallback[name] = true
+		return fallback
+	return Package.package_members_for(source_path)
+
+
+func _scan_additions(membership: Dictionary) -> PackedStringArray:
 	var found := PackedStringArray()
-	var handle := DirAccess.open(folder)
-	if handle == null:
-		return found
-	for name_v in handle.get_files():
-		var name := String(name_v)
-		if baseline.has(name):
-			continue
-		if name.get_extension().to_lower() in TRACKED_SIDECAR_EXTENSIONS:
+	for name: String in membership:
+		if not baseline.has(name) and FileAccess.file_exists(folder.path_join(name)):
 			found.append(name)
 	return found
+
+
+## Bounded content audit. Every member is hashed once every
+## CONTENT_AUDIT_POLLS polls, catching changes that preserve size and mtime.
+## Candidates still pass through the debounce window before being reported.
+func _audit_content(report: Dictionary, now_ms: int) -> void:
+	for name: String in baseline.keys():
+		var path := folder.path_join(name)
+		if not FileAccess.file_exists(path):
+			continue
+		var sha := FileAccess.get_sha256(path)
+		if sha == String(baseline.get(name, "")):
+			continue
+		if self_writes.has(name) and String(self_writes[name]) == sha:
+			baseline[name] = sha
+			_meta[name] = _observe(path)
+			self_writes.erase(name)
+			continue
+		_audit_pending[name] = sha
+		if _confirm_candidate(name, sha, false, now_ms):
+			report["modified"].append(name)
+			unresolved[name] = sha
+			_audit_pending.erase(name)
+		else:
+			report["pending"].append(name)
+
+
+## Mandatory revalidation before a critical operation (save, reload, export).
+## Unlike the periodic audit this hashes every member immediately.
+func verify_now() -> Dictionary:
+	var report := {
+		"state": STATE_UNCHANGED, "modified": PackedStringArray(), "deleted": PackedStringArray(),
+		"added": PackedStringArray(), "touched": PackedStringArray(), "pending": PackedStringArray(), "scanned": true,
+	}
+	for name: String in baseline.keys():
+		var path := folder.path_join(name)
+		if not FileAccess.file_exists(path):
+			if not unresolved.has(name):
+				report["deleted"].append(name)
+				unresolved[name] = ""
+			continue
+		var sha := FileAccess.get_sha256(path)
+		if sha != String(baseline.get(name, "")) and not unresolved.has(name):
+			report["modified"].append(name)
+			unresolved[name] = sha
+	if not report["modified"].is_empty():
+		report["state"] = STATE_EXTERNAL_MODIFIED
+	elif not report["deleted"].is_empty():
+		report["state"] = STATE_EXTERNAL_DELETED
+	return report
+
+
+func has_unresolved_conflict() -> bool:
+	return not unresolved.is_empty()
+
+
+## An acknowledged notification does not clear the conflict; an explicit
+## reload or accepted replacement does.
+func acknowledge() -> void:
+	_last_state = STATE_UNCHANGED
 
 
 ## Metadata only: one call per file per poll. No content is read, so an untouched

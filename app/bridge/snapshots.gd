@@ -356,11 +356,24 @@ static func _rewrite_trn_size(content: String, origin: Vector2i, dims: Vector2i,
 
 
 func save_project(document: Document, target: String) -> bool:
+	return save_project_record(document, target, false)
+
+
+## Conflict-safe recovery snapshot. Captures the full editor state without
+## requiring unchanged source files; it is NOT an ordinary native export.
+func save_recovery_snapshot(document: Document, target: String, observed_files: Dictionary) -> bool:
+	return save_project_record(document, target, true, observed_files)
+
+
+func save_project_record(document: Document, target: String, recovery: bool, observed_files: Dictionary = {}) -> bool:
 	if document.has_active_edit_gesture():
 		return fail("Finish the active edit gesture before saving.")
 	if not target.is_absolute_path() or target.get_extension().to_lower() != "bzmag" or exists(target):
 		return fail("Choose a new .bzmag file in an existing folder.")
-	if not document.package.check_sources():
+	if recovery:
+		if not target.get_file().to_lower().begins_with("recovery-"):
+			return fail("A recovery snapshot must be named recovery-*.bzmag.")
+	elif not document.package.check_sources():
 		return fail(document.package.error)
 	var edits := {}
 	for index: int in document.edits:
@@ -416,7 +429,7 @@ func save_project(document: Document, target: String) -> bool:
 		else:
 			water_records[str(layer)] = {"cover": cover}
 	document.ensure_layer_uids()
-	var record := {"schema": 1, "source": document.package.source_path, "files": document.package.files, "edits": edits,
+	var record := {"schema": 2 if recovery else 1, "source": document.package.source_path, "files": document.package.files, "edits": edits,
 		"layers": document.layers, "layerUids": document.layer_uids.duplicate(), "sculptLayers": document.sculpt_layers.duplicate(true), "activeSculptUid": document.active_sculpt_uid, "colorLayers": document.color_layers.duplicate(true), "activeColorUid": document.active_color_uid, "pathEdits": path_edits, "objectEdits": object_edits, "objectLabelEdits": object_label_edits,
 		"objectOdfEdits": object_odf_edits, "objectRemovals": object_removals, "objectInserts": object_inserts, "waterEdits": water_records,
 		"objectGroups": document.object_groups.duplicate(true), "nextGroupUid": document.next_group_uid,
@@ -446,6 +459,10 @@ func save_project(document: Document, target: String) -> bool:
 		record["colorEdits"] = indexed_record(terrain.color_edits)
 	if not terrain.tile_edits.is_empty():
 		record["tileEdits"] = indexed_record(terrain.tile_edits)
+	if recovery:
+		record["recovery"] = true
+		record["originalFiles"] = document.package.files.duplicate()
+		record["observedFiles"] = observed_files.duplicate()
 	var stage := target.get_base_dir().path_join(".bzmag-" + nonce())
 	if DirAccess.make_dir_absolute(stage) != OK:
 		return fail("Could not reserve staging folder.")
@@ -455,7 +472,10 @@ func save_project(document: Document, target: String) -> bool:
 	if ok:
 		ok = not exists(target) and DirAccess.rename_absolute(temporary, target) == OK
 	discard(stage, PackedStringArray(["project.bzmag"]))
-	return true if ok else fail("Project save failed. Choose a new writable path.")
+	if ok:
+		error = ""
+		return true
+	return fail("Project save failed. Choose a new writable path.")
 
 
 func indexed_record(values: Dictionary) -> Dictionary:

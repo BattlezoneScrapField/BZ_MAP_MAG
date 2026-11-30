@@ -206,6 +206,7 @@ var map_watch := ExternalChange.new()
 var external_change_state := ExternalChange.STATE_UNCHANGED
 var external_change_report: Dictionary = {}
 var external_change_announced := ""
+var conflict_badge := Label.new()
 var autosave_picker := FileDialog.new()
 var autosave_root_field := LineEdit.new()
 var recover_dialog := ConfirmationDialog.new()
@@ -1415,6 +1416,11 @@ func _build_bottom_bar(parent: Control, colors: Dictionary) -> void:
 	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	status.size_flags_stretch_ratio = 1.2
 	bar.add_child(status)
+
+	conflict_badge.text = ""
+	conflict_badge.add_theme_color_override("font_color", colors["warning"] if colors.has("warning") else colors["borderHighlight"])
+	conflict_badge.tooltip_text = "Unresolved external change: reload or accept the disk version to clear"
+	bar.add_child(conflict_badge)
 
 	diagnostics_button.text = "Log"
 	diagnostics_button.toggle_mode = true
@@ -3423,10 +3429,11 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	remember_saved_changes()
 	# The package's own member hashes are the baseline: anything that changes one
 	# of them after this point came from outside the editor.
-	map_watch.watch(document.package.source_path.get_base_dir(), document.package.files)
+	map_watch.watch(document.package.source_path.get_base_dir(), document.package.files, document.package.source_path)
 	external_change_state = ExternalChange.STATE_UNCHANGED
 	external_change_report = {}
 	external_change_announced = ""
+	conflict_badge.text = ""
 	asset_profile_path.text = document.asset_profile
 	asset_profile_path.editable = true
 	asset_profile_browse.disabled = false
@@ -3964,6 +3971,29 @@ func request_export() -> void:
 
 
 func save_project(path: String) -> void:
+	# Mandatory content revalidation: a timestamp-preserving external edit must
+	# be caught before a save silently adopts those bytes as ours.
+	var verification := map_watch.verify_now()
+	if not verification["modified"].is_empty() or not verification["deleted"].is_empty():
+		# Auto-capture a recovery snapshot before refusing: local edits survive
+		# even if the user cannot save through the ordinary source-guarded path.
+		var writer_recovery := Snapshots.new()
+		var folder := document.package.source_path.get_base_dir()
+		var recovery_path := folder.path_join("recovery-%s.bzmag" % str(Time.get_unix_time_from_system()).replace(".", ""))
+		var observed: Dictionary = map_watch.baseline.duplicate()
+		for name: String in map_watch.unresolved:
+			observed[name] = map_watch.unresolved[name]
+		for name: String in observed.keys():
+			var current := "V:/__UNSET__"
+			var member_path := folder.path_join(name)
+			if FileAccess.file_exists(member_path):
+				current = FileAccess.get_sha256(member_path)
+			observed[name] = current
+		if writer_recovery.save_recovery_snapshot(document, recovery_path, observed):
+			report("Save refused: external changes on disk (%s). Local edits preserved in %s. Reload from disk to take the disk version, then reopen this recovery snapshot to restore your work." % ["; ".join(Array(map_watch.describe(verification))), recovery_path.get_file()])
+		else:
+			report("Save refused: external changes on disk (%s). Recovery snapshot failed: %s" % ["; ".join(Array(map_watch.describe(verification))), writer_recovery.error])
+		return
 	var writer := Snapshots.new()
 	if writer.save_project(document, path):
 		remember_saved_changes()
@@ -3972,7 +4002,7 @@ func save_project(path: String) -> void:
 		if String(path) == document.package.source_path:
 			map_watch.adopt_current_state()
 		else:
-			map_watch.watch(document.package.source_path.get_base_dir(), document.package.files)
+			map_watch.watch(document.package.source_path.get_base_dir(), document.package.files, document.package.source_path)
 		add_favorite(path.get_base_dir())
 		sync_actions()
 		if studio.document == document and studio.has_uncommitted_draft():
@@ -4134,6 +4164,14 @@ func start_asset_scan(kind: String, button: Button) -> void:
 	sync_actions()
 
 
+func _update_conflict_badge() -> void:
+	if map_watch.has_unresolved_conflict():
+		conflict_badge.text = "[EXTERNAL CONFLICT]"
+		conflict_badge.tooltip_text = "Disk changed outside the editor; reload or accept the disk version to resolve"
+	else:
+		conflict_badge.text = ""
+
+
 ## Reports external changes to the open package without ever acting on them. The
 ## watcher is interval-gated and debounces a candidate until it is stable, so a
 ## half-written file from another tool is never announced.
@@ -4145,6 +4183,7 @@ func poll_external_change() -> void:
 		return
 	external_change_report = report_now
 	external_change_state = String(report_now.get("state", ExternalChange.STATE_UNCHANGED))
+	_update_conflict_badge()
 	if external_change_state == ExternalChange.STATE_SELF_WRITTEN or external_change_state == ExternalChange.STATE_UNCHANGED:
 		return
 	if external_change_state == ExternalChange.STATE_PENDING:
@@ -4173,6 +4212,8 @@ func reload_from_disk() -> void:
 		report("Reload from disk refused: finish the active edit or save your changes first.")
 		return
 	var path := document.package.source_path
+	# Reload is the explicit "take disk bytes" route, so a detected external
+	# change is the reason to proceed, never a reason to refuse.
 	if not open_map(path):
 		return
 	external_change_announced = ""

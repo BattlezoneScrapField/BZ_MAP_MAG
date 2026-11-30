@@ -36,6 +36,56 @@ var sky_env: Dictionary = {}
 var path_codec := BznPaths.new()
 
 
+## Authoritative package membership for a given map file. A member belongs to
+## the package when it shares the map stem, is one of the supported extensions,
+## or is named by an INF companion reference. This is the single resolver used
+## by both MapPackage.open() and ExternalChange so watcher additions mean the
+## same thing the loader means.
+static func package_members_for(path: String) -> Dictionary:
+	var members := {}
+	var folder := path.get_base_dir()
+	var stem := path.get_file().get_basename().to_lower()
+	var roles := {}
+	for name in DirAccess.get_files_at(folder):
+		var lower := name.to_lower()
+		if lower.get_basename() != stem and lower != stem + "_load.dds":
+			continue
+		if lower.get_extension() not in MAP_EXTENSIONS:
+			continue
+		if lower.get_basename() == stem:
+			if roles.has(lower.get_extension()):
+				return {}
+			roles[lower.get_extension()] = name
+		members[name] = true
+	if not roles.has("bzn") or not roles.has("trn") or not roles.has("inf"):
+		return {}
+	var inf_path := folder.path_join(String(roles["inf"]))
+	var settings_static: Dictionary = read_settings_static(FileAccess.get_file_as_string(inf_path))
+	var info_section: Dictionary = settings_static.get("description", {})
+	for key in ["maptga", "mapdesc", "maploadtga"]:
+		var asset: String = String(info_section.get(key, "")).strip_edges().trim_prefix('"').trim_suffix('"')
+		if asset == "" or asset.get_file() != asset or ":" in asset or asset in [".", ".."]:
+			continue
+		for name in DirAccess.get_files_at(folder):
+			if name.nocasecmp_to(asset) == 0:
+				members[name] = true
+	return members
+
+
+static func read_settings_static(content: String) -> Dictionary:
+	var result := {}
+	var section := ""
+	for raw in content.split("\n"):
+		var line := raw.get_slice("//", 0).strip_edges()
+		if line.begins_with("[") and line.ends_with("]"):
+			section = line.substr(1, line.length() - 2).to_lower()
+			if not result.has(section):
+				result[section] = {}
+		elif section != "" and line.contains("="):
+			result[section][line.get_slice("=", 0).strip_edges().to_lower()] = line.substr(line.find("=") + 1).strip_edges()
+	return result
+
+
 func open(path: String) -> bool:
 	source_path = path
 	var folder := path.get_base_dir()

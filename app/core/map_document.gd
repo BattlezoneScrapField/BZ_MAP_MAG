@@ -324,8 +324,10 @@ func open(path: String) -> bool:
 		if input == null or input.get_length() > 64 * 1024 * 1024:
 			return fail("Could not read bounded project file.")
 		var data: Variant = JSON.parse_string(input.get_as_text())
-		if not data is Dictionary or data.get("schema") != 1 or not data.get("source") is String or not data.get("files") is Dictionary or not data.get("edits") is Dictionary:
+		if not data is Dictionary or int(data.get("schema", 0)) not in [1, 2] or not data.get("source") is String or not data.get("files") is Dictionary or not data.get("edits") is Dictionary:
 			return fail("Invalid BZMAG project schema.")
+		if bool(data.get("recovery", false)) and int(data.get("schema", 0)) != 2:
+			return fail("Invalid recovery snapshot schema.")
 		saved = data
 		source = saved["source"]
 		if not source.is_absolute_path() or source.get_extension().to_lower() != "bzn":
@@ -421,7 +423,14 @@ func open(path: String) -> bool:
 	mission_profile = String(detected_profile_info.get("recommendedMission", "blank"))
 	profile_explicit = false
 	if not saved.is_empty():
-		if saved["files"] != package.files:
+		if bool(saved.get("recovery", false)):
+			# A recovery snapshot deliberately records an externally changed source.
+			# Validate against the observed bytes so the editor can reopen local
+			# edits; original identities remain recorded in originalFiles.
+			var observed: Dictionary = saved.get("observedFiles", {})
+			if observed.is_empty() or observed != package.files:
+				return fail("Recovery snapshot does not match the current external source.")
+		elif saved["files"] != package.files:
 			return fail("Project source revisions differ from the saved project.")
 		var saved_profile: Variant = saved.get("assetProfile", "")
 		var deps_block: Variant = saved.get("dependencies", null)

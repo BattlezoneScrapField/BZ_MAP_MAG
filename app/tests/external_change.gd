@@ -59,12 +59,12 @@ func baseline_of(dir: String, names: Array) -> Dictionary:
 
 
 func run_matrix() -> void:
-	var names := ["map.bzn", "map.ter", "map.inf"]
+	var names := ["map.bzn", "map.ter", "map.inf", "map.trn"]
 
 	# 1. A watched, untouched package reports nothing and does not hash.
-	var dir := prepare("unchanged", {"map.bzn": "BZN-A", "map.ter": "TER-A", "map.inf": "INF-A"})
+	var dir := prepare("unchanged", {"map.bzn": "BZN-A", "map.ter": "TER-A", "map.inf": "INF-A", "map.trn": "TRN-A"})
 	var watch := Watch.new()
-	watch.watch(dir, baseline_of(dir, names))
+	watch.watch(dir, baseline_of(dir, names), dir.path_join("map.bzn"))
 	var report := watch.poll(10000)
 	check(report["scanned"] and report["state"] == Watch.STATE_UNCHANGED, "an untouched package is UNCHANGED")
 	check(report["modified"].is_empty() and report["deleted"].is_empty() and report["added"].is_empty(), "an untouched package reports no findings")
@@ -120,24 +120,71 @@ func run_matrix() -> void:
 	check(report["state"] == Watch.STATE_EXTERNAL_DELETED, "a settled deletion is EXTERNAL_DELETED")
 	check(Array(report["deleted"]).has("map.inf"), "the deleted member is named")
 
-	# 8. A relevant sidecar appearing is reported; an unrelated file is not.
-	write_text(dir.path_join("map.lua"), "-- external script")
-	report = watch.poll(32000)
+	# 8. A relevant sidecar appearing is reported; an unrelated file is not. Use
+	# a fresh package because case 7 deleted this one's INF companion.
+	var dir8 := prepare("sidecar", {"map.bzn": "BZN-S", "map.ter": "TER-S", "map.trn": "TRN-S", "map.inf": "INF-S"})
+	var watch8 := Watch.new()
+	watch8.watch(dir8, baseline_of(dir8, names), dir8.path_join("map.bzn"))
+	watch8.poll(32000)
+	write_text(dir8.path_join("map.lua"), "-- external script")
+	report = watch8.poll(34000)
 	var pending_added := Array(report["pending"]).has("map.lua")
-	report = watch.poll(34000)
+	report = watch8.poll(36000)
 	check(pending_added and Array(report["added"]).has("map.lua"), "a new tracked sidecar is reported after debounce")
-	write_text(dir.path_join("notes.txt"), "not package data")
-	report = watch.poll(37000)
+	write_text(dir8.path_join("notes.txt"), "not package data")
+	report = watch8.poll(39000)
 	check(report["state"] == Watch.STATE_UNCHANGED, "an unrelated file is ignored")
 
 	# 9. adopt_current_state() (a save) makes the on-disk state the baseline.
-	var dir2 := prepare("saved", {"map.bzn": "BZN-1", "map.ter": "TER-1", "map.inf": "INF-1"})
+	var dir2 := prepare("saved", {"map.bzn": "BZN-1", "map.ter": "TER-1", "map.inf": "INF-1", "map.trn": "TRN-1"})
 	var watch2 := Watch.new()
-	watch2.watch(dir2, baseline_of(dir2, names))
+	watch2.watch(dir2, baseline_of(dir2, names), dir2.path_join("map.bzn"))
 	write_text(dir2.path_join("map.bzn"), "BZN-2")
 	watch2.adopt_current_state()
 	report = watch2.poll(10000)
 	check(report["state"] == Watch.STATE_UNCHANGED, "a save adopts the new bytes as the baseline")
+
+
+	# 11. Package membership is authoritative, not a directory-wide extension scan.
+	var dirp := prepare("membership", {"map.bzn": "BZN", "map.ter": "TER", "map.trn": "TRN", "map.inf": "INF"})
+	var companions := {"map.wat": "WAT", "map.des": "DES", "map.tga": "TGA", "map.odf": "ODF", "map.aip": "AIP"}
+	for name: String in companions:
+		write_text(dirp.path_join(name), String(companions[name]))
+	write_text(dirp.path_join("other.bzn"), "OTHER")
+	var watchp := Watch.new()
+	watchp.watch(dirp, baseline_of(dirp, ["map.bzn", "map.ter", "map.trn", "map.inf"]), dirp.path_join("map.bzn"))
+	watchp.poll(40000)
+	var rp := watchp.poll(42000)
+	check(not Array(rp["added"]).has("other.bzn"), "an unrelated BZN in the same folder is not a package addition")
+	for name: String in companions:
+		check(Array(rp["added"]).has(name), "same-stem %s companion is a package addition" % name.get_extension())
+
+	# 12. A timestamp-preserving content change is caught by the bounded audit and
+	# remains an unresolved conflict after the notification is settled.
+	var dira := prepare("audit", {"map.bzn": "AAAA"})
+	var watcha := Watch.new()
+	watcha.watch(dira, baseline_of(dira, ["map.bzn"]), dira.path_join("map.bzn"))
+	watcha.poll(50000)
+	write_text(dira.path_join("map.bzn"), "BBBB")
+	var audit_seen := false
+	for i in range(62):
+		var ar := watcha.poll(52000 + i * 1000)
+		if ar["state"] == Watch.STATE_EXTERNAL_MODIFIED and Array(ar["modified"]).has("map.bzn"):
+			audit_seen = true
+	check(audit_seen, "same-size timestamp-preserving edit is detected by the bounded content audit")
+	check(watcha.has_unresolved_conflict(), "a confirmed external change stays unresolved after announcement")
+	check(String(watcha.original_baseline.get("map.bzn", "")) == String(watcha.baseline.get("map.bzn", "")), "the original baseline is not replaced by observed disk bytes")
+	check(String(watcha.unresolved.get("map.bzn", "")) != String(watcha.baseline.get("map.bzn", "")), "observed bytes are held as a distinct pending conflict")
+
+	# 13. Mandatory verification before a critical operation sees a hidden edit
+	# immediately, without waiting for the periodic audit.
+	var dirv := prepare("verify", {"map.bzn": "CCCC"})
+	var watchv := Watch.new()
+	watchv.watch(dirv, baseline_of(dirv, ["map.bzn"]), dirv.path_join("map.bzn"))
+	write_text(dirv.path_join("map.bzn"), "DDDD")
+	var vr := watchv.verify_now()
+	check(Array(vr["modified"]).has("map.bzn"), "verify_now detects a hidden content change without polling")
+	check(watchv.has_unresolved_conflict(), "verify_now records the unresolved conflict")
 
 	# 10. A corrupt/foreign folder never crashes the watcher.
 	var watch3 := Watch.new()
