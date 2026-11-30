@@ -29,7 +29,8 @@ $app = Join-Path $repo 'app'
 # fought over the single BZCC process slot, producing FAILs and BLOCKED GAME rows
 # that were not product defects. One run owns the checkout at a time; a lock left
 # by a dead or recycled process is reclaimed instead of wedging every later run.
-$locks = Enter-AcceptanceLocks $repo ($Level -in @('GAME', 'RELEASE') -or $IncludeGame)
+$withGameSlot = ($Level -eq 'GAME') -or [bool]$IncludeGame -or [bool]$RequireGame
+$locks = Enter-AcceptanceLocks $repo $withGameSlot
 $runRoot = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('bzmag-accept-' + [guid]::NewGuid().ToString('N'))) -Force).FullName
 $masterLog = Join-Path $runRoot 'godot.log'
 $runRecord = New-BzmagRunRecord $repo $runRoot $null
@@ -326,7 +327,7 @@ $runCore = $Level -in 'FAST','INTEGRATION','GUI','RELEASE'
 $runIntegration = $Level -in 'INTEGRATION','GUI','RELEASE'
 $runPerf = $Level -in 'GUI','PERFORMANCE','RELEASE'
 $runBuild = $Level -in 'INTEGRATION','GUI','RELEASE'
-$runGame = ($Level -eq 'GAME') -or [bool]$IncludeGame -or [bool]$RequireGame
+$runGame = $withGameSlot
 
 Write-Output "BZ_MAP_MAG Canonical Acceptance Runner | Level=$Level | GPU=$useGpuEffective | Head=$($gitInfo.head.Substring(0, [Math]::Min(7, $gitInfo.head.Length))) | Dirty=$($gitInfo.dirty) | Run=$runRoot"
 
@@ -680,7 +681,7 @@ public static class BzAcceptWin32 {
         }
     }
 } else {
-    Add-StageResult 'game-playtest' 'GAME' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Real BZCC Playtest omitted; pass -IncludeGame or -Level GAME."
+    Add-StageResult 'game-playtest' 'GAME' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Real BZCC Playtest omitted; pass -IncludeGame, -RequireGame or -Level GAME."
 }
 
 # 6. REAL BZCC TILETEXTURE WITNESS (SRC-036 Wave D)
@@ -714,7 +715,7 @@ if ($runGame) {
         Invoke-PsScriptStage 'tile-texture-playtest' 'GAME' $tileScript $tileArgs 900000 | Out-Null
     }
 } else {
-    Add-StageResult 'tile-texture-playtest' 'GAME' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Real BZCC Playtest omitted; pass -IncludeGame or -Level GAME."
+    Add-StageResult 'tile-texture-playtest' 'GAME' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Real BZCC Playtest omitted; pass -IncludeGame, -RequireGame or -Level GAME."
 }
 
 $counts = [ordered]@{
@@ -733,7 +734,10 @@ $releaseReady = (
     (-not $gitInfo.dirty) -and
     $useGpuEffective -and
     $artifact.verified -and
-    ((-not $RequireGame) -or $counts.skipped -eq 0)
+    # Game stages are opt-in: their reason-coded SKIPs never block the
+    # synthetic/GPU/build READY_FOR_RELEASE gate. -RequireGame still forces
+    # them to run; a real FAIL/BLOCKED/TIMEOUT still blocks the verdict above.
+    (-not $RequireGame)
 )
 $verdict = if ($counts.fail -gt 0 -or $counts.blocked -gt 0 -or $counts.timeout -gt 0) {
     'NOT_READY'

@@ -2,6 +2,10 @@
 
 ## Unreleased (2026-11-30)
 
+- Real BZCC stages in `tools/Test-Acceptance.ps1` are opt-in: `-Level RELEASE` no longer
+  acquires the machine-wide game slot or launches Battlezone. Use `-IncludeGame`,
+  `-RequireGame` or `-Level GAME` only for an explicitly requested native witness;
+  otherwise both game stages are reason-coded SKIPs that cannot block READY_FOR_RELEASE.
 - Gray View builds its mask overlay from a quantized bulk fill plus sparse sample writes instead of
   traversing every terrain sample (`app/core/map_document.gd`). The profiled `draft_safety` oracle
   dropped from 169,426 ms to 120,338 ms overall and from 86,071 ms to 40,633 ms across the 37

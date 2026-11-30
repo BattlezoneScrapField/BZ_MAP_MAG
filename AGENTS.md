@@ -67,6 +67,10 @@ Clean them as part of finishing any session, and opportunistically during long o
 ## Commands and fixed paths
 
 - Godot executable: `V:/__STORE_V/_SOFT/Godot/4.7.2-stable/Godot_v4.7.2-stable_win64.exe`
+- Real BZCC is opt-in. `tools/Test-Acceptance.ps1 -Level RELEASE` runs only
+  synthetic/GPU/build gates and skips `game-playtest` and `tile-texture-playtest`
+  with reasons. Do not add `-IncludeGame`, `-RequireGame` or `-Level GAME` to a
+  routine suite; launch the game only for an explicitly requested native witness.
 - Test suite (~3–6 min, success ends in three chained `FAILURES: 0` blocks:
   terrain workflow, BZN layout profiles, autosave failure injection):
   `powershell -NoProfile -ExecutionPolicy Bypass -File tools/Test-Terrain.ps1 -Godot '<godot>'`
