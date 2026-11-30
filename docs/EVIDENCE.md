@@ -1888,6 +1888,18 @@ tile-control reproducibility (control 2.05%, painted 4.92% against 3.00%);
 that result remains honest and is superseded operationally by the opt-in gate,
 not rewritten as PASS.
 
+**Final synthetic canonical RELEASE.** After the opt-in harness change and a
+clean rebuild, `f334645-3319dba08316-clean-d982d562c44c` (identical PCK/EXE
+digest `d982d562c44c2646064c92d3b87cac87aa5229312d5af58b7f37a114aa2ba54e`)
+ran `tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000`
+with no game switches: `VERDICT=READY_FOR_RELEASE PASS=27 FAIL=0 TIMEOUT=0
+BLOCKED=0 SKIPPED=2`. The only skips were the opt-in `game-playtest` and
+`tile-texture-playtest` rows. Report
+`V:/_TEMP_/bzmag-accept-1556e9b369644af3bc784c73be180a16/acceptance-report.json`;
+master log SHA-256 `92670BF9DB1B66DBC1BE760176CE3237D2AFAE914B6D3B82CCF67C1F6ED33A8E`.
+This READY covers the exact tested synthetic artifact and does not claim a new
+native BZCC MISSION/RUN witness for T-94 bytes.
+
 ## T-94 — Night Shift 8 continuation: mask overlay and validator cache (2026-11-30)
 
 **Suite baseline.** The declared INTEGRATION suite on git `e70f1e0` recorded
