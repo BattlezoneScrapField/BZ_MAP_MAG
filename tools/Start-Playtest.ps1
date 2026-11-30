@@ -149,9 +149,9 @@ function Get-BzmagValidatorSubjectKey([string] $MissionPath, [string] $Validator
     # check_sources() reads the sidecars the BZN references, all in this folder.
     Add-BzmagShallowListing $parts (Split-Path -Parent $MissionPath) 'missionDir'
     foreach ($sidecar in @(Get-ChildItem -LiteralPath (Split-Path -Parent $MissionPath) -File | Sort-Object Name)) {
-        if ($sidecar.Length -le 4194304) {
-            $parts.Add("sidecar:$($sidecar.Name)=$((Get-BzmagFileSha256 $sidecar.FullName).ToLowerInvariant())")
-        }
+        # check_sources() hashes every package member up to MAX_MEMBER_BYTES;
+        # a size cap here would let a large sidecar change under a reused key.
+        $parts.Add("sidecar:$($sidecar.Name)=$((Get-BzmagFileSha256 $sidecar.FullName).ToLowerInvariant())")
     }
     $parts.Add("validator=$ValidatorPath")
     $parts.Add("validatorIdentity=$ValidatorIdentity")
@@ -254,12 +254,30 @@ function Get-ValidatedPackage([string] $MissionPath) {
         if ($ValidatorCache -and -not $NoValidatorCache) {
             $subjectKey = Get-BzmagValidatorSubjectKey $MissionPath $validator $validatorIdentity $appDigestForCache $importDigestForCache $subjectArgs
             $null = [IO.Directory]::CreateDirectory($ValidatorCache)
+            # A crash between staged write and rename leaves a temp file. Reap
+            # only old orphans so a concurrent writer's live stage is untouched.
+            $orphanCutoff = [DateTime]::UtcNow.AddMinutes(-10)
+            foreach ($stale in @(Get-ChildItem -LiteralPath $ValidatorCache -File -Filter "$subjectKey.*.tmp" -ErrorAction SilentlyContinue)) {
+                if ($stale.LastWriteTimeUtc -lt $orphanCutoff) {
+                    Remove-Item -LiteralPath $stale.FullName -Force -ErrorAction SilentlyContinue
+                }
+            }
             $cacheFile = Join-Path $ValidatorCache ($subjectKey + '.json')
             if (Test-Path -LiteralPath $cacheFile -PathType Leaf) {
                 try {
                     $cached = Get-Content -LiteralPath $cacheFile -Raw -Encoding UTF8 | ConvertFrom-Json
-                    if ($cached.schema -eq 'bzmag.validator-result-cache/1' -and [string]$cached.subjectKey -eq $subjectKey -and $cached.response) {
-                        return $cached.response
+                    $responseValue = $cached.response
+                    $routeValue = if ($null -ne $responseValue -and $responseValue.PSObject.Properties.Name -contains 'route') { [string]$responseValue.route } else { '' }
+                    $filesValue = if ($null -ne $responseValue -and $responseValue.PSObject.Properties.Name -contains 'files') { $responseValue.files } else { $null }
+                    $filesValid = $null -ne $filesValue -and $filesValue -is [System.Management.Automation.PSCustomObject]
+                    $compatValue = if ($null -ne $responseValue -and $responseValue.PSObject.Properties.Name -contains 'compatibility') { $responseValue.compatibility } else { $null }
+                    $statusValue = if ($null -ne $compatValue -and $compatValue.PSObject.Properties.Name -contains 'validationStatus') { [string]$compatValue.validationStatus } else { '' }
+                    $validStatuses = 'READY','MISSING_ASSETS','MISSING_DLL','FORMAT_UNSUPPORTED','ENGINE_UNVERIFIED','MISSION_UNVERIFIED','UNKNOWN'
+                    $compatSchemaValid = $null -ne $compatValue -and $compatValue.PSObject.Properties.Name -contains 'schema' `
+                        -and [string]$compatValue.schema -eq 'bzmag.compatibility-result/1'
+                    if ($cached.schema -eq 'bzmag.validator-result-cache/1' -and [string]$cached.subjectKey -eq $subjectKey `
+                        -and $filesValid -and $routeValue -in 'native','convert' -and $compatSchemaValid -and $statusValue -in $validStatuses) {
+                        return $responseValue
                     }
                 } catch {
                     # An unreadable cache entry is a miss, never a result.
@@ -283,6 +301,12 @@ function Get-ValidatedPackage([string] $MissionPath) {
                 $stage = "$cacheFile.$([guid]::NewGuid().ToString('N')).tmp"
                 $payload = @{ schema = 'bzmag.validator-result-cache/1'; subjectKey = $subjectKey; response = $parsed } | ConvertTo-Json -Depth 8 -Compress
                 [IO.File]::WriteAllText($stage, $payload, [Text.Encoding]::UTF8)
+                # Replace a rejected entry so a corrupt response is repaired.
+                # A crash between delete and rename leaves only a cache miss,
+                # never a false PASS; any surviving old file stays untouched.
+                if (Test-Path -LiteralPath $cacheFile -PathType Leaf) {
+                    [IO.File]::Delete($cacheFile)
+                }
                 [IO.File]::Move($stage, $cacheFile)
             } catch {
                 # A cache write failure never changes the validated result.

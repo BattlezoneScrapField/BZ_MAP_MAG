@@ -6643,23 +6643,42 @@ func show_mask_grayscale(domain: String) -> bool:
 		# the visualization the user entered from must survive the switch.
 		_reset_grayscale_state()
 	var terrain := package.terrain
+	var count := terrain.heights.size()
 	var overlay := PackedByteArray()
-	overlay.resize(terrain.heights.size())
+	overlay.resize(count)
 	if domain == "color":
 		var mask: Dictionary = (color_layers[index] as Dictionary)["mask"]
 		var samples: Dictionary = mask["samples"]
-		var default_value := clampf(float(mask["default"]), 0.0, 1.0)
 		var enabled := bool(mask["enabled"])
-		for i in terrain.heights.size():
-			var strength := default_value if enabled else 1.0
-			if enabled and samples.has(i):
-				strength = clampf(float(samples[i]), 0.0, 1.0)
-			overlay[i] = clampi(int(roundf(strength * 255.0)), 0, 255)
+		var default_value := clampf(float(mask["default"]), 0.0, 1.0) if enabled else 1.0
+		overlay.fill(clampi(int(roundf(default_value * 255.0)), 0, 255))
+		if enabled:
+			for key: Variant in samples:
+				if not key is int:
+					continue
+				var i := int(key)
+				if i < 0 or i >= count:
+					continue
+				overlay[i] = clampi(int(roundf(clampf(float(samples[key]), 0.0, 1.0) * 255.0)), 0, 255)
 	else:
 		var layer_data: Dictionary = sculpt_layers[index]
-		for i in terrain.heights.size():
-			var strength := Sculpt.mask_strength(layer_data, i)
-			overlay[i] = clampi(int(roundf(strength * 255.0)), 0, 255)
+		var mask_data: Variant = layer_data.get("mask", null)
+		var enabled_sculpt := mask_data is Dictionary and bool((mask_data as Dictionary).get("enabled", true))
+		var default_sculpt := 1.0
+		var samples_sculpt: Dictionary = {}
+		if enabled_sculpt:
+			var sculpt_mask := mask_data as Dictionary
+			default_sculpt = clampf(float(sculpt_mask.get("default", 0.0)), 0.0, 1.0)
+			samples_sculpt = sculpt_mask.get("samples", {})
+		overlay.fill(clampi(int(roundf(default_sculpt * 255.0)), 0, 255))
+		if enabled_sculpt:
+			for key: Variant in samples_sculpt:
+				if not key is int:
+					continue
+				var i := int(key)
+				if i < 0 or i >= count:
+					continue
+				overlay[i] = clampi(int(roundf(clampf(float(samples_sculpt[key]), 0.0, 1.0) * 255.0)), 0, 255)
 	if not show_preview({}, {}, "mask_grayscale"):
 		return false
 	terrain.set_grayscale_overlay(overlay)

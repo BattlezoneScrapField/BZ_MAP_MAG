@@ -22,6 +22,7 @@ if ($stock.ScriptCheck -ne 'resolved' -or (Split-Path -Leaf $stock.MissionDll) -
 # to the same mission path must produce a NEW entry rather than a stale hit.
 $cacheEntriesAfterFirst = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json').Count
 if ($cacheEntriesAfterFirst -lt 1) { throw 'The first validation did not record a validator result cache entry.' }
+$firstCacheEntry = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json' | Sort-Object Name | Select-Object -First 1).FullName
 $cacheStampBefore = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json' | Sort-Object Name | ForEach-Object { $_.Name + ':' + $_.LastWriteTimeUtc.Ticks })
 $repeat = & $launcher @common -Mission $source -ValidateOnly
 $cacheStampAfter = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json' | Sort-Object Name | ForEach-Object { $_.Name + ':' + $_.LastWriteTimeUtc.Ticks })
@@ -34,6 +35,15 @@ if ($repeat.LaunchRoute -ne $stock.LaunchRoute -or $repeat.Compatibility.validat
 $uncached = & $launcher @common -Mission $source -ValidateOnly -NoValidatorCache
 if ($uncached.LaunchRoute -ne $stock.LaunchRoute -or $uncached.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
     throw 'The cache-disabled route disagreed with the cached result for the same subject.'
+}
+# A corrupt cache response must be treated as a miss and revalidated, not as
+# a false PASS. Tamper only the cached verdict while keeping schema/key intact.
+$cacheRecord = Get-Content -LiteralPath $firstCacheEntry -Raw -Encoding UTF8 | ConvertFrom-Json
+$cacheRecord.response.compatibility.validationStatus = 'UNVERIFIED'
+[IO.File]::WriteAllText($firstCacheEntry, ($cacheRecord | ConvertTo-Json -Depth 8 -Compress), [Text.Encoding]::UTF8)
+$afterCorruption = & $launcher @common -Mission $source -ValidateOnly
+if ($afterCorruption.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
+    throw 'A tampered cached verdict was reused instead of revalidating the subject.'
 }
 $parent = [IO.Directory]::CreateDirectory((Join-Path $repo 'build')).FullName
 $root = [IO.Directory]::CreateDirectory((Join-Path $parent ('asset-test-' + [guid]::NewGuid().ToString('N')))).FullName
@@ -50,6 +60,27 @@ try { $null = & $launcher @common -Mission $cacheSubjectCopy -ValidateOnly; $mut
 $mutatedEntries = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json').Count
 if (-not $mutatedRejected -and $mutatedEntries -le $copyEntries) {
     throw 'A modified mission reused the old validator result instead of validating its new bytes.'
+}
+# SRC-042 T-94 Wave C: the validator subject key must cover every sidecar
+# check_sources() may read, including files over 4 MiB. A large companion
+# rewritten with its size and timestamp preserved must force a new entry;
+# the shallow directory listing cannot see that change.
+$largeSubjectDir = [IO.Directory]::CreateDirectory((Join-Path $root 'cache-large-sidecar')).FullName
+foreach ($item in Get-ChildItem -LiteralPath (Split-Path -Parent $source) -File) { Copy-Item -LiteralPath $item.FullName -Destination $largeSubjectDir }
+$largeMission = Join-Path $largeSubjectDir 'braveliltoaster.bzn'
+$largeSidecar = Join-Path $largeSubjectDir 'payload.bin'
+[IO.File]::WriteAllBytes($largeSidecar, [byte[]]::new(5 * 1024 * 1024))
+$null = & $launcher @common -Mission $largeMission -ValidateOnly
+$largeEntriesBefore = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json').Count
+$largeStamp = [IO.File]::GetLastWriteTimeUtc($largeSidecar)
+$largeBytes = [IO.File]::ReadAllBytes($largeSidecar)
+$largeBytes[0] = 0x5A
+[IO.File]::WriteAllBytes($largeSidecar, $largeBytes)
+[IO.File]::SetLastWriteTimeUtc($largeSidecar, $largeStamp)
+$null = & $launcher @common -Mission $largeMission -ValidateOnly
+$largeEntriesAfter = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json').Count
+if ($largeEntriesAfter -le $largeEntriesBefore) {
+    throw 'A >4 MiB sidecar changed with preserved size and mtime reused the stale validator cache entry.'
 }
 $map = [IO.Directory]::CreateDirectory((Join-Path $root 'map')).FullName
 foreach ($item in Get-ChildItem -LiteralPath (Split-Path -Parent $source) -File) { Copy-Item -LiteralPath $item.FullName -Destination $map }
