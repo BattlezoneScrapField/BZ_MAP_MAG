@@ -123,6 +123,12 @@ describes the earlier pass on `9c2f2f8` plus `2aa0d7a` and stays as history.
 The rows here supersede nothing by inheritance; the still-open rows
 (RELEASE + GAME NOT RUN, Waves E/F/G) remain open.
 
+Coverage correction through sanctioned `saipen source disp`: R081's evidence
+now records the added `acceptance-verdict` stage and the repaired skip rows;
+R082 and R086 moved VERIFIED -> IMPLEMENTED because the old READY run used the
+retired predicate and a clean rebuilt-artifact RELEASE is still pending. The
+current SRC-042 dispositions are 84 VERIFIED, 11 IMPLEMENTED, 8 BLOCKED.
+
 ## T-94 continuation — watcher conflict truthfulness (2026-11-30)
 
 | ID | Requirement | Status | Evidence |
