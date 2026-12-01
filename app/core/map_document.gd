@@ -449,6 +449,15 @@ func open(path: String) -> bool:
 				var identity_original: Variant = saved.get("originalFiles", null)
 				if not identity_original is Dictionary or RecoveryState.baseline_identity(identity_original as Dictionary, baseline as Dictionary) != declared_baseline_identity:
 					return fail("Recovery baseline identity does not match its contents.")
+			# The identity digest binds the recorded sets to each other, not to the
+			# original package: an artifact that names an unsafe member, collides by
+			# case or reclassifies an editable member as external is refused before
+			# any of those names can reach package.files.
+			var original_value: Variant = saved.get("originalFiles", null)
+			if original_value is Dictionary and not (original_value as Dictionary).is_empty():
+				var manifest_problem := RecoveryState.original_manifest_problem(original_value, baseline)
+				if not manifest_problem.is_empty():
+					return fail(manifest_problem)
 			recovery_reason_now = String(baseline_classification.get("reason", ""))
 			recovery_dependencies_now = Array(baseline_classification.get("dependencies", []))
 			var members: Dictionary = decoded.get("members", {})

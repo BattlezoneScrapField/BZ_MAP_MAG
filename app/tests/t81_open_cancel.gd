@@ -339,6 +339,19 @@ func run() -> void:
 		"J: the guard binds the complete editor state including the draft")
 	check(editor.document.recovery_state_fingerprint(editor._studio_draft_record()) != editor.document.recovery_state_fingerprint(),
 		"J: a draft-only state is not a document-only state")
+	# The authorization is the exact artifact bytes, not merely a parseable file.
+	var guard_bytes := FileAccess.get_file_as_bytes(guard_path)
+	var guard_append := guard_bytes.duplicate()
+	guard_append.append(0x20)
+	var guard_out := FileAccess.open(guard_path, FileAccess.WRITE)
+	guard_out.store_buffer(guard_append)
+	guard_out.close()
+	editor.reload_from_disk()
+	check(editor.document.package.source_path == copy_bzn and editor.studio.has_uncommitted_draft(),
+		"J: a byte-appended guard does not authorize the reload")
+	var guard_restore := FileAccess.open(guard_path, FileAccess.WRITE)
+	guard_restore.store_buffer(guard_bytes)
+	guard_restore.close()
 	# A document-only fingerprint must not authorize dropping the draft.
 	editor.recovery_guard["fingerprint"] = editor.document.recovery_state_fingerprint()
 	editor.reload_from_disk()

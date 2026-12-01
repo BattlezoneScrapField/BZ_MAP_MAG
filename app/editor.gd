@@ -4328,14 +4328,14 @@ func _reload_from_disk(force_discard: bool) -> void:
 	if has_unsaved_changes() and not force_discard:
 		var preserved := false
 		var guard_path := String(recovery_guard.get("path", ""))
+		var guard_sha := String(recovery_guard.get("sha256", ""))
 		var guard_classification := String(recovery_guard.get("classification", ""))
-		if not recovery_guard.is_empty() and guard_path != "" \
+		if not recovery_guard.is_empty() and guard_path != "" and not guard_sha.is_empty() \
 			and int(recovery_guard.get("generation", -1)) == document.edit_revision \
 			and String(recovery_guard.get("fingerprint", "")) == document.recovery_state_fingerprint(_studio_draft_record()) \
 			and RecoveryState.guard_authorizes_discard(guard_classification) \
-			and FileAccess.file_exists(guard_path) \
-			and FileAccess.get_sha256(guard_path) == String(recovery_guard.get("sha256", "")):
-			var verified_guard := _verify_recovery_guard(guard_path, String(recovery_guard.get("fingerprint", "")), int(recovery_guard.get("generation", -1)))
+			and FileAccess.file_exists(guard_path):
+			var verified_guard := _verify_recovery_guard(guard_path, guard_sha, String(recovery_guard.get("fingerprint", "")), int(recovery_guard.get("generation", -1)))
 			preserved = bool(verified_guard.get("ok", false))
 			if preserved:
 				guard_classification = String(verified_guard.get("classification", guard_classification))
@@ -4355,14 +4355,23 @@ func _reload_from_disk(force_discard: bool) -> void:
 
 
 ## Re-reads the guard artifact instead of trusting the in-memory guard record.
+## The hash, the parse and the classification come from ONE byte observation, so
+## the artifact that passed the digest check is exactly the artifact that is
+## classified and authorized -- a later replacement cannot inherit the decision.
 ## The file must still be the same edited state, for the same source, and its
 ## embedded baseline must decode with a complete classification. A partial
 ## artifact can preserve bytes but never authorizes discarding the open document.
-func _verify_recovery_guard(guard_path: String, expected_fingerprint: String, expected_generation: int) -> Dictionary:
-	var input := FileAccess.open(guard_path, FileAccess.READ)
-	if input == null or input.get_length() > 64 * 1024 * 1024:
+func _verify_recovery_guard(guard_path: String, expected_sha: String, expected_fingerprint: String, expected_generation: int) -> Dictionary:
+	var bytes := FileAccess.get_file_as_bytes(guard_path)
+	if bytes.is_empty() or bytes.size() > 64 * 1024 * 1024:
 		return {"ok": false, "reason": "The recovery artifact could not be read."}
-	var parsed: Variant = JSON.parse_string(input.get_as_text())
+	var context := HashingContext.new()
+	if context.start(HashingContext.HASH_SHA256) != OK:
+		return {"ok": false, "reason": "The recovery artifact could not be hashed."}
+	context.update(bytes)
+	if context.finish().hex_encode() != expected_sha:
+		return {"ok": false, "reason": "The recovery artifact changed after it was captured."}
+	var parsed: Variant = JSON.parse_string(bytes.get_string_from_utf8())
 	if not parsed is Dictionary:
 		return {"ok": false, "reason": "The recovery artifact is not valid JSON."}
 	var record: Dictionary = parsed

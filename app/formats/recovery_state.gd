@@ -248,6 +248,83 @@ static func _valid_member_name(name: String) -> bool:
 	return EDIT_MEMBER_EXTENSIONS.has(name.get_extension().to_lower())
 
 
+## Public guards for other recovery readers. The same name and digest rules the
+## embedded baseline decoder enforces must also cover the recorded original
+## identities, or an artifact could smuggle an unsafe, colliding or forged
+## member into package.files before any filesystem operation.
+static func is_sha256(value: String) -> bool:
+	return _is_sha256(value)
+
+
+static func safe_package_name(name: String) -> bool:
+	if name.is_empty() or name != name.get_file():
+		return false
+	if name.contains("..") or name.contains("/") or name.contains("\\") or name.contains(":"):
+		return false
+	return not name.get_extension().is_empty()
+
+
+## Strict correspondence between the recorded original identities and a COMPLETE
+## embedded baseline manifest. Every original member must be embedded or declared
+## external, every embedded member must carry the declared original hash, case
+## collisions are refused, and an editable member can never be reclassified as
+## an external dependency. Returns "" when the manifest accounts for the package.
+static func original_manifest_problem(original_files: Variant, baseline: Variant) -> String:
+	if not original_files is Dictionary:
+		return "Recovery original member identities are missing or malformed."
+	var original: Dictionary = original_files
+	if original.is_empty():
+		return "Recovery original member identities are empty."
+	var lower_seen := {}
+	for name_value in original:
+		if not name_value is String:
+			return "Recovery original member name is malformed."
+		var name := String(name_value)
+		if not safe_package_name(name):
+			return "Recovery original member name is unsafe or unsupported: " + name
+		if not _is_sha256(String(original[name])):
+			return "Recovery original member digest is malformed: " + name
+		var lower := name.to_lower()
+		if lower_seen.has(lower) and String(lower_seen[lower]) != name:
+			return "Recovery original members collide by case: " + name
+		lower_seen[lower] = name
+	if not baseline is Dictionary:
+		return "A recovery artifact with original identities carries no baseline manifest."
+	var record: Dictionary = baseline
+	var members_value: Variant = record.get("members", null)
+	var excluded_value: Variant = record.get("excluded", null)
+	if not members_value is Dictionary or not excluded_value is Array:
+		return "A complete recovery baseline has a malformed member manifest."
+	var accounted := {}
+	for name_value in (members_value as Dictionary):
+		if not name_value is String:
+			return "Recovery baseline member name is malformed."
+		var name := String(name_value)
+		if not original.has(name):
+			return "A baseline member is absent from the original identities: " + name
+		var entry: Variant = (members_value as Dictionary)[name]
+		if not entry is Dictionary or String((entry as Dictionary).get("sha256", "")) != String(original[name]):
+			return "A baseline member disagrees with the original identity: " + name
+		accounted[name] = true
+	for name_value in (excluded_value as Array):
+		if not name_value is String:
+			return "Recovery baseline external dependency is malformed."
+		var name := String(name_value)
+		if not safe_package_name(name):
+			return "Recovery baseline external dependency name is unsafe: " + name
+		if EDIT_MEMBER_EXTENSIONS.has(name.get_extension().to_lower()):
+			return "An editable member cannot be declared as an external dependency: " + name
+		if accounted.has(name):
+			return "A package member is both embedded and external: " + name
+		if not original.has(name):
+			return "An external dependency is absent from the original identities: " + name
+		accounted[name] = true
+	for name_value in original:
+		if not accounted.has(String(name_value)):
+			return "An original member is accounted nowhere in the baseline manifest: " + String(name_value)
+	return ""
+
+
 ## Identity of the original baseline, separate from the edited-state fingerprint.
 ## It binds the recorded source member hashes to the embedded member manifest and
 ## the external-dependency list, so a swapped baseline cannot reuse a fingerprint

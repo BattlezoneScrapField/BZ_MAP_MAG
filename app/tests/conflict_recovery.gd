@@ -171,6 +171,49 @@ func _initialize() -> void:
 	check(not draft_tampered_read.open(draft_tampered_path), "a tampered studio draft is refused")
 	check(draft_tampered_read.error.contains("fingerprint") or draft_tampered_read.error.contains("editor state"), "the refusal names the fingerprint mismatch: " + draft_tampered_read.error)
 
+	# B1/B2: recorded original identities must be safe and must account for the
+	# embedded baseline manifest before any name reaches package.files.
+	var manifest_record: Dictionary = (artifact_record as Dictionary).duplicate(true)
+	manifest_record.erase("baselineIdentity")
+	var manifest_names: Array = (manifest_record["originalFiles"] as Dictionary).keys()
+	var manifest_victim := "braveliltoaster.bzn"
+	if not (manifest_record["originalFiles"] as Dictionary).has(manifest_victim):
+		manifest_victim = String(manifest_names[0])
+	var unsafe_original: Dictionary = manifest_record.duplicate(true)
+	unsafe_original["originalFiles"]["../escape.bzn"] = "0".repeat(64)
+	var unsafe_original_path := folder.path_join("recovery-unsafe-original.bzmag")
+	write_json(unsafe_original_path, unsafe_original)
+	var unsafe_original_read := Document.new()
+	check(not unsafe_original_read.open(unsafe_original_path), "an unsafe original member name is refused")
+	check(unsafe_original_read.error.contains("unsafe") or unsafe_original_read.error.contains("unsupported"), "the refusal names the unsafe original member: " + unsafe_original_read.error)
+	var colliding_original: Dictionary = manifest_record.duplicate(true)
+	colliding_original["originalFiles"][manifest_victim.to_upper()] = String(colliding_original["originalFiles"][manifest_victim])
+	var colliding_original_path := folder.path_join("recovery-colliding-original.bzmag")
+	write_json(colliding_original_path, colliding_original)
+	var colliding_original_read := Document.new()
+	check(not colliding_original_read.open(colliding_original_path), "case-colliding original members are refused")
+	check(colliding_original_read.error.contains("collide"), "the refusal names the case collision: " + colliding_original_read.error)
+	var missing_original: Dictionary = manifest_record.duplicate(true)
+	(missing_original["originalFiles"] as Dictionary).erase(manifest_victim)
+	var missing_original_path := folder.path_join("recovery-missing-original.bzmag")
+	write_json(missing_original_path, missing_original)
+	var missing_original_read := Document.new()
+	check(not missing_original_read.open(missing_original_path), "a baseline member absent from the original identities is refused")
+	var external_member: Dictionary = manifest_record.duplicate(true)
+	var embedded_names: Array = (external_member["baseline"]["members"] as Dictionary).keys()
+	var embedded_victim := String(embedded_names[0])
+	var embedded_entry: Dictionary = external_member["baseline"]["members"][embedded_victim]
+	(external_member["baseline"]["members"] as Dictionary).erase(embedded_victim)
+	var excluded_list: Array = Array(external_member["baseline"]["excluded"])
+	excluded_list.append(embedded_victim)
+	external_member["baseline"]["excluded"] = excluded_list
+	external_member["baseline"]["totalBytes"] = int(external_member["baseline"]["totalBytes"]) - int(embedded_entry["size"])
+	var external_member_path := folder.path_join("recovery-external-editable.bzmag")
+	write_json(external_member_path, external_member)
+	var external_member_read := Document.new()
+	check(not external_member_read.open(external_member_path), "an editable member declared external is refused")
+	check(external_member_read.error.contains("external dependency"), "the refusal names the reclassification: " + external_member_read.error)
+
 	# External deletion: the artifact must not depend on the live members at all.
 	for name: String in DirAccess.get_files_at(folder):
 		if name.get_extension().to_lower() in ["bzn", "trn", "inf", "ter", "wat", "sky"]:
