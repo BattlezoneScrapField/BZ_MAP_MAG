@@ -65,6 +65,13 @@ func _initialize() -> void:
 	var intended_state := doc.recovery_state_fingerprint()
 	check(not intended_state.is_empty(), "the live document has a state fingerprint")
 
+	# Case-insensitive Windows path identity: the same package opened through a
+	# differently cased path resolves to the same on-disk members.
+	var case_doc := Document.new()
+	check(case_doc.open(folder.path_join("BRAVELILTOASTER.BZN")), "a differently cased package path opens: " + case_doc.error)
+	check(case_doc.package.files == original_files, "a differently cased path keeps the on-disk member identity")
+	check(case_doc.package.bzn_name == "braveliltoaster.bzn", "the resolved member keeps its on-disk casing")
+
 	# External change: rewrite the BZN with one extra byte while keeping the path.
 	var bytes := FileAccess.get_file_as_bytes(map_path)
 	bytes.append(0x20)

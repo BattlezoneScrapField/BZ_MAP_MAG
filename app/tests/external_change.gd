@@ -3,6 +3,7 @@ extends SceneTree
 ## Runs entirely on fixtures under the scratch directory it is given.
 
 const Watch := preload("res://core/external_change.gd")
+const Package := preload("res://formats/map_package.gd")
 
 var failures := 0
 var scratch := ""
@@ -347,3 +348,42 @@ func run_matrix() -> void:
 	check(not watchx.has_unresolved_conflict(), "a new document identity starts without unresolved facts")
 	check(not watchx.has_pending(), "a new document identity starts without pending candidates")
 	check(ry["state"] == Watch.STATE_UNCHANGED and Array(ry["modified"]).is_empty(), "the previous document's pending edit does not leak into the next")
+
+	# 26. Case-insensitive Windows paths: a differently cased map path resolves
+	# the same package, and the recorded member names keep the on-disk casing so
+	# the watcher hashes the real files.
+	var dirc := prepare("case-path", {"map.bzn": "BZN-C", "map.ter": "TER-C", "map.trn": "TRN-C", "map.inf": "INF-C", "map.wat": "WAT-C"})
+	var members_lower := Package.package_members_for(dirc.path_join("map.bzn"))
+	var members_upper := Package.package_members_for(dirc.path_join("MAP.BZN"))
+	check(members_lower.size() >= 4, "the package resolver finds the same-stem members")
+	check(members_upper.size() == members_lower.size(), "a differently cased map path resolves the same package")
+	check(members_upper.has("map.bzn") and members_upper.has("map.ter"), "a differently cased path keeps the on-disk member casing")
+
+	# 27. A member rename is a deletion plus an addition, never a modification of
+	# the renamed identity; a rename that leaves the package stem is only a
+	# deletion.
+	var dirn := prepare("rename", {"map.bzn": "BZN-N", "map.ter": "TER-N", "map.trn": "TRN-N", "map.inf": "INF-N", "map.wat": "WAT-N", "map.sky": "SKY-N"})
+	var watchn := Watch.new()
+	watchn.watch(dirn, baseline_of(dirn, ["map.bzn", "map.ter", "map.trn", "map.inf", "map.wat", "map.sky"]), dirn.path_join("map.bzn"))
+	watchn.poll(150000)
+	DirAccess.rename_absolute(dirn.path_join("map.sky"), dirn.path_join("map.des"))
+	DirAccess.rename_absolute(dirn.path_join("map.wat"), dirn.path_join("map2.wat"))
+	watchn.poll(152000)
+	var rn := watchn.poll(154000)
+	check(Array(rn["deleted"]).has("map.sky") and Array(rn["added"]).has("map.des"), "a same-stem rename is reported as a deletion plus an addition")
+	check(Array(rn["deleted"]).has("map.wat"), "a renamed member that leaves the package is reported deleted")
+	check(not Array(rn["added"]).has("map2.wat"), "a renamed file outside the package stem is not adopted")
+
+	# 28. An INF reference introduced after the watch starts makes its companion a
+	# package member, reported as an addition even when the companion has a
+	# different stem.
+	var diri := prepare("inf-reference", {"map.bzn": "BZN-I", "map.ter": "TER-I", "map.trn": "TRN-I", "map.inf": "INF-I"})
+	var watchi := Watch.new()
+	watchi.watch(diri, baseline_of(diri, names), diri.path_join("map.bzn"))
+	watchi.poll(160000)
+	write_text(diri.path_join("map.inf"), "[Description]\nmaptga = extra.tga\n")
+	write_text(diri.path_join("extra.tga"), "TGA-EXTRA")
+	watchi.poll(162000)
+	var ri := watchi.poll(164000)
+	check(Array(ri["added"]).has("extra.tga"), "a newly introduced INF companion is reported as a package addition")
+	check(Array(ri["modified"]).has("map.inf"), "the INF change that introduced the reference is reported too")

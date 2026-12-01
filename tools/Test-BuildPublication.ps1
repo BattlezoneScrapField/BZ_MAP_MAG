@@ -371,6 +371,37 @@ Write-GraphFixture $junctionManifest $junctionPointer
 $problems = @(Test-BzmagPublicationGraph $graphRepo)
 Check (@($problems | Where-Object { $_ -like '*outside*' }).Count -gt 0) ('a release directory junction that leaves the store is refused (' + ($problems -join '; ') + ')')
 
+# 11. A restoration that cannot be completed fails closed and is reported: a
+# mixed journal whose item is neither the previous nor the new artifact and has
+# no verified backup throws PUBLICATION_RECOVERY_REQUIRED, keeps the journal and
+# leaves the live bytes untouched.
+$repairRepo = Join-Path $dir 'repair-root'
+$null = New-Item -ItemType Directory -Path $repairRepo -Force
+$null = Publish-BzmagRootArtifact -RepoRoot $repairRepo -Items (New-ItemMap $stage 'repair') -BuildRevision 'rev-repair'
+$beforeRepair = Get-BzmagSha256 (Join-Path $repairRepo 'BZ_MAP_MAG.pck')
+$repairJournalPath = Get-BzmagRootPublicationJournalPath $repairRepo
+$repairJournal = [ordered]@{
+    schema = 'bzmag.publication-journal/1'
+    buildRevision = 'rev-repair-next'
+    pid = $PID
+    startedUtc = [DateTime]::UtcNow.ToString('o')
+    items = @(
+        [ordered]@{
+            name = 'BZ_MAP_MAG.pck'
+            sha256 = 'new-bytes-that-never-arrived'
+            existed = $true
+            priorSha256 = 'previous-bytes-that-are-gone'
+        }
+    )
+}
+[IO.File]::WriteAllText($repairJournalPath, ($repairJournal | ConvertTo-Json -Depth 6), [Text.Encoding]::UTF8)
+$repairError = ''
+try { $null = Repair-BzmagRootPublication $repairRepo } catch { $repairError = $_.Exception.Message }
+Check ($repairError -like 'PUBLICATION_RECOVERY_REQUIRED:*is neither the previous nor the new artifact*') 'an unverifiable restoration fails closed with a report'
+Check (Test-Path -LiteralPath $repairJournalPath -PathType Leaf) 'a failed restoration keeps its journal for the operator'
+Check ((Get-BzmagSha256 (Join-Path $repairRepo 'BZ_MAP_MAG.pck')) -eq $beforeRepair) 'a failed restoration leaves the live artifact untouched'
+Remove-Item -LiteralPath $repairJournalPath -Force -ErrorAction SilentlyContinue
+
 Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
 Write-Output ("FAILURES: " + $failures)
 if ($failures -eq 0) { Write-Output 'PASS: immutable artifact identity, publication graph, and transactional root publication' }

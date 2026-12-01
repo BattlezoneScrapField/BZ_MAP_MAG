@@ -82,6 +82,68 @@ $largeEntriesAfter = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter 
 if ($largeEntriesAfter -le $largeEntriesBefore) {
     throw 'A >4 MiB sidecar changed with preserved size and mtime reused the stale validator cache entry.'
 }
+# SRC-042 R067: partial fixture creation. An interrupted cache publication may
+# leave truncated JSON at the final path or a live stage file. The reader must
+# treat both as a cache miss and revalidate; a fresh stage must survive a
+# concurrent writer's orphan reaping; an old orphan is reaped.
+$stockKey = [IO.Path]::GetFileNameWithoutExtension($firstCacheEntry)
+$freshStage = Join-Path $validatorCache ($stockKey + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
+[IO.File]::WriteAllText($freshStage, '{"schema":"bzmag.validator-result-cache/1","subjectKey":"' + $stockKey + '","response":{"compat', [Text.Encoding]::UTF8)
+[IO.File]::WriteAllText($firstCacheEntry, '{"schema":"bzmag.validator-result-cache/1","subjectKey":"' + $stockKey + '"', [Text.Encoding]::UTF8)
+$repaired = & $launcher @common -Mission $source -ValidateOnly
+if ($repaired.LaunchRoute -ne $stock.LaunchRoute -or $repaired.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
+    throw 'A truncated cache entry produced a different validation result instead of a real validation.'
+}
+if (-not (Test-Path -LiteralPath $freshStage -PathType Leaf)) {
+    throw 'A fresh concurrent cache stage was reaped as a stale orphan.'
+}
+$repairedRecord = Get-Content -LiteralPath $firstCacheEntry -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($repairedRecord.schema -ne 'bzmag.validator-result-cache/1' -or [string]$repairedRecord.subjectKey -ne $stockKey -or $null -eq $repairedRecord.response) {
+    throw 'A partial cache fixture was not repaired to a complete entry.'
+}
+$staleStage = Join-Path $validatorCache ($stockKey + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
+[IO.File]::WriteAllText($staleStage, '{"partial":true', [Text.Encoding]::UTF8)
+[IO.File]::SetLastWriteTimeUtc($staleStage, [DateTime]::UtcNow.AddHours(-1))
+$null = & $launcher @common -Mission $source -ValidateOnly
+if (Test-Path -LiteralPath $staleStage) {
+    throw 'A stale cache stage older than the orphan cutoff was not reaped.'
+}
+# SRC-042 R050: concurrent readers and writers of the same uncached subject.
+# Both processes must validate and publish; a reader may only ever see a
+# complete entry or a miss, never a partial result.
+$concurrentCache = [IO.Directory]::CreateDirectory((Join-Path $root ('cache-concurrent-' + [guid]::NewGuid().ToString('N')))).FullName
+$jobScript = {
+    param($LaunchScript, $GameDir, $GodotExe, $VrvDir, $MissionPath, $CacheDir)
+    & $LaunchScript -Game $GameDir -Godot $GodotExe -VrvSource $VrvDir -Mission $MissionPath -ValidatorCache $CacheDir -ValidateOnly
+}
+$jobA = Start-Job -ScriptBlock $jobScript -ArgumentList $launcher, $Game, $Godot, $VrvSource, $source, $concurrentCache
+$jobB = Start-Job -ScriptBlock $jobScript -ArgumentList $launcher, $Game, $Godot, $VrvSource, $source, $concurrentCache
+try {
+    $null = Wait-Job -Job $jobA, $jobB -Timeout 300
+    if ($jobA.State -ne 'Completed' -or $jobB.State -ne 'Completed') {
+        throw "Concurrent validations did not both complete (A=$($jobA.State) B=$($jobB.State))."
+    }
+    $resultA = @(Receive-Job -Job $jobA) | Where-Object { $_.PSObject.Properties.Name -contains 'LaunchRoute' } | Select-Object -Last 1
+    $resultB = @(Receive-Job -Job $jobB) | Where-Object { $_.PSObject.Properties.Name -contains 'LaunchRoute' } | Select-Object -Last 1
+    if ($null -eq $resultA -or $null -eq $resultB) {
+        throw 'A concurrent validation produced no result object.'
+    }
+    if ($resultA.LaunchRoute -ne $stock.LaunchRoute -or $resultB.LaunchRoute -ne $stock.LaunchRoute -or
+        $resultA.Compatibility.validationStatus -ne $resultB.Compatibility.validationStatus) {
+        throw 'Concurrent readers and writers of one cache subject disagreed on the validated result.'
+    }
+    $concurrentEntries = @(Get-ChildItem -LiteralPath $concurrentCache -File -Filter '*.json')
+    if ($concurrentEntries.Count -lt 1) { throw 'Concurrent writers published no cache entry.' }
+    foreach ($entry in $concurrentEntries) {
+        $record = Get-Content -LiteralPath $entry.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($record.schema -ne 'bzmag.validator-result-cache/1' -or $null -eq $record.response -or
+            $record.response.compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
+            throw "A concurrent publication left an incomplete cache entry: $($entry.Name)"
+        }
+    }
+} finally {
+    Remove-Job -Job $jobA, $jobB -Force -ErrorAction SilentlyContinue
+}
 $map = [IO.Directory]::CreateDirectory((Join-Path $root 'map')).FullName
 foreach ($item in Get-ChildItem -LiteralPath (Split-Path -Parent $source) -File) { Copy-Item -LiteralPath $item.FullName -Destination $map }
 $mission = Join-Path $map 'braveliltoaster.bzn'
