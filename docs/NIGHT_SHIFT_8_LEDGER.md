@@ -345,3 +345,16 @@ segments later remains valid and is not forbidden by the acceptance record.
 
 The earlier `G4/H BLOCKED (human)` row is superseded by this section; it is kept
 above as the historical record of the state under the memory block.
+
+## T-94 continuation — Wave A complete editor-state recovery (2026-12-01)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| A1/A2 draft loss | An uncommitted Node Graph draft must never be dropped by a reload; the recovery boundary must cover every unsaved user-state component | VERIFIED | `RecoveryState.state_record()` embeds the draft and the state fingerprint covers it; a document-only fingerprint is refused; the guard captures the draft; reopening the artifact restores the exact graph parameter as an uncommitted draft. `conflict_recovery.gd` 66 PASS / `FAILURES: 0` plus the production-editor `t81-open-cancel` section. |
+| A3 discard safety | Explicit discard is confirmed, bound to the document that asked, and a failed reload keeps the live state | VERIFIED | `t81-open-cancel` proves Cancel/Confirm, a stale confirmation after a document switch, ordinary reload refusing without a complete guard, and a failed target reload preserving both the document and the draft. |
+| Wave A release | The Wave A bytes ship with an exact clean synthetic RELEASE | VERIFIED | Artifact `0fb7b20-4cf90cf48430-clean-d052753ad15e`; run `bzmag-accept-0a55ca4b8a3e44b48c14c6919fc2370f`: `READY_FOR_RELEASE`, 28 PASS / 0 FAIL / 0 TIMEOUT / 0 BLOCKED / 2 reason-coded opt-in GAME skips; master log `94857AEE…`, `Verified=True`. |
+
+An intermediate RELEASE attempt (`bzmag-accept-9086a2ce…`) failed only
+`t81-open-cancel` because the runner passes backslash paths and `open_map`
+normalizes them; the six failures were comparison artifacts, fixed in `0fb7b20`
+and re-proven. Product behavior was not involved.

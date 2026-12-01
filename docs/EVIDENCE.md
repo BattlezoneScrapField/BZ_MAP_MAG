@@ -2444,3 +2444,62 @@ match the release pointer exactly: PCK `fe5ebb57464b5da8…`, EXE
 
 This is a synthetic release claim only. Native BZCC export/reimport, normal exit
 and zero-SAVEGAME-CORRUPT remain explicitly opt-in and unrun for this artifact.
+
+## 2026-12-01 — Wave A: complete editor-state recovery includes the graph draft
+
+### What changed
+
+`RecoveryState.state_record()` now accepts the uncommitted Node Graph draft and
+the fingerprint covers it, so a draft-only edit is a distinct editor state.
+`Snapshots.save_recovery_snapshot()` embeds that draft and verifies the written
+artifact against the draft-aware fingerprint. `MapDocument.open()` exposes a
+`recovered_studio_draft` only from a fingerprint-verified artifact. The editor
+captures the draft on a refused save, requires the complete editor state for the
+reload guard, offers the recovered draft back as an uncommitted draft (never
+auto-commits it), and binds the shared discard confirmation to the exact
+document that asked. A document switch retires a pending answer.
+
+### Witnesses
+
+- `conflict_recovery.gd` (`conflict-recovery` stage): 66 PASS / `FAILURES: 0`;
+  new cases prove a draft-only state has a different fingerprint, the artifact
+  embeds and re-exposes the draft, the reopened artifact reproduces the complete
+  editor state, and a tampered draft is refused by the content fingerprint.
+  Stage log SHA-256
+  `E46C94134D8E10C8CCC8F7089B3D16F707021B7448F186222E74CB500453CEE1`.
+- `t81_open_cancel.gd` (`t81-open-cancel` stage) with the production Editor:
+  a complete guard is captured with the draft; a document-only fingerprint is
+  refused; the complete guard authorizes the reload; reopening the artifact
+  restores the exact graph parameter as an uncommitted draft; a stale discard
+  confirmation does not reload another document; Confirm discards; a failed
+  target reload keeps the document and the draft. `FAILURES: 0`, stage log
+  SHA-256 `F5BDC963C2E5D0400B491A8DD797603C08ACDBD1F945E3ABB012A7A77C9DD9DA`.
+- `draft_safety.gd`: `FAILURES: 0` (autosave sidecar and merge suite unchanged),
+  stage log SHA-256
+  `73EF0EC0E136CED36446202A15F0DE3AEEA781183D2A833C36D5B99B111DB796`.
+
+One intermediate RELEASE attempt (`bzmag-accept-9086a2ce53ba459e92a14e36c87059ef`)
+failed only `t81-open-cancel`: the runner passes Windows backslash paths while
+`open_map` stores `simplify_path()` output, so the new checks compared two
+spellings of one file. The six failures were path-string comparisons, not
+behavior. Commit `0fb7b20` normalizes the comparisons and the same oracle passes
+under backslash paths; the failed attempt is recorded, not rewritten.
+
+### Clean artifact and synthetic RELEASE
+
+`Build-Desktop.ps1 -RequireClean -ToRoot` on HEAD `0fb7b20` produced
+`0fb7b20-4cf90cf48430-clean-d052753ad15e`; live PCK
+`e2ae5aeab4fc5053…` and EXE `ae29b51b12e607fe…` match the release pointer,
+source digest `4cf90cf484302a38…`, helpers `069efda11deea18e…`.
+
+`powershell -NoProfile -ExecutionPolicy Bypass -File tools/Test-Acceptance.ps1
+-Level RELEASE -WithGpu -StageTimeoutMs 480000` on the clean tree:
+
+- run `bzmag-accept-0a55ca4b8a3e44b48c14c6919fc2370f`;
+- `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=28 FAIL=0 TIMEOUT=0 BLOCKED=0
+  SKIPPED=2`, master log
+  `94857AEEC923A32675EDE8C82E8596F2E05A0CD03155A1372DA04EC620615EE9`
+  (matches the run record), header `Dirty=False`, `Artifact=…` `Verified=True`;
+- report and receipt agree (`exitCode=0`, `result=PASS`,
+  `strictReleaseReady=true`); the only skips are the two reason-coded opt-in
+  GAME rows and `nativeVerification.status=NOT_REQUESTED`. No game was launched.
