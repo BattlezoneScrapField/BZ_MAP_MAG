@@ -2564,3 +2564,57 @@ Session hygiene for this shift: `Clean-Build.ps1 -Keep 0 -Apply` removed
 superseded RELEASE folder (499.48 MiB) after the policy checks;
 `Stop-OwnedProcesses.ps1` reports no live owned processes; the tree is clean at
 the documentation commit.
+
+## 2026-12-01 — T-94 clause closure: watcher, cache, restoration and offline-native witnesses
+
+### What changed
+
+The eight SRC-042 clauses left at IMPLEMENTED gain the targeted witnesses the
+handoff names. Only test/oracle files changed; no product behavior was added.
+
+- `app/tests/external_change.gd` adds three watcher cases: a differently cased
+  map path resolving the same package with the on-disk casing, a same-stem
+  member rename reported as a deletion plus an addition (a rename that leaves
+  the stem is only a deletion), and an INF companion reference introduced after
+  the watch making its differently stemmed file a package addition.
+- `app/tests/conflict_recovery.gd` opens the Brave package through
+  `BRAVELILTOASTER.BZN` and requires the same on-disk member identity; the
+  case-collision refusal is already witnessed at the only boundary where a
+  collision is representable on this case-insensitive NTFS volume
+  (recovery baseline and `originalFiles` manifests).
+- `tools/Test-PlaytestAssets.ps1` adds an interrupted/partial cache publication
+  fixture (truncated final entry repaired by a real validation, a fresh `.tmp`
+  stage surviving a concurrent writer's orphan reap, a one-hour-old stage
+  reaped) and a two-process reader/writer concurrency oracle on one uncached
+  subject.
+- `tools/Test-BuildPublication.ps1` adds a mixed publication journal whose item
+  is neither the previous nor the new artifact and has no verified backup:
+  recovery throws `PUBLICATION_RECOVERY_REQUIRED` with that named item, keeps
+  the journal and leaves the live bytes untouched.
+
+### Witnesses
+
+- `external_change.gd`: 74 PASS / `FAILURES: 0`, log SHA-256
+  `91E309051E4CF1994B085CAA4A84B125AAE74577676D82C627FD6509EDE5EE43`.
+- `conflict_recovery.gd`: 76 PASS / `FAILURES: 0`, log SHA-256
+  `DC2340AFC2AB89780E4A7F6CE945E5067AF42034680CA9730E75C583E69A70B2`.
+- `tools/Test-BuildPublication.ps1`: `FAILURES: 0`, log SHA-256
+  `7B1144A61B7F31E6A0449D8BFDE85EAD09F6683EC3ADEDC82ADDC4B7DE971E58`.
+- `tools/Test-PlaytestAssets.ps1`: PASS, log SHA-256
+  `0F8CBBB2D17F1557BD4A3FA802E88BF84A1D26C21298145D2C4241A2F836A113`.
+- Offline native export/reimport (`terrain_workflow` inside `Test-Terrain.ps1`):
+  three chained `FAILURES: 0` blocks, edited export with reimport 914.7 ms,
+  log SHA-256
+  `2A57FE8F3810DA63C84B144978FBA7BBA927200EF500CBB0A8E119CA3CF9BD72`.
+  This is offline native package work only; no Battlezone process was launched
+  and no native runtime claim is made.
+
+### Clause mapping
+
+R017 (case-insensitive paths), R018 (case collisions), R019 (deletions and
+renames), R020 (new INF references), R050 (concurrent readers/writers), R067
+(partial fixture creation), R071 (failed restoration reported, not swallowed)
+are witnessed above. R088 closes on the offline export/reimport witness; R089
+(normal BZCC exit), R090 (zero SAVEGAME CORRUPT) and R091 (Color Layer and
+TileTexture native witnesses) stay BLOCKED because real BZCC execution is
+explicit operator opt-in and no game session was started.
