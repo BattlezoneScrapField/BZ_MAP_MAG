@@ -4,7 +4,10 @@
 # level, the requested verification policy and the release prerequisites. It
 # lives outside the runner so tools/Test-AcceptanceVerdict.ps1 can exercise the
 # complete matrix with synthetic stage records and no game launch. The runner
-# remains the only place that produces real stage records.
+# remains the only place that produces real stage records, and the only place
+# that consumes Get-BzmagAcceptanceOutcome: exit code, run record and evidence
+# receipt all come from that one mapping, so a READY verdict cannot coexist with
+# a failing exit code or a FAIL run record.
 
 function Get-BzmagAcceptanceStageGroups {
     return [ordered]@{
@@ -67,6 +70,13 @@ function Get-BzmagAcceptanceRequiredStages {
     throw "Unhandled acceptance level '$Level'."
 }
 
+function Get-BzmagAcceptanceKnownStageNames {
+    $groups = Get-BzmagAcceptanceStageGroups
+    $names = @()
+    foreach ($group in 'FAST', 'INTEGRATION', 'PERFORMANCE', 'GUI', 'GAME') { $names += @($groups[$group]) }
+    return $names
+}
+
 function Get-BzmagAcceptanceVerdict {
     param(
         [Parameter(Mandatory = $true)]
@@ -82,18 +92,32 @@ function Get-BzmagAcceptanceVerdict {
 
     $groups = Get-BzmagAcceptanceStageGroups
     $gameNames = @($groups['GAME'])
+    $knownNames = @(Get-BzmagAcceptanceKnownStageNames)
+    $knownLevels = @('FAST', 'INTEGRATION', 'GUI', 'PERFORMANCE', 'GAME', 'RELEASE')
     $strict = ($Level -eq 'RELEASE')
+
+    # The synthetic required list never contains a GAME witness: native
+    # verification is a separate fact that cannot make a synthetic stage missing.
     $required = @(Get-BzmagAcceptanceRequiredStages -Level $Level)
-    if ($GameRequested -and $strict) {
-        $required = @($required + $gameNames)
-    }
+    $requiredNative = if ($GameRequested) { $gameNames } else { @() }
 
     # Index by stage identity. A repeated name makes the record ambiguous, so it
     # blocks readiness instead of letting one PASS mask a conflicting sibling.
     $byName = @{}
     $duplicates = New-Object System.Collections.Generic.List[string]
+    $malformed = New-Object System.Collections.Generic.List[string]
+    $unknownNames = New-Object System.Collections.Generic.List[string]
     foreach ($stage in @($Stages)) {
         $name = [string]$stage.name
+        $status = [string]$stage.status
+        $stageLevel = [string]$stage.level
+        if ([string]::IsNullOrWhiteSpace($name)) {
+            $malformed.Add(('{0}:empty-name' -f $status))
+            continue
+        }
+        if ([string]::IsNullOrWhiteSpace($status)) { $malformed.Add(('{0}:empty-status' -f $name)) }
+        if ($stageLevel -and ($knownLevels -notcontains $stageLevel)) { $malformed.Add(('{0}:invalid-level={1}' -f $name, $stageLevel)) }
+        if ($knownNames -notcontains $name) { $unknownNames.Add($name) }
         if ($byName.ContainsKey($name)) {
             if (-not $duplicates.Contains($name)) { $duplicates.Add($name) }
         } else {
@@ -112,8 +136,24 @@ function Get-BzmagAcceptanceVerdict {
 
     $knownStatuses = @('PASS', 'FAIL', 'TIMEOUT', 'BLOCKED', 'SKIPPED_WITH_REASON')
     $unexpected = @($Stages |
-        Where-Object { $knownStatuses -notcontains [string]$_.status } |
+        Where-Object { $_.name -and $knownStatuses -notcontains [string]$_.status } |
         ForEach-Object { '{0}:{1}' -f $_.name, $_.status })
+
+    # A skip is permitted only when it carries the reason that makes it a
+    # deliberate profile exclusion; an unreasoned skip is an incomplete report.
+    $missingSkipReasons = @($Stages |
+        Where-Object { ([string]$_.status -eq 'SKIPPED_WITH_REASON') -and [string]::IsNullOrWhiteSpace([string]$_.reason) } |
+        ForEach-Object { [string]$_.name })
+
+    # Synthetic facts are computed over the non-GAME records only: a native
+    # witness failure must not corrupt the synthetic profile, and a synthetic
+    # failure must not be hidden by a native PASS.
+    $syntheticRecords = @($Stages | Where-Object { $gameNames -notcontains [string]$_.name })
+    $syntheticDuplicates = @($duplicates | Where-Object { $gameNames -notcontains $_ })
+    $syntheticUnexpected = @($unexpected | Where-Object { $gameNames -notcontains ([string]$_ -replace ':.*$', '') })
+    $syntheticFatal = (@($syntheticRecords | Where-Object { [string]$_.status -in @('FAIL', 'TIMEOUT', 'BLOCKED') }).Count -gt 0) -or
+        ($syntheticUnexpected.Count -gt 0) -or ($syntheticDuplicates.Count -gt 0) -or
+        ($malformed.Count -gt 0) -or ($unknownNames.Count -gt 0) -or ($missingSkipReasons.Count -gt 0)
 
     $missing = @($required | Where-Object { -not $byName.ContainsKey([string]$_) })
 
@@ -136,57 +176,90 @@ function Get-BzmagAcceptanceVerdict {
 
     $nativeStatus = 'NOT_REQUESTED'
     if ($GameRequested) {
-        $bad = @($gameNames | Where-Object { $gameStatuses[$_] -in @('MISSING', 'FAIL', 'TIMEOUT', 'BLOCKED') })
+        $bad = @($gameNames | Where-Object { $gameStatuses[$_] -in @('MISSING', 'FAIL', 'TIMEOUT', 'BLOCKED', 'SKIPPED_WITH_REASON') })
         $passed = @($gameNames | Where-Object { $gameStatuses[$_] -eq 'PASS' })
         if ($bad.Count -gt 0) { $nativeStatus = 'FAIL' }
         elseif ($passed.Count -eq $gameNames.Count) { $nativeStatus = 'PASS' }
         else { $nativeStatus = 'NOT_RUN' }
     }
 
-    $fatal = ($counts.fail -gt 0) -or ($counts.timeout -gt 0) -or ($counts.blocked -gt 0) -or
-        ($unexpected.Count -gt 0) -or ($duplicates.Count -gt 0)
-
-    # Synthetic readiness never looks at the opt-in GAME witnesses. It also
-    # never treats an unexpected skip as a pass: every required non-game stage
-    # must be present with PASS. Clean tree, GPU and a verified artifact are
-    # strict-RELEASE prerequisites only; INTEGRATION/FAST runs record their own
-    # partial verdicts without them.
-    $syntheticReady = (-not $fatal) -and
-        ($missing.Count -eq 0) -and
-        ($skippedRequired.Count -eq 0)
-    if ($strict) {
-        $syntheticReady = $syntheticReady -and (-not $GitDirty) -and $GpuEffective -and $ArtifactVerified
+    # In a routine synthetic profile the two opt-in witnesses must be present as
+    # reason-coded skips: a MISSING row means the report lost the record, which is
+    # an incomplete inventory rather than a permitted exclusion.
+    $gameSkipInventoryOk = $true
+    if (-not $GameRequested) {
+        foreach ($name in $gameNames) {
+            if ($gameStatuses[$name] -ne 'SKIPPED_WITH_REASON') { $gameSkipInventoryOk = $false }
+        }
     }
-    $releaseReady = $strict -and $syntheticReady -and ((-not $GameRequested) -or ($nativeStatus -eq 'PASS'))
+
+    $fatal = $syntheticFatal -or
+        ($counts.fail -gt 0) -or ($counts.timeout -gt 0) -or ($counts.blocked -gt 0) -or
+        ($unexpected.Count -gt 0) -or ($duplicates.Count -gt 0) -or ($malformed.Count -gt 0) -or
+        ($unknownNames.Count -gt 0)
+
+    $structuralDefects = $missing.Count + $skippedRequired.Count + $duplicates.Count +
+        $unexpected.Count + $malformed.Count + $unknownNames.Count + $missingSkipReasons.Count
+    if (-not $gameSkipInventoryOk) { $structuralDefects++ }
+
+    # syntheticProfileComplete: every mandatory synthetic identity of the
+    # requested level is present exactly once and PASS, the inventory has no
+    # unknown/malformed/duplicate/unauthorized rows. It says nothing about the
+    # tree, the GPU, the artifact or the native witnesses.
+    $syntheticProfileComplete = (-not $syntheticFatal) -and
+        ($missing.Count -eq 0) -and
+        ($skippedRequired.Count -eq 0) -and
+        $gameSkipInventoryOk
+
+    # strictSyntheticReady adds the RELEASE-only prerequisites: the strict
+    # inventory, a clean tree, GPU enforcement and a verified artifact identity.
+    $strictSyntheticReady = $strict -and $syntheticProfileComplete -and (-not $GitDirty) -and $GpuEffective -and $ArtifactVerified
+
+    $nativeRequestedSatisfied = (-not $GameRequested) -or ($nativeStatus -eq 'PASS')
+    $requestedPolicySatisfied = $syntheticProfileComplete -and $nativeRequestedSatisfied -and
+        ((-not $strict) -or ($strictSyntheticReady))
 
     $verdict = 'PASS'
-    if ($fatal) {
+    if ($fatal -or (-not $syntheticProfileComplete) -or (-not $nativeRequestedSatisfied)) {
+        # Fatal stage results, an incomplete synthetic profile (missing /
+        # duplicated / unknown / unreasoned skip) or requested native witnesses
+        # that did not all pass are never a partial success.
         $verdict = 'NOT_READY'
-    } elseif ($releaseReady) {
-        $verdict = 'READY_FOR_RELEASE'
     } elseif ($strict) {
-        # A dirty tree alone degrades a complete RELEASE run to PASS_PARTIAL.
-        # Anything else (missing stage, required skip, absent GPU/artifact,
-        # requested but unproven native witnesses) is NOT_READY.
-        $onlyDirtyTree = $GitDirty -and (-not $fatal) -and
-            ($missing.Count -eq 0) -and ($skippedRequired.Count -eq 0) -and
-            $GpuEffective -and $ArtifactVerified -and
-            ((-not $GameRequested) -or ($nativeStatus -eq 'PASS'))
-        $verdict = if ($onlyDirtyTree) { 'PASS_PARTIAL' } else { 'NOT_READY' }
+        # Only the clean-tree prerequisite degrades a complete RELEASE run to
+        # PASS_PARTIAL; a missing GPU or artifact prerequisite is NOT_READY.
+        if ($strictSyntheticReady) {
+            $verdict = 'READY_FOR_RELEASE'
+        } else {
+            $verdict = if ($GitDirty -and $GpuEffective -and $ArtifactVerified) { 'PASS_PARTIAL' } else { 'NOT_READY' }
+        }
     } elseif (($counts.skipped -gt 0) -or $GitDirty) {
         $verdict = 'PASS_PARTIAL'
     }
 
     return [ordered]@{
+        schema = 'bzmag.acceptance-verdict/2'
         verdict = $verdict
         counts = $counts
         requiredStages = @($required)
         optionalStages = @($gameNames | Where-Object { $required -notcontains $_ })
+        requiredNativeStages = @($requiredNative)
         missingStages = @($missing)
         skippedRequiredStages = $skippedRequired.ToArray()
         duplicateStages = $duplicates.ToArray()
+        unknownStageNames = $unknownNames.ToArray()
         unexpectedStatuses = @($unexpected)
-        syntheticReady = [bool]$syntheticReady
+        malformedRecords = $malformed.ToArray()
+        missingSkipReasons = @($missingSkipReasons)
+        gameSkipInventoryOk = [bool]$gameSkipInventoryOk
+        structuralDefects = [int]$structuralDefects
+        # Compatibility alias: the requested level's synthetic inventory is
+        # complete and PASS. It is NOT strict release readiness; consumers that
+        # gate a release must read strictSyntheticReady / syntheticReadiness.strictReleaseReady.
+        syntheticReady = [bool]$syntheticProfileComplete
+        syntheticProfileComplete = [bool]$syntheticProfileComplete
+        strictSyntheticReady = [bool]$strictSyntheticReady
+        requestedPolicySatisfied = [bool]$requestedPolicySatisfied
         nativeVerification = [ordered]@{
             requested = [bool]$GameRequested
             status = $nativeStatus
@@ -195,5 +268,36 @@ function Get-BzmagAcceptanceVerdict {
         gameRequested = [bool]$GameRequested
         gameSlotAcquired = [bool]$GameSlotAcquired
         strictReleaseGate = [bool]$strict
+    }
+}
+
+# One authoritative mapping from the verdict to every consumer: process exit
+# code, run-record completion, evidence-receipt result and the master-log
+# FAILURES line. The runner calls this once; the oracle calls it for every
+# synthetic matrix case, so a READY verdict with a non-zero exit cannot return.
+function Get-BzmagAcceptanceOutcome {
+    param([Parameter(Mandatory = $true)] $VerdictInfo)
+
+    $verdict = [string]$VerdictInfo.verdict
+    $fatalCount = [int]$VerdictInfo.counts.fail + [int]$VerdictInfo.counts.blocked + [int]$VerdictInfo.counts.timeout
+    $strict = [bool]$VerdictInfo.strictReleaseGate
+
+    $exitCode = if ($fatalCount -gt 0) { 1 }
+        elseif ($strict -and $verdict -ne 'READY_FOR_RELEASE') { 2 }
+        elseif ($verdict -eq 'NOT_READY') { 2 }
+        else { 0 }
+
+    $ok = ($exitCode -eq 0)
+    $receiptResult = if ($verdict -eq 'READY_FOR_RELEASE') { 'PASS' } else { $verdict }
+    $receiptAllowed = $verdict -in @('READY_FOR_RELEASE', 'PASS', 'PASS_PARTIAL', 'NOT_READY')
+
+    return [ordered]@{
+        verdict = $verdict
+        exitCode = [int]$exitCode
+        runRecordOk = [bool]$ok
+        runRecordVerdict = $(if ($ok) { 'PASS' } else { 'FAIL' })
+        receiptResult = $receiptResult
+        receiptAllowed = [bool]$receiptAllowed
+        failuresLine = [int]($fatalCount + [int]$VerdictInfo.structuralDefects)
     }
 }

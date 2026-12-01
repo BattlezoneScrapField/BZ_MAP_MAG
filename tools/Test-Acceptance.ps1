@@ -726,13 +726,15 @@ $verdictInfo = Get-BzmagAcceptanceVerdict -Level $Level -Stages $stages.ToArray(
     -GitDirty ([bool]$gitInfo.dirty)
 $counts = $verdictInfo.counts
 $verdict = $verdictInfo.verdict
+$outcome = Get-BzmagAcceptanceOutcome $verdictInfo
 
 $report = [ordered]@{
-    schema = 'bzmag.acceptance-report/1'
+    schema = 'bzmag.acceptance-report/2'
     generatedAtUtc = [DateTime]::UtcNow.ToString('o')
     level = $Level
     gpuEnabled = $useGpuEffective
     verdict = $verdict
+    exitCode = $outcome.exitCode
     sourceRevision = $gitInfo.head
     gitDirty = $gitInfo.dirty
     gitDirtyCount = $gitInfo.dirtyCount
@@ -753,13 +755,29 @@ $report = [ordered]@{
     # synthetic gate (stages, tree, GPU, artifact) and the separately requested
     # native witnesses. Routine RELEASE keeps the GAME witnesses opt-in.
     syntheticReadiness = [ordered]@{
-        ready = $verdictInfo.syntheticReady
+        schema = 'bzmag.synthetic-readiness/2'
+        # Complete and PASS for the requested level's synthetic inventory. A FAST
+        # run satisfies this without being strict RELEASE-ready.
+        profileComplete = $verdictInfo.syntheticProfileComplete
+        # Adds the RELEASE prerequisites: clean tree, GPU, verified artifact.
+        strictReleaseReady = $verdictInfo.strictSyntheticReady
+        # Compatibility alias for profileComplete (report/1 consumers).
+        ready = $verdictInfo.syntheticProfileComplete
         missingStages = $verdictInfo.missingStages
         skippedRequiredStages = $verdictInfo.skippedRequiredStages
         duplicateStages = $verdictInfo.duplicateStages
+        unknownStageNames = $verdictInfo.unknownStageNames
         unexpectedStatuses = $verdictInfo.unexpectedStatuses
+        malformedRecords = $verdictInfo.malformedRecords
+        missingSkipReasons = $verdictInfo.missingSkipReasons
+        structuralDefects = $verdictInfo.structuralDefects
     }
     nativeVerification = $verdictInfo.nativeVerification
+    runRecord = [ordered]@{
+        verdict = $outcome.runRecordVerdict
+        ok = $outcome.runRecordOk
+        receiptResult = $outcome.receiptResult
+    }
     requiredStages = $verdictInfo.requiredStages
     optionalStages = $verdictInfo.optionalStages
     missingStages = $verdictInfo.missingStages
@@ -786,27 +804,26 @@ $logSummary = @(
     "Level=$Level GPU=$useGpuEffective Head=$($gitInfo.head) Dirty=$($gitInfo.dirty) SourceDigest=$srcDigest"
     "Artifact=$($artifact.buildRevision) Pck=$($artifact.pckSha256) Exe=$($artifact.exeSha256) Verified=$($artifact.verified)"
     "Counts: PASS=$($counts.pass) FAIL=$($counts.fail) TIMEOUT=$($counts.timeout) BLOCKED=$($counts.blocked) SKIPPED=$($counts.skipped)"
+    "Policy: exit=$($outcome.exitCode) record=$($outcome.runRecordVerdict) receipt=$($outcome.receiptResult) structuralDefects=$($verdictInfo.structuralDefects)"
+    "Policy: syntheticProfileComplete=$($verdictInfo.syntheticProfileComplete) strictSyntheticReady=$($verdictInfo.strictSyntheticReady) native=$($verdictInfo.nativeVerification.status)"
+    "Policy: missing=[$($verdictInfo.missingStages -join ',')] skippedRequired=[$($verdictInfo.skippedRequiredStages -join ',')] duplicates=[$($verdictInfo.duplicateStages -join ',')] unknown=[$($verdictInfo.unknownStageNames -join ',')] unexpectedStatuses=[$($verdictInfo.unexpectedStatuses -join ',')] missingSkipReasons=[$($verdictInfo.missingSkipReasons -join ',')]"
     "Report: $finalReportPath"
 ) + @($stages | ForEach-Object { "$($_.status) $($_.name) exit=$($_.exitCode) log=$($_.logPath) sha=$($_.logSha256) $($_.reason)" }) + @(
-    "FAILURES: $($counts.fail + $counts.blocked + $counts.timeout)"
+    # Structural policy failures (missing/duplicate/unknown/unreasoned rows) are
+    # counted here too: a NOT_READY report must never print FAILURES: 0.
+    "FAILURES: $($outcome.failuresLine)"
 )
 [IO.File]::WriteAllLines($masterLog, $logSummary, [Text.Encoding]::UTF8)
-Complete-BzmagRunRecord $runRecord $masterLog ($counts.fail -eq 0 -and $counts.blocked -eq 0 -and $counts.timeout -eq 0)
+Complete-BzmagRunRecord $runRecord $masterLog ([bool]$outcome.runRecordOk)
 # Finalize the run with a structured evidence receipt so temp cleanup can prove
 # ownership and the exact master-log hash without parsing prose (T-92 Wave B).
-$receiptResult = if ($verdict -eq 'READY_FOR_RELEASE') { 'PASS' } else { $verdict }
+$receiptResult = $outcome.receiptResult
 try { $null = Write-BzmagEvidenceReceipt $repo $runRecord $masterLog $receiptResult } catch { Write-Warning "Evidence receipt was not written: $($_.Exception.Message)" }
 
 Exit-AcceptanceLocks $locks
 
-Write-Output "VERDICT=$verdict PASS=$($counts.pass) FAIL=$($counts.fail) TIMEOUT=$($counts.timeout) BLOCKED=$($counts.blocked) SKIPPED=$($counts.skipped)"
+Write-Output "VERDICT=$verdict EXIT=$($outcome.exitCode) PASS=$($counts.pass) FAIL=$($counts.fail) TIMEOUT=$($counts.timeout) BLOCKED=$($counts.blocked) SKIPPED=$($counts.skipped)"
 Write-Output "REPORT=$finalReportPath"
 Write-Output "MASTER_LOG=$masterLog SHA256=$($runRecord.log_sha256)"
 
-if ($counts.fail -gt 0 -or $counts.blocked -gt 0 -or $counts.timeout -gt 0) {
-    exit 1
-}
-if ($Level -eq 'RELEASE' -and -not $releaseReady) {
-    exit 2
-}
-exit 0
+exit $outcome.exitCode
