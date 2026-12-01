@@ -441,3 +441,50 @@ and re-proven. Product behavior was not involved.
 - **Current SAIPEN lifecycle state:** BUILD T-94; history `PARTIAL_ACCEPTED`,
   `history_complete=false`, acceptance `accept-584504204b82`; no synthetic
   event was created.
+
+## T-94 continuation — product increment: native pitch/roll, live gray mask, stale-discard safety (2026-12-02)
+
+| ID | Change | Status | Evidence |
+|---|---|---|---|
+| A1 | Native Pitch/Roll authoring | VERIFIED (offline) | `MapDocument.rotate_object_local` and `set_object_rotation` write the complete 3x3 basis; `object_authoring.gd` `FAILURES: 0` proves undo/redo, `.bzmag` reopen, native export/reimport, float32-exact matrix bytes and unaffected records (log `685AA1C9…`). |
+| A1-ui | Accessible editor controls | VERIFIED | The docked Attributes panel exposes writable Pitch/Roll fields and local-axis tilt buttons; Scale stays read-only with an explicit in-game caveat. |
+| B2 | Gray View mask painting | VERIFIED | Mask strokes are admitted in the matching gray domain and update only touched samples with a dirty-rect repaint. `draft_safety.gd` 104 tests `FAILURES: 0`; microbenchmark 1024² full rebuild 946 us vs 112 us for a 256-sample dab; FAST `draft-safety` stage 151.9 s (was 169.9 s). |
+| D1 | Stale discard authorization | VERIFIED (RED/GREEN) | The confirmation binds document id, complete-state fingerprint (draft included) and edit generation; `t81_open_cancel.gd` `FAILURES: 0` proves a draft-only and a same-document change retire the pending answer instead of reloading. |
+| Release | Exact clean artifact and canonical RELEASE | VERIFIED | Artifact `4b203d5-6bc3dac1b78b-clean-82729dfb44b4` (PCK `dde20599…`, EXE `ae29b51b…`, source `6bc3dac1…`, helpers `069efda1…`); run `bzmag-accept-83696a9e105245f7a2ce498a27d85ea7`: `READY_FOR_RELEASE`, 28 PASS / 0 FAIL / 0 TIMEOUT / 0 BLOCKED / 2 reason-coded opt-in GAME skips, master log `CEB234A4…`, `strictReleaseReady=true`. |
+
+### Final report update (T-94 countersign)
+
+- **New editor-facing capabilities:** writable Pitch and Roll (fields plus
+  local-axis quick buttons) through the verified native basis writer; mask
+  brush painting is now live inside Gray View with incremental overlay updates.
+- **Changed production files:** `app/core/map_document.gd`,
+  `app/ui/object_attributes_panel.gd`, `app/editor.gd`.
+- **Native offline compatibility:** the authored basis survives native
+  export/reimport with twelve float32-exact matrix words and every unaffected
+  record intact; terrain export/reimport remains three chained `FAILURES: 0`.
+- **Large-map recovery scope:** unchanged. The embedded baseline stays bounded
+  at 32 MiB; no map above that budget has a recovery witness.
+- **Actual semantic merge scope:** none. Three-way merge remains unimplemented.
+- **Performance before/after:** FAST `draft-safety` 169.9 s -> 151.9 s on this
+  host; gray mask dab update 112 us vs 946 us full rebuild (8.4x) with a 16x16
+  repaint instead of the full map. The 45-60 s draft-safety target is not met.
+- **FAST and INTEGRATION timings:** this run summed 1233.5 s of stage time
+  (FAST 677.6 s, INTEGRATION product 321.8 s, PERFORMANCE 73.1 s, GUI 161.0 s),
+  about 20 m 34 s wall time. FAST remains above the 2-3 minute objective.
+- **Storage footprint:** generated build folders and superseded evidence are
+  pruned under the uniform retention contract; the newest PASS run is kept.
+- **Audited requirement dispositions:** unchanged at 99 VERIFIED / 4 BLOCKED
+  (R068, R089-R091, all external opt-in or machine-restart authority).
+- **Exact verified distribution artifact:** `4b203d5-6bc3dac1b78b-clean-82729dfb44b4`.
+- **Synthetic release readiness:** `READY_FOR_RELEASE`, exit 0, 28 PASS / 0 FAIL.
+- **Separate native runtime status:** `nativeVerification.status=NOT_REQUESTED`;
+  no Battlezone process was started, stopped or manipulated.
+- **Actual parallel execution evidence:** none this pass; the waves ran
+  sequentially. No parallel jobs are claimed.
+- **Genuine remaining limitations and unfinished work:** Job C (bounded
+  large-map baseline storage and semantic three-way merge) is not implemented;
+  additional native serializers, sound-point creation, environment authoring and
+  the TileTexture regional fixture remain from Wave A; the performance targets
+  are unmet. These stay carried forward for the next shift.
+- **Current SAIPEN lifecycle state:** BUILD T-94; history `PARTIAL_ACCEPTED`,
+  `history_complete=false`; no synthetic event was created.

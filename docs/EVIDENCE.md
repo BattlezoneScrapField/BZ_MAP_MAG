@@ -2647,3 +2647,56 @@ GUI `workspace-dock` 117.2 s, `t80-ui-and-ux` 27.0 s, `t82-dock-matrix` 7.9 s.
 Whole canonical run about 22 m 45 s on this host.
 
 Session hygiene: `Clean-Build.ps1 -Apply` removed 121.25 MiB of generated run folders; `Clean-TempEvidence.ps1 -Apply` removed the superseded `bzmag-accept-0a55ca4b8a3e44b48c14c6919fc2370f` folder (540.99 MiB) after its citation, keeping the newest PASS evidence and every unverified/unmarked folder. No protected asset, release snapshot or unique evidence was touched.
+
+## 2026-12-02 — T-94 product increment: native pitch/roll, live gray mask painting, stale-discard safety
+
+### Production changes
+
+- `app/core/map_document.gd`: `rotate_object_local()` (X pitch, Z roll) and
+  `set_object_rotation()` (absolute YXZ) write the complete native 3x3 basis as
+  one Undo step and are no-ops when the basis is unchanged. A color/sculpt mask
+  stroke is now admitted while the matching Gray View domain owns the preview;
+  the gray overlay updates only the touched samples and emits the dab's
+  bounding rectangle instead of a full-map rebuild.
+- `app/ui/object_attributes_panel.gd`: writable Pitch and Roll fields plus
+  local-axis tilt buttons; Scale stays read-only; the panel states that in-game
+  visual direction is not independently verified.
+- `app/editor.gd`: the explicit discard confirmation is bound to the complete
+  editor-state fingerprint (uncommitted Graph Studio draft included) and the
+  edit generation, so a same-document or graph-only change while the answer is
+  pending retires the stale authorization.
+
+### Witnesses
+
+- `object_authoring.gd`: `FAILURES: 0`, log SHA-256
+  `685AA1C9415943FF09382CADFFF2E4C1575556057275C96DED609AD8D9ED91A5`.
+  Covers undo/redo, `.bzmag` reopen, the authored basis surviving native
+  export/reimport, the twelve matrix floats equalling float32 of the authored
+  basis, and every unaffected object keeping its transform.
+- `draft_safety.gd`: 104 tests, `FAILURES: 0`, log SHA-256
+  `73EF0EC0E136CED36446202A15F0DE3AEEA781183D2A833C36D5B99B111DB796`; the new
+  dab witness proves the touched gray sample and material value update
+  immediately. Profiled run total 114,078 ms; `test_grayscale_live_mask_edits`
+  747 ms including the new dab work (not directly comparable to the earlier
+  628 ms measurement).
+- `mask_continuity.gd`: `FAILURES: 0`, log SHA-256
+  `315227088459B52FD43602A9B5F610DE74700F50FBBA32FA7B4F7C804C2EAF76`.
+- `t81_open_cancel.gd`: `FAILURES: 0`, log SHA-256
+  `F5BDC963C2E5D0400B491A8DD797603C08ACDBD1F945E3ABB012A7A77C9DD9DA`; both
+  stale paths (draft-only change, same-document edit) refuse to reload.
+- Grayscale microbenchmark on the 1024x1024 Brave fixture: full rebuild median
+  946 us versus 112 us for a 256-sample dab update (8.4x), and the repaint is
+  the 16x16 dab rectangle instead of the whole map.
+
+### Clean artifact and canonical RELEASE
+
+`Build-Desktop.ps1 -RequireClean -ToRoot` on HEAD `4b203d5` published artifact
+`4b203d5-6bc3dac1b78b-clean-82729dfb44b4` (PCK `dde20599601c5d9d…`, EXE
+`ae29b51b12e607fe…`, source digest `6bc3dac1b78b22ee…`, helpers
+`069efda11deea18e…`). Canonical run
+`bzmag-accept-83696a9e105245f7a2ce498a27d85ea7`: `VERDICT=READY_FOR_RELEASE
+EXIT=0 PASS=28 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2`, master log SHA-256
+`CEB234A4F136FE9A957DAA4CA1A3C9F13E9B3490E1108FB16A7699A55FFF4CC9`,
+`strictReleaseReady=true`, `missingStages=[]`, `skippedRequiredStages=[]`,
+`nativeVerification.status=NOT_REQUESTED`. Only the two reason-coded opt-in GAME
+rows are skipped; no Battlezone process was launched.
