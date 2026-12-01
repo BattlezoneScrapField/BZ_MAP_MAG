@@ -2645,3 +2645,5 @@ stages 343.1 s total (`terrain-workflow` 110.3 s, `compatibility-truth`
 99.2 s, `build-integrity` 12.1 s); PERFORMANCE `perf-and-ui-battery` 74.2 s;
 GUI `workspace-dock` 117.2 s, `t80-ui-and-ux` 27.0 s, `t82-dock-matrix` 7.9 s.
 Whole canonical run about 22 m 45 s on this host.
+
+Session hygiene: `Clean-Build.ps1 -Apply` removed 121.25 MiB of generated run folders; `Clean-TempEvidence.ps1 -Apply` removed the superseded `bzmag-accept-0a55ca4b8a3e44b48c14c6919fc2370f` folder (540.99 MiB) after its citation, keeping the newest PASS evidence and every unverified/unmarked folder. No protected asset, release snapshot or unique evidence was touched.
