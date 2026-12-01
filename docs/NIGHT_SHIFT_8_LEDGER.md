@@ -358,3 +358,12 @@ An intermediate RELEASE attempt (`bzmag-accept-9086a2ce…`) failed only
 `t81-open-cancel` because the runner passes backslash paths and `open_map`
 normalizes them; the six failures were comparison artifacts, fixed in `0fb7b20`
 and re-proven. Product behavior was not involved.
+
+## T-94 continuation — Wave B manifest truth (2026-12-01)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| B1 | Every member name must be safe before any filesystem operation | VERIFIED | `original_manifest_problem()` applies the decoder's name and digest rules to `originalFiles`: traversal, separators, absolute forms, malformed digests and case collisions are refused; the check runs before any recorded name reaches `package.files`. `conflict-recovery` 73 PASS / `FAILURES: 0`. |
+| B2 | A complete baseline must account for the original package exactly | VERIFIED | Every original member must be embedded or declared external, every embedded member must carry the declared original hash, a member cannot be both, and an editable member cannot be reclassified as an external dependency. The check is independent of `baselineIdentity`, so self-consistent metadata alone never proves the manifest. |
+| B4 | The validated artifact itself must authorize the operation | VERIFIED | The reload guard hashes, parses and classifies one byte observation; an appended byte that keeps the record parseable still refuses the reload (`t81-open-cancel`, `FAILURES: 0`). |
+| Release | Wave B bytes ship in an exact clean synthetic RELEASE | VERIFIED | Artifact `e5f2002-bb47a87e694f-clean-c28f00044299`; run `bzmag-accept-38f27a48b6fb4f19aaa9cd54abee0e8c`: `READY_FOR_RELEASE`, 28 PASS / 0 FAIL / 0 TIMEOUT / 0 BLOCKED / 2 reason-coded opt-in GAME skips, master log `688C2831…`, `Verified=True`. |

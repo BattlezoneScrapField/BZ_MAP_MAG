@@ -2503,3 +2503,47 @@ source digest `4cf90cf484302a38…`, helpers `069efda11deea18e…`.
 - report and receipt agree (`exitCode=0`, `result=PASS`,
   `strictReleaseReady=true`); the only skips are the two reason-coded opt-in
   GAME rows and `nativeVerification.status=NOT_REQUESTED`. No game was launched.
+
+## 2026-12-01 — Wave B1/B2/B4: manifest truth and one-byte guard authority
+
+### What changed
+
+`RecoveryState.original_manifest_problem()` validates every recorded original
+member with the same safe-name and digest rules as the baseline decoder
+(traversal, separators, absolute forms, case collisions, malformed digests) and
+requires exact correspondence for a complete baseline: every original member is
+embedded or declared external, every embedded member carries the declared
+original hash, one member cannot be both, an editable member cannot be declared
+as an external dependency, and nothing may be unaccounted. `MapDocument.open()`
+runs that check before any recorded name can reach `package.files`. The reload
+guard now hashes, parses and classifies ONE byte observation, so the artifact
+that passed the digest check is exactly the artifact that authorizes the reload.
+
+### Witnesses
+
+- `conflict_recovery.gd`: 73 PASS / `FAILURES: 0`; new cases refuse an unsafe
+  original name (`../escape.bzn`), a case collision, a baseline member missing
+  from the original identities, and an editable member reclassified as an
+  external dependency. Stage log SHA-256
+  `945CA602CDAF1397E3FD244AE11642CDD7A9636B2F2ECA26991819CC4821DA8E`.
+- `t81_open_cancel.gd`: `FAILURES: 0`; a byte appended to the guard artifact
+  keeps the record parseable and still refuses the reload (exact-bytes
+  authorization). Stage log SHA-256
+  `F5BDC963C2E5D0400B491A8DD797603C08ACDBD1F945E3ABB012A7A77C9DD9DA`.
+- `draft_safety.gd`: `FAILURES: 0`, stage log
+  `73EF0EC0E136CED36446202A15F0DE3AEEA781183D2A833C36D5B99B111DB796`.
+
+### Clean artifact and synthetic RELEASE
+
+`Build-Desktop.ps1 -RequireClean -ToRoot` on HEAD `e5f2002` produced
+`e5f2002-bb47a87e694f-clean-c28f00044299`; live PCK
+`241cbf1a2e302282…` and EXE `ae29b51b12e607fe…` match the release pointer,
+source digest `bb47a87e694f3ea2…`, helpers `069efda11deea18e…`.
+`tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000` on
+the clean tree: run `bzmag-accept-38f27a48b6fb4f19aaa9cd54abee0e8c`,
+`VERDICT=READY_FOR_RELEASE EXIT=0 PASS=28 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2`,
+master log
+`688C28310540A42D5C48778728E7E7353F81B1288520ACBA71B21C2A9F7DF105`
+(matches the run record), `Dirty=False`, `Verified=True`, report `exitCode=0`,
+receipt `PASS`, `strictReleaseReady=true`, `missing=[] skippedRequired=[]`;
+the only skips are the two reason-coded opt-in GAME rows, no game launched.
