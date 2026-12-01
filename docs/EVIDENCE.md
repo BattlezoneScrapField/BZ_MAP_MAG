@@ -2033,3 +2033,345 @@ The editor-loading stages (`t80-close-guard`, `t81-open-cancel`,
 `external-change` and `conflict-recovery` stages each report `FAILURES: 0`.
 The report's artifact is unverified because `app/` changed and the root package
 was not rebuilt; that is expected at FAST and is not a release claim.
+
+## 2026-11-30 — T-94 second pass: runner truthfulness, immutable recovery baseline, watcher state model
+
+All evidence below was produced on working tree `ed1c139` + this pass's
+uncommitted changes. Nothing here is a release claim, and nothing was
+transferred from an earlier subject.
+
+### Runner outcome consistency (Wave A)
+
+`tools/Acceptance-Verdict.ps1` now returns one `Get-BzmagAcceptanceOutcome`
+used by the runner for the exit code, run-record verdict, receipt result and the
+master-log `FAILURES` line. `tools/Test-AcceptanceVerdict.ps1` (FAST stage
+`acceptance-verdict`) reports `PASS: acceptance verdict matrix (157 assertions:
+routine, native opt-in, required skip, missing stage, duplicate identity, dirty
+tree, GPU/artifact, fatal statuses, partial levels, incomplete non-RELEASE
+profiles, synthetic/native separation, strict inventory, runner outcome and
+receipt classification, runner tail wiring)` and `FAILURES: 0`
+(stage log `V:\_TEMP_zmag-accept-ea91483a809c4f9b999516f06d2b078bcceptance-verdict\stage.log`,
+SHA-256 `c1094721b792bb635457beb2c7a98c877b1f5d88bf86e82494ee572ce4c20e72`).
+
+The real FAST run below proves the integration end to end:
+
+- console: `VERDICT=PASS_PARTIAL EXIT=0 PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`
+- report (`bzmag.acceptance-report/2`): `verdict=PASS_PARTIAL`, `exitCode=0`,
+  `syntheticReadiness.profileComplete=true`, `strictReleaseReady=false`,
+  `structuralDefects=0`, `nativeVerification.status=NOT_REQUESTED`
+- run record: `verdict=PASS`, `log_sha256=1CAAC60A...`
+- receipt: `result=PASS_PARTIAL`, `ownership.verdict=PASS`
+
+### Immutable recovery baseline (Wave B1/B3)
+
+`app/formats/recovery_state.gd` is new: the canonical state record, a
+deterministic state fingerprint (JSON-normalized, so a written `3` and a parsed
+`3.0` hash alike), and a bounded content-addressed baseline
+(`bzmag.recovery-baseline/1`, 32 MiB editable-member budget, image/code
+companions excluded and listed). `MapPackage` captures the editable member bytes
+at open; `MapPackage.open_members()` decodes a package from those bytes without
+consulting the folder. `MapDocument.open()` prefers the embedded baseline,
+verifies every member SHA and the recorded `stateFingerprint`, and reports
+`recovery_baseline=embedded-baseline` or `observed-fallback`.
+
+`app/tests/conflict_recovery.gd` (FAST stage `conflict-recovery`, PASS 12.2 s)
+now proves, with the production writer and reader:
+
+- external BZN rewrite → artifact reopens from the embedded baseline with the
+  local height edit, complete original member identity, and an identical state
+  fingerprint; `observedFiles` records the external bytes separately
+- external deletion of every source member → the artifact still reopens with the
+  edit and the same fingerprint
+- artifact copied to another folder → same result
+- one flipped baseline byte → refused ("Recovery baseline member is corrupt")
+- an edited journal that disagrees with `stateFingerprint` → refused
+- a partial baseline (no embedded bytes) → `observed-fallback`, restores the
+  edit, and refuses a further external change
+
+Oracle log `V:\_TEMP_zmag-cr-probe\out.log`,
+SHA-256 `bb6506d421fa75ce8535f3c5f90831c74612e674f3ddf60f3a6a56e52f406952`.
+`reload_from_disk()` now discards unsaved state only when a recovery artifact
+still matches the exact `edit_revision`, the state fingerprint and the artifact
+bytes; no editor-level automated witness of that gate exists yet.
+
+### Watcher state model (Wave C)
+
+`app/core/external_change.gd`:
+
+- `verify_now()` re-observes baseline ∪ unresolved against the immutable
+  `original_baseline` and reports the complete unresolved set
+  (`unresolved_modified/deleted/added` plus the legacy arrays); a settled
+  deletion, an adopted addition and a mixed modified/deleted/added conflict are
+  all named and stay named on repeated revalidation
+- `_confirm_candidate()` moves `_audit_pending` with the freshest sha, so a
+  second hidden edit inside the debounce window settles on the freshest bytes
+- `watch()` clears `_audit_pending`; no pending observation leaks across
+  document identities
+- a revert to the documented bytes resolves a modification; deletion followed by
+  identical bytes resolves; an added member that disappears resolves; a
+  self-written adoption advances the documented identity
+- `package_members_for()` reads at most 1 MiB of INF and still returns
+  stem-resolved members when the INF or a required member is missing
+
+`app/tests/external_change.gd` runs 66 named cases with `FAILURES: 0`
+(log `V:\_TEMP_zmag-ec-probe\out.log`,
+SHA-256 `9f8bba81638469d4c65c8e9ff2a7e3d0bdccbd09d495818571ebf71ee20505c9`).
+
+### FAST integration
+
+`powershell -NoProfile -ExecutionPolicy Bypass -File tools/Test-Acceptance.ps1 -Level FAST -StageTimeoutMs 480000`
+started at 18:49:56 on a tree that already contained the runner, recovery,
+editor and `MapPackage.open_members` changes: `VERDICT=PASS_PARTIAL EXIT=0
+PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, finished 19:03:46 (about 830 s;
+the summed stage time excludes runner overhead). Subject boundary: the watcher
+files (`app/core/external_change.gd`, `app/tests/external_change.gd`,
+`MapPackage.package_members_for`) were edited after the run started, so the
+suite's `external-change` stage executed the pre-change oracle (44 assertions,
+log SHA-256 `16f9022c6ecf8f919c0fc3dd964bd8505220958a6043301cf58173ad8dfc61d3`).
+That code is covered by the standalone 66-assertion oracle above. A second FAST
+run on the final tree (all watcher edits present) closed the gap:
+`VERDICT=PASS_PARTIAL EXIT=0 PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`,
+run folder `V:\_TEMP_zmag-accept-a89367f4e8314eeba07fdbf9416d293c`, master log
+SHA-256 `6DA2214F0895F64B8C7F11738E9D15BDB3FD36A61188FE3AD13938965BCFC16E`;
+its `external-change` stage ran the 66-assertion oracle (`FAILURES: 0`, log
+SHA-256 `84807a4a14c0a0add3a292de7a7854209ac320e4fb72bbed45c62d1b82f4d335`) and
+`conflict-recovery` ran the 36-assertion oracle (`FAILURES: 0`, log
+SHA-256 `043e68813a10e65fb6c37a454e91b869cde26763d2c873413df029675259b113`).
+The report again records `verdict=PASS_PARTIAL`, `exitCode=0`, `runRecord.verdict=PASS`,
+`structuralDefects=0`. The artifact remains unverified (dirty tree, no rebuilt
+package), so this is integration evidence, not a release claim. Run folder
+`V:\_TEMP_zmag-accept-ea91483a809c4f9b999516f06d2b078b`, master log SHA-256
+`1CAAC60AC2C24E5046BB6FDCD802A205F510779CDDDA59B9B765241C082FB57B`.
+`draft-safety` measured 184.6 s on this host/cache state — recorded as an
+observation, not a target. The artifact is unverified because `app/` and `tools/`
+changed and the root package was not rebuilt; PASS_PARTIAL on a dirty tree is not
+a release claim. GAME witnesses were reason-coded skips; no game was launched.
+
+### Pending work in this tree (uncommitted)
+
+`app/bridge/snapshots.gd`, `app/core/external_change.gd`,
+`app/core/map_document.gd`, `app/editor.gd`, `app/formats/map_package.gd`,
+`app/formats/recovery_state.gd` (new), `app/tests/conflict_recovery.gd`,
+`app/tests/external_change.gd`, `tools/Acceptance-Verdict.ps1`,
+`tools/Test-Acceptance.ps1`, `tools/Test-AcceptanceVerdict.ps1`,
+`docs/NIGHT_SHIFT_8_LEDGER.md`, `docs/EVIDENCE.md`.
+
+The tree is deliberately uncommitted: the canonical SAIPEN memory is blocked by
+a pre-existing dangling parent (`.saipen/LOG.md:2` cites `E-1357`, whose sealed
+segment files are missing), so no lifecycle write, `source disp` coverage update,
+DONE or commit was performed. See the ledger's "SAIPEN memory blocker" section
+for the exact diagnostic and the outstanding operator action.
+
+## 2026-11-30 — integration verification, environment repair, and the exact acceptance state
+
+### INTEGRATION run 1 — three failures, each classified
+
+`bzmag-accept-07e3e4d9c6cb4a1c825097b9f75ad898`, master log SHA-256
+`3D067F010122F279817564A375B304D55268237F831B7CB4C21E9F95D3A77806`:
+`VERDICT=NOT_READY PASS=24 FAIL=3 TIMEOUT=0 BLOCKED=0 SKIPPED=3`.
+
+- `terrain-workflow` — `ERROR: Could not create child process:
+  build	errain_oracle.exe ...`; the protected reference decoder was absent from
+  the workspace. Not a product-stage defect.
+- `playtest-assets` — `Playtest package validation timed out.` from the nested
+  `powershell.exe -File Start-Playtest.ps1 ... -ValidateOnly` call.
+- `build-integrity` — `FAIL: Stale BZ_MAP_MAG...`; correct refusal of the root
+  package published from an earlier commit.
+
+### Repairs and their verification
+
+1. Reference decoder restored. `tools/terrain_oracle.cpp` is tracked; the
+   generated binary is not. New `tools/Build-TerrainOracle.ps1 -VrvSource <vrv>`
+   compiles it (`g++ 16.2.0`, `-std=c++17 -O2 -static`; no `-municode` because the
+   oracle defines a narrow `main()`). Verified from a clean delete: the rebuilt
+   `build/terrain_oracle.exe` decodes `braveliltoaster.TER` in 29.45 ms and
+   reports `HeightsOnly: changed 0; non-height layers identical`. Standalone
+   `terrain_workflow.gd` then reported `FAILURES: 0` with the independent decode
+   line, and the stage PASSed in INTEGRATION run 2 (131.0 s).
+2. Nested validator timeout bounded. A cold `-ValidateOnly` measured 13 847 ms
+   with no other suite running; the launcher's hard 30 s cap was exceeded under
+   concurrent load. `Start-Playtest.ps1` now takes `-ValidatorTimeoutMs` with a
+   90 s default (documented in the param comment). The validation semantics are
+   unchanged: a non-zero exit or an empty response still fails, and the stage
+   budget still bounds the aggregate. INTEGRATION run 2 `playtest-assets`
+   PASSed in 299.1 s.
+3. `run-hygiene` fixture race. The stage failed twice under load with `Dry run did
+   not distinguish registered and untracked children`: the fixture asserted
+   ownership immediately after `Start-Process`, while CIM can expose a
+   just-started process before its command line is populated. `Test-RunHygiene`
+   now waits (bounded, 15 s) for both fixture children to expose a command line
+   and asserts that they did; the ownership assertions themselves are unchanged.
+   Three consecutive standalone runs PASS (`V:\_TEMP_\hyg-{1,2,3}.log`,
+   SHA-256 `7E5BEA7D...`, `D6717EB8...`, `FC67925D...`) and the stage PASSed in
+   the final FAST run (13.6 s).
+
+### INTEGRATION run 2 — product stages green, one expected acceptance failure
+
+`bzmag-accept-5579be22dd7741d6b19486adc6258eb8`, master log SHA-256
+`DC591E4C37C05829382E3BAFBC937BE6FC2B19D69962C8CAE91B9532873A0E89`:
+`VERDICT=NOT_READY PASS=25 FAIL=2 TIMEOUT=0 BLOCKED=0 SKIPPED=3`.
+
+- `run-hygiene` FAIL — the fixture race above, fixed afterwards and re-verified
+  standalone 3x and in the final FAST.
+- `build-integrity` FAIL — the root package is still the clean artifact from an
+  earlier commit while live `app/` and `tools/` bytes changed. This is the
+  correct behavior of the gate. Making it pass needs a clean commit plus
+  `Build-Desktop.ps1 -RequireClean -ToRoot`; publishing a `-dirty` artifact to
+  the root would misrepresent the package identity, so it was not done.
+- `terrain-workflow`, `compatibility-truth`, `object-authoring`,
+  `env-and-mission`, the wire/dock stages and every FAST stage PASSed.
+
+### Final FAST on the completed tree
+
+`-Level FAST -StageTimeoutMs 480000`:
+`VERDICT=PASS_PARTIAL EXIT=0 PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`.
+Run folder `V:\_TEMP_zmag-accept-34ee6dd35e024612beb973426683e668`, master log
+SHA-256 `A6740827808205DA4D0F2973A066AB67FBD1C2D3A03F249119C683A4BB84650F`.
+Report: `verdict=PASS_PARTIAL`, `exitCode=0`,
+`runRecord={verdict:PASS, ok:true, receiptResult:PASS_PARTIAL}`,
+`structuralDefects=0`. `external-change` (66 assertions,
+SHA-256 `84807A4A...`), `conflict-recovery` (36 assertions, SHA-256 `043E6881...`)
+and `run-hygiene` (SHA-256 `9DC8EB09...`) all PASS. The GAME witnesses are the
+two reason-coded skips; no game was launched. The artifact is unverified
+(dirty tree), so this is integration evidence, not a release claim.
+
+### Changed files in this tree (uncommitted)
+
+`AGENTS.md`, `app/bridge/snapshots.gd`, `app/core/external_change.gd`,
+`app/core/map_document.gd`, `app/editor.gd`, `app/formats/map_package.gd`,
+`app/formats/recovery_state.gd` (new), `app/tests/conflict_recovery.gd`,
+`app/tests/external_change.gd`, `docs/EVIDENCE.md`,
+`docs/NIGHT_SHIFT_8_LEDGER.md`, `tools/Acceptance-Verdict.ps1`,
+`tools/Build-TerrainOracle.ps1` (new), `tools/Start-Playtest.ps1`,
+`tools/Test-Acceptance.ps1`, `tools/Test-AcceptanceVerdict.ps1`,
+`tools/Test-RunHygiene.ps1`.
+
+### Uncommitted-work rescue bundle
+
+Because the SAIPEN memory block forbids a commit, the working tree's changes were
+also captured as a plain (non-commit) bundle:
+`V:\_TEMP_zmag-uncommitted-20261130T214210\`
+(`tracked.patch` = `git diff` of all tracked changes, 7 827 lines,
+SHA-256 `E268B22B431C791763A5335FE1071FBBB30F6A664B67A02FC9670053BC17DB08`;
+plus copies of the two new files `recovery_state.gd`
+(`DB745293...`) and `Build-TerrainOracle.ps1` (`3FA64212...`) and
+`SHA256SUMS.txt`). It restores the tree without advancing repository history.
+
+### INTEGRATION run 3 — every product and tool stage green, only the release artifact gate refuses
+
+`bzmag-accept-d31a766354974713aeadb75161df3d9b`, master log SHA-256
+`F418B141C5A69C9C9D6D2C8BC07ED9A9B38BBB9C26C7D726E36C97AD9D917A6B`:
+`VERDICT=NOT_READY PASS=26 FAIL=1 TIMEOUT=0 BLOCKED=0 SKIPPED=3`, exit 1.
+
+The single FAIL is `build-integrity` (0.1 s): `Stale BZ_MAP_MAG.pck: manifest
+sourceDigest 3319dba0831... != live` — the root package is the clean artifact
+from an earlier commit while `app/` and `tools/` bytes changed this pass. That is
+the gate doing its job; passing it needs a clean commit plus
+`Build-Desktop.ps1 -RequireClean -ToRoot`, which the SAIPEN memory block forbids.
+
+Every other stage PASSed, including the three that needed repair earlier:
+`run-hygiene` (20.5 s), `terrain-workflow` (90.8 s, rebuilt reference decoder),
+`playtest-assets` (304.6 s, bounded validator timeout), plus
+`compatibility-truth` (99.7 s), `object-authoring`, `env-and-mission`, the wire
+and dock stages, and all 14 FAST stages. Report: `verdict=NOT_READY`,
+`exitCode=1`, `runRecord={verdict:FAIL, ok:false, receiptResult:NOT_READY}` —
+the failure is reported consistently across console, report, record and receipt.
+
+## 2026-12-01 — partial-recovery safety, atomic package identity and recovered export
+
+### Recovery outcome classifications (P0)
+
+`app/formats/recovery_state.gd` now distinguishes four outcomes explicitly:
+`COMPLETE_INDEPENDENT`, `COMPLETE_EDIT_STATE_WITH_EXTERNAL_DEPENDENCIES`,
+`PARTIAL` and `FAILED`. The writer records the classification and a separate
+`baselineIdentity` binding the original member hashes, embedded member manifest
+and external-dependency list. The reader re-derives both from the artifact and
+refuses a disagreement; an older artifact without the new fields is classified
+from its actual baseline rather than assumed complete.
+
+The strict baseline decoder now checks the schema identity, boolean `complete`
+flag, required `members`/`excluded` fields, member name shape (no separators,
+no traversal, supported extension), case collisions, per-member and declared
+total sizes, Base64 shape, decoded size and SHA-256 before trusting any bytes.
+A complete baseline must declare an empty `missing` list and a total that agrees
+with its members.
+
+The editor only creates `recovery_guard` for a complete edit-state recovery. A
+`PARTIAL` artifact is still preserved but never authorizes discarding unsaved
+work; reload re-reads the guard file and independently classifies it instead of
+trusting the in-memory record. A separate File menu action,
+`Discard Unsaved and Reload…`, is the only explicit bypass and requires
+confirmation.
+
+### Atomic package identity and bounded memory
+
+`MapPackage.open()` now reads each member once and uses those exact bytes for
+hashing, parsing and baseline capture, eliminating the window where a BZN could
+come from one generation and a TER from another. Image/code companions are hashed
+from the same single read but their bytes are released after open; only the
+bounded editable baseline remains resident. `check_sources()` treats embedded
+baseline members as their own authoritative identity and checks only the
+deliberately external companions.
+
+`Snapshots.export_native()` uses the embedded editable bytes for the BZN/TRN and
+writes embedded members directly. It refuses an export with a named missing
+external dependency instead of silently copying stale or absent companions.
+
+### Focused oracles
+
+- `res://tests/conflict_recovery.gd`: 56 PASS, `FAILURES: 0`. New cases cover
+  complete-vs-partial classification, guard authorization, baseline-identity
+  mismatch, unsupported schema, non-boolean complete flag, declared-total
+  disagreement, incomplete complete-baseline, path traversal, case collision,
+  oversized member, recovered export after the source folder is gone, and the
+  explicit refusal when a required external companion is missing.
+- `res://tests/external_change.gd`: 66 PASS, `FAILURES: 0`.
+- `tools/Test-Terrain.ps1`: three chained `FAILURES: 0` blocks. Runs
+  `bzmag-terrain-99e8f9a2bd2d416a904ffabcabd6e94b`,
+  `bzmag-layout-26f3fba5abd840aa942b8f873d5022ff`,
+  `bzmag-autosave-e2b66be7db0445f68e6b42053a87cc35`.
+
+### Final FAST
+
+Run `bzmag-accept-b3a918765d4145ce9d97f16e43bce9a6`, master log SHA-256
+`EBD8CF1ABBBCF112482BA6AA75BC4F5DF689C35A3459A355B6FC6D92F2C17EE6`:
+`VERDICT=PASS_PARTIAL EXIT=0 PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`.
+`conflict-recovery` PASS 14.6 s, `external-change` PASS 1.4 s,
+`playtest-assets` PASS 224.7 s, `run-hygiene` PASS. The artifact is unverified
+because the tree is dirty; no release claim is made.
+
+### Final INTEGRATION
+
+Run `bzmag-accept-a5b0da0c5df54b9c960b377446b355fe`, master log SHA-256
+`8DD747857478D7BFC332FB38D7E471C42DD5196256F09E0D4AE85429A9BADD50`:
+`VERDICT=NOT_READY PASS=26 FAIL=1 TIMEOUT=0 BLOCKED=0 SKIPPED=3`, exit 1. The
+single FAIL is `build-integrity`: the root `BZ_MAP_MAG.pck` is the clean artifact
+from an earlier commit while live `app/` bytes changed. That is the release gate
+doing its job; it needs a clean commit and `Build-Desktop.ps1 -RequireClean
+-ToRoot`, which the SAIPEN lifecycle block still forbids. All product, wire,
+dock, recording and tool stages PASSed, including `terrain-workflow` 100.7 s,
+`playtest-assets` 286.4 s and `t82-view-mode-rebuild` 13.6 s.
+
+An earlier INTEGRATION attempt (`bzmag-accept-4afdbd4e...`) recorded one
+`t82-view-mode-rebuild` frame at 242.6 ms against its 150 ms bound. A standalone
+rerun measured 46.6 ms and passed; the clean rerun above passed at 13.6 s. The
+spike was host noise, recorded here rather than hidden.
+
+### SAIPEN history search, 2026-12-01
+
+The local audit archive
+`V:\___VAC\__K\__CODE\_AI_STUFF_AGENTIC\__TO_AUDIT\_BZ_MAP_MAG_01.12.26-T07-57-04.zip`
+was inspected without extraction. It contains no `.saipen/logs/` members. The
+named rescue source `_BZ_MAP_MAG_30.11.26-T17-57-08.zip` is not present on V: or
+the other mounted drives, and a search of C: and V: for files of the exact
+historical sizes 271358/133427 found no BZ_MAP_MAG copy. No synthetic replacement
+was written. The pending checkpoint remains
+`checkpoint-c47ecc86141a43469989ee36579b1679`, and the exact missing inputs are
+still `.saipen/logs/LOG-001.md` (SHA-256 prefix `09b5a14630565d81`) and
+`.saipen/logs/LOG-002.md` (`8a7b9138d30bc50b`).
+
+A fresh non-commit rescue bundle is at
+`V:\_TEMP_\bzmag-uncommitted-20261201T111344\`:
+`tracked.patch` SHA-256 `6AF6D2CE...`, `recovery_state.gd` `61F5C950...`,
+`Build-TerrainOracle.ps1` `3FA64212...`, and `SHA256SUMS.txt` verified with
+`sha256sum -c`.

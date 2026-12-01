@@ -91,6 +91,10 @@ Clean them as part of finishing any session, and opportunistically during long o
   `C:\Users\vac34\Documents\My Games\Battlezone Combat Commander\` (prefer normal window close `QUIT requested` + `System shutdown normally` -> non-`Crashed` `Battlezone ...log`).
 - Game install: `V:/__STORE_V/_SOFT/Steam/steamapps/common/BZ2R`.
 - VRV reference source: `V:/___VAC/__K/__CODE/_MISC/_BZDECOMP/vrv`.
+- Reference TER decoder: `build/terrain_oracle.exe` is generated (never committed,
+  never pruned). Restore it from source with
+  `powershell -File tools/Build-TerrainOracle.ps1 -VrvSource <vrv>`; a missing
+  copy otherwise fails `terrain-workflow` with "Could not create child process".
 - Python probes: use `py -3.11` (plain `python` heredocs can hang in this shell).
 
 ## Working rules

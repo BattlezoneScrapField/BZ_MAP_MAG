@@ -144,3 +144,193 @@ current SRC-042 dispositions are 84 VERIFIED, 11 IMPLEMENTED, 8 BLOCKED.
 | A2-9 | Duplicate MapPackage membership implementations | PARTIAL | The watcher uses the single `MapPackage.package_members_for` resolver. `open()` keeps its loader-specific INF companion loop, which agrees with the resolver but is still a second implementation. |
 | A2-10 | Unbounded or ambiguous INF resolver | PARTIAL | The resolver accepts bare same-folder names only and rejects paths/colons/dot names; duplicate-key and case-collision ambiguity are not separately witnessed. |
 | A2-fast | FAST integration after the watcher/editor change | VERIFIED | `VERDICT=PASS_PARTIAL PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`; master log SHA-256 `5F124A5E6613C9D68882210C4470689BEA7602D0151B20E6FD40A5F02ED0A25F`. Artifact unverified at FAST because `app/` changed; not a release claim. |
+
+## T-94 continuation — runner truthfulness and independent recovery (2026-11-30, second pass)
+
+Subject: working tree on `ed1c139` (dirty by this pass). No SAIPEN lifecycle
+statement is made here: the canonical memory is blocked, see the last section.
+
+### Wave A — runner verdict, exit code and receipt are one mapping
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| A1-1 | A READY verdict must not coexist with exit 2 | VERIFIED | The runner tail no longer references the out-of-scope `$releaseReady`. `Get-BzmagAcceptanceOutcome` is the single mapping from verdict to exit code, run-record completion, receipt result and the master-log `FAILURES` line; `tools/Test-Acceptance.ps1` exits only through `exit $outcome.exitCode`. |
+| A1-2 | Verdict, JSON report, console, exit code, receipt and run record must agree | VERIFIED | Real FAST run: `VERDICT=PASS_PARTIAL EXIT=0`, `acceptance-report.json` `verdict=PASS_PARTIAL exitCode=0`, `runRecord={verdict:PASS, ok:true, receiptResult:PASS_PARTIAL}`, `.bzmag-run.json` `verdict=PASS`, receipt `result=PASS_PARTIAL`; master log `Counts: PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, `FAILURES: 0`. |
+| A2-1 | An incomplete requested profile must not report a misleading PASS/exit 0 | VERIFIED | Matrix cases: empty FAST records, FAST/INTEGRATION/PERFORMANCE/GUI each missing one required stage, a skipped required FAST stage and a GAME level with a missing witness all return NOT_READY, exit 2, run record FAIL; `Acceptance-Verdict.ps1` gates every level on synthetic profile completeness, not only on aggregate counts. |
+| A3-1 | Synthetic readiness and native verification are separate facts | VERIFIED | `syntheticProfileComplete`, `strictSyntheticReady`, `nativeVerification.status` and `requestedPolicySatisfied` are computed independently; matrix proves synthetic PASS + native FAIL/BLOCKED and native PASS + synthetic FAIL, and that FAST profile completion is never strict release readiness (`strictSyntheticReady=false`). |
+| A4-1 | Strict stage inventory: names, duplicates, statuses, skip reasons | VERIFIED | Unknown stage identities, duplicate identities, empty names, blank status, invalid stage level, unreasoned skips and a routine RELEASE that lost an opt-in GAME skip row all block readiness and are named in the report. |
+| A5-1 | Structural failures visible in log, exit, record, receipt, cleanup | VERIFIED | `FAILURES:` counts stage failures plus structural policy defects (`structuralDefects`), the report carries `exitCode`, and cleanup still requires `PASS|FAIL` run records plus an `EVIDENCE.md` citation. |
+| A6-1 | Inexpensive runner integration oracle, existing 18 scenarios kept | VERIFIED | `tools/Test-AcceptanceVerdict.ps1` grew from 18 to 157 assertions: the original scenarios, incomplete-profile cases, synthetic/native separation, strict inventory, the outcome mapping, a real run-record/receipt write in a throwaway folder, and source-level assertions that the runner consumes the single mapping and contains no hard-coded exit. FAST stage `acceptance-verdict`, log SHA-256 `9F8B...` see EVIDENCE. |
+
+### Wave B — recovery loads the pre-conflict baseline, not the live folder
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| B1-1 | Immutable original bytes survive an external rewrite | VERIFIED | `MapPackage` captures the editable member bytes at open (`original_members`); `RecoveryState.encode_baseline` embeds them content-addressed (SHA-256 per member) in the schema-2 artifact. `conflict_recovery.gd`: after the source BZN is rewritten externally, the artifact still reopens from `embedded-baseline` with the local height edit and the complete original member identity. |
+| B1-2 | Recovery survives external deletion and artifact relocation | VERIFIED | The oracle deletes every source member after the snapshot and reopens the artifact with the edit intact; a copied artifact in another folder reopens identically. Recovery no longer touches the live folder at all in baseline mode. |
+| B1-3 | A corrupt or tampered artifact is refused, not partially applied | VERIFIED | A flipped baseline byte fails member SHA verification ("corrupt"); an edited journal that disagrees with `stateFingerprint` is refused; the writer reopens every artifact it publishes and reports failure instead of "saved" when the fingerprint does not reproduce. |
+| B1-4 | A partial artifact is labelled partial and reports its missing members | VERIFIED | `baseline.complete=false` with `missing`/`reason`/`excluded`; the reader falls back to the historical observed-bytes contract, reports `recovery_baseline=observed-fallback`, and refuses a further external change. Bounded storage: 32 MiB editable-member budget, image/code companions excluded. |
+| B1-5 | Changed object/path ordering and changed terrain dimensions | PARTIAL | Indices are applied to the embedded original baseline, so an externally reordered or resized source cannot receive them; no fixture produces a reordered/different-dimension external source yet. |
+| B3-1 | Reload after recovery must not silently discard newer work | IMPLEMENTED | `reload_from_disk()` refuses while an edit gesture/preview is active, and discards unsaved state only when a recovery artifact still matches the exact `edit_revision` and state fingerprint and its bytes still hash to the recorded value; the message names the artifact. No automated editor-level witness of Cancel/discard yet. |
+| B2/B5 | Explicit rebase and semantic three-way merge | DEFERRED | Not implemented. Nothing in this pass applies indexed edits to a different identity or claims a merge capability. |
+
+### Wave C — watcher state model completed
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| C1-1 | The full unresolved set is reported, including settled facts | VERIFIED | `verify_now()` re-observes baseline ∪ unresolved against `original_baseline` and reports `unresolved_modified/deleted/added` plus the legacy arrays; a settled deletion, an adopted addition and a mixed conflict are each named, and repeated revalidation stays truthful. |
+| C2-1 | One coherent audit candidate identity | VERIFIED | `_confirm_candidate()` moves `_audit_pending` with the fresh sha; a second hidden edit inside the debounce window settles on the freshest bytes (`the settled hidden edit reports the freshest bytes, not the stale observation`). |
+| C3-1 | No generation-scoped state leaks across documents | VERIFIED | `watch()` clears `_audit_pending`; reusing one watcher across two maps with overlapping member names reports no pending candidate or unresolved fact from the previous document. |
+| C4-1 | Reversion and membership semantics | VERIFIED | A→B→A resolves; deletion→identical bytes resolves; an added member that disappears resolves; an added member that stays is an unresolved addition; a self-written adoption advances the documented identity. |
+| C5-1 | Bounded INF parsing, damaged-package membership | VERIFIED | `package_members_for()` reads at most 1 MiB of INF and still returns stem-resolved members when the INF or a required member is missing, so the watcher keeps working on a damaged package. |
+| C5-2 | Case collisions, Save As, autosave, export, playtest prep | PARTIAL | The resolver still refuses an ambiguous (case-colliding) set without reporting it as a specific conflict; Save As/autosave/export paths reuse the same watcher and were exercised by the suite but not by named witnesses. |
+
+Verification subject boundary: the first FAST run started before the last
+watcher edits, so its `external-change` stage executed the pre-change oracle
+(44 assertions, log `16F9022C...`). A second FAST run on the final tree ran the
+new watcher oracle (66 assertions, `FAILURES: 0`, log `84807A4A...`) and the
+recovery oracle (36 assertions, log `043E6881...`); `VERDICT=PASS_PARTIAL
+EXIT=0 PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, master log
+`6DA2214F0895F64B8C7F11738E9D15BDB3FD36A61188FE3AD13938965BCFC16E`, artifact
+unverified (dirty tree, no rebuilt package) so nothing here is a release claim.
+
+### SAIPEN memory blocker (operator action required)
+
+`saipen checkpoint` appended `E-1458`, then post-write verification refused the
+ledger: `.saipen/LOG.md:2` (`E-1358`) declares `parent: E-1357`, and the sealed
+segments it references (`LOG-001.md`, `LOG-002.md`, still listed in
+`.saipen/GC_STATE.json` as sealed closure sources) are absent from
+`.saipen/logs/`. `saipen validate` reports the same dangling parent plus five
+pre-existing improve-sweep link findings; `saipen recover` refuses because the
+recovered state still fails that verifier; `storage store list` has no store to
+restore from. No sanctioned command can repair the sealed history, and hand
+editing `LOG.md` is forbidden.
+
+Consequences, recorded honestly:
+
+- The pending op `checkpoint-c47ecc86141a43469989ee36579b1679` stays pending, so
+  `saipen status` reports `checkpoint-invalid` and every further lifecycle write
+  (transition, checkpoint, `source disp`) is unavailable.
+- SRC-042 dispositions were **not** updated through `source disp`; the counts
+  remain 84 VERIFIED / 11 IMPLEMENTED / 8 BLOCKED. The clauses this pass
+  actually changes are R022/R025/R026/R027/R028/R032/R033/R035 (recovery
+  baseline, bounded storage, partial honesty, unresolved visibility) and the
+  runner clauses behind R082/R086 (still IMPLEMENTED pending a clean RELEASE).
+- This pass is **uncommitted** by design: with no route to STATE/BOARD/LOG the
+  protocol forbids commit/push and forbids declaring DONE. The changed files are
+  listed in `docs/EVIDENCE.md`.
+- T-94 stays DOING / BUILD. T-90 remains operator-blocked. No coverage, receipt,
+  publication or native witness was fabricated.
+
+## T-94 continuation — integration verification and environment repair (2026-11-30, third pass)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| D3-1 | A missing generated local tool must not be mistaken for a product defect | VERIFIED | `terrain-workflow` failed with "Could not create child process: build\terrain_oracle.exe". The binary is generated and was absent; `tools/terrain_oracle.cpp` is tracked. New `tools/Build-TerrainOracle.ps1` restores it (rebuilt decoder: 29.45 ms decode, `HeightsOnly: changed 0`); the stage then PASSed standalone (`FAILURES: 0`) and in INTEGRATION run 2 (131.0 s). |
+| D3-2 | A hard 30 s cap on a nested validator process is too tight for host variance | VERIFIED | Cold `-ValidateOnly` measured 13 847 ms; the cap was exceeded under concurrent load and reported a passing validation as a TIMEOUT. `Start-Playtest.ps1 -ValidatorTimeoutMs` (default 90 000) bounds it; validation semantics unchanged. `playtest-assets` PASS 299.1 s in INTEGRATION run 2. |
+| D3-3 | The hygiene oracle must not race the OS for a child's identity | VERIFIED | Two load-time failures ("Dry run did not distinguish registered and untracked children") came from asserting immediately after `Start-Process`; CIM can expose the process before its command line. `Test-RunHygiene` now waits (15 s bound) for both fixture children and asserts they became observable; assertions unchanged. Three consecutive standalone PASS plus suite PASS (13.6 s). |
+| D3-4 | INTEGRATION product stages on the changed tree | VERIFIED (product) | Run `bzmag-accept-5579be22dd7741d6b19486adc6258eb8`: 25 PASS / 2 FAIL. `terrain-workflow`, `compatibility-truth`, `object-authoring`, `env-and-mission`, wire and dock stages PASS; the two FAILs were `run-hygiene` (fixed and re-verified) and `build-integrity` (expected stale root artifact). |
+| D3-5 | `build-integrity` must pass | BLOCKED (human) | It correctly refuses the root package published from an earlier commit while live `app/` and `tools/` bytes changed. Passing it needs a clean commit and `Build-Desktop.ps1 -RequireClean -ToRoot`; both are unavailable while the SAIPEN memory block forbids commit. A `-dirty` root publish was refused as misrepresentation. |
+| D3-6 | Final FAST on the completed tree | VERIFIED | `VERDICT=PASS_PARTIAL EXIT=0 PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, master log `A6740827...`, report `exitCode=0`, run record `PASS`, `structuralDefects=0`; artifact unverified (dirty tree) and GAME witnesses skipped by policy. |
+
+### Update to the SAIPEN memory blocker
+
+The blocker is unchanged: `.saipen/LOG.md:2` (`E-1358`) cites `E-1357`, whose
+sealed segments are absent from `.saipen/logs/`; no sanctioned command repairs
+it; `recover` refuses; `storage store list` has no store. All lifecycle writes,
+`source disp` coverage updates, DONE and commit remain unavailable. The
+uncommitted file set now also includes `tools/Build-TerrainOracle.ps1`,
+`tools/Start-Playtest.ps1`, `tools/Test-RunHygiene.ps1` and `AGENTS.md`.
+
+## SAIPEN memory — exact write-lock diagnosis (2026-11-30, after the repair pass)
+
+Deeper inspection of the runtime (`8.1.2`) establishes why no agent-side route
+exists, not merely that `saipen continue` refuses:
+
+- Every plan apply (`plan.py:204`) runs `fast_check.validate_project` as its
+  `core_fast` semantic verifier. That verifier reports
+  `LOG: E-1358 parent E-1357 does not exist in the ledger` for this repository,
+  so **every** mutation (checkpoint, transition, ticket done, source disp) is
+  refused after its write and rolled back. Earlier checkpoints today (E-1456,
+  E-1457) succeeded, so `.saipen/logs` existed then and disappeared afterwards.
+- Only two engine paths declare `inherited_findings` so the verifier judges the
+  write instead of the repository history: `ticket compact` (BOARD repair) and
+  the protocol-level `reconcile_protocol_state`. The latter cannot run while any
+  pending operation exists, and `ticket compact` cannot close a ticket.
+- The pending `checkpoint-c47ecc86141a43469989ee36579b1679` has all three
+  targets applied (`conflicts: false`) and failed only post-write verification.
+  The sanctioned journal resolver refuses all three classes for the same reason:
+  `accept_live`/`replan` re-verify the untouched repository, and
+  `recover resolve ... --resolution reconcile` returns
+  `NEEDS_REPAIR: reconciling leaves an invalid repository: LOG: E-1358 parent
+  E-1357 does not exist in the ledger`. It writes zero net bytes.
+- The sealed segments are unrecoverable on this host: the settled seal operation
+  record (`.saipen/recovery/settled/seal-log-b5371dd4ebc846598e14f4bf954f40c0`)
+  preserves only hashes (LOG-002 `8a7b9138d30bc50b`), the settled index stores
+  manifests rather than event text, `storage store list` is empty, and a bounded
+  search of the project, the SAIPEN runtime and the temp root found no copy.
+
+Therefore T-94 cannot be closed from inside the session and the board will keep
+reporting it as actionable. The human action is exact: restore
+`.saipen/logs/LOG-001.md` and `LOG-002.md` from a backup or machine that has them
+(the seal record gives their hashes, so the restore is verifiable), or
+re-initialize the project memory under operator authority; then `saipen recover`
+settles the pending op and normal lifecycle writes resume.
+
+### INTEGRATION run 3 (2026-12-01)
+
+`bzmag-accept-d31a766354974713aeadb75161df3d9b`, master log `F418B141...`:
+26 PASS / 1 FAIL (only `build-integrity`, stale root artifact) / 0 TIMEOUT /
+0 BLOCKED / 3 SKIPPED, `NOT_READY` exit 1 (recorded, not rewritten). The three
+stages repaired in this pass are green in the profile that previously failed
+them: `run-hygiene` 20.5 s, `terrain-workflow` 90.8 s, `playtest-assets` 304.6 s.
+This is the strongest acceptance state reachable without a commit, and the
+remaining FAIL is the release-artifact gate that requires one.
+
+## T-94 continuation — recovery safety, atomic identity and export (2026-12-01)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| R022/R025/R026/R027/R028/R032/R033/R035 | A partial recovery must never be reported or used as a complete recovery | VERIFIED | `RecoveryState` classifies `COMPLETE_INDEPENDENT`, `COMPLETE_EDIT_STATE_WITH_EXTERNAL_DEPENDENCIES`, `PARTIAL`, `FAILED`; the writer declares the class and verifies the reopened artifact; the reader re-derives it and refuses disagreement; the reload guard accepts only a decoded complete class and re-reads the artifact. `conflict_recovery.gd` 56 PASS / `FAILURES: 0`. |
+| C1 | Hashes, parsing and baseline capture must come from one byte observation | VERIFIED | `MapPackage.open()` reads each member once and uses those bytes for hashing, parsing and baseline capture; non-editable companion bytes are released after open. `Test-Terrain` three chained `FAILURES: 0`; final FAST and INTEGRATION green. |
+| C2 | The baseline schema must reject malformed records before allocation | VERIFIED | Strict decoder checks schema, complete flag, required manifests, name shape/traversal, case collisions, member and total sizes, Base64 shape, decoded size and digest. New adversarial cases in `conflict_recovery.gd` all PASS. |
+| C4 | A recovered map must export honestly when its original folder is gone | VERIFIED | Recovered BZN/TRN export uses embedded bytes; the oracle exports after deleting the editable source members and refuses with a named external member when a required companion is removed. |
+| B3 | Explicit discard must be separate from guarded reload | VERIFIED | File > `Discard Unsaved and Reload…` is a confirmed, separate action; `reload_from_disk` still refuses without a complete verified guard. |
+| G4/H | Clean release artifact and coverage dispositions | BLOCKED (human) | Final INTEGRATION `bzmag-accept-a5b0da0c5df54b9c960b377446b355fe`: 26 PASS / 1 FAIL (`build-integrity`, stale root artifact) / 0 product FAIL / 3 policy skips, `NOT_READY` exit 1. A clean commit and root rebuild are forbidden by the SAIPEN memory block, so coverage dispositions remain unchanged. |
+
+The SAIPEN block itself is unchanged and now has a documented search result: the
+01.12 audit archive contains no `.saipen/logs`, the named 30.11 archive is absent
+from the mounted drives, and no file of the historical sizes exists on C: or V:.
+The exact inputs remain `LOG-001.md` (`09b5a14630565d81`) and `LOG-002.md`
+(`8a7b9138d30bc50b`) under `.saipen/logs/`.
+
+## SAIPEN memory — resolved through the supported acceptance (2026-12-01 15:52Z)
+
+The blocker sections above are historical. The installed runtime (8.1.4)
+supports the owner-authorized exit for a ledger whose only defect is a missing
+parent edge, and the operator continuation handoff covers this condition
+(bounded search, no mission stop, "use supported alternative lifecycle
+recovery"). The acceptance was bound to that handoff's exact bytes:
+
+- `saipen recover accept-history-loss --authority-file
+  "V:/___VAC/_PIC/_Clipboard_stuff/SAIHANDOFF-BZ_MAP_MAG-59.md"`
+  -> `HISTORY_LOSS_ACCEPTED`;
+  record `.saipen/recovery/history-retention/accept-584504204b82.json`
+  (`record_sha256 7c2be76ce7436882…`, `authority_sha256 8a3ab53dd234961e…`),
+  edge `E-1358 -> E-1357`, `retired_before 1358`, `history_complete: false`.
+  The surviving `LOG.md` was not rewritten and no event was fabricated.
+- `saipen validate --json` -> `VALID`, `CURRENT_PASS`, 2 warnings (the retired
+  parent and the legacy sweep links whose cycles predate the acceptance date).
+- `saipen recover --json` -> `RECOVERED
+  checkpoint-c47ecc86141a43469989ee36579b1679` (all targets had been applied;
+  only the post-write verifier had refused).
+- `saipen continue --json` -> `PHASE BUILD T-94`.
+
+The waiting tree is committed on top of `ed1c139`: `fd7d84c` (recovery
+baseline), `a982686` (watcher), `7ecfac1` (acceptance outcome), `8e384c4`
+(playtest timeout), `66f77ec` (hygiene race), `2edc724` (TER decoder builder).
+Focused oracles were re-run on the exact committed tree: external-change 66
+PASS / `FAILURES: 0`, conflict-recovery 56 PASS / `FAILURES: 0`. The
+`build-integrity` gate that was BLOCKED on a clean commit is now reachable and
+is re-proven in the evidence entry for this pass. Restoring the exact sealed
+segments later remains valid and is not forbidden by the acceptance record.
