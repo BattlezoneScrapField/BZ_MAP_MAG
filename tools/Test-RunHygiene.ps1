@@ -13,6 +13,19 @@ function Assert-Hygiene([bool] $Condition, [string] $Message) {
     if (-not $Condition) { throw $Message }
 }
 
+# A just-started process is visible to CIM before its command line is populated.
+# The ownership probe decides identity from that command line, so a fixture that
+# asserts immediately after Start-Process races the operating system under load.
+function Wait-ObservedCommandLine($Process, [int] $TimeoutMs = 15000) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($clock.ElapsedMilliseconds -lt $TimeoutMs) {
+        $live = Get-CimInstance Win32_Process -Filter "ProcessId = $($Process.Id)" -ErrorAction SilentlyContinue
+        if ($live -and -not [string]::IsNullOrWhiteSpace([string]$live.CommandLine)) { return $true }
+        Start-Sleep -Milliseconds 100
+    }
+    return $false
+}
+
 $fixture = New-FixtureDirectory (Join-Path $repo ('build/test-' + [guid]::NewGuid().ToString('N')))
 $workspace = New-FixtureDirectory (Join-Path $fixture 'workspace')
 $bin = New-FixtureDirectory (Join-Path $workspace 'tools')
@@ -93,6 +106,7 @@ try {
     [IO.Directory]::SetLastWriteTimeUtc($path, [DateTime]::UtcNow.AddHours(-1))
     $retention = @(& $cleanTemp -TempRoot $temp -Keep 0 6>&1 | ForEach-Object ToString)
     Assert-Hygiene (@($retention -match "KEEP $($record.token) \(live reference\)").Count -eq 1) 'Cleanup missed a live reference.'
+    Assert-Hygiene ((Wait-ObservedCommandLine $owned) -and (Wait-ObservedCommandLine $untracked)) 'Fixture children never exposed their command line to the ownership probe.'
     $shown = @(& $stop -TempRoot $temp 6>&1 | ForEach-Object ToString)
     Assert-Hygiene (@($shown -match "^Owned PID $($owned.Id) ").Count -eq 1 -and
         @($shown -match "^Owned PID $($untracked.Id) ").Count -eq 0) 'Dry run did not distinguish registered and untracked children.'
