@@ -234,3 +234,116 @@ func run_matrix() -> void:
 	watch3.watch(scratch.path_join("does-not-exist"), {"map.bzn": "whatever"})
 	report = watch3.poll(10000)
 	check(report["state"] == Watch.STATE_UNCHANGED or report["state"] == Watch.STATE_PENDING, "a missing folder is reported without crashing")
+
+	# 18. A settled deletion stays in the mandatory report instead of looking like
+	# an empty conflict: the critical revalidation names the actual member.
+	var dirsd := prepare("settled-deletion", {"map.bzn": "BZN-D", "map.ter": "TER-D", "map.trn": "TRN-D", "map.inf": "INF-D"})
+	var watchsd := Watch.new()
+	watchsd.watch(dirsd, baseline_of(dirsd, names), dirsd.path_join("map.bzn"))
+	watchsd.poll(80000)
+	DirAccess.remove_absolute(dirsd.path_join("map.inf"))
+	watchsd.poll(82000)
+	watchsd.poll(84000)
+	var vd := watchsd.verify_now()
+	check(Array(vd["unresolved_deleted"]).has("map.inf"), "verify_now reports an already-settled deletion")
+	check(Array(vd["deleted"]).has("map.inf"), "the settled deletion is also in the legacy deleted list")
+	check(vd["state"] == Watch.STATE_EXTERNAL_DELETED, "the settled deletion drives the report state")
+	check("; ".join(Array(watchsd.describe(vd))).contains("map.inf"), "the diagnostics name the deleted member")
+	var vd2 := watchsd.verify_now()
+	check(Array(vd2["unresolved_deleted"]).has("map.inf"), "repeated revalidation keeps reporting the deletion")
+
+	# 19. A settled addition stays visible to the next critical operation.
+	var dirsa := prepare("settled-addition", {"map.bzn": "BZN-A", "map.ter": "TER-A", "map.trn": "TRN-A", "map.inf": "INF-A"})
+	var watchsa := Watch.new()
+	watchsa.watch(dirsa, baseline_of(dirsa, names), dirsa.path_join("map.bzn"))
+	write_text(dirsa.path_join("map.wat"), "WAT-A")
+	watchsa.poll(86000)
+	watchsa.poll(88000)
+	var va := watchsa.verify_now()
+	check(Array(va["unresolved_added"]).has("map.wat"), "verify_now reports an already-adopted addition")
+	check(va["state"] == Watch.STATE_EXTERNAL_ADDED, "the adopted addition drives the report state")
+	check("; ".join(Array(watchsa.describe(va))).contains("map.wat"), "the diagnostics name the added member")
+
+	# 20. Mixed modified/deleted/added state reports all three facts at once.
+	var dirm := prepare("mixed", {"map.bzn": "BZN-M", "map.ter": "TER-M", "map.trn": "TRN-M", "map.inf": "INF-M"})
+	var watchm := Watch.new()
+	watchm.watch(dirm, baseline_of(dirm, names), dirm.path_join("map.bzn"))
+	write_text(dirm.path_join("map.bzn"), "BZN-M-EXTERNAL")
+	DirAccess.remove_absolute(dirm.path_join("map.trn"))
+	write_text(dirm.path_join("map.wat"), "WAT-M")
+	watchm.poll(90000)
+	watchm.poll(92000)
+	var vm := watchm.verify_now()
+	check(Array(vm["unresolved_modified"]).has("map.bzn") and Array(vm["unresolved_deleted"]).has("map.trn") and Array(vm["unresolved_added"]).has("map.wat"), "a mixed conflict reports modified, deleted and added together")
+	check(vm["state"] == Watch.STATE_EXTERNAL_MODIFIED, "the mixed conflict reports the highest severity")
+
+	# 21. Reversion semantics: the disk returning to the documented bytes ends the
+	# conflict instead of leaving a phantom unresolved entry.
+	var dirr := prepare("reversion", {"map.bzn": "ORIGINAL", "map.ter": "TER-R", "map.trn": "TRN-R", "map.inf": "INF-R"})
+	var watchr := Watch.new()
+	watchr.watch(dirr, baseline_of(dirr, names), dirr.path_join("map.bzn"))
+	write_text(dirr.path_join("map.bzn"), "ORIGINAL-PLUS")
+	watchr.poll(94000)
+	watchr.poll(96000)
+	check(watchr.has_unresolved_conflict(), "the external modification is unresolved first")
+	write_text(dirr.path_join("map.bzn"), "ORIGINAL")
+	watchr.poll(98000)
+	check(not watchr.has_unresolved_conflict(), "reverting to the documented bytes resolves the conflict")
+	check(watchr.verify_now()["state"] == Watch.STATE_UNCHANGED, "the reverted document verifies clean")
+
+	# 22. A deletion reverted to identical bytes also resolves.
+	DirAccess.remove_absolute(dirr.path_join("map.ter"))
+	watchr.poll(100000)
+	watchr.poll(102000)
+	check(watchr.has_unresolved_conflict(), "the deletion is unresolved first")
+	write_text(dirr.path_join("map.ter"), "TER-R")
+	var vrev := watchr.verify_now()
+	check(not watchr.has_unresolved_conflict() and vrev["state"] == Watch.STATE_UNCHANGED, "restoring identical bytes resolves a deletion")
+
+	# 23. An added member disappearing again resolves an unresolved addition.
+	write_text(dirr.path_join("map.sky"), "SKY-R")
+	watchr.poll(104000)
+	watchr.poll(106000)
+	check(Array(watchr.verify_now()["unresolved_added"]).has("map.sky"), "the addition is unresolved first")
+	DirAccess.remove_absolute(dirr.path_join("map.sky"))
+	var vr3 := watchr.verify_now()
+	check(not watchr.has_unresolved_conflict() and vr3["state"] == Watch.STATE_UNCHANGED, "removing an added member resolves the addition")
+
+	# 24. Audit candidate synchronization: a second hidden edit inside the debounce
+	# window replaces the pending observation instead of restarting it forever.
+	var dira2 := prepare("audit-sync", {"map.bzn": "BASE"})
+	var watcha2 := Watch.new()
+	watcha2.watch(dira2, baseline_of(dira2, ["map.bzn"]), dira2.path_join("map.bzn"))
+	var tick := 120000
+	for i in range(59):
+		watcha2.poll(tick)
+		tick += 1000
+	# Same size and, on a coarse timestamp volume, the same mtime: only the
+	# bounded audit can see these rewrites.
+	write_text(dira2.path_join("map.bzn"), "EDIT")
+	var ar1 := watcha2.poll(tick)
+	tick += 1000
+	check(Array(ar1["pending"]).has("map.bzn") or Array(ar1["modified"]).has("map.bzn"), "the first hidden edit enters the debounce window")
+	write_text(dira2.path_join("map.bzn"), "LATE")
+	var expected := FileAccess.get_sha256(dira2.path_join("map.bzn"))
+	var sync_seen := false
+	for i in range(6):
+		var ar2 := watcha2.poll(tick)
+		tick += 1000
+		if Array(ar2["modified"]).has("map.bzn"):
+			sync_seen = String(watcha2.unresolved.get("map.bzn", "")) == expected
+			break
+	check(sync_seen, "the settled hidden edit reports the freshest bytes, not the stale observation")
+
+	# 25. Watch state does not leak across document identities.
+	var dirx := prepare("reset-a", {"map.bzn": "XA"})
+	var diry := prepare("reset-b", {"map.bzn": "YB"})
+	var watchx := Watch.new()
+	watchx.watch(dirx, baseline_of(dirx, ["map.bzn"]), dirx.path_join("map.bzn"))
+	write_text(dirx.path_join("map.bzn"), "XA-CHANGED")
+	watchx.poll(140000)
+	watchx.watch(diry, baseline_of(diry, ["map.bzn"]), diry.path_join("map.bzn"))
+	var ry := watchx.poll(141000)
+	check(not watchx.has_unresolved_conflict(), "a new document identity starts without unresolved facts")
+	check(not watchx.has_pending(), "a new document identity starts without pending candidates")
+	check(ry["state"] == Watch.STATE_UNCHANGED and Array(ry["modified"]).is_empty(), "the previous document's pending edit does not leak into the next")

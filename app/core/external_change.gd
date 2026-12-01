@@ -67,6 +67,9 @@ func watch(dir: String, files: Dictionary, map_path: String = "") -> void:
 	_poll_count = 0
 	self_writes.clear()
 	_candidates.clear()
+	# Generation-scoped state: a pending audit observation from a previous
+	# document must never leak into the next one, even when member names overlap.
+	_audit_pending.clear()
 	_meta.clear()
 	for name: String in baseline:
 		_meta[name] = _observe(folder.path_join(name))
@@ -79,10 +82,12 @@ func watch(dir: String, files: Dictionary, map_path: String = "") -> void:
 func note_self_write(name: String, sha256: String) -> void:
 	self_writes[name] = sha256.to_lower()
 	_candidates.erase(name)
+	_audit_pending.erase(name)
 
 
 ## Adopts whatever is on disk now as the new baseline. Called after a save or
-## export, when the editor itself produced the current bytes.
+## export, when the editor itself produced the current bytes. The documented
+## identity advances with it: the saved bytes are ours, not an external change.
 func adopt_current_state() -> void:
 	for name: String in baseline.keys():
 		var path := folder.path_join(name)
@@ -90,8 +95,11 @@ func adopt_current_state() -> void:
 		var sha := String(observation.get("sha", "")) if bool(observation.get("exists", false)) else ""
 		baseline[name] = sha
 		_meta[name] = observation
+	original_baseline = baseline.duplicate()
 	self_writes.clear()
 	_candidates.clear()
+	_audit_pending.clear()
+	unresolved.clear()
 	_last_state = STATE_UNCHANGED
 
 
@@ -142,6 +150,7 @@ func poll(now_ms: int) -> Dictionary:
 				unresolved[name] = ""
 				baseline.erase(name)
 				_meta[name] = stat
+				_audit_pending.erase(name)
 			elif _candidates.has(name):
 				report["pending"].append(name)
 			continue
@@ -164,18 +173,27 @@ func poll(now_ms: int) -> Dictionary:
 		var sha := FileAccess.get_sha256(path)
 		if sha == String(baseline.get(name, "")):
 			# Content is identical: a touch, a copy, or a rewrite that changed
-			# nothing. Adopt the new metadata, report nothing.
+			# nothing. Adopt the new metadata, report nothing — and if this member
+			# had an unresolved conflict, the disk now holds the documented bytes
+			# again, so the conflict is genuinely over.
 			stat["sha"] = sha
 			_meta[name] = stat
 			_candidates.erase(name)
+			_audit_pending.erase(name)
+			unresolved.erase(name)
 			report["touched"].append(name)
 			continue
 		if self_writes.has(name) and String(self_writes[name]) == sha:
 			baseline[name] = sha
+			# These bytes are ours now, so the documented identity moves with them;
+			# an external reversion to the older bytes is a real change again.
+			original_baseline[name] = sha
 			stat["sha"] = sha
 			_meta[name] = stat
 			self_writes.erase(name)
 			_candidates.erase(name)
+			_audit_pending.erase(name)
+			unresolved.erase(name)
 			report["state"] = _raise(report["state"], STATE_SELF_WRITTEN)
 			continue
 		if _confirm_candidate(name, sha, false, now_ms):
@@ -220,14 +238,19 @@ func adopt_after_reload(files: Dictionary) -> void:
 	watch(folder, files)
 
 
-## Human-readable diagnostics for the report, one line per finding.
+## Human-readable diagnostics for the report, one line per finding. Unresolved
+## facts come first: a settled deletion or an adopted addition stays a conflict
+## until a reload, so the summary must name it instead of looking empty.
 func describe(report: Dictionary) -> PackedStringArray:
 	var lines := PackedStringArray()
-	for name: String in report.get("modified", PackedStringArray()):
+	var modified: Array = report.get("unresolved_modified", report.get("modified", PackedStringArray()))
+	var deleted: Array = report.get("unresolved_deleted", report.get("deleted", PackedStringArray()))
+	var added: Array = report.get("unresolved_added", report.get("added", PackedStringArray()))
+	for name: String in modified:
 		lines.append("%s changed on disk" % name)
-	for name: String in report.get("deleted", PackedStringArray()):
+	for name: String in deleted:
 		lines.append("%s was removed from the map folder" % name)
-	for name: String in report.get("added", PackedStringArray()):
+	for name: String in added:
 		lines.append("%s appeared in the map folder" % name)
 	for name: String in report.get("touched", PackedStringArray()):
 		lines.append("%s was rewritten with identical content" % name)
@@ -257,6 +280,15 @@ func _confirm_candidate(name: String, sha: String, deleted: bool, now_ms: int) -
 		var fresh := FileAccess.get_sha256(path)
 		if fresh != sha:
 			_candidates[name] = {"sha": fresh, "deleted": false, "first_seen_ms": now_ms}
+			# One coherent candidate identity: the audit slot is the same pending
+			# observation, so it must move with the candidate instead of keeping
+			# a stale sha that can never confirm and restarts the window forever.
+			if _audit_pending.has(name): _audit_pending[name] = fresh
+			return false
+		if fresh == String(baseline.get(name, "")):
+			# The file returned to the documented bytes before confirmation.
+			_candidates.erase(name)
+			_audit_pending.erase(name)
 			return false
 	# The change is stable. Remember the observation and drop the candidate so a
 	# second poll reports the same settled state rather than re-announcing it.
@@ -310,45 +342,67 @@ func _audit_content(report: Dictionary, now_ms: int) -> void:
 
 
 ## Mandatory revalidation before a critical operation (save, reload, export).
-## Unlike the periodic audit this hashes every member immediately, reports the
-## full unresolved set rather than only newly detected entries, and includes
-## package members that appeared after the watch started.
+## Unlike the periodic audit this hashes every member immediately and reports the
+## complete unresolved set — including facts settled on an earlier poll, where a
+## deletion left the observed baseline or an addition joined it. Membership is
+## decided against the immutable original_baseline, so "deleted", "added" and
+## "restored" are never confused.
 func verify_now() -> Dictionary:
 	var report := {
 		"state": STATE_UNCHANGED, "modified": PackedStringArray(), "deleted": PackedStringArray(),
 		"added": PackedStringArray(), "touched": PackedStringArray(), "pending": PackedStringArray(), "scanned": true,
+		"unresolved_modified": PackedStringArray(), "unresolved_deleted": PackedStringArray(),
+		"unresolved_added": PackedStringArray(), "unresolved": PackedStringArray(),
 	}
+	var names := {}
 	for name: String in baseline.keys():
-		var path := folder.path_join(name)
-		if not FileAccess.file_exists(path):
-			report["deleted"].append(name)
-			unresolved[name] = ""
-			continue
-		var sha := FileAccess.get_sha256(path)
-		var baseline_sha := String(baseline.get(name, ""))
-		if sha != baseline_sha:
-			report["modified"].append(name)
-			unresolved[name] = sha
-		elif unresolved.has(name) and original_baseline.has(name) \
-			and sha == String(original_baseline.get(name, "")):
-			# The disk was restored to the bytes this document opened.
-			unresolved.erase(name)
+		names[name] = true
+	for name: String in unresolved.keys():
+		names[name] = true
+	for name in names:
+		var member := String(name)
+		var path := folder.path_join(member)
+		if FileAccess.file_exists(path):
+			var sha := FileAccess.get_sha256(path)
+			if not original_baseline.has(member):
+				# The document never had this member: its presence is an addition.
+				report["unresolved_added"].append(member)
+				report["added"].append(member)
+				unresolved[member] = sha
+			elif sha != String(original_baseline.get(member, "")):
+				report["unresolved_modified"].append(member)
+				report["modified"].append(member)
+				unresolved[member] = sha
+			else:
+				# The disk holds the documented bytes again; nothing to resolve.
+				unresolved.erase(member)
+		elif original_baseline.has(member):
+			report["unresolved_deleted"].append(member)
+			report["deleted"].append(member)
+			unresolved[member] = ""
+		else:
+			# An externally added member that disappeared again restores the
+			# documented membership.
+			unresolved.erase(member)
+	# Members that appeared after the watch started are additions even before the
+	# periodic poll would have noticed them.
 	for name: String in _scan_additions(_membership()):
-		if baseline.has(name):
+		if baseline.has(name) or names.has(name) or not FileAccess.file_exists(folder.path_join(name)):
 			continue
 		var observation := _observe(folder.path_join(name))
-		if not bool(observation.get("exists", false)):
-			continue
 		var sha := String(observation.get("sha", ""))
 		report["added"].append(name)
+		report["unresolved_added"].append(name)
 		unresolved[name] = sha
 		baseline[name] = sha
 		_meta[name] = observation
-	if not report["modified"].is_empty():
+	for name: String in unresolved.keys():
+		report["unresolved"].append(String(name))
+	if not report["unresolved_modified"].is_empty():
 		report["state"] = STATE_EXTERNAL_MODIFIED
-	elif not report["deleted"].is_empty():
+	elif not report["unresolved_deleted"].is_empty():
 		report["state"] = STATE_EXTERNAL_DELETED
-	elif not report["added"].is_empty():
+	elif not report["unresolved_added"].is_empty():
 		report["state"] = STATE_EXTERNAL_ADDED
 	return report
 
