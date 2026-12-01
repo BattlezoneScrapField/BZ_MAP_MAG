@@ -2547,3 +2547,20 @@ master log
 (matches the run record), `Dirty=False`, `Verified=True`, report `exitCode=0`,
 receipt `PASS`, `strictReleaseReady=true`, `missing=[] skippedRequired=[]`;
 the only skips are the two reason-coded opt-in GAME rows, no game launched.
+
+## 2026-12-01 — publication references verified
+
+The final RELEASE run's `build-integrity` stage verified the complete publication
+graph for artifact `e5f2002-bb47a87e694f-clean-c28f00044299`: the root PCK and
+EXE match the release pointer, the immutable release directory and its manifest
+exist, and every packaged helper byte is accounted (stage log SHA-256
+`D1F3177DED91E8E124978339D2C192A328EAF91EB812688422A15EFE76233EC5`).
+The standalone `tools/Test-BuildPublication.ps1` oracle reported
+`FAILURES: 0` for immutable artifact identity, publication-graph verification
+and transactional root publication. R096 is closed with those two witnesses.
+
+Session hygiene for this shift: `Clean-Build.ps1 -Keep 0 -Apply` removed
+409.76 MiB of generated run folders; `Clean-TempEvidence.ps1 -Apply` removed one
+superseded RELEASE folder (499.48 MiB) after the policy checks;
+`Stop-OwnedProcesses.ps1` reports no live owned processes; the tree is clean at
+the documentation commit.
