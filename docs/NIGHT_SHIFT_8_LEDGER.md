@@ -431,8 +431,10 @@ and re-proven. Product behavior was not involved.
   remain opt-in.
 - **Honest unfinished work:** handoff Waves A (native editor expansion), C
   (bounded large-map recovery), D (semantic merge) and the remaining B/E items
-  are not implemented in this pass. The coverage ticket's verify condition is
-  met, but the mission's product obligations remain and are carried forward.
+  are not implemented in this pass. R068 (machine restart) and R089–R091
+  (native runtime) stay BLOCKED and nonterminal because they require an
+  operator-controlled restart or game session; T-94 therefore remains open.
+  The mission's product obligations are carried forward.
 - **Actual parallel execution evidence:** none this pass. All work ran
   sequentially; the only concurrency was the controlled two-process cache
   oracle, which is a test subject, not parallel engineering lanes.
