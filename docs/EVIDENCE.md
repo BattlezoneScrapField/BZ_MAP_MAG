@@ -2375,3 +2375,72 @@ A fresh non-commit rescue bundle is at
 `tracked.patch` SHA-256 `6AF6D2CE...`, `recovery_state.gd` `61F5C950...`,
 `Build-TerrainOracle.ps1` `3FA64212...`, and `SHA256SUMS.txt` verified with
 `sha256sum -c`.
+
+## 2026-12-01 — lifecycle unblock, committed tree, clean artifact, synthetic RELEASE
+
+### SAIPEN memory — supported history-loss acceptance
+
+The installed runtime (8.1.4, home `1ff61facbfb1c814`) carries the sanctioned
+exit for a ledger whose only defect is a missing parent edge.
+`saipen recover accept-history-loss --authority-file
+"V:/___VAC/_PIC/_Clipboard_stuff/SAIHANDOFF-BZ_MAP_MAG-59.md"` returned
+`HISTORY_LOSS_ACCEPTED` and wrote
+`.saipen/recovery/history-retention/accept-584504204b82.json`
+(`record_sha256 7c2be76ce7436882…`, `authority_sha256 8a3ab53dd234961e…`,
+edge `E-1358 -> E-1357`, `retired_before 1358`, `history_complete: false`).
+The surviving `LOG.md` was not rewritten and no event was fabricated.
+
+- `saipen validate --json` -> `VALID`, `CURRENT_PASS`, 2 warnings (the retired
+  parent and the legacy sweep links whose cycles predate the acceptance date).
+- `saipen recover --json` -> `RECOVERED
+  checkpoint-c47ecc86141a43469989ee36579b1679`.
+- `saipen continue --json` -> `PHASE BUILD T-94`.
+
+Restoring `.saipen/logs/LOG-001.md` (`09b5a14630565d81`, 133427 bytes) and
+`LOG-002.md` (`8a7b9138d30bc50b`, 271358 bytes) later remains valid; the
+acceptance record excuses a gap and does not forbid the bytes.
+
+### Committed tree and focused re-verification
+
+The tree that waited behind the block is committed on `ed1c139`:
+`fd7d84c` recovery baseline, `a982686` watcher, `7ecfac1` acceptance outcome,
+`8e384c4` playtest timeout, `66f77ec` hygiene race, `2edc724` TER decoder
+builder, `f71b4de` evidence/ledger docs, `65eee63` ignore rule, `2cfcd8f` UID
+sidecar. Focused oracles were re-run on the exact committed tree:
+
+- `external_change.gd`: 66 PASS, `FAILURES: 0`, log
+  `V:\_TEMP_\bzmag-t94-verify\ec\out.log` SHA-256
+  `84807a4a14c0a0add3a292de7a7854209ac320e4fb72bbed45c62d1b82f4d335`.
+- `conflict_recovery.gd`: 56 PASS, `FAILURES: 0`, log
+  `V:\_TEMP_\bzmag-t94-verify\cr\out.log` SHA-256
+  `454dbcd66e6a2112512f39f0db6efa8625575fa638dfb0eba3625ea503f3f866`.
+
+### Clean artifact
+
+`Build-Desktop.ps1 -RequireClean -ToRoot` on HEAD `2cfcd8f` produced
+`2cfcd8f-0d925d85b86c-clean-ded17582a9cb` at the repository root. Live hashes
+match the release pointer exactly: PCK `fe5ebb57464b5da8…`, EXE
+`ae29b51b12e607fe…`, source digest `0d925d85b86ca342…`, helpers
+`069efda11deea18e…`.
+
+### Canonical synthetic RELEASE
+
+`powershell -NoProfile -ExecutionPolicy Bypass -File tools/Test-Acceptance.ps1
+-Level RELEASE -WithGpu -StageTimeoutMs 480000` on the clean tree:
+
+- run `bzmag-accept-d94cef0b109e4c8b85cc3a8384b7646f`;
+- `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=28 FAIL=0 TIMEOUT=0 BLOCKED=0
+  SKIPPED=2`;
+- master log `36F943CDCE5E1B0ED2940459EBE0354F99459BBA55EBE642E4E0979B65831785`
+  (matches the run record's `log_sha256`), ends `FAILURES: 0`;
+- report `exitCode=0`, `syntheticReadiness.profileComplete=true`,
+  `strictReleaseReady=true`, `ready=true`, `structuralDefects` absent
+  (none), `nativeVerification.status=NOT_REQUESTED`; receipt `result=PASS`;
+- master log header records `Dirty=False`, `Artifact=2cfcd8f-…` with
+  `Verified=True`, PCK/EXE hashes matching the live root package;
+- the only skipped rows are `game-playtest` and `tile-texture-playtest`, each
+  reason-coded "Real BZCC Playtest omitted; pass -IncludeGame, -RequireGame or
+  -Level GAME". No game was launched and no game slot was acquired.
+
+This is a synthetic release claim only. Native BZCC export/reimport, normal exit
+and zero-SAVEGAME-CORRUPT remain explicitly opt-in and unrun for this artifact.

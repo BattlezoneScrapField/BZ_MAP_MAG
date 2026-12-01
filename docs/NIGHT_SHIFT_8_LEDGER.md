@@ -334,3 +334,14 @@ PASS / `FAILURES: 0`, conflict-recovery 56 PASS / `FAILURES: 0`. The
 `build-integrity` gate that was BLOCKED on a clean commit is now reachable and
 is re-proven in the evidence entry for this pass. Restoring the exact sealed
 segments later remains valid and is not forbidden by the acceptance record.
+
+## T-94 continuation — clean synthetic RELEASE (2026-12-01)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| G4 | Clean packaged artifact with exact source identity | VERIFIED | `Build-Desktop.ps1 -RequireClean -ToRoot` on HEAD `2cfcd8f`, clean tree, produced `2cfcd8f-0d925d85b86c-clean-ded17582a9cb`; live PCK `fe5ebb57464b5da8…` and EXE `ae29b51b12e607fe…` match the release pointer; manifest records source digest `0d925d85b86ca342…` and helpers `069efda11deea18e…`. |
+| H / R082 / R086 | Canonical synthetic RELEASE, zero required skips | VERIFIED | Run `bzmag-accept-d94cef0b109e4c8b85cc3a8384b7646f`: `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=28 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2`, master log `36F943CD…` (`FAILURES: 0`, `Dirty=False`, `Verified=True`), run record `PASS` with the same log hash, receipt `result=PASS`, `strictReleaseReady=true`. The two skips are the reason-coded opt-in GAME rows; no game was launched. |
+| Native witness set (R088–R091) | Real BZCC export/reimport, normal exit, zero SAVEGAME CORRUPT, tile witnesses | BLOCKED (operator opt-in) | The canonical synthetic run reports `nativeVerification.status=NOT_REQUESTED` and reason-codes both GAME rows. Per the operator policy that real BZCC is explicit opt-in, no game session was started and no historical native result is transferred. |
+
+The earlier `G4/H BLOCKED (human)` row is superseded by this section; it is kept
+above as the historical record of the state under the memory block.
