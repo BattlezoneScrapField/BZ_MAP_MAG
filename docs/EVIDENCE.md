@@ -2618,3 +2618,30 @@ are witnessed above. R088 closes on the offline export/reimport witness; R089
 (normal BZCC exit), R090 (zero SAVEGAME CORRUPT) and R091 (Color Layer and
 TileTexture native witnesses) stay BLOCKED because real BZCC execution is
 explicit operator opt-in and no game session was started.
+
+## 2026-12-01 — clean synthetic RELEASE for the named-clause tree
+
+`Build-Desktop.ps1 -Godot … -RequireClean -ToRoot` on HEAD `b54be0d`, clean
+tree, published artifact `b54be0d-bb47a87e694f-clean-c28f00044299`. The
+artifact bytes are identical to the previous `e5f2002` artifact because only
+test/oracle files changed and they are not part of the shipped PCK: PCK
+`241cbf1a2e302282…`, EXE `ae29b51b12e607fe…`, source digest `bb47a87e694f3ea2…`,
+helpers `069efda11deea18e…`. The publication revision carries the new source
+commit (`b54be0d`).
+
+Canonical synthetic RELEASE run
+`bzmag-accept-30292c9d21bc4bbea7ac35d5192583c0`: `VERDICT=READY_FOR_RELEASE
+EXIT=0 PASS=28 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2`, master log SHA-256
+`8B97E64744CE78CCF4D66D379004FDD3384E9D4EA5BB634C0EA5DF034BF6A977`, report
+`exitCode=0`, `syntheticReadiness.ready=true`, `strictReleaseReady=true`,
+`missingStages=[]`, `skippedRequiredStages=[]`, `structuralDefects=0`,
+`nativeVerification.status=NOT_REQUESTED`. The only skipped rows are the two
+reason-coded opt-in GAME rows; no Battlezone process was launched.
+
+Observed stage durations: FAST profile 795.7 s total (`draft-safety` 169.9 s,
+`t81-open-cancel` 109.3 s, `playtest-assets` 335.6 s, `run-hygiene` 44.6 s,
+`external-change` 4.2 s, `conflict-recovery` 19.7 s); INTEGRATION product
+stages 343.1 s total (`terrain-workflow` 110.3 s, `compatibility-truth`
+99.2 s, `build-integrity` 12.1 s); PERFORMANCE `perf-and-ui-battery` 74.2 s;
+GUI `workspace-dock` 117.2 s, `t80-ui-and-ux` 27.0 s, `t82-dock-matrix` 7.9 s.
+Whole canonical run about 22 m 45 s on this host.

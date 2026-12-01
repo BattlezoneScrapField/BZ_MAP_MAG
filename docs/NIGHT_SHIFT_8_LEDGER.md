@@ -368,3 +368,74 @@ and re-proven. Product behavior was not involved.
 | B4 | The validated artifact itself must authorize the operation | VERIFIED | The reload guard hashes, parses and classifies one byte observation; an appended byte that keeps the record parseable still refuses the reload (`t81-open-cancel`, `FAILURES: 0`). |
 | Release | Wave B bytes ship in an exact clean synthetic RELEASE | VERIFIED | Artifact `e5f2002-bb47a87e694f-clean-c28f00044299`; run `bzmag-accept-38f27a48b6fb4f19aaa9cd54abee0e8c`: `READY_FOR_RELEASE`, 28 PASS / 0 FAIL / 0 TIMEOUT / 0 BLOCKED / 2 reason-coded opt-in GAME skips, master log `688C2831…`, `Verified=True`. |
 | R096 publication | No invalid publication references | VERIFIED | The RELEASE `build-integrity` stage verified the complete publication graph (pointer, immutable release directory, manifest, helper bytes; log `D1F3177D…`) and `tools/Test-BuildPublication.ps1` reported `FAILURES: 0`. |
+
+## T-94 continuation — named clause closure, clean artifact and synthetic RELEASE (2026-12-01)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| R017 | Case-insensitive Windows paths | VERIFIED | `external_change.gd` 74 PASS / `FAILURES: 0` (log `91E30905…`): a differently cased map path resolves the same package with the on-disk casing; `conflict_recovery.gd` 76 PASS (log `DC2340AF…`): `BRAVELILTOASTER.BZN` opens with the complete on-disk member identity. |
+| R018 | Case-colliding names | VERIFIED | Collision refusal is witnessed at the reachable boundaries: `RecoveryState.decode_baseline` refuses case-colliding baseline members and `MapDocument.open` refuses case-colliding `originalFiles` (`conflict_recovery.gd`, 76 PASS). A same-stem collision pair cannot exist on this case-insensitive NTFS volume; `MapPackage.open` and `package_members_for` refuse the ambiguous set instead of choosing a member. |
+| R019 | Deleted or renamed members | VERIFIED | `external_change.gd`: a same-stem rename `map.sky → map.des` is a deletion plus an addition, a rename leaving the stem is only a deletion, a settled deletion stays unresolved, identical bytes restore resolves it. |
+| R020 | Newly introduced INF companion references | VERIFIED | `external_change.gd`: an INF rewritten after the watch to add `maptga = extra.tga` makes the differently stemmed companion a reported addition and the INF edit a reported modification. |
+| R050 | Concurrent readers and writers | VERIFIED | `Test-PlaytestAssets.ps1` PASS (log `0F8CBBB2…`): two concurrent launcher processes validated one uncached subject, produced the same route/status, and every published entry was complete and parseable. |
+| R067 | Partial fixture creation | VERIFIED | Same oracle: a truncated final cache entry is a miss and is repaired by a real validation; a fresh `.tmp` stage survives a concurrent writer's orphan reap; a one-hour-old stage is reaped. |
+| R071 | Failed restoration reporting | VERIFIED | `Test-BuildPublication.ps1` `FAILURES: 0` (log `7B1144A6…`): an unverifiable restoration throws `PUBLICATION_RECOVERY_REQUIRED` naming the item, keeps the journal and leaves the live bytes untouched; interruption and hard-kill recovery restore the previous set or complete the new one. |
+| R088 | Native export and reimport | VERIFIED (offline only) | `Test-Terrain.ps1` three chained `FAILURES: 0`, edited export with reimport 914.7 ms (log `2A57FE8F…`); recovered native export/reopen in `conflict_recovery.gd`. No game was launched; R089/R090/R091 stay BLOCKED because real BZCC execution is explicit operator opt-in. |
+| R102 | Complete final report | VERIFIED | The final report below carries every required category, including the honest unfinished work and the separate native runtime status. |
+
+### Final report (T-94 countersign)
+
+- **Actual new editor-facing capabilities this pass:** none. This pass added
+  oracle coverage only; the previously recorded recovery, conflict and
+  draft-safety capabilities are unchanged. Wave A native pitch/roll, object
+  serializers, environment authoring and sound-point creation remain
+  unimplemented and are the next engineering obligation.
+- **Native offline compatibility:** terrain workflow edited export and reimport
+  with three chained `FAILURES: 0`; a recovered package exports its embedded
+  native BZN. No native runtime claim is made.
+- **Large-map recovery support:** unchanged. The embedded baseline is bounded
+  at 32 MiB of editable members; no map above that budget has a recovery
+  witness, so R032's VERIFIED scope is the supported bounded baseline, not
+  comprehensive large-map recovery.
+- **Actual semantic merge scope:** none. Three-way merge remains unimplemented
+  and no unsupported merge capability is exposed.
+- **Product performance before/after:** no new measurement this pass. The
+  previously recorded Grayscale improvements stand (Draft Safety 169.426 →
+  120.338 s, mask/grayscale subset 86.071 → 40.633 s). The current full
+  `draft-safety` stage measured 169.9 s, so the 45–60 s target is not met.
+- **FAST and INTEGRATION timings:** FAST profile 795.7 s (13 m 16 s),
+  INTEGRATION product stages 343.1 s, PERFORMANCE 74.2 s, GUI 152.1 s; whole
+  canonical run about 22 m 45 s. FAST is above the 2–3 minute objective.
+- **Storage footprint:** the RELEASE evidence folder is under
+  `V:/_TEMP_/bzmag-accept-30292c9d21bc4bbea7ac35d5192583c0`; generated
+  `build/` run folders are pruned under the uniform keep contract.
+- **Audited requirement dispositions:** 103 derived clauses; 99 VERIFIED and 4
+  BLOCKED. The BLOCKED set is R068 (machine restart), R089 (normal BZCC exit),
+  R090 (zero SAVEGAME CORRUPT) and R091 (native Color Layer/TileTexture
+  witnesses) — all requiring an operator-controlled restart or game session.
+- **Exact verified distribution artifact:** `b54be0d-bb47a87e694f-clean-c28f00044299`
+  (PCK `241cbf1a2e302282…`, EXE `ae29b51b12e607fe…`, source digest
+  `bb47a87e694f3ea2…`, helpers `069efda11deea18e…`), published to the repo
+  root from clean HEAD `b54be0d`.
+- **Synthetic release readiness:** `READY_FOR_RELEASE`, exit 0, 28 PASS / 0
+  FAIL / 0 TIMEOUT / 0 BLOCKED / 2 reason-coded opt-in GAME skips, master log
+  `8B97E64744CE78CCF4D66D379004FDD3384E9D4EA5BB634C0EA5DF034BF6A977`,
+  `strictReleaseReady=true`.
+- **Separate native runtime status:** `nativeVerification.status=NOT_REQUESTED`;
+  both GAME rows were skipped with the opt-in reason. No Battlezone process was
+  started, stopped or manipulated.
+- **Genuine remaining limitations:** embedded-baseline budget and dependency
+  semantics still bound independent recovery; no large-map witnesses; no
+  semantic merge; no native pitch/roll, sound-point or environment authoring;
+  FAST and draft-safety performance objectives unmet; desktop/native witnesses
+  remain opt-in.
+- **Honest unfinished work:** handoff Waves A (native editor expansion), C
+  (bounded large-map recovery), D (semantic merge) and the remaining B/E items
+  are not implemented in this pass. The coverage ticket's verify condition is
+  met, but the mission's product obligations remain and are carried forward.
+- **Actual parallel execution evidence:** none this pass. All work ran
+  sequentially; the only concurrency was the controlled two-process cache
+  oracle, which is a test subject, not parallel engineering lanes.
+- **Current SAIPEN lifecycle state:** BUILD T-94; history `PARTIAL_ACCEPTED`,
+  `history_complete=false`, acceptance `accept-584504204b82`; no synthetic
+  event was created.
