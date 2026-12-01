@@ -246,6 +246,37 @@ func run() -> void:
 	check(editor.document.move_object(pool_view, orig_pool_pos + Vector3(16.0, 0.0, -12.0)), "move newly placed uepool01")
 	check(editor.document.rotate_object(placed_views[1], deg_to_rad(45.0)), "rotate newly placed morock03")
 
+	# Step 5b: native pitch/roll authoring. The BZN record carries the complete
+	# 3x3 basis, so pitch and roll travel the same verified writer path as yaw.
+	var rock_view := placed_views[1]
+	var rock_before: Transform3D = editor.document.object_transform(rock_view)
+	var rock_euler: Vector3 = rock_before.basis.get_euler()
+	check(editor.document.set_object_rotation(rock_view, rad_to_deg(rock_euler.x) + 20.0,
+		rad_to_deg(rock_euler.y) + 15.0, rad_to_deg(rock_euler.z) - 10.0),
+		"author native pitch/yaw/roll on morock03: " + editor.document.error)
+	var rock_authored: Transform3D = editor.document.object_transform(rock_view)
+	check(not rock_authored.basis.is_equal_approx(rock_before.basis),
+		"pitch/roll authoring changes the native 3x3 basis")
+	check(absf(rock_authored.basis.determinant() - 1.0) < 0.001,
+		"the authored basis stays a unit rotation (det %.6f)" % rock_authored.basis.determinant())
+	var axes_ok := true
+	for axis_vec in [rock_authored.basis.x, rock_authored.basis.y, rock_authored.basis.z]:
+		if absf((axis_vec as Vector3).length() - 1.0) > 0.001:
+			axes_ok = false
+	check(axes_ok, "the authored basis axes are unit length")
+	editor.document.undo()
+	check(editor.document.object_transform(rock_view).basis.is_equal_approx(rock_before.basis),
+		"Undo restores the pre-pitch/roll basis")
+	editor.document.redo()
+	check(editor.document.object_transform(rock_view).basis.is_equal_approx(rock_authored.basis),
+		"Redo restores the authored pitch/roll basis")
+	editor.object_attributes.refresh(editor.document, rock_view)
+	check(editor.object_attributes.pitch_deg.visible and editor.object_attributes.roll_deg.visible,
+		"the docked Attributes panel exposes Pitch and Roll controls")
+	check(editor.object_attributes.pitch_deg.editable and editor.object_attributes.roll_deg.editable,
+		"Pitch and Roll are editable for a single selected object")
+	var rock_final: Transform3D = editor.document.object_transform(rock_view)
+
 	# Step 6: Undo & Redo check on last placement
 	var rock_extra_before: int = editor.document.object_count()
 	var temp_view: int = editor.document.place_native_object("iblite", Vector3(32.0, 100.0, 32.0), 0)
@@ -267,8 +298,9 @@ func run() -> void:
 		and reopened.object_label(pool_view) == "pool_center_1"
 		and reopened.object_odf(placed_views[2]) == "ibpgen"
 		and reopened.object_team(placed_views[2]) == 1
-		and reopened.object_odf(temp_view) == "iblite",
-		"reopened .bzmag preserves all native new-class ODFs, teams, labels and transforms")
+		and reopened.object_odf(temp_view) == "iblite"
+		and reopened.object_transform(rock_view).basis.is_equal_approx(rock_final.basis),
+		"reopened .bzmag preserves all native new-class ODFs, teams, labels and transforms (including pitch/roll)")
 
 	# Step 8: Export Native and verify full re-import (Snapshots.export_native checks EVERY field!)
 	var export_dir := scratch.path_join("exported-stock-new-classes")
@@ -289,6 +321,28 @@ func run() -> void:
 		"reimported BZN has synthesized morock03, npscrx and iblite")
 	check(found_odfs.has("ibpgen") and int(found_odfs["ibpgen"]["team"]) == 1 and String(found_odfs["ibpgen"]["label"]) == "isdf_power_1",
 		"reimported BZN has synthesized ibpgen on team 1 with custom label")
+	check(found_odfs.has("morock03") and (found_odfs["morock03"]["transform"] as Transform3D).basis.is_equal_approx(rock_final.basis),
+		"reimported BZN preserves the authored pitch/yaw/roll basis")
+	# Independent byte-level witness: the twelve floats of the native 64-byte
+	# matrix equal float32 of the authored basis, and every unaffected record
+	# keeps its transform through the same export.
+	var exp_bytes := FileAccess.get_file_as_bytes(exp_bzn)
+	var matrix_at := int(found_odfs["morock03"]["matrix_offset"])
+	var matrix_bytes_ok := true
+	for axis in 3:
+		var vec: Vector3 = rock_final.basis.x if axis == 0 else (rock_final.basis.y if axis == 1 else rock_final.basis.z)
+		for comp in 3:
+			var expected32 := PackedFloat32Array([vec[comp]])[0]
+			if exp_bytes.decode_float(matrix_at + axis * 16 + comp * 4) != expected32:
+				matrix_bytes_ok = false
+	check(matrix_bytes_ok, "the exported native matrix carries the exact authored basis floats")
+	var unaffected_ok := true
+	for i in mini(editor.document.object_count(), verify_pkg.objects.size()):
+		if i == rock_view:
+			continue
+		if not (verify_pkg.objects[i]["transform"] as Transform3D).is_equal_approx(editor.document.object_transform(i)):
+			unaffected_ok = false
+	check(unaffected_ok, "every unaffected object keeps its transform through the native export")
 
 	# Step 9: Verify Mod Environment scoping switches cleanly when switching to VRV
 	if editor.mod_registry.has_profile("vrv") and bool(editor.mod_registry.get_profile("vrv").get("installed", false)):

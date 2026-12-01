@@ -28,12 +28,18 @@ var pos_x := SliderField.new()
 var pos_y := SliderField.new()
 var pos_z := SliderField.new()
 var yaw_deg := SliderField.new()
+var pitch_deg := SliderField.new()
+var roll_deg := SliderField.new()
 var orientation_readonly_label := Label.new()
 var grid_snap_check := CheckBox.new()
 var rot_m90_btn := Button.new()
 var rot_m15_btn := Button.new()
 var rot_p15_btn := Button.new()
 var rot_p90_btn := Button.new()
+var pitch_m15_btn := Button.new()
+var pitch_p15_btn := Button.new()
+var roll_m15_btn := Button.new()
+var roll_p15_btn := Button.new()
 var group_pick := OptionButton.new()
 var group_name := LineEdit.new()
 var group_new_btn := Button.new()
@@ -75,6 +81,8 @@ func _ready() -> void:
 	_add_coord_row(xform_sec.body, "Y (m)", pos_y, -10000.0, 10000.0, 0.1, "m")
 	_add_coord_row(xform_sec.body, "Z (m)", pos_z, -65536.0, 65536.0, 0.5, "m")
 	_add_coord_row(xform_sec.body, "Yaw (°)", yaw_deg, -180.0, 180.0, 1.0, "°")
+	_add_coord_row(xform_sec.body, "Pitch (°)", pitch_deg, -180.0, 180.0, 0.5, "°")
+	_add_coord_row(xform_sec.body, "Roll (°)", roll_deg, -180.0, 180.0, 0.5, "°")
 	var rot_row := HFlowContainer.new()
 	rot_row.add_theme_constant_override("h_separation", 4)
 	rot_row.add_theme_constant_override("v_separation", 3)
@@ -82,11 +90,23 @@ func _ready() -> void:
 	for spec in [[rot_m90_btn, "-90°", -90.0], [rot_m15_btn, "-15°", -15.0], [rot_p15_btn, "+15°", 15.0], [rot_p90_btn, "+90°", 90.0]]:
 		var rbtn: Button = spec[0]
 		rbtn.text = String(spec[1])
-		rbtn.tooltip_text = "Rotate selected object(s) by %s (1 undo step)" % String(spec[1])
+		rbtn.tooltip_text = "Rotate selected object(s) around Y by %s (1 undo step)" % String(spec[1])
 		rbtn.pressed.connect(quick_rotate_selected.bind(float(spec[2])))
 		rot_row.add_child(rbtn)
+	var tilt_row := HFlowContainer.new()
+	tilt_row.add_theme_constant_override("h_separation", 4)
+	tilt_row.add_theme_constant_override("v_separation", 3)
+	xform_sec.add_content(tilt_row)
+	for spec in [[pitch_m15_btn, "Pitch -15°", Vector3.RIGHT, -15.0], [pitch_p15_btn, "Pitch +15°", Vector3.RIGHT, 15.0],
+			[roll_m15_btn, "Roll -15°", Vector3.BACK, -15.0], [roll_p15_btn, "Roll +15°", Vector3.BACK, 15.0]]:
+		var tbtn: Button = spec[0]
+		tbtn.text = String(spec[1])
+		tbtn.tooltip_text = "Rotate the selected object about its local %s axis by %+.0f° (1 undo step)" % [
+			"X (pitch)" if (spec[2] as Vector3) == Vector3.RIGHT else "Z (roll)", float(spec[3])]
+		tbtn.pressed.connect(quick_rotate_local_selected.bind(spec[2], float(spec[3])))
+		tilt_row.add_child(tbtn)
 	orientation_readonly_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	orientation_readonly_label.text = "Pitch / Roll / Scale: read-only (native BZN writer stores origin & yaw)"
+	orientation_readonly_label.text = "Pitch / Yaw / Roll are written to the native 3x3 basis. Scale stays read-only. In-game visual direction is not independently verified."
 	xform_sec.add_content(orientation_readonly_label)
 	grid_snap_check.text = "Snap X/Z to 2 m Terrain Grid on Apply"
 	grid_snap_check.tooltip_text = "Snaps applied X/Z coordinates to exact 2 m native terrain sample increments."
@@ -262,8 +282,12 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 	for ctrl in [pos_x, pos_y, pos_z]:
 		(ctrl as SliderField).editable = valid
 	yaw_deg.editable = valid and not is_multi
+	pitch_deg.editable = valid and not is_multi
+	roll_deg.editable = valid and not is_multi
 	for rbtn in [rot_m90_btn, rot_m15_btn, rot_p15_btn, rot_p90_btn]:
 		(rbtn as Button).disabled = not valid
+	for tbtn in [pitch_m15_btn, pitch_p15_btn, roll_m15_btn, roll_p15_btn]:
+		(tbtn as Button).disabled = not valid or is_multi
 	grid_snap_check.disabled = not valid
 	apply_xform_btn.disabled = not valid
 	apply_xform_btn.text = "Apply Group Move" if is_multi else "Apply Transform"
@@ -280,7 +304,7 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 	group_new_btn.disabled = document == null
 	if not valid:
 		header_label.text = "No object selected. Pick an object in Scene Tree or viewport (Move Object)."
-		orientation_readonly_label.text = "Pitch / Roll / Scale: read-only (no object selected)"
+		orientation_readonly_label.text = "Pitch / Yaw / Roll: no object selected"
 		label_field.text = ""
 		meta_label.text = ""
 		odf_props_label.text = ""
@@ -326,7 +350,9 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 		# displayed delta is exactly the offset applied to every object.
 		_group_centroid = Vector3(pos_x.value, pos_y.value, pos_z.value)
 		yaw_deg.set_value_no_signal(0.0)
-		orientation_readonly_label.text = "Multi-select: Quick Rotate buttons rotate group around centroid (1 undo). Pitch/Roll/Scale read-only."
+		pitch_deg.set_value_no_signal(0.0)
+		roll_deg.set_value_no_signal(0.0)
+		orientation_readonly_label.text = "Multi-select: Quick Rotate buttons rotate group around centroid (1 undo). Pitch/Roll/Scale stay read-only for a group."
 		label_field.text = ""
 		sound_btn.visible = false
 		sound_btn.disabled = true
@@ -350,8 +376,10 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 	pos_y.set_value_no_signal(xform.origin.y)
 	pos_z.set_value_no_signal(xform.origin.z)
 	yaw_deg.set_value_no_signal(rad_to_deg(euler.y))
-	orientation_readonly_label.text = "Pitch %.1f° · Roll %.1f° · Scale %.2f, %.2f, %.2f (read-only: native BZN writer stores origin & yaw)" % [
-		rad_to_deg(euler.x), rad_to_deg(euler.z), sc.x, sc.y, sc.z]
+	pitch_deg.set_value_no_signal(rad_to_deg(euler.x))
+	roll_deg.set_value_no_signal(rad_to_deg(euler.z))
+	orientation_readonly_label.text = "Pitch %.1f° · Yaw %.1f° · Roll %.1f° · Scale %.2f, %.2f, %.2f (native 3x3 basis; scale read-only; in-game direction unverified)" % [
+		rad_to_deg(euler.x), rad_to_deg(euler.y), rad_to_deg(euler.z), sc.x, sc.y, sc.z]
 	label_field.text = lbl
 
 	var human_name := ""
@@ -377,7 +405,7 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 			String(spec.get("binaryMatch", "")), String(spec.get("engineLoad", "")), String(spec.get("gameplayBehavior", ""))])
 	else:
 		cap_lines.append("Serialization: In-map native record (Move/Rotate/Label/Clone supported)")
-	cap_lines.append("Transform fields: X/Y/Z/Yaw writable · Pitch/Roll/Scale read-only (the verified native writer stores origin and yaw only)")
+	cap_lines.append("Transform fields: X/Y/Z/Yaw/Pitch/Roll writable · Scale read-only (the native writer stores the full 3x3 basis; in-game direction unverified)")
 	meta_label.text = "\n".join(cap_lines)
 
 	var odf_lines: Array[String] = []
@@ -576,6 +604,22 @@ func quick_rotate_selected(delta_deg: float) -> void:
 	updated.emit("Rotated object #%d (%s) by %+.0f°." % [selected_view, document.object_odf(selected_view), delta_deg])
 
 
+## Rotates one selected object about its own X (pitch) or Z (roll) axis. Kept to
+## a single object: a group tilt would need an explicit pivot contract.
+func quick_rotate_local_selected(axis: Vector3, delta_deg: float) -> void:
+	if _rebuilding or document == null or selected_views.size() != 1:
+		return
+	if not document.valid_view_object(selected_view):
+		return
+	if not document.rotate_object_local(selected_view, axis, deg_to_rad(delta_deg)):
+		status_label.text = "[ERR] " + document.error
+		return
+	refresh(document, selected_view)
+	var label := "pitch" if axis == Vector3.RIGHT else "roll"
+	status_label.text = "[OK] Rotated object #%d %s by %+.1f°." % [selected_view, label, delta_deg]
+	updated.emit("Rotated object #%d (%s) about its local %s axis by %+.1f°." % [selected_view, document.object_odf(selected_view), label, delta_deg])
+
+
 func apply_transform() -> void:
 	if _rebuilding or document == null or selected_view < 0:
 		return
@@ -599,16 +643,18 @@ func apply_transform() -> void:
 	if not document.valid_view_object(selected_view):
 		return
 	var cur := document.object_transform(selected_view)
-	var cur_yaw := rad_to_deg(cur.basis.get_euler().y)
+	var cur_euler := cur.basis.get_euler()
 	var moved := false
 	if cur.origin.distance_to(target_pos) > 0.001:
 		if not document.move_object(selected_view, target_pos):
 			status_label.text = "[ERR] " + document.error
 			return
 		moved = true
-	var dyaw := yaw_deg.value - cur_yaw
-	if absf(dyaw) > 0.05:
-		if not document.rotate_object(selected_view, deg_to_rad(dyaw)):
+	var d_pitch := pitch_deg.value - rad_to_deg(cur_euler.x)
+	var d_yaw := yaw_deg.value - rad_to_deg(cur_euler.y)
+	var d_roll := roll_deg.value - rad_to_deg(cur_euler.z)
+	if absf(d_pitch) > 0.05 or absf(d_yaw) > 0.05 or absf(d_roll) > 0.05:
+		if not document.set_object_rotation(selected_view, pitch_deg.value, yaw_deg.value, roll_deg.value):
 			status_label.text = "[ERR] " + document.error
 			return
 		moved = true

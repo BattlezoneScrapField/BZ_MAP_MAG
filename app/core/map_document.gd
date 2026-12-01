@@ -1402,7 +1402,8 @@ func invert_color_mask(index: int) -> bool:
 func begin_color_mask_stroke() -> bool:
 	if package == null or has_active_edit_transaction() or has_staged_opacity_gesture():
 		return fail("Finish the current edit before painting a color mask.")
-	if has_active_preview_context() and preview_owner != "color" and not _color_composition_active:
+	if has_active_preview_context() and preview_owner != "color" and not _color_composition_active \
+		and not (_grayscale_mask_active and _grayscale_domain == "color"):
 		return fail("Cancel the foreign preview before painting a color mask.")
 	var index := color_index_by_uid(active_color_uid)
 	if index < 0 or (color_layers[index] as Dictionary).get("mask", null) == null:
@@ -1472,6 +1473,7 @@ func color_mask_dab(point: Vector2, radius_m: float, strength: float, shape := B
 		return fail("Invalid color mask sample produced by stroke.")
 	color_revision += 1
 	_update_color_live_preview(changed_indices)
+	_refresh_grayscale_indices("color", changed_indices)
 	return true
 
 
@@ -1707,6 +1709,10 @@ func _stage_color_dab(point: Vector2, radius_m: float, value: int, shape: int, p
 
 func _update_color_live_preview(changed_indices: Array[int]) -> void:
 	if package == null or not (color_stroke_active or color_mask_stroke_active) or changed_indices.is_empty():
+		return
+	# The gray view already paints the mask samples incrementally; a color
+	# composition preview would hijack its ownership for no visual gain.
+	if _grayscale_mask_active and _grayscale_domain == "color":
 		return
 	if not _color_live_preview:
 		_color_live_preview = true
@@ -2192,6 +2198,10 @@ func _update_sculpt_live_preview(changed_indices: Array[int]) -> void:
 	var live := sculpt_stroke_active or sculpt_mask_stroke_active
 	if not live:
 		return
+	# The gray view already paints the mask samples incrementally; a sculpt
+	# composition preview would hijack its ownership for no visual gain.
+	if _grayscale_mask_active and _grayscale_domain == "sculpt":
+		return
 	if not _sculpt_live_preview:
 		_sculpt_live_preview = true
 		preview_owner = "sculpt"
@@ -2497,7 +2507,8 @@ func _mask_stroke_live_base(index: int) -> float:
 func begin_sculpt_mask_stroke() -> bool:
 	if package == null or has_active_edit_transaction() or has_staged_opacity_gesture():
 		return fail("Finish the current edit before painting a sculpt mask.")
-	if has_active_preview_context() and preview_owner != "sculpt" and not _sculpt_live_preview:
+	if has_active_preview_context() and preview_owner != "sculpt" and not _sculpt_live_preview \
+		and not (_grayscale_mask_active and _grayscale_domain == "sculpt"):
 		return fail("Cancel the foreign preview before painting a sculpt mask.")
 	var index := sculpt_index_by_uid(active_sculpt_uid)
 	if index < 0 or (sculpt_layers[index] as Dictionary).get("mask", null) == null:
@@ -2579,6 +2590,7 @@ func sculpt_mask_dab(point: Vector2, radius_m: float, target_strength: float, sh
 			_sculpt_mask_journal_present[restore_index] = journal_present[restore_index]
 	sculpt_revision += 1
 	_update_sculpt_live_preview(changed_indices)
+	_refresh_grayscale_indices("sculpt", changed_indices)
 	return true
 
 
@@ -5813,6 +5825,48 @@ func rotate_object(view: int, radians: float) -> bool:
 	return true
 
 
+## Rotates one object about a local axis: X = pitch, Y = yaw, Z = roll. The
+## native BZN record stores the complete 3x3 basis, so pitch and roll travel the
+## same verified writer path as yaw. Scale is never touched.
+func rotate_object_local(view: int, axis: Vector3, radians: float) -> bool:
+	if not _admit_document_mutation("rotating objects"):
+		return false
+	if not valid_view_object(view) or not axis.is_finite() or axis.length_squared() <= 1e-12 or not is_finite(radians):
+		return fail("Select an object, a finite local axis and a finite rotation.")
+	var before := object_transform(view)
+	if not before.basis.is_finite():
+		return fail("The object basis is not finite.")
+	var after := Transform3D(before.basis * Basis(axis.normalized(), radians), before.origin)
+	if before == after:
+		return true
+	push_history({"object": object_history_key(view), "before": before, "after": after})
+	set_object_transform(view, after)
+	return true
+
+
+## Sets one object's absolute orientation from pitch/yaw/roll degrees, keeping
+## its origin. Godot's default YXZ Euler order matches the existing Yaw control;
+## the complete native basis is written so save/reopen and export reproduce the
+## same orientation. A no-op when the requested basis already matches.
+func set_object_rotation(view: int, pitch_deg: float, yaw_deg: float, roll_deg: float) -> bool:
+	if not _admit_document_mutation("rotating objects"):
+		return false
+	if not valid_view_object(view) or not is_finite(pitch_deg) or not is_finite(yaw_deg) or not is_finite(roll_deg):
+		return fail("Select an object and finite pitch, yaw and roll.")
+	var before := object_transform(view)
+	if not before.basis.is_finite():
+		return fail("The object basis is not finite.")
+	var basis := Basis.from_euler(Vector3(deg_to_rad(pitch_deg), deg_to_rad(yaw_deg), deg_to_rad(roll_deg)))
+	if not basis.is_finite():
+		return fail("The requested orientation is not finite.")
+	var after := Transform3D(basis, before.origin)
+	if before.is_equal_approx(after):
+		return true
+	push_history({"object": object_history_key(view), "before": before, "after": after})
+	set_object_transform(view, after)
+	return true
+
+
 ## Group rotation around an explicit pivot: one atomic history entry, relative
 ## offsets preserved, every result position validated before any write.
 func rotate_objects_batch(views: Array[int], pivot: Vector3, radians: float) -> bool:
@@ -6771,7 +6825,7 @@ func show_mask_grayscale(domain: String) -> bool:
 				var i := int(key)
 				if i < 0 or i >= count:
 					continue
-				overlay[i] = clampi(int(roundf(clampf(float(samples[key]), 0.0, 1.0) * 255.0)), 0, 255)
+				overlay[i] = _grayscale_overlay_value(domain, index, i)
 	else:
 		var layer_data: Dictionary = sculpt_layers[index]
 		var mask_data: Variant = layer_data.get("mask", null)
@@ -6790,7 +6844,7 @@ func show_mask_grayscale(domain: String) -> bool:
 				var i := int(key)
 				if i < 0 or i >= count:
 					continue
-				overlay[i] = clampi(int(roundf(clampf(float(samples_sculpt[key]), 0.0, 1.0) * 255.0)), 0, 255)
+				overlay[i] = _grayscale_overlay_value(domain, index, i)
 	if not show_preview({}, {}, "mask_grayscale"):
 		return false
 	terrain.set_grayscale_overlay(overlay)
@@ -6798,6 +6852,89 @@ func show_mask_grayscale(domain: String) -> bool:
 	_grayscale_domain = domain
 	_grayscale_uid = int((color_layers[index] if domain == "color" else sculpt_layers[index])["uid"])
 	return true
+
+
+## The overlay byte for one sample of the displayed mask, with the same
+## quantization as the full rebuild. Shared by the full and incremental paths so
+## both always agree.
+func _grayscale_overlay_value(domain: String, layer_index: int, sample_index: int) -> int:
+	if domain == "color":
+		var mask: Dictionary = (color_layers[layer_index] as Dictionary)["mask"]
+		if not bool(mask["enabled"]):
+			return 255
+		var default_value := clampf(float(mask["default"]), 0.0, 1.0)
+		var samples: Dictionary = mask["samples"]
+		return clampi(int(roundf(clampf(float(samples.get(sample_index, default_value)), 0.0, 1.0) * 255.0)), 0, 255)
+	var layer_data: Dictionary = sculpt_layers[layer_index]
+	var mask_data: Variant = layer_data.get("mask", null)
+	if not (mask_data is Dictionary) or not bool((mask_data as Dictionary).get("enabled", true)):
+		return 255
+	var sculpt_mask := mask_data as Dictionary
+	var default_sculpt := clampf(float(sculpt_mask.get("default", 0.0)), 0.0, 1.0)
+	var samples_sculpt: Dictionary = sculpt_mask.get("samples", {})
+	return clampi(int(roundf(clampf(float(samples_sculpt.get(sample_index, default_sculpt)), 0.0, 1.0) * 255.0)), 0, 255)
+
+
+## Incremental gray-view refresh: recompute only the samples a mask dab changed
+## and repaint only their bounding rectangle. This is a visualization update; it
+## never touches the document, the edit journal, the composition or Undo.
+func _refresh_grayscale_indices(domain: String, indices: Array[int]) -> void:
+	if not _grayscale_mask_active or _grayscale_domain != domain or package == null or indices.is_empty():
+		return
+	var terrain := package.terrain
+	var overlay := terrain.grayscale_overlay
+	var index := _grayscale_layer_index(domain)
+	if index < 0 or overlay.size() != terrain.heights.size():
+		_refresh_grayscale_after_mutation()
+		return
+	var width := terrain.dimensions.x
+	var size := overlay.size()
+	var min_x := width
+	var min_y := terrain.dimensions.y
+	var max_x := -1
+	var max_y := -1
+	# Hoist the mask lookups out of the per-sample loop: a brush dab can touch
+	# thousands of samples and the dictionary walk would dominate the update.
+	if domain == "color":
+		var color_mask: Dictionary = (color_layers[index] as Dictionary)["mask"]
+		var enabled := bool(color_mask["enabled"])
+		var default_value := clampf(float(color_mask["default"]), 0.0, 1.0) if enabled else 1.0
+		var samples: Dictionary = color_mask["samples"]
+		for i: int in indices:
+			if i < 0 or i >= size:
+				continue
+			var value := 1.0
+			if enabled:
+				value = clampf(float(samples.get(i, default_value)), 0.0, 1.0)
+			overlay[i] = clampi(int(roundf(value * 255.0)), 0, 255)
+			var x := i % width
+			var y := i / width
+			if x < min_x: min_x = x
+			if x > max_x: max_x = x
+			if y < min_y: min_y = y
+			if y > max_y: max_y = y
+	else:
+		var sculpt_mask: Variant = (sculpt_layers[index] as Dictionary).get("mask", null)
+		var enabled_sculpt := sculpt_mask is Dictionary and bool((sculpt_mask as Dictionary).get("enabled", true))
+		var default_sculpt := clampf(float((sculpt_mask as Dictionary).get("default", 0.0)), 0.0, 1.0) if enabled_sculpt else 1.0
+		var samples_sculpt: Dictionary = (sculpt_mask as Dictionary).get("samples", {}) if enabled_sculpt else {}
+		for i: int in indices:
+			if i < 0 or i >= size:
+				continue
+			var value := 1.0
+			if enabled_sculpt:
+				value = clampf(float(samples_sculpt.get(i, default_sculpt)), 0.0, 1.0)
+			overlay[i] = clampi(int(roundf(value * 255.0)), 0, 255)
+			var x := i % width
+			var y := i / width
+			if x < min_x: min_x = x
+			if x > max_x: max_x = x
+			if y < min_y: min_y = y
+			if y > max_y: max_y = y
+	if max_x < min_x:
+		return
+	terrain.grayscale_revision += 1
+	materials_changed.emit(Rect2i(min_x, min_y, max_x - min_x + 1, max_y - min_y + 1), Terrain.Layer.COLOR)
 
 
 ## Restore the visualization active before Gray View. Composed layer views are
