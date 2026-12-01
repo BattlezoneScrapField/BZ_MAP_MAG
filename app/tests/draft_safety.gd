@@ -2916,6 +2916,21 @@ func test_grayscale_live_mask_edits(fixture: String) -> void:
 	check(terrain.material_value(Terrain.Layer.COLOR, probe) == 0xffffff, "gray live: Redo refreshes gray to white")
 	check(doc.invert_color_mask(0), "gray live: invert API")
 	check(terrain.material_value(Terrain.Layer.COLOR, probe) == 0, "gray live: invert refreshes gray")
+	# A mask brush dab must update only the touched gray samples immediately; the
+	# gray view is the live paint surface, not a full-map rebuild per dab.
+	var dab_sample := 210 * terrain.dimensions.x + 230
+	check(doc.begin_color_mask_stroke(), "gray live: begin color mask stroke")
+	check(doc.color_mask_dab(Vector2(230.0, 210.0), 5.0, 1.0), "gray live: color mask dab")
+	var layer_mask: Dictionary = (doc.color_layers[0] as Dictionary)["mask"]
+	var expected_value := 1.0
+	if bool(layer_mask["enabled"]):
+		expected_value = clampf(float((layer_mask["samples"] as Dictionary).get(dab_sample, float(layer_mask["default"]))), 0.0, 1.0)
+	var expected_gray := clampi(int(roundf(expected_value * 255.0)), 0, 255)
+	check(int(terrain.grayscale_overlay[dab_sample]) == expected_gray,
+		"gray live: a mask dab refreshes the touched gray sample immediately")
+	check(terrain.material_value(Terrain.Layer.COLOR, dab_sample) == ((expected_gray << 16) | (expected_gray << 8) | expected_gray),
+		"gray live: the dab is visible through the gray material value")
+	check(doc.end_color_mask_stroke(), "gray live: end color mask stroke")
 	panel.color_mask_gray.set_pressed(false)
 	check(doc.preview_owner == "color" and not doc.package.terrain.grayscale_active,
 		"gray live: exit recomposes color")
