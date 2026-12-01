@@ -10,8 +10,14 @@ const ModRegistry := preload("res://core/mod_registry.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
 const Water := preload("res://formats/water_v5.gd")
 const SkyEnv := preload("res://formats/sky_env.gd")
+const RecoveryState := preload("res://formats/recovery_state.gd")
 
 var error := ""
+## Result of the last recovery write. The artifact may be PARTIAL while the
+## write itself succeeded; callers must not treat that as a complete recovery.
+var recovery_classification := ""
+var recovery_reason := ""
+var recovery_dependencies: Array = []
 
 
 func create_flat_map(mission: String, template: String, target: String, helper: String) -> bool:
@@ -366,6 +372,9 @@ func save_recovery_snapshot(document: Document, target: String, observed_files: 
 
 
 func save_project_record(document: Document, target: String, recovery: bool, observed_files: Dictionary = {}) -> bool:
+	recovery_classification = ""
+	recovery_reason = ""
+	recovery_dependencies = []
 	if document.has_active_edit_gesture():
 		return fail("Finish the active edit gesture before saving.")
 	if not target.is_absolute_path() or target.get_extension().to_lower() != "bzmag" or exists(target):
@@ -375,94 +384,29 @@ func save_project_record(document: Document, target: String, recovery: bool, obs
 			return fail("A recovery snapshot must be named recovery-*.bzmag.")
 	elif not document.package.check_sources():
 		return fail(document.package.error)
-	var edits := {}
-	for index: int in document.edits:
-		edits[str(index)] = document.edits[index]
-	var path_edits := {}
-	for index: int in document.path_edits:
-		var path: Dictionary = document.path_edits[index]
-		if path.is_empty():
-			path_edits[str(index)] = null
-			continue
-		var coordinates := []
-		for point: Vector2 in path["points"]:
-			coordinates.append([point.x, point.y])
-		var record := {"name": path["name"], "type": path["type"], "points": coordinates}
-		if index >= document.package.paths.size():
-			record["id"] = path["id"]
-		path_edits[str(index)] = record
-	var object_edits := {}
-	for index: int in document.object_edits:
-		var edit: Dictionary = document.object_edits[index]
-		var transform := Transform3D(edit["basis"], edit["position"])
-		object_edits[str(index)] = {"position": [transform.origin.x, transform.origin.y, transform.origin.z],
-			"basis": basis_array(transform.basis)}
-	var object_removals := []
-	for index: int in document.object_removals:
-		object_removals.append(index)
-	var object_inserts := []
-	for addition: Dictionary in document.object_additions:
-		var ins_rec := {"template": addition["template"], "id": addition["id"], "label": addition["label"],
-			"sequence": addition["sequence"], "position": [addition["transform"].origin.x, addition["transform"].origin.y, addition["transform"].origin.z],
-			"basis": basis_array(addition["transform"].basis)}
-		if bool(addition.get("native_class", false)):
-			ins_rec["native_class"] = true
-			ins_rec["odf"] = String(addition.get("odf", ""))
-			ins_rec["team"] = int(addition.get("team", 0))
-			ins_rec["builder"] = String(addition.get("builder", ""))
-		object_inserts.append(ins_rec)
-	var object_label_edits := {}
-	for index: int in document.object_label_edits:
-		object_label_edits[str(index)] = String(document.object_label_edits[index])
-	var object_odf_edits := {}
-	for index: int in document.object_odf_edits:
-		object_odf_edits[str(index)] = String(document.object_odf_edits[index])
-	var water_records := {}
-	for layer: int in document.water_heights:
-		water_records[str(layer)] = {"height": float(document.water_heights[layer])}
-	for layer: int in document.water_edits:
-		var cover := {}
-		for block: int in document.water_edits[layer]:
-			cover[str(block)] = bool(document.water_edits[layer][block])
-		if water_records.has(str(layer)):
-			water_records[str(layer)]["cover"] = cover
-		else:
-			water_records[str(layer)] = {"cover": cover}
-	document.ensure_layer_uids()
-	var record := {"schema": 2 if recovery else 1, "source": document.package.source_path, "files": document.package.files, "edits": edits,
-		"layers": document.layers, "layerUids": document.layer_uids.duplicate(), "sculptLayers": document.sculpt_layers.duplicate(true), "activeSculptUid": document.active_sculpt_uid, "colorLayers": document.color_layers.duplicate(true), "activeColorUid": document.active_color_uid, "pathEdits": path_edits, "objectEdits": object_edits, "objectLabelEdits": object_label_edits,
-		"objectOdfEdits": object_odf_edits, "objectRemovals": object_removals, "objectInserts": object_inserts, "waterEdits": water_records,
-		"objectGroups": document.object_groups.duplicate(true), "nextGroupUid": document.next_group_uid,
-		"shapeLayers": document.shape_layers_record(), "nextShapeUid": document.next_shape_uid,
-		"shapeGroups": document.shape_groups.duplicate(true), "nextShapeGroupUid": document.next_shape_group_uid,
-		"shaderLayers": document.shader_layers_record(), "nextShaderUid": document.next_shader_uid,
-		"target": {
-			"engineProfile": document.engine_profile,
-			"modProfile": document.mod_profile,
-			"missionProfile": document.mission_profile,
-			"formatProfile": document.package.layout_id,
-			"explicit": document.profile_explicit,
-		},
-		"dependencies": {
-			"assetProfile": document.asset_profile,
-		}}
-	if not document.asset_profile.is_empty():
-		record["assetProfile"] = document.asset_profile
-	if document.has_mission_dll_edit():
-		record["missionDllOverride"] = document.effective_mission_dll()
-	if document.has_environment_edits():
-		record["environmentEdits"] = document.environment_edits.duplicate(true)
-	if document.has_tile_texture_edits():
-		record["tileTextureEdits"] = indexed_record(document.tile_texture_edits)
-	var terrain := document.package.terrain
-	if not terrain.color_edits.is_empty():
-		record["colorEdits"] = indexed_record(terrain.color_edits)
-	if not terrain.tile_edits.is_empty():
-		record["tileEdits"] = indexed_record(terrain.tile_edits)
+	var record := {"schema": 2 if recovery else 1, "source": document.package.source_path, "files": document.package.files}
+	record.merge(RecoveryState.state_record(document))
 	if recovery:
+		var original_files := document.package.files.duplicate()
 		record["recovery"] = true
-		record["originalFiles"] = document.package.files.duplicate()
+		record["originalFiles"] = original_files
 		record["observedFiles"] = observed_files.duplicate()
+		record["editGeneration"] = document.edit_revision
+		# Binds the artifact to the exact edited state it claims to hold. The
+		# reader recomputes it after applying the record, so a truncated or
+		# semantically incomplete snapshot is refused instead of reported saved.
+		record["stateFingerprint"] = RecoveryState.fingerprint(record)
+		# Immutable original bytes: the recovery no longer depends on the live
+		# source folder still holding the bytes the edits were made against.
+		# The classification is declared here and independently re-derived by the
+		# reader, so a partial baseline is never reported as a complete recovery.
+		var baseline := RecoveryState.encode_baseline(document.package.files, document.package.original_members, String(document.package.original_members_reason))
+		var baseline_classification := RecoveryState.classify_baseline(baseline)
+		record["baseline"] = baseline
+		record["baselineIdentity"] = RecoveryState.baseline_identity(original_files, baseline)
+		record["recoveryClassification"] = String(baseline_classification.get("classification", RecoveryState.CLASSIFICATION_FAILED))
+		record["recoveryReason"] = String(baseline_classification.get("reason", ""))
+		record["recoveryDependencies"] = baseline_classification.get("dependencies", [])
 	var stage := target.get_base_dir().path_join(".bzmag-" + nonce())
 	if DirAccess.make_dir_absolute(stage) != OK:
 		return fail("Could not reserve staging folder.")
@@ -472,27 +416,38 @@ func save_project_record(document: Document, target: String, recovery: bool, obs
 	if ok:
 		ok = not exists(target) and DirAccess.rename_absolute(temporary, target) == OK
 	discard(stage, PackedStringArray(["project.bzmag"]))
+	if ok and recovery:
+		# A recovery save is only reported successful when the artifact it just
+		# published reopens, reproduces the exact state it recorded, and its own
+		# baseline passes the independent classification/decode check. A partial
+		# artifact is preserved but never advertised as complete.
+		var verify := Document.new()
+		if not verify.open(target):
+			recovery_classification = RecoveryState.CLASSIFICATION_FAILED
+			recovery_reason = "The written artifact did not reopen."
+			return fail("Recovery snapshot was written to " + target + " but does not reopen: " + verify.error)
+		if String(verify.recovery_state_fingerprint()) != String(record["stateFingerprint"]):
+			recovery_classification = RecoveryState.CLASSIFICATION_FAILED
+			recovery_reason = "The written artifact does not reproduce the edited state."
+			return fail("Recovery snapshot was written to " + target + " but does not reproduce the edited state.")
+		var artifact_record: Variant = JSON.parse_string(FileAccess.get_file_as_string(target))
+		if not artifact_record is Dictionary:
+			recovery_classification = RecoveryState.CLASSIFICATION_FAILED
+			recovery_reason = "The written artifact is not valid JSON."
+			return fail("Recovery snapshot was written to " + target + " but is not a valid artifact.")
+		var artifact_classification := RecoveryState.classify_artifact(artifact_record)
+		var classification := String(artifact_classification.get("classification", RecoveryState.CLASSIFICATION_FAILED))
+		if classification != String(record["recoveryClassification"]):
+			recovery_classification = RecoveryState.CLASSIFICATION_FAILED
+			recovery_reason = "The written artifact's classification disagrees with its own baseline."
+			return fail("Recovery snapshot was written to " + target + " but its recovery classification is inconsistent.")
+		recovery_classification = classification
+		recovery_reason = String(artifact_classification.get("reason", ""))
+		recovery_dependencies = artifact_classification.get("dependencies", [])
 	if ok:
 		error = ""
 		return true
 	return fail("Project save failed. Choose a new writable path.")
-
-
-func indexed_record(values: Dictionary) -> Dictionary:
-	var record := {}
-	for index: int in values:
-		record[str(index)] = values[index]
-	return record
-
-
-static func basis_array(basis: Basis) -> Array:
-	var values := []
-	for axis in 3:
-		var vector: Vector3 = basis.x if axis == 0 else (basis.y if axis == 1 else basis.z)
-		values.append(vector.x)
-		values.append(vector.y)
-		values.append(vector.z)
-	return values
 
 
 func export_native(document: Document, target: String) -> bool:
@@ -504,6 +459,9 @@ func export_native(document: Document, target: String) -> bool:
 	if not target.is_absolute_path() or exists(target):
 		return fail("Choose a new export folder.")
 	var package := document.package
+	var missing_dependencies := package.missing_external_dependencies()
+	if not missing_dependencies.is_empty():
+		return fail("Recovery requires external package member(s) that are missing or changed: %s. Restore the original folder or load an independent recovery." % ", ".join(missing_dependencies))
 	if not package.check_sources():
 		return fail(package.error)
 	var bzn := PackedByteArray()
@@ -522,10 +480,10 @@ func export_native(document: Document, target: String) -> bool:
 		if sky.is_empty():
 			return fail("The native .SKY environment edits could not be encoded.")
 	if not document.path_edits.is_empty() or document.has_object_file_edits() or document.has_mission_dll_edit():
-		var source_bzn := FileAccess.get_file_as_bytes(package.source_path.get_base_dir().path_join(package.bzn_name))
+		var source_bzn := package.member_bytes(package.bzn_name)
 		var digest := HashingContext.new()
 		digest.start(HashingContext.HASH_SHA256)
-		if digest.update(source_bzn) != OK or digest.finish().hex_encode() != package.files[package.bzn_name]:
+		if source_bzn.is_empty() or digest.update(source_bzn) != OK or digest.finish().hex_encode() != package.files[package.bzn_name]:
 			return fail("BZN changed while preparing mission edits.")
 		suffix = source_bzn.slice(package.path_codec.table_end)
 		if document.has_object_file_edits():
@@ -614,8 +572,7 @@ func export_native(document: Document, target: String) -> bool:
 	var terrain := package.terrain.encode(export_edits, export_colors, export_tiles)
 	var trn_bytes := PackedByteArray()
 	if document.has_tile_texture_edits() and not package.trn_name.is_empty():
-		var src_trn_path := package.source_path.get_base_dir().path_join(package.trn_name)
-		var rewritten_trn := _rewrite_trn_textures(FileAccess.get_file_as_string(src_trn_path), document.tile_texture_edits)
+		var rewritten_trn := _rewrite_trn_textures(package.member_bytes(package.trn_name).get_string_from_utf8(), document.tile_texture_edits)
 		trn_bytes = rewritten_trn.to_utf8_buffer()
 	var names := PackedStringArray(package.files.keys())
 	if not document.shape_export_error().is_empty():
@@ -646,10 +603,17 @@ func export_native(document: Document, target: String) -> bool:
 			if not write_bytes(output, trn_bytes) or FileAccess.get_file_as_bytes(output) != trn_bytes:
 				return rollback(stage, names, "Could not write and verify " + name)
 			expected = FileAccess.get_sha256(output)
+		elif package.has_embedded_member(name):
+			var embedded := package.member_bytes(name)
+			if not write_bytes(output, embedded) or FileAccess.get_file_as_bytes(output) != embedded:
+				return rollback(stage, names, "Could not write and verify recovered member " + name)
+			expected = FileAccess.get_sha256(output)
 		else:
 			var source := package.source_path.get_base_dir().path_join(name)
+			if not FileAccess.file_exists(source):
+				return rollback(stage, names, "Recovery is missing external package member " + name + ". Restore the original folder or load an independent recovery.")
 			if DirAccess.copy_absolute(source, output) != OK:
-				return rollback(stage, names, "Could not copy " + name)
+				return rollback(stage, names, "Could not copy external package member " + name)
 		if expected == "" or FileAccess.get_sha256(output) != expected:
 			return rollback(stage, names, "Member verification failed for " + name)
 		hashes[name] = expected

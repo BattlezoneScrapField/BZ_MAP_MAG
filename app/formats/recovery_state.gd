@@ -1,0 +1,419 @@
+extends RefCounted
+
+## Shared recovery state: the canonical editor-state record, a deterministic
+## fingerprint of that record, and the immutable source baseline embedded in a
+## recovery snapshot.
+##
+## The writer (bridge/snapshots.gd), the reader (core/map_document.gd) and the
+## editor's reload guard all go through this file, so "the state a snapshot
+## records", "the state a fingerprint covers" and "the bytes a recovery loads"
+## cannot drift apart. Nothing here depends on MapDocument or Snapshots, which
+## keeps both directions free of cyclic preloads.
+
+const Terrain := preload("res://formats/terrain_v5.gd")
+
+## Package members needed to reconstruct the editable document. Image companions
+## and code assets are deliberately not embedded: they are read-only inputs the
+## editor never writes, and copying them would duplicate game/workshop assets.
+const EDIT_MEMBER_EXTENSIONS := ["bzn", "ter", "trn", "inf", "wat", "sky"]
+
+## Bounded storage: a baseline larger than this is recorded as partial instead of
+## silently bloating every recovery artifact.
+const MAX_BASELINE_BYTES := 32 * 1024 * 1024
+
+## Recovery outcomes are deliberately distinct. A written artifact is not a
+## complete recovery, and a complete edit state is not necessarily independent of
+## the live folder for native export or preview dependencies.
+const CLASSIFICATION_COMPLETE_INDEPENDENT := "COMPLETE_INDEPENDENT"
+const CLASSIFICATION_COMPLETE_EDIT_STATE_WITH_EXTERNAL_DEPENDENCIES := "COMPLETE_EDIT_STATE_WITH_EXTERNAL_DEPENDENCIES"
+const CLASSIFICATION_PARTIAL := "PARTIAL"
+const CLASSIFICATION_FAILED := "FAILED"
+const CLASSIFICATION_NOT_RECOVERY := "NOT_RECOVERY"
+
+## Keys that identify the artifact rather than the edited state. They are never
+## part of the fingerprint.
+const IDENTITY_KEYS := ["schema", "source", "files", "originalFiles", "observedFiles", "baseline", "baselineIdentity", "recovery", "stateFingerprint", "editGeneration", "recoveryClassification", "recoveryReason", "recoveryDependencies"]
+
+
+static func sha256_bytes(bytes: PackedByteArray) -> String:
+	var context := HashingContext.new()
+	context.start(HashingContext.HASH_SHA256)
+	context.update(bytes)
+	return context.finish().hex_encode()
+
+
+static func indexed_record(values: Dictionary) -> Dictionary:
+	var record := {}
+	for index: int in values:
+		record[str(index)] = values[index]
+	return record
+
+
+static func basis_array(basis: Basis) -> Array:
+	var values := []
+	for axis in 3:
+		var vector: Vector3 = basis.x if axis == 0 else (basis.y if axis == 1 else basis.z)
+		values.append(vector.x)
+		values.append(vector.y)
+		values.append(vector.z)
+	return values
+
+
+## The complete supported editor state, in the exact shape both the snapshot
+## writer and MapDocument.open() use. Mutates only layer identity bookkeeping.
+static func state_record(document: Object) -> Dictionary:
+	var edits := {}
+	for index: int in document.edits:
+		edits[str(index)] = document.edits[index]
+	var path_edits := {}
+	for index: int in document.path_edits:
+		var path: Dictionary = document.path_edits[index]
+		if path.is_empty():
+			path_edits[str(index)] = null
+			continue
+		var coordinates := []
+		for point: Vector2 in path["points"]:
+			coordinates.append([point.x, point.y])
+		var path_record := {"name": path["name"], "type": path["type"], "points": coordinates}
+		if index >= document.package.paths.size():
+			path_record["id"] = path["id"]
+		path_edits[str(index)] = path_record
+	var object_edits := {}
+	for index: int in document.object_edits:
+		var edit: Dictionary = document.object_edits[index]
+		var transform := Transform3D(edit["basis"], edit["position"])
+		object_edits[str(index)] = {"position": [transform.origin.x, transform.origin.y, transform.origin.z],
+			"basis": basis_array(transform.basis)}
+	var object_removals := []
+	for index: int in document.object_removals:
+		object_removals.append(index)
+	var object_inserts := []
+	for addition: Dictionary in document.object_additions:
+		var ins_rec := {"template": addition["template"], "id": addition["id"], "label": addition["label"],
+			"sequence": addition["sequence"], "position": [addition["transform"].origin.x, addition["transform"].origin.y, addition["transform"].origin.z],
+			"basis": basis_array(addition["transform"].basis)}
+		if bool(addition.get("native_class", false)):
+			ins_rec["native_class"] = true
+			ins_rec["odf"] = String(addition.get("odf", ""))
+			ins_rec["team"] = int(addition.get("team", 0))
+			ins_rec["builder"] = String(addition.get("builder", ""))
+		object_inserts.append(ins_rec)
+	var object_label_edits := {}
+	for index: int in document.object_label_edits:
+		object_label_edits[str(index)] = String(document.object_label_edits[index])
+	var object_odf_edits := {}
+	for index: int in document.object_odf_edits:
+		object_odf_edits[str(index)] = String(document.object_odf_edits[index])
+	var water_records := {}
+	for layer: int in document.water_heights:
+		water_records[str(layer)] = {"height": float(document.water_heights[layer])}
+	for layer: int in document.water_edits:
+		var cover := {}
+		for block: int in document.water_edits[layer]:
+			cover[str(block)] = bool(document.water_edits[layer][block])
+		if water_records.has(str(layer)):
+			water_records[str(layer)]["cover"] = cover
+		else:
+			water_records[str(layer)] = {"cover": cover}
+	document.ensure_layer_uids()
+	var record := {"edits": edits,
+		"layers": document.layers, "layerUids": document.layer_uids.duplicate(), "sculptLayers": document.sculpt_layers.duplicate(true), "activeSculptUid": document.active_sculpt_uid, "colorLayers": document.color_layers.duplicate(true), "activeColorUid": document.active_color_uid, "pathEdits": path_edits, "objectEdits": object_edits, "objectLabelEdits": object_label_edits,
+		"objectOdfEdits": object_odf_edits, "objectRemovals": object_removals, "objectInserts": object_inserts, "waterEdits": water_records,
+		"objectGroups": document.object_groups.duplicate(true), "nextGroupUid": document.next_group_uid,
+		"shapeLayers": document.shape_layers_record(), "nextShapeUid": document.next_shape_uid,
+		"shapeGroups": document.shape_groups.duplicate(true), "nextShapeGroupUid": document.next_shape_group_uid,
+		"shaderLayers": document.shader_layers_record(), "nextShaderUid": document.next_shader_uid,
+		"target": {
+			"engineProfile": document.engine_profile,
+			"modProfile": document.mod_profile,
+			"missionProfile": document.mission_profile,
+			"formatProfile": document.package.layout_id,
+			"explicit": document.profile_explicit,
+		},
+		"dependencies": {
+			"assetProfile": document.asset_profile,
+		}}
+	if not document.asset_profile.is_empty():
+		record["assetProfile"] = document.asset_profile
+	if document.has_mission_dll_edit():
+		record["missionDllOverride"] = document.effective_mission_dll()
+	if document.has_environment_edits():
+		record["environmentEdits"] = document.environment_edits.duplicate(true)
+	if document.has_tile_texture_edits():
+		record["tileTextureEdits"] = indexed_record(document.tile_texture_edits)
+	var terrain = document.package.terrain
+	if not terrain.color_edits.is_empty():
+		record["colorEdits"] = indexed_record(terrain.color_edits)
+	if not terrain.tile_edits.is_empty():
+		record["tileEdits"] = indexed_record(terrain.tile_edits)
+	return record
+
+
+## Deterministic fingerprint of the edited state inside a snapshot record or a
+## state_record() result. JSON normalizes integer and float spellings the same
+## way on both sides (a parsed 3.0 and a written 3 become one canonical text), so
+## the same state always yields the same fingerprint across a save/load cycle.
+static func fingerprint(record: Dictionary) -> String:
+	var state := record.duplicate(true)
+	for key: String in IDENTITY_KEYS:
+		state.erase(key)
+	var normalized: Variant = JSON.parse_string(JSON.stringify(state, "", true, true))
+	if normalized == null:
+		return ""
+	return String(JSON.stringify(normalized, "", true, true)).sha256_text()
+
+
+## Fingerprint of the live document's edited state. It must equal the
+## `stateFingerprint` a recovery artifact recorded for the same state.
+static func document_fingerprint(document: Object) -> String:
+	return fingerprint(state_record(document))
+
+
+## Embeds the captured original member bytes. `declared` is the package's
+## recorded hash map and `captured` is the byte set the package took at open
+## time; a member whose captured bytes no longer hash to the recorded identity is
+## omitted, which downgrades the artifact to partial instead of mixing identities.
+static func encode_baseline(declared: Dictionary, captured: Dictionary, capture_reason: String = "") -> Dictionary:
+	var members := {}
+	var missing := []
+	var excluded := []
+	var total := 0
+	for name: String in declared:
+		var extension := name.get_extension().to_lower()
+		if not EDIT_MEMBER_EXTENSIONS.has(extension):
+			excluded.append(name)
+			continue
+		var bytes: Variant = captured.get(name, null)
+		if not bytes is PackedByteArray or (bytes as PackedByteArray).is_empty():
+			missing.append(name)
+			continue
+		var member_bytes: PackedByteArray = bytes
+		var digest := sha256_bytes(member_bytes)
+		if digest != String(declared[name]):
+			missing.append(name)
+			continue
+		total += member_bytes.size()
+		members[name] = {"sha256": digest, "size": member_bytes.size(), "base64": Marshalls.raw_to_base64(member_bytes)}
+	var baseline := {
+		"schema": "bzmag.recovery-baseline/1",
+		"complete": false,
+		"limitBytes": MAX_BASELINE_BYTES,
+		"totalBytes": 0,
+		"members": {},
+		"missing": missing,
+		"excluded": excluded,
+	}
+	if total > MAX_BASELINE_BYTES:
+		baseline["reason"] = "The editable baseline is %d bytes, above the %d-byte recovery limit." % [total, MAX_BASELINE_BYTES]
+		return baseline
+	baseline["totalBytes"] = total
+	baseline["members"] = members
+	if missing.is_empty() and not members.is_empty():
+		baseline["complete"] = true
+	else:
+		baseline["reason"] = "The editable baseline is incomplete: " + (capture_reason if not capture_reason.is_empty() else ", ".join(missing))
+	return baseline
+
+
+static func _is_sha256(value: String) -> bool:
+	if value.length() != 64:
+		return false
+	for index in value.length():
+		var character := value.substr(index, 1)
+		if not ((character >= "0" and character <= "9") or (character >= "a" and character <= "f")):
+			return false
+	return true
+
+
+static func _as_int(value: Variant) -> int:
+	if value is int:
+		return int(value)
+	if value is float:
+		var number := float(value)
+		if is_finite(number) and number == floor(number):
+			return int(number)
+	return -1
+
+
+static func _valid_member_name(name: String) -> bool:
+	if name.is_empty() or name != name.get_file():
+		return false
+	if name.contains("..") or name.contains("/") or name.contains("\\") or name.contains(":"):
+		return false
+	return EDIT_MEMBER_EXTENSIONS.has(name.get_extension().to_lower())
+
+
+## Identity of the original baseline, separate from the edited-state fingerprint.
+## It binds the recorded source member hashes to the embedded member manifest and
+## the external-dependency list, so a swapped baseline cannot reuse a fingerprint
+## computed for a different original document.
+static func baseline_identity(original_files: Dictionary, baseline: Dictionary) -> String:
+	var original := {}
+	var original_names: Array = original_files.keys()
+	original_names.sort()
+	for name in original_names:
+		original[String(name)] = String(original_files[name])
+	var member_manifest := {}
+	var members_value: Variant = baseline.get("members", {})
+	if members_value is Dictionary:
+		var member_names: Array = (members_value as Dictionary).keys()
+		member_names.sort()
+		for name in member_names:
+			var entry: Variant = (members_value as Dictionary)[name]
+			if entry is Dictionary:
+				member_manifest[String(name)] = {
+					"sha256": String((entry as Dictionary).get("sha256", "")),
+					"size": _as_int((entry as Dictionary).get("size", -1)),
+				}
+	var excluded: Array = []
+	var excluded_value: Variant = baseline.get("excluded", [])
+	if excluded_value is Array:
+		for name in (excluded_value as Array):
+			if name is String:
+				excluded.append(String(name))
+	excluded.sort()
+	var identity := {"originalFiles": original, "members": member_manifest, "excluded": excluded}
+	return sha256_bytes(JSON.stringify(identity, "", true, true).to_utf8_buffer())
+
+
+## Structural classification from the artifact's own declared shape. It checks
+## the flags and dependency manifest, not the Base64 payload; decode_baseline()
+## remains the integrity check. A missing or malformed baseline is PARTIAL, never
+## a silently complete recovery.
+static func classify_baseline(baseline: Variant) -> Dictionary:
+	if not baseline is Dictionary:
+		return {"classification": CLASSIFICATION_PARTIAL, "reason": "Recovery baseline is missing.", "dependencies": []}
+	var record: Dictionary = baseline
+	if not record.get("complete") is bool:
+		return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline complete flag is malformed.", "dependencies": []}
+	if not bool(record.get("complete", false)):
+		return {"classification": CLASSIFICATION_PARTIAL, "reason": String(record.get("reason", "Recovery baseline is partial.")), "dependencies": []}
+	if String(record.get("schema", "")) != "bzmag.recovery-baseline/1":
+		return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline schema is unsupported.", "dependencies": []}
+	var raw: Variant = record.get("members", null)
+	if not raw is Dictionary or (raw as Dictionary).is_empty():
+		return {"classification": CLASSIFICATION_FAILED, "reason": "A complete recovery baseline has no members.", "dependencies": []}
+	if not record.has("excluded"):
+		return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline has no dependency manifest.", "dependencies": []}
+	var excluded_value: Variant = record.get("excluded", [])
+	if not excluded_value is Array:
+		return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline excluded list is malformed.", "dependencies": []}
+	var dependencies: Array = []
+	for name in (excluded_value as Array):
+		if not name is String:
+			return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline excluded list is malformed.", "dependencies": []}
+		dependencies.append(String(name))
+	if dependencies.is_empty():
+		return {"classification": CLASSIFICATION_COMPLETE_INDEPENDENT, "reason": "Every package member is embedded.", "dependencies": []}
+	return {"classification": CLASSIFICATION_COMPLETE_EDIT_STATE_WITH_EXTERNAL_DEPENDENCIES,
+		"reason": "The editable state is embedded; external companions are still required.",
+		"dependencies": dependencies}
+
+
+## Full artifact classification. A baseline that claims completeness is decoded
+## and every member hash is verified before the artifact may authorize a reload.
+static func classify_artifact(record: Dictionary) -> Dictionary:
+	if not bool(record.get("recovery", false)):
+		return {"classification": CLASSIFICATION_NOT_RECOVERY, "reason": "Not a recovery artifact.", "dependencies": []}
+	var result := classify_baseline(record.get("baseline", null))
+	var classification := String(result.get("classification", CLASSIFICATION_FAILED))
+	if classification == CLASSIFICATION_COMPLETE_INDEPENDENT or classification == CLASSIFICATION_COMPLETE_EDIT_STATE_WITH_EXTERNAL_DEPENDENCIES:
+		var declared_identity := String(record.get("baselineIdentity", ""))
+		if not declared_identity.is_empty():
+			var original_value: Variant = record.get("originalFiles", null)
+			var baseline_value: Variant = record.get("baseline", null)
+			if not original_value is Dictionary or not baseline_value is Dictionary:
+				return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline identity inputs are missing.", "dependencies": []}
+			if baseline_identity(original_value as Dictionary, baseline_value as Dictionary) != declared_identity:
+				return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline identity does not match its contents.", "dependencies": []}
+		var decoded := decode_baseline(record.get("baseline", null))
+		if not bool(decoded.get("ok", false)):
+			return {"classification": CLASSIFICATION_FAILED, "reason": String(decoded.get("error", "Recovery baseline is corrupt.")), "dependencies": []}
+	return result
+
+
+## Only a complete edit-state recovery may authorize discarding unsaved work.
+## PARTIAL and FAILED artifacts preserve bytes but never establish the guard.
+static func guard_authorizes_discard(classification: String) -> bool:
+	return classification == CLASSIFICATION_COMPLETE_INDEPENDENT \
+		or classification == CLASSIFICATION_COMPLETE_EDIT_STATE_WITH_EXTERNAL_DEPENDENCIES
+
+
+## Decodes an embedded baseline into {name: PackedByteArray} with every member's
+## recorded SHA-256 verified. The entire surrounding schema is checked before any
+## bytes are trusted: name shape, extension, case collisions, sizes, declared
+## totals and Base64 shape. A corrupt member refuses the whole baseline; a
+## recovery is never assembled from mixed original and unknown bytes.
+static func decode_baseline(baseline: Variant) -> Dictionary:
+	if not baseline is Dictionary:
+		return {"ok": false, "error": "Recovery baseline is missing."}
+	var record: Dictionary = baseline
+	if String(record.get("schema", "")) != "bzmag.recovery-baseline/1":
+		return {"ok": false, "error": "Recovery baseline schema is unsupported."}
+	if not record.get("complete") is bool:
+		return {"ok": false, "error": "Recovery baseline complete flag is malformed."}
+	if not bool(record.get("complete", false)):
+		return {"ok": false, "error": "Recovery baseline is partial."}
+	var limit := MAX_BASELINE_BYTES
+	if record.has("limitBytes"):
+		var declared_limit := _as_int(record["limitBytes"])
+		if declared_limit <= 0:
+			return {"ok": false, "error": "Recovery baseline limit is malformed."}
+		limit = mini(declared_limit, MAX_BASELINE_BYTES)
+	var declared_total := _as_int(record.get("totalBytes", -1))
+	if declared_total <= 0 or declared_total > limit:
+		return {"ok": false, "error": "Recovery baseline declared total is invalid."}
+	var missing_value: Variant = record.get("missing", [])
+	if not missing_value is Array or not (missing_value as Array).is_empty():
+		return {"ok": false, "error": "A complete recovery baseline declares missing members."}
+	if not record.has("excluded"):
+		return {"ok": false, "error": "Recovery baseline has no dependency manifest."}
+	var excluded_value: Variant = record.get("excluded", [])
+	if not excluded_value is Array:
+		return {"ok": false, "error": "Recovery baseline excluded list is malformed."}
+	for name in (excluded_value as Array):
+		if not name is String or String(name).is_empty():
+			return {"ok": false, "error": "Recovery baseline excluded list is malformed."}
+	var raw_value: Variant = record.get("members", null)
+	if not raw_value is Dictionary or (raw_value as Dictionary).is_empty():
+		return {"ok": false, "error": "Recovery baseline has no members."}
+	var raw: Dictionary = raw_value
+	var members := {}
+	var seen_lower := {}
+	var total := 0
+	var max_encoded := ((MAX_BASELINE_BYTES + 2) / 3) * 4 + 4
+	for name_value in raw:
+		if not name_value is String:
+			return {"ok": false, "error": "Recovery baseline member name is malformed."}
+		var name := String(name_value)
+		if not _valid_member_name(name):
+			return {"ok": false, "error": "Recovery baseline member name is unsafe or unsupported: " + name}
+		var lower := name.to_lower()
+		if seen_lower.has(lower):
+			return {"ok": false, "error": "Recovery baseline has case-colliding members: " + name}
+		seen_lower[lower] = true
+		var entry_value: Variant = raw[name]
+		if not entry_value is Dictionary:
+			return {"ok": false, "error": "Recovery baseline member is malformed: " + name}
+		var entry: Dictionary = entry_value
+		var size := _as_int(entry.get("size", -1))
+		if size <= 0 or size > MAX_BASELINE_BYTES:
+			return {"ok": false, "error": "Recovery baseline member size is invalid: " + name}
+		total += size
+		if total > limit:
+			return {"ok": false, "error": "Recovery baseline total exceeds its limit."}
+		var digest := String(entry.get("sha256", ""))
+		if not _is_sha256(digest):
+			return {"ok": false, "error": "Recovery baseline member digest is malformed: " + name}
+		var encoded := String(entry.get("base64", ""))
+		if encoded.is_empty() or encoded.length() % 4 != 0 or encoded.length() > max_encoded:
+			return {"ok": false, "error": "Recovery baseline member payload is malformed: " + name}
+		var bytes: PackedByteArray = Marshalls.base64_to_raw(encoded)
+		if bytes.size() != size:
+			return {"ok": false, "error": "Recovery baseline member size disagrees: " + name}
+		if sha256_bytes(bytes) != digest:
+			return {"ok": false, "error": "Recovery baseline member is corrupt: " + name}
+		members[name] = bytes
+	if total != declared_total:
+		return {"ok": false, "error": "Recovery baseline declared total disagrees with its members."}
+	return {"ok": true, "error": "", "members": members}

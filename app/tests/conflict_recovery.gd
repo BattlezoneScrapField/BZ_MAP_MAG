@@ -1,10 +1,17 @@
 extends SceneTree
 ## Headless witness for conflict-safe recovery: local edit + external source
 ## change + recovery snapshot + reopen after the source changed.
+##
+## The recovery artifact now carries the immutable original bytes, so these cases
+## prove independence from the live folder: external modification, deletion,
+## artifact relocation, a corrupt baseline and a tampered edit journal. A partial
+## artifact must still fall back to the observed-bytes contract and name itself
+## partial instead of claiming a complete recovery.
 
 const Document := preload("res://core/map_document.gd")
 const Snapshots := preload("res://bridge/snapshots.gd")
 const Watch := preload("res://core/external_change.gd")
+const RecoveryState := preload("res://formats/recovery_state.gd")
 
 var failures := 0
 
@@ -14,6 +21,18 @@ func check(condition: bool, label: String) -> void:
 	else:
 		failures += 1
 		print("FAIL ", label)
+
+func copy_file(from_path: String, to_path: String) -> void:
+	var input := FileAccess.open(from_path, FileAccess.READ)
+	var output := FileAccess.open(to_path, FileAccess.WRITE)
+	output.store_buffer(input.get_buffer(input.get_length()))
+	output.close()
+	input.close()
+
+func write_json(path: String, value: Variant) -> void:
+	var handle := FileAccess.open(path, FileAccess.WRITE)
+	handle.store_string(JSON.stringify(value, "", true, true))
+	handle.close()
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -29,33 +48,29 @@ func _initialize() -> void:
 		var lower := name.to_lower()
 		if lower.get_extension() in ["bzn", "trn", "inf", "ter", "wat", "sky", "dds", "des", "tga"] \
 			and lower.get_basename() == "braveliltoaster":
-			var src := source_dir.path_join(name)
-			var dst := folder.path_join(name)
-			var input := FileAccess.open(src, FileAccess.READ)
-			var output := FileAccess.open(dst, FileAccess.WRITE)
-			output.store_buffer(input.get_buffer(input.get_length()))
-			output.close()
-			input.close()
+			copy_file(source_dir.path_join(name), folder.path_join(name))
 	var map_path := folder.path_join("braveliltoaster.bzn")
 	var doc := Document.new()
 	if not doc.open(map_path):
 		printerr(doc.error)
 		quit(1)
 		return
+	var original_files: Dictionary = doc.package.files.duplicate()
 	var original_sha: String = String(doc.package.files.get("braveliltoaster.bzn", ""))
 	var center := 512 + 512 * doc.package.terrain.dimensions.x
 	var intended := doc.package.terrain.heights[center] + 5.0
 	doc.set_height(center, intended)
 	check(doc.edits.has(center), "local height edit is present before the conflict")
+	var intended_state := doc.recovery_state_fingerprint()
+	check(not intended_state.is_empty(), "the live document has a state fingerprint")
 
 	# External change: rewrite the BZN with one extra byte while keeping the path.
-	var bzn_path := map_path
-	var bytes := FileAccess.get_file_as_bytes(bzn_path)
+	var bytes := FileAccess.get_file_as_bytes(map_path)
 	bytes.append(0x20)
-	var handle := FileAccess.open(bzn_path, FileAccess.WRITE)
+	var handle := FileAccess.open(map_path, FileAccess.WRITE)
 	handle.store_buffer(bytes)
 	handle.close()
-	check(FileAccess.get_sha256(bzn_path) != original_sha, "source BZN changed externally")
+	check(FileAccess.get_sha256(map_path) != original_sha, "source BZN changed externally")
 
 	var writer := Snapshots.new()
 	var ordinary := scratch.path_join("ordinary.bzmag")
@@ -67,14 +82,173 @@ func _initialize() -> void:
 	var observed := watch.verify_now()
 	check(Array(observed["modified"]).has("braveliltoaster.bzn"), "mandatory verification sees the hidden external edit")
 	var current_files := doc.package.files.duplicate()
-	current_files["braveliltoaster.bzn"] = FileAccess.get_sha256(bzn_path)
+	current_files["braveliltoaster.bzn"] = FileAccess.get_sha256(map_path)
 	var recovery := folder.path_join("recovery-conflict.bzmag")
-	check(writer.save_recovery_snapshot(doc, recovery, current_files), writer.error)
+	check(writer.save_recovery_snapshot(doc, recovery, current_files), "a recovery snapshot is written and reopens: " + writer.error)
 
 	var recovered := Document.new()
 	check(recovered.open(recovery), recovered.error)
 	check(recovered.package.terrain.heights[center] == intended, "recovery snapshot reopens with the local height edit")
 	check(recovered.edits.has(center), "recovery snapshot preserves the edit journal")
-	check(recovered.package.files["braveliltoaster.bzn"] != original_sha, "recovery records the externally changed source")
+	check(recovered.package.files["braveliltoaster.bzn"] == original_sha, "recovery identity is the original bytes, not the external rewrite")
+	check(recovered.recovery_baseline == "embedded-baseline", "recovery loads from the embedded immutable baseline")
+	check(recovered.recovery_state_fingerprint() == intended_state, "recovery reproduces the exact pre-conflict state")
+	check(recovered.package.files == original_files, "recovery keeps the complete original member identity")
+	var artifact_record: Variant = JSON.parse_string(FileAccess.get_file_as_bytes(recovery).get_string_from_utf8())
+	check(artifact_record is Dictionary and bool(artifact_record.get("baseline", {}).get("complete", false)), "the artifact labels its baseline complete")
+	check(artifact_record is Dictionary and String(artifact_record.get("observedFiles", {}).get("braveliltoaster.bzn", "")) == String(current_files["braveliltoaster.bzn"]), "the artifact records the externally changed source separately")
+	check(artifact_record is Dictionary and String(artifact_record.get("stateFingerprint", "")) == intended_state, "the artifact records the state fingerprint")
+	var complete_classification := RecoveryState.classify_artifact(artifact_record)
+	var complete_kind := String(complete_classification.get("classification", ""))
+	check(complete_kind == RecoveryState.CLASSIFICATION_COMPLETE_INDEPENDENT or complete_kind == RecoveryState.CLASSIFICATION_COMPLETE_EDIT_STATE_WITH_EXTERNAL_DEPENDENCIES, "a complete baseline is classified as a complete edit-state recovery")
+	check(RecoveryState.guard_authorizes_discard(complete_kind), "a complete edit-state recovery may establish the reload guard")
+	check(not RecoveryState.guard_authorizes_discard(RecoveryState.CLASSIFICATION_PARTIAL), "a partial recovery never authorizes discarding unsaved work")
+	var bad_identity: Dictionary = artifact_record.duplicate(true)
+	var identity_names: Array = bad_identity["originalFiles"].keys()
+	bad_identity["originalFiles"][String(identity_names[0])] = "0".repeat(64)
+	check(String(RecoveryState.classify_artifact(bad_identity).get("classification", "")) == RecoveryState.CLASSIFICATION_FAILED, "a baseline identity that disagrees with its contents is refused")
+	var baseline_record: Dictionary = artifact_record["baseline"]
+	check(bool(RecoveryState.decode_baseline(baseline_record).get("ok", false)), "the complete baseline passes strict decoding")
+	var bad_schema: Dictionary = baseline_record.duplicate(true)
+	bad_schema["schema"] = "bzmag.recovery-baseline/999"
+	check(not bool(RecoveryState.decode_baseline(bad_schema).get("ok", true)), "an unsupported baseline schema is refused")
+	var bad_complete: Dictionary = baseline_record.duplicate(true)
+	bad_complete["complete"] = "true"
+	check(not bool(RecoveryState.decode_baseline(bad_complete).get("ok", true)), "a non-boolean complete flag is refused")
+	var bad_total: Dictionary = baseline_record.duplicate(true)
+	bad_total["totalBytes"] = int(bad_total["totalBytes"]) + 1
+	check(not bool(RecoveryState.decode_baseline(bad_total).get("ok", true)), "a declared total that disagrees with its members is refused")
+	var bad_missing: Dictionary = baseline_record.duplicate(true)
+	bad_missing["missing"] = ["braveliltoaster.ter"]
+	check(not bool(RecoveryState.decode_baseline(bad_missing).get("ok", true)), "a complete baseline declaring missing members is refused")
+	var baseline_names: Array = baseline_record["members"].keys()
+	var baseline_victim := String(baseline_names[0])
+	var bad_path: Dictionary = baseline_record.duplicate(true)
+	bad_path["members"]["../" + baseline_victim] = bad_path["members"][baseline_victim]
+	bad_path["members"].erase(baseline_victim)
+	check(not bool(RecoveryState.decode_baseline(bad_path).get("ok", true)), "a baseline member with path traversal is refused")
+	var bad_case: Dictionary = baseline_record.duplicate(true)
+	bad_case["members"][baseline_victim.to_upper()] = bad_case["members"][baseline_victim].duplicate(true)
+	check(not bool(RecoveryState.decode_baseline(bad_case).get("ok", true)), "case-colliding baseline members are refused")
+	var bad_member_size: Dictionary = baseline_record.duplicate(true)
+	bad_member_size["members"][baseline_victim]["size"] = RecoveryState.MAX_BASELINE_BYTES + 1
+	check(not bool(RecoveryState.decode_baseline(bad_member_size).get("ok", true)), "an oversized baseline member is refused before allocation")
+
+	# External deletion: the artifact must not depend on the live members at all.
+	for name: String in DirAccess.get_files_at(folder):
+		if name.get_extension().to_lower() in ["bzn", "trn", "inf", "ter", "wat", "sky"]:
+			DirAccess.remove_absolute(folder.path_join(name))
+	check(not FileAccess.file_exists(map_path), "the external source is gone")
+	var after_delete := Document.new()
+	check(after_delete.open(recovery), after_delete.error)
+	check(after_delete.package.terrain.heights[center] == intended, "recovery after external deletion keeps the local edit")
+	check(after_delete.recovery_baseline == "embedded-baseline", "deletion recovery still uses the embedded baseline")
+	check(after_delete.recovery_state_fingerprint() == intended_state, "deletion recovery reproduces the state")
+	check(after_delete.package.missing_external_dependencies().is_empty(), "the recovered document still resolves its external companions")
+	var export_writer := Snapshots.new()
+	var export_after_delete := scratch.path_join("export-after-source-delete")
+	check(export_writer.export_native(after_delete, export_after_delete), "a recovered map exports with embedded editable bytes: " + export_writer.error)
+	check(FileAccess.file_exists(export_after_delete.path_join("braveliltoaster.bzn")), "the recovered export contains the native BZN")
+	var external_dependency := ""
+	for name: String in after_delete.package.files:
+		if not after_delete.package.has_embedded_member(name):
+			external_dependency = name
+			break
+	check(external_dependency != "", "the fixture has an external companion to test")
+	DirAccess.remove_absolute(folder.path_join(external_dependency))
+	var blocked_writer := Snapshots.new()
+	var blocked_export := scratch.path_join("export-after-external-delete")
+	check(not blocked_writer.export_native(after_delete, blocked_export), "an export refuses when a required external companion is gone")
+	check(String(blocked_writer.error).contains("external package member"), "the refusal names the missing external package member")
+
+	# Artifact relocation: a self-contained bundle must not depend on its folder.
+	var moved_folder := scratch.path_join("elsewhere")
+	DirAccess.make_dir_recursive_absolute(moved_folder)
+	var moved := moved_folder.path_join("recovery-moved.bzmag")
+	copy_file(recovery, moved)
+	var after_move := Document.new()
+	check(after_move.open(moved), after_move.error)
+	check(after_move.package.terrain.heights[center] == intended, "a relocated artifact still recovers the local edit")
+
+	# Corrupt baseline: one flipped member byte refuses the whole artifact.
+	var corrupt := moved_folder.path_join("recovery-corrupt.bzmag")
+	var corrupt_record: Dictionary = artifact_record.duplicate(true)
+	var member_names: Array = corrupt_record["baseline"]["members"].keys()
+	check(not member_names.is_empty(), "the artifact has baseline members")
+	var victim := String(member_names[0])
+	var victim_b64 := String(corrupt_record["baseline"]["members"][victim]["base64"])
+	corrupt_record["baseline"]["members"][victim]["base64"] = victim_b64.substr(0, max(0, victim_b64.length() - 4)) + "AAAA"
+	write_json(corrupt, corrupt_record)
+	var corrupt_doc := Document.new()
+	check(not corrupt_doc.open(corrupt), "a corrupt baseline refuses to open")
+	check(String(corrupt_doc.error).contains("corrupt"), "the refusal names the corrupt baseline")
+
+	# Tampered edit journal: the state fingerprint no longer matches.
+	var tampered := moved_folder.path_join("recovery-tampered.bzmag")
+	var tampered_record: Dictionary = artifact_record.duplicate(true)
+	var edit_keys: Array = tampered_record["edits"].keys()
+	check(not edit_keys.is_empty(), "the artifact has a non-empty edit journal")
+	tampered_record["edits"][String(edit_keys[0])] = float(tampered_record["edits"][String(edit_keys[0])]) + 21.0
+	write_json(tampered, tampered_record)
+	var tampered_doc := Document.new()
+	check(not tampered_doc.open(tampered), "a tampered edit journal refuses to open")
+	check(String(tampered_doc.error).contains("fingerprint"), "the refusal names the state fingerprint")
+
+	# Partial baseline: no embedded bytes, so the legacy observed-bytes contract
+	# applies and the artifact must say it is partial instead of claiming more.
+	var live_folder := scratch.path_join("live")
+	DirAccess.make_dir_recursive_absolute(live_folder)
+	for name: String in DirAccess.get_files_at(source_dir):
+		if name.get_extension().to_lower() in ["bzn", "trn", "inf", "ter"] and name.get_basename() == "braveliltoaster":
+			copy_file(source_dir.path_join(name), live_folder.path_join(name))
+	var live_map := live_folder.path_join("braveliltoaster.bzn")
+	var live_doc := Document.new()
+	check(live_doc.open(live_map), live_doc.error)
+	var live_center := 512 + 512 * live_doc.package.terrain.dimensions.x
+	var live_intended := live_doc.package.terrain.heights[live_center] + 2.0
+	live_doc.set_height(live_center, live_intended)
+	# The observed-bytes contract is only meaningful when the live source changed.
+	var live_bytes := FileAccess.get_file_as_bytes(live_map)
+	live_bytes.append(0x20)
+	var live_handle := FileAccess.open(live_map, FileAccess.WRITE)
+	live_handle.store_buffer(live_bytes)
+	live_handle.close()
+	var live_observed := live_doc.package.files.duplicate()
+	live_observed["braveliltoaster.bzn"] = FileAccess.get_sha256(live_map)
+	var partial_writer := Snapshots.new()
+	var partial_path := scratch.path_join("recovery-partial.bzmag")
+	check(partial_writer.save_recovery_snapshot(live_doc, partial_path, live_observed), "the partial fixture artifact is written: " + partial_writer.error)
+	var partial_record: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(partial_path))
+	# Strip the baseline and its classification the way an artifact from an older
+	# build would look: no baseline bytes and no declared outcome fields.
+	partial_record.erase("recoveryClassification")
+	partial_record.erase("recoveryReason")
+	partial_record.erase("recoveryDependencies")
+	partial_record.erase("baselineIdentity")
+	partial_record["baseline"] = {
+		"schema": "bzmag.recovery-baseline/1",
+		"complete": false,
+		"reason": "synthetic partial baseline",
+		"members": {},
+		"missing": ["braveliltoaster.ter"],
+		"excluded": [],
+	}
+	write_json(partial_path, partial_record)
+	var partial_classification := RecoveryState.classify_artifact(partial_record)
+	check(String(partial_classification.get("classification", "")) == RecoveryState.CLASSIFICATION_PARTIAL, "a partial baseline is classified PARTIAL")
+	check(not RecoveryState.guard_authorizes_discard(String(partial_classification.get("classification", ""))), "a PARTIAL artifact cannot establish the reload guard")
+	var partial_doc := Document.new()
+	check(partial_doc.open(partial_path), partial_doc.error)
+	check(partial_doc.recovery_baseline == "observed-fallback", "a partial artifact reports itself as an observed fallback")
+	check(partial_doc.package.terrain.heights[live_center] == live_intended, "the partial fallback still restores the edit")
+	# A second external modification must now refuse, because the fallback has no baseline.
+	var second_bytes := FileAccess.get_file_as_bytes(live_map)
+	second_bytes.append(0x20)
+	var second_handle := FileAccess.open(live_map, FileAccess.WRITE)
+	second_handle.store_buffer(second_bytes)
+	second_handle.close()
+	var stale_doc := Document.new()
+	check(not stale_doc.open(partial_path), "a partial artifact refuses a further external change")
+
 	print("FAILURES: ", failures)
 	quit(1 if failures > 0 else 0)

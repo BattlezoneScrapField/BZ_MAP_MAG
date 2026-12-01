@@ -6,6 +6,7 @@ const BznObjects := preload("res://formats/bzn_objects.gd")
 const Water := preload("res://formats/water_v5.gd")
 const SkyEnv := preload("res://formats/sky_env.gd")
 const Layouts := preload("res://formats/bzn_layouts.gd")
+const RecoveryState := preload("res://formats/recovery_state.gd")
 const MAX_MEMBER_BYTES := 128 * 1024 * 1024
 const MAP_EXTENSIONS := ["bzn", "ter", "trn", "inf", "wat", "sky", "des", "dds", "tga", "png", "lua", "dll", "odf", "aip"]
 
@@ -34,13 +35,30 @@ var sky_name := ""
 var sky_bytes := PackedByteArray()
 var sky_env: Dictionary = {}
 var path_codec := BznPaths.new()
+## Member bytes supplied by an embedded recovery baseline. Empty for a live load;
+## in that mode every member and its hash come from here and the folder is only
+## consulted for identity, never for content.
+var _baseline_members: Dictionary = {}
+var _baseline_mode := false
+## Single immutable byte observation per member for the current open. Hashing,
+## parsing and baseline capture all read this map instead of re-reading the
+## folder, so an external write cannot assemble a document from mixed
+## generations (for example a new BZN with an old TER).
+var _observed_members: Dictionary = {}
+## Original bytes of the editable members, captured when the package opened.
+## A recovery snapshot embeds these, never the folder's current bytes, so an
+## external modification cannot erase the baseline the local edits refer to.
+## Empty when the editable set exceeds the bounded recovery budget.
+var original_members: Dictionary = {}
+var original_members_reason := ""
 
 
 ## Authoritative package membership for a given map file. A member belongs to
 ## the package when it shares the map stem, is one of the supported extensions,
-## or is named by an INF companion reference. This is the single resolver used
-## by both MapPackage.open() and ExternalChange so watcher additions mean the
-## same thing the loader means.
+## or is named by an INF companion reference. This is the single resolver used by
+## ExternalChange so watcher additions mean the same thing the loader means.
+## A damaged package that lost a required member still reports the members it can
+## resolve; only an ambiguous (case-colliding) set refuses to resolve at all.
 static func package_members_for(path: String) -> Dictionary:
 	var members := {}
 	var folder := path.get_base_dir()
@@ -57,10 +75,18 @@ static func package_members_for(path: String) -> Dictionary:
 				return {}
 			roles[lower.get_extension()] = name
 		members[name] = true
-	if not roles.has("bzn") or not roles.has("trn") or not roles.has("inf"):
-		return {}
-	var inf_path := folder.path_join(String(roles["inf"]))
-	var settings_static: Dictionary = read_settings_static(FileAccess.get_file_as_string(inf_path))
+	var inf_path := folder.path_join(String(roles["inf"])) if roles.has("inf") else ""
+	var settings_static: Dictionary = {}
+	# Companion resolution needs the INF; a damaged package that lost it still
+	# reports the stem-resolved members above rather than no membership at all.
+	if roles.has("inf"):
+		# Bounded INF read: a huge or unreadable INF cannot make the watcher
+		# allocate without limit, and the stem-resolved members stay authoritative.
+		var inf_file := FileAccess.open(inf_path, FileAccess.READ)
+		if inf_file != null and inf_file.get_length() <= 1024 * 1024:
+			settings_static = read_settings_static(inf_file.get_as_text())
+		if inf_file != null:
+			inf_file.close()
 	var info_section: Dictionary = settings_static.get("description", {})
 	for key in ["maptga", "mapdesc", "maploadtga"]:
 		var asset: String = String(info_section.get(key, "")).strip_edges().trim_prefix('"').trim_suffix('"')
@@ -88,6 +114,10 @@ static func read_settings_static(content: String) -> Dictionary:
 
 func open(path: String) -> bool:
 	source_path = path
+	_baseline_members = {}
+	_baseline_mode = false
+	_observed_members = {}
+	files = {}
 	var folder := path.get_base_dir()
 	var stem := path.get_file().get_basename().to_lower()
 	var roles := {}
@@ -106,18 +136,97 @@ func open(path: String) -> bool:
 		var read := FileAccess.open(member, FileAccess.READ)
 		if read == null or read.get_length() > MAX_MEMBER_BYTES:
 			return fail("Could not read bounded package member " + name)
-		files[name] = read.get_sha256(member)
-		if files[name] == "":
+		var member_bytes := read.get_buffer(read.get_length())
+		read.close()
+		var digest := RecoveryState.sha256_bytes(member_bytes)
+		if digest.is_empty():
 			return fail("Could not hash " + name)
+		files[name] = digest
+		# Only members the parser or the recovery baseline needs are retained.
+		# Image and code companions contribute an identity hash, not a second
+		# full copy of the asset in memory.
+		if RecoveryState.EDIT_MEMBER_EXTENSIONS.has(extension):
+			_observed_members[name] = member_bytes
+	return _open_parsed(path, roles, true)
+
+
+## Opens the same package identity from an embedded recovery baseline instead of
+## the live folder. `members` maps member name -> PackedByteArray. Member hashes
+## are computed from those bytes, so the loaded state is the baseline state even
+## when the folder now holds different, fewer or no files.
+func open_members(path: String, members: Dictionary) -> bool:
+	source_path = path
+	_baseline_members = {}
+	_baseline_mode = true
+	_observed_members = {}
+	files = {}
+	var stem := path.get_file().get_basename().to_lower()
+	var roles := {}
+	for name: String in members:
+		var bytes: Variant = members[name]
+		if not bytes is PackedByteArray:
+			return fail("Invalid recovery baseline member " + name)
+		var member_bytes: PackedByteArray = bytes
+		if member_bytes.size() > MAX_MEMBER_BYTES:
+			return fail("Recovery baseline member is too large: " + name)
+		_baseline_members[name] = member_bytes
+		var digest := ""
+		var context := HashingContext.new()
+		context.start(HashingContext.HASH_SHA256)
+		context.update(member_bytes)
+		digest = context.finish().hex_encode()
+		if digest.is_empty():
+			return fail("Could not hash recovery baseline member " + name)
+		files[name] = digest
+		var lower := name.to_lower()
+		if lower.get_basename() == stem:
+			var extension := lower.get_extension()
+			if roles.has(extension):
+				return fail("Case-colliding recovery baseline members.")
+			roles[extension] = name
+	for role in ["bzn", "trn", "inf", "ter"]:
+		if not roles.has(role):
+			return fail("Recovery baseline is missing the same-stem ." + role + " member.")
+	return _open_parsed(path, roles, false)
+
+
+func _member_bytes(name: String) -> PackedByteArray:
+	if _baseline_mode:
+		return _baseline_members.get(name, PackedByteArray())
+	if _observed_members.has(name):
+		return _observed_members[name]
+	var path := source_path.get_base_dir().path_join(name)
+	if not FileAccess.file_exists(path):
+		return PackedByteArray()
+	return FileAccess.get_file_as_bytes(path)
+
+
+func _member_text(name: String) -> String:
+	if _baseline_mode:
+		var bytes: PackedByteArray = _baseline_members.get(name, PackedByteArray())
+		return bytes.get_string_from_utf8()
+	if _observed_members.has(name):
+		return (_observed_members[name] as PackedByteArray).get_string_from_utf8()
+	var path := source_path.get_base_dir().path_join(name)
+	if not FileAccess.file_exists(path):
+		return ""
+	return FileAccess.get_file_as_string(path)
+
+
+## Shared decode path. `disk_mode` keeps the historical behavior of adding INF
+## metadata companions found next to the map; a baseline load has no such
+## companions and must not adopt live bytes into its identity.
+func _open_parsed(path: String, roles: Dictionary, disk_mode: bool) -> bool:
+	var folder := path.get_base_dir()
+	var stem := path.get_file().get_basename().to_lower()
 	for role in ["bzn", "trn", "inf"]:
 		if not roles.has(role):
 			return fail("Missing same-stem ." + role)
 	bzn_name = roles["bzn"]
 	trn_name = roles["trn"]
-	var bzn_path := folder.path_join(bzn_name)
-	if not read_header(bzn_path):
+	var bzn_bytes := _member_bytes(bzn_name)
+	if not read_header_bytes(bzn_bytes):
 		return false
-	var bzn_bytes := FileAccess.get_file_as_bytes(bzn_path)
 	# The layout registry decides which save layouts this editor may decode.
 	# A matching version number alone never grants read or write capability.
 	var layout := Layouts.recognize(bzn_bytes)
@@ -134,22 +243,28 @@ func open(path: String) -> bool:
 			object_insert_offset = object_reader.insert_offset
 			mission_dll = object_reader.mission_dll
 	for role in ["trn", "inf"]:
-		metadata[role] = read_settings(FileAccess.get_file_as_string(folder.path_join(roles[role])))
+		metadata[role] = read_settings(_member_text(roles[role]))
 	var info: Dictionary = metadata["inf"].get("description", {})
-	for key in ["maptga", "mapdesc", "maploadtga"]:
-		var asset: String = info.get(key, "").strip_edges().trim_prefix('"').trim_suffix('"')
-		if asset == "" or asset.get_file() != asset or ":" in asset or asset in [".", ".."]:
-			continue
-		# These three INF fields may name local companions with a different stem.
-		for name in DirAccess.get_files_at(folder):
-			if name.nocasecmp_to(asset) == 0 and not files.has(name):
-				var local := folder.path_join(name)
-				var input := FileAccess.open(local, FileAccess.READ)
-				if input == null or input.get_length() > MAX_MEMBER_BYTES:
-					return fail("Could not read metadata companion " + name)
-				files[name] = FileAccess.get_sha256(local)
-				if files[name] == "":
-					return fail("Could not hash " + name)
+	if disk_mode:
+		for key in ["maptga", "mapdesc", "maploadtga"]:
+			var asset: String = info.get(key, "").strip_edges().trim_prefix('"').trim_suffix('"')
+			if asset == "" or asset.get_file() != asset or ":" in asset or asset in [".", ".."]:
+				continue
+			# These three INF fields may name local companions with a different stem.
+			for name in DirAccess.get_files_at(folder):
+				if name.nocasecmp_to(asset) == 0 and not files.has(name):
+					var local := folder.path_join(name)
+					var input := FileAccess.open(local, FileAccess.READ)
+					if input == null or input.get_length() > MAX_MEMBER_BYTES:
+						return fail("Could not read metadata companion " + name)
+					var companion_bytes := input.get_buffer(input.get_length())
+					input.close()
+					var companion_digest := RecoveryState.sha256_bytes(companion_bytes)
+					if companion_digest.is_empty():
+						return fail("Could not hash " + name)
+					files[name] = companion_digest
+					if RecoveryState.EDIT_MEMBER_EXTENSIONS.has(name.get_extension().to_lower()):
+						_observed_members[name] = companion_bytes
 	mission_name = info.get("missionname", stem).strip_edges().trim_prefix('"').trim_suffix('"')
 	var value: String = metadata["trn"].get("size", {}).get("heightgranularity", "0.1")
 	if not value.is_valid_float() or not is_finite(value.to_float()) or value.to_float() < 0.00001:
@@ -159,30 +274,61 @@ func open(path: String) -> bool:
 		return fail("No TER companion. Use New Map with a matching flat TER.")
 	terrain_name = roles["ter"]
 	terrain = Terrain.new()
-	var bytes := FileAccess.get_file_as_bytes(folder.path_join(terrain_name))
+	var bytes := _member_bytes(terrain_name)
 	if not terrain.decode(bytes):
 		return fail(terrain.error)
 	if roles.has("wat"):
 		var preview := Water.new()
-		var water_path := folder.path_join(roles["wat"])
-		water_bytes = FileAccess.get_file_as_bytes(water_path)
+		water_bytes = _member_bytes(roles["wat"])
 		if not preview.decode(water_bytes, terrain):
 			return fail("Invalid WATR companion: " + preview.error)
 		water = preview
 		water_name = roles["wat"]
 	if roles.has("sky"):
-		var sky_path := folder.path_join(roles["sky"])
 		sky_name = roles["sky"]
-		sky_bytes = FileAccess.get_file_as_bytes(sky_path)
+		sky_bytes = _member_bytes(sky_name)
 		sky_env = SkyEnv.decode_sky(sky_bytes)
+	_capture_original_members()
+	# The single-read observation has served hashing, parsing and baseline
+	# capture. Keep only the bounded editable baseline; later export/source
+	# checks read the live folder under an explicit identity check.
+	_observed_members.clear()
 	return true
 
 
+## Snapshot the editable member bytes while the disk state still matches the
+## identity this package recorded. Bounded, and all-or-nothing: a partial set
+## could not reconstruct a package, so it is dropped and the reason is kept.
+func _capture_original_members() -> void:
+	original_members = {}
+	original_members_reason = ""
+	var captured := {}
+	var total := 0
+	for name: String in files:
+		if not RecoveryState.EDIT_MEMBER_EXTENSIONS.has(name.get_extension().to_lower()):
+			continue
+		var bytes := _member_bytes(name)
+		if bytes.is_empty():
+			original_members_reason = "The editable member " + name + " could not be read."
+			return
+		total += bytes.size()
+		if total > RecoveryState.MAX_BASELINE_BYTES:
+			original_members_reason = "The editable baseline exceeds the %d-byte recovery budget." % RecoveryState.MAX_BASELINE_BYTES
+			return
+		captured[name] = bytes
+	original_members = captured
+
+
 func read_header(path: String) -> bool:
-	var input := FileAccess.open(path, FileAccess.READ)
-	if input == null:
+	if not FileAccess.file_exists(path):
 		return fail("Unable to read BZN header.")
-	var header := input.get_buffer(256).get_string_from_ascii()
+	return read_header_bytes(FileAccess.get_file_as_bytes(path))
+
+
+func read_header_bytes(bzn_bytes: PackedByteArray) -> bool:
+	if bzn_bytes.is_empty():
+		return fail("Unable to read BZN header.")
+	var header := bzn_bytes.slice(0, min(256, bzn_bytes.size())).get_string_from_ascii()
 	var pattern := RegEx.new()
 	pattern.compile("(?i)^version[ \\t]+\\[1\\][ \\t]*=[ \\t]*\\r?\\n[ \\t]*([0-9]+)[ \\t]*\\r?\\n")
 	var result := pattern.search(header)
@@ -208,9 +354,38 @@ func read_settings(content: String) -> Dictionary:
 
 func check_sources() -> bool:
 	for name: String in files:
+		# An embedded recovery baseline is the authoritative identity for the
+		# members it carries. Only the deliberately external companions are still
+		# checked against the live folder, so a recovered document does not
+		# pretend the deleted original folder is present.
+		if _baseline_mode and _baseline_members.has(name):
+			continue
 		if files[name] != FileAccess.get_sha256(source_path.get_base_dir().path_join(name)):
 			return fail("Source changed or disappeared: " + name)
 	return true
+
+
+func has_embedded_member(name: String) -> bool:
+	return _baseline_mode and _baseline_members.has(name)
+
+
+func member_bytes(name: String) -> PackedByteArray:
+	return _member_bytes(name)
+
+
+## Package members that a recovered document still expects from the live folder.
+## A missing or modified member is a named dependency rather than a generic save
+## failure, so export can state exactly what the recovery cannot reach.
+func missing_external_dependencies() -> PackedStringArray:
+	var missing: PackedStringArray = []
+	if not _baseline_mode:
+		return missing
+	for name: String in files:
+		if _baseline_members.has(name):
+			continue
+		if files[name] != FileAccess.get_sha256(source_path.get_base_dir().path_join(name)):
+			missing.append(name)
+	return missing
 
 
 func fail(message: String) -> bool:

@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Package := preload("res://formats/map_package.gd")
+const RecoveryState := preload("res://formats/recovery_state.gd")
 const Graph := preload("res://nodes/height_graph.gd")
 const PathCodec := preload("res://formats/bzn_paths.gd")
 const BznObjects := preload("res://formats/bzn_objects.gd")
@@ -178,6 +179,18 @@ var _grayscale_restore_materials: Dictionary = {}
 var _grayscale_restore_color := false
 var _grayscale_restore_sculpt := false
 var edit_revision := 0
+## Recovery provenance for the currently open document. Empty means this is an
+## ordinary project/native load. `embedded-baseline` means the pre-conflict bytes
+## came from the artifact itself; `observed-fallback` means the legacy path had to
+## read the live source because the artifact carried no complete baseline.
+var recovery_baseline := ""
+var recovery_edit_generation := 0
+## Explicit outcome of the recovery artifact that produced this document. An
+## artifact can be PARTIAL while still opening through the observed-bytes path;
+## that must never be mistaken for a complete independent recovery.
+var recovery_classification := ""
+var recovery_reason := ""
+var recovery_dependencies: Array = []
 var error := ""
 
 ## Editor-side editing constraint, never serialized into native TER or BZMAG.
@@ -332,6 +345,11 @@ func open(path: String) -> bool:
 		source = saved["source"]
 		if not source.is_absolute_path() or source.get_extension().to_lower() != "bzn":
 			return fail("Project source must be an absolute BZN path.")
+	recovery_baseline = ""
+	recovery_edit_generation = 0
+	recovery_classification = ""
+	recovery_reason = ""
+	recovery_dependencies = []
 	native_path_ids.clear()
 	asset_profile = ""
 	engine_profile = "bzcc-2.0.185"
@@ -403,8 +421,56 @@ func open(path: String) -> bool:
 	_sculpt_opacity_preview_value = NAN
 	_sculpt_opacity_restore_preview = false
 	package = Package.new()
-	if not package.open(source):
-		return fail(package.error)
+	var recovery_load := ""
+	var recovery_classification_now := RecoveryState.CLASSIFICATION_NOT_RECOVERY
+	var recovery_reason_now := ""
+	var recovery_dependencies_now: Array = []
+	if not saved.is_empty() and bool(saved.get("recovery", false)):
+		# A recovery snapshot may carry the immutable original bytes the edits
+		# were made against. Loading those (never the live folder) is the only
+		# way indexed object/path edits cannot land on a different identity after
+		# an external replacement, deletion or reordering.
+		var baseline: Variant = saved.get("baseline", null)
+		if baseline is Dictionary and bool((baseline as Dictionary).get("complete", false)):
+			var decoded := RecoveryState.decode_baseline(baseline)
+			if not bool(decoded.get("ok", false)):
+				return fail(String(decoded.get("error", "Recovery baseline is unusable.")))
+			var baseline_classification := RecoveryState.classify_baseline(baseline)
+			recovery_classification_now = String(baseline_classification.get("classification", RecoveryState.CLASSIFICATION_FAILED))
+			if recovery_classification_now == RecoveryState.CLASSIFICATION_FAILED:
+				return fail(String(baseline_classification.get("reason", "Recovery baseline is unusable.")))
+			var declared_baseline_identity := String(saved.get("baselineIdentity", ""))
+			if not declared_baseline_identity.is_empty():
+				var identity_original: Variant = saved.get("originalFiles", null)
+				if not identity_original is Dictionary or RecoveryState.baseline_identity(identity_original as Dictionary, baseline as Dictionary) != declared_baseline_identity:
+					return fail("Recovery baseline identity does not match its contents.")
+			recovery_reason_now = String(baseline_classification.get("reason", ""))
+			recovery_dependencies_now = Array(baseline_classification.get("dependencies", []))
+			var members: Dictionary = decoded.get("members", {})
+			if not package.open_members(source, members):
+				return fail(package.error)
+			var original: Variant = saved.get("originalFiles", {})
+			if original is Dictionary and not (original as Dictionary).is_empty():
+				for name: String in package.files:
+					if (original as Dictionary).has(name) and String((original as Dictionary)[name]) != String(package.files[name]):
+						return fail("Recovery baseline disagrees with the recorded original member " + name + ".")
+				# Members the baseline deliberately does not embed (image and code
+				# companions) keep their recorded identity so an ordinary save still
+				# notices a later external change to them.
+				for name: String in original:
+					if not package.files.has(name):
+						package.files[name] = String((original as Dictionary)[name])
+			recovery_load = "embedded-baseline"
+		else:
+			if not package.open(source):
+				return fail(package.error)
+			recovery_load = "observed-fallback"
+			var baseline_state := RecoveryState.classify_baseline(baseline)
+			recovery_classification_now = RecoveryState.CLASSIFICATION_PARTIAL
+			recovery_reason_now = String(baseline_state.get("reason", "Recovery baseline is missing or partial."))
+	else:
+		if not package.open(source):
+			return fail(package.error)
 	var terrain := package.terrain
 	base_heights = terrain.heights.duplicate()
 	object_groups.clear()
@@ -425,11 +491,12 @@ func open(path: String) -> bool:
 	if not saved.is_empty():
 		if bool(saved.get("recovery", false)):
 			# A recovery snapshot deliberately records an externally changed source.
-			# Validate against the observed bytes so the editor can reopen local
-			# edits; original identities remain recorded in originalFiles.
-			var observed: Dictionary = saved.get("observedFiles", {})
-			if observed.is_empty() or observed != package.files:
-				return fail("Recovery snapshot does not match the current external source.")
+			# An embedded baseline is self-contained; the legacy fallback opens the
+			# live source and therefore still has to match the observed bytes.
+			if recovery_load == "observed-fallback":
+				var observed: Dictionary = saved.get("observedFiles", {})
+				if observed.is_empty() or observed != package.files:
+					return fail("Recovery snapshot does not match the current external source and carries no complete baseline.")
 		elif saved["files"] != package.files:
 			return fail("Project source revisions differ from the saved project.")
 		var saved_profile: Variant = saved.get("assetProfile", "")
@@ -583,12 +650,34 @@ func open(path: String) -> bool:
 						var slot := ks.to_int()
 						if slot >= 0 and slot < 16:
 							tile_texture_edits[slot] = String((raw_tt as Dictionary)[k_v]).strip_edges()
-	if not package.check_sources():
+	if bool(saved.get("recovery", false)):
+		var declared_classification := String(saved.get("recoveryClassification", ""))
+		if not declared_classification.is_empty() and declared_classification != recovery_classification_now:
+			return fail("Recovery snapshot classification disagrees with its baseline.")
+		recovery_baseline = recovery_load
+		recovery_edit_generation = int(saved.get("editGeneration", 0))
+		recovery_classification = recovery_classification_now
+		recovery_reason = recovery_reason_now
+		recovery_dependencies = recovery_dependencies_now
+		# A authored recovery artifact proves its own completeness: the fingerprint
+		# it records must match its contents AND the state this load reproduced.
+		# A legacy artifact without a fingerprint keeps the historical validation.
+		var declared_fingerprint := String(saved.get("stateFingerprint", ""))
+		if not declared_fingerprint.is_empty():
+			if RecoveryState.fingerprint(saved) != declared_fingerprint:
+				return fail("Recovery snapshot is corrupt: its state fingerprint does not match its contents.")
+			if RecoveryState.document_fingerprint(self) != declared_fingerprint:
+				return fail("Recovery snapshot does not reproduce the saved editor state.")
+	elif not package.check_sources():
 		return fail(package.error)
 	ensure_layer_uids()
 	layer_stack_revision += 1
 	edit_revision += 1
 	return true
+
+
+func recovery_state_fingerprint() -> String:
+	return RecoveryState.document_fingerprint(self)
 
 
 const SOUND_POINT_ODF := "vrv_sndpoint"

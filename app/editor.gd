@@ -30,6 +30,7 @@ const EnvironmentStudio := preload("res://tools/environment_studio.gd")
 const SoundEditor := preload("res://tools/sound_editor.gd")
 const AutoSaveStore := preload("res://core/autosave_store.gd")
 const ExternalChange := preload("res://core/external_change.gd")
+const RecoveryState := preload("res://formats/recovery_state.gd")
 const WorkspaceState := preload("res://ui/workspace_state.gd")
 const DockLayout := preload("res://ui/dock_layout.gd")
 const DockDropOverlay := preload("res://ui/dock_drop_overlay.gd")
@@ -206,6 +207,11 @@ var map_watch := ExternalChange.new()
 var external_change_state := ExternalChange.STATE_UNCHANGED
 var external_change_report: Dictionary = {}
 var external_change_announced := ""
+## Identity of the last recovery artifact that provably holds the current edited
+## state. Reload From Disk may only discard unsaved edits while this guard still
+## matches: same artifact bytes, same local edit generation, same state
+## fingerprint. Anything newer must be preserved before replacement.
+var recovery_guard: Dictionary = {}
 var conflict_badge := Label.new()
 var autosave_picker := FileDialog.new()
 var autosave_root_field := LineEdit.new()
@@ -262,6 +268,7 @@ var playtest_run_dir := ""
 var settings_path := SETTINGS
 var playtest_root := ""
 var pending_path := ""
+var pending_discard_reload := false
 
 # Unsaved-change tracking
 var saved_edits := {}
@@ -584,6 +591,7 @@ func _build_top_bar(parent: Control) -> void:
 		["New Map…", open_new_map_wizard],
 		["Save Project… (Ctrl+S)", request_save],
 		["Reload From Disk (external changes)", reload_from_disk],
+		["Discard Unsaved and Reload…", request_discard_reload],
 		["Recover Autosave…", recover_autosaves],
 		["Export Native…", request_export],
 		["---", Callable()],
@@ -1470,6 +1478,10 @@ func _build_allowed_dialogs() -> void:
 	confirmation.dialog_text = "Open another map and discard unsaved edits?"
 	add_child(confirmation)
 	confirmation.confirmed.connect(func():
+		if pending_discard_reload:
+			pending_discard_reload = false
+			_reload_from_disk(true)
+			return
 		var target := pending_path
 		var draft := recovered_draft
 		var draft_slot := recovered_draft_slot
@@ -1483,7 +1495,10 @@ func _build_allowed_dialogs() -> void:
 	)
 	# Cancelling the switch must leave no armed target behind, and the live edit
 	# stays exactly as it was: nothing was torn down before this answer arrived.
-	confirmation.canceled.connect(func(): pending_path = "")
+	confirmation.canceled.connect(func():
+		pending_path = ""
+		pending_discard_reload = false
+	)
 
 	close_confirm_dialog.title = "Unsaved Changes"
 	close_confirm_dialog.dialog_text = "You have unsaved changes. Save project before exiting?"
@@ -3247,6 +3262,9 @@ func remember_saved_changes() -> void:
 	saved_water_heights = document.water_heights.duplicate()
 	saved_mission_dll = document.effective_mission_dll()
 	saved_environment_edits = document.environment_edits.duplicate(true)
+	# Committed state is on disk again; an older recovery artifact no longer
+	# guards anything, so a later conflict must capture a fresh one.
+	recovery_guard = {}
 
 
 func _terminate(code: int = 0) -> void:
@@ -3433,6 +3451,7 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	external_change_state = ExternalChange.STATE_UNCHANGED
 	external_change_report = {}
 	external_change_announced = ""
+	recovery_guard = {}
 	conflict_badge.text = ""
 	asset_profile_path.text = document.asset_profile
 	asset_profile_path.editable = true
@@ -3516,6 +3535,8 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 		var reasons: Array = open_compat.get("refusalReasons", [])
 		if not reasons.is_empty():
 			open_note = " [%s: %s]" % [String(open_compat["validationStatus"]), String(reasons[0])]
+	if not document.recovery_classification.is_empty():
+		report("Recovery state: %s (%s)" % [document.recovery_classification, document.recovery_reason])
 	report("Opened %s [%s / %s]%s" % [document.package.source_path.get_file(), document.mod_profile, document.mission_profile, open_note])
 	add_favorite(document.package.source_path.get_base_dir())
 	return true
@@ -4005,7 +4026,24 @@ func save_project(path: String) -> void:
 				recovery_path = fallback
 				saved_recovery = true
 		if saved_recovery:
-			report("Save refused: external changes on disk (%s). Local edits preserved in %s. Reload from disk to take the disk version, then reopen this recovery snapshot to restore your work." % ["; ".join(Array(map_watch.describe(verification))), recovery_path])
+			var recovery_classification := String(writer_recovery.recovery_classification)
+			var complete := RecoveryState.guard_authorizes_discard(recovery_classification)
+			if complete:
+				recovery_guard = {
+					"path": recovery_path,
+					"sha256": FileAccess.get_sha256(recovery_path),
+					"fingerprint": document.recovery_state_fingerprint(),
+					"generation": document.edit_revision,
+					"classification": recovery_classification,
+					"dependencies": writer_recovery.recovery_dependencies.duplicate(),
+				}
+				report("Save refused: external changes on disk (%s). Local edits preserved in %s as a %s recovery. Reload from disk to take the disk version, then reopen this recovery snapshot to restore your work." % ["; ".join(Array(map_watch.describe(verification))), recovery_path, recovery_classification])
+			else:
+				# A partial artifact preserves the bytes but cannot reproduce the
+				# editable document without the live source. It must never authorize
+				# discarding the only complete local state.
+				recovery_guard = {}
+				report("Save refused: external changes on disk (%s). Local edits preserved in %s as a %s recovery (%s). Reload From Disk will not discard the open document until a complete baseline is available." % ["; ".join(Array(map_watch.describe(verification))), recovery_path, recovery_classification, String(writer_recovery.recovery_reason)])
 		else:
 			report("Save refused: external changes on disk (%s). Recovery snapshot failed: %s" % ["; ".join(Array(map_watch.describe(verification))), writer_recovery.error])
 		return
@@ -4214,20 +4252,60 @@ func poll_external_change() -> void:
 	external_change_announced = signature
 	var conflict := has_unsaved_changes()
 	if conflict:
-		report("External changes detected (%s). Your unsaved edits are untouched; use File > Reload From Disk to discard them, or save your work first." % summary)
+		report("External changes detected (%s). Your unsaved edits are untouched; a refused save preserves them in a recovery snapshot, and Reload From Disk only discards them once that snapshot of the same state exists." % summary)
 	else:
 		report("External changes detected (%s). Use File > Reload From Disk to load the version on disk." % summary)
 
 
 ## Reloads the open package from disk. Non-destructive by contract: it refuses to
-## throw away unsaved work without an explicit confirmation, and never runs while
-## a gesture is in flight.
+## throw away unsaved work unless that exact state is provably preserved in a
+## verified complete recovery artifact, and it never runs while a gesture is in
+## flight. The separate explicit-discard action is the only bypass.
 func reload_from_disk() -> void:
+	_reload_from_disk(false)
+
+
+func request_discard_reload() -> void:
 	if document == null:
 		return
-	if has_pending_edit_context():
-		report("Reload from disk refused: finish the active edit or save your changes first.")
+	if not has_unsaved_changes():
+		_reload_from_disk(true)
 		return
+	if document.has_active_edit_gesture() or paint_view != null or object_tool.drag_view != null or path_drag_view != null:
+		report("Discard and reload refused: finish the active edit or preview first.")
+		return
+	pending_discard_reload = true
+	confirmation.title = "Discard unsaved changes"
+	confirmation.dialog_text = "Discard every unsaved edit and reload the version on disk? This cannot be undone. Capture a recovery snapshot first if the local work matters."
+	confirmation.popup_centered()
+
+
+func _reload_from_disk(force_discard: bool) -> void:
+	if document == null:
+		return
+	if document.has_active_edit_gesture() or paint_view != null or object_tool.drag_view != null or path_drag_view != null:
+		report("Reload from disk refused: finish the active edit or preview first.")
+		return
+	if has_unsaved_changes() and not force_discard:
+		var preserved := false
+		var guard_path := String(recovery_guard.get("path", ""))
+		var guard_classification := String(recovery_guard.get("classification", ""))
+		if not recovery_guard.is_empty() and guard_path != "" \
+			and int(recovery_guard.get("generation", -1)) == document.edit_revision \
+			and String(recovery_guard.get("fingerprint", "")) == document.recovery_state_fingerprint() \
+			and RecoveryState.guard_authorizes_discard(guard_classification) \
+			and FileAccess.file_exists(guard_path) \
+			and FileAccess.get_sha256(guard_path) == String(recovery_guard.get("sha256", "")):
+			var verified_guard := _verify_recovery_guard(guard_path, String(recovery_guard.get("fingerprint", "")), int(recovery_guard.get("generation", -1)))
+			preserved = bool(verified_guard.get("ok", false))
+			if preserved:
+				guard_classification = String(verified_guard.get("classification", guard_classification))
+		if not preserved:
+			report("Reload from disk refused: unsaved changes would be discarded. A complete recovery of the current state (not a partial fallback) is required first.")
+			return
+		report("Unsaved work is preserved in %s as a %s recovery; reloading the disk version." % [guard_path, guard_classification])
+	elif has_unsaved_changes():
+		report("Discarding unsaved edits by explicit request; no recovery guard is being used.")
 	var path := document.package.source_path
 	# Reload is the explicit "take disk bytes" route, so a detected external
 	# change is the reason to proceed, never a reason to refuse.
@@ -4235,6 +4313,33 @@ func reload_from_disk() -> void:
 		return
 	external_change_announced = ""
 	report("Reloaded %s from disk." % path.get_file())
+
+
+## Re-reads the guard artifact instead of trusting the in-memory guard record.
+## The file must still be the same edited state, for the same source, and its
+## embedded baseline must decode with a complete classification. A partial
+## artifact can preserve bytes but never authorizes discarding the open document.
+func _verify_recovery_guard(guard_path: String, expected_fingerprint: String, expected_generation: int) -> Dictionary:
+	var input := FileAccess.open(guard_path, FileAccess.READ)
+	if input == null or input.get_length() > 64 * 1024 * 1024:
+		return {"ok": false, "reason": "The recovery artifact could not be read."}
+	var parsed: Variant = JSON.parse_string(input.get_as_text())
+	if not parsed is Dictionary:
+		return {"ok": false, "reason": "The recovery artifact is not valid JSON."}
+	var record: Dictionary = parsed
+	if not bool(record.get("recovery", false)):
+		return {"ok": false, "reason": "The artifact is not a recovery snapshot."}
+	if document == null or String(record.get("source", "")) != document.package.source_path:
+		return {"ok": false, "reason": "The recovery artifact belongs to a different source."}
+	if String(record.get("stateFingerprint", "")) != expected_fingerprint:
+		return {"ok": false, "reason": "The recovery artifact records a different editor state."}
+	if int(record.get("editGeneration", -1)) != expected_generation:
+		return {"ok": false, "reason": "The recovery artifact belongs to a different edit generation."}
+	var classification := RecoveryState.classify_artifact(record)
+	var kind := String(classification.get("classification", RecoveryState.CLASSIFICATION_FAILED))
+	if not RecoveryState.guard_authorizes_discard(kind):
+		return {"ok": false, "reason": String(classification.get("reason", "The recovery artifact is incomplete."))}
+	return {"ok": true, "classification": kind, "reason": String(classification.get("reason", "")), "dependencies": classification.get("dependencies", [])}
 
 
 func poll_objects() -> void:
