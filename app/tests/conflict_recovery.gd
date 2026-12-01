@@ -12,6 +12,7 @@ const Document := preload("res://core/map_document.gd")
 const Snapshots := preload("res://bridge/snapshots.gd")
 const Watch := preload("res://core/external_change.gd")
 const RecoveryState := preload("res://formats/recovery_state.gd")
+const Graph := preload("res://nodes/height_graph.gd")
 
 var failures := 0
 
@@ -133,6 +134,42 @@ func _initialize() -> void:
 	var bad_member_size: Dictionary = baseline_record.duplicate(true)
 	bad_member_size["members"][baseline_victim]["size"] = RecoveryState.MAX_BASELINE_BYTES + 1
 	check(not bool(RecoveryState.decode_baseline(bad_member_size).get("ok", true)), "an oversized baseline member is refused before allocation")
+
+	# An uncommitted Node Graph draft is part of the editor state: saving without
+	# it would authorize a reload that silently drops the user's graph work.
+	var draft_layer := Graph.layer()
+	draft_layer["seed"] = 424242.0
+	var studio_draft := {
+		"revision": 4,
+		"working": [draft_layer],
+		"workingUids": [77],
+		"baseLayers": doc.layers.duplicate(true),
+		"baseUids": doc.layer_uids.duplicate(),
+		"baseLayerRevision": doc.layer_stack_revision,
+		"selected": 0,
+	}
+	var draft_state := doc.recovery_state_fingerprint(studio_draft)
+	check(draft_state != intended_state, "a draft-only editor state has a different fingerprint")
+	var draft_recovery := folder.path_join("recovery-draft.bzmag")
+	check(writer.save_recovery_snapshot(doc, draft_recovery, current_files, studio_draft), "a draft-bearing recovery snapshot is written: " + writer.error)
+	var draft_read := Document.new()
+	check(draft_read.open(draft_recovery), draft_read.error)
+	check(not draft_read.recovered_studio_draft.is_empty(), "the reopened artifact exposes the embedded studio draft")
+	check(int(draft_read.recovered_studio_draft.get("revision", 0)) == 4, "the embedded draft keeps its revision")
+	var draft_working: Array = Array(draft_read.recovered_studio_draft.get("working", []))
+	check(draft_working.size() == 1 and is_equal_approx(float(draft_working[0].get("seed", 0.0)), 424242.0), "the embedded draft keeps its graph parameters")
+	check(draft_read.recovery_state_fingerprint(draft_read.recovered_studio_draft) == draft_state, "the reopened artifact reproduces the complete editor state")
+	var draft_tampered_record: Variant = JSON.parse_string(FileAccess.get_file_as_string(draft_recovery))
+	check(draft_tampered_record is Dictionary, "the draft artifact parses for tamper injection")
+	var draft_tampered: Dictionary = (draft_tampered_record as Dictionary).duplicate(true)
+	var draft_tampered_working: Array = Array(draft_tampered["studioDraft"]["working"])
+	draft_tampered_working[0]["seed"] = 99999.0
+	draft_tampered["studioDraft"]["working"] = draft_tampered_working
+	var draft_tampered_path := folder.path_join("recovery-draft-tampered.bzmag")
+	write_json(draft_tampered_path, draft_tampered)
+	var draft_tampered_read := Document.new()
+	check(not draft_tampered_read.open(draft_tampered_path), "a tampered studio draft is refused")
+	check(draft_tampered_read.error.contains("fingerprint") or draft_tampered_read.error.contains("editor state"), "the refusal names the fingerprint mismatch: " + draft_tampered_read.error)
 
 	# External deletion: the artifact must not depend on the live members at all.
 	for name: String in DirAccess.get_files_at(folder):

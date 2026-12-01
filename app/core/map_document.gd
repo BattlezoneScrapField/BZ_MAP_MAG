@@ -191,6 +191,10 @@ var recovery_edit_generation := 0
 var recovery_classification := ""
 var recovery_reason := ""
 var recovery_dependencies: Array = []
+## The uncommitted Node Graph draft a recovery artifact captured, in the same
+## shape the autosave sidecar uses. Empty for an ordinary or draft-free load.
+## The editor offers it as a draft and never commits it automatically.
+var recovered_studio_draft: Dictionary = {}
 var error := ""
 
 ## Editor-side editing constraint, never serialized into native TER or BZMAG.
@@ -350,6 +354,7 @@ func open(path: String) -> bool:
 	recovery_classification = ""
 	recovery_reason = ""
 	recovery_dependencies = []
+	recovered_studio_draft = {}
 	native_path_ids.clear()
 	asset_profile = ""
 	engine_profile = "bzcc-2.0.185"
@@ -662,12 +667,21 @@ func open(path: String) -> bool:
 		# A authored recovery artifact proves its own completeness: the fingerprint
 		# it records must match its contents AND the state this load reproduced.
 		# A legacy artifact without a fingerprint keeps the historical validation.
+		var saved_studio_draft: Dictionary = {}
+		var draft_value: Variant = saved.get("studioDraft", null)
+		if draft_value is Dictionary:
+			saved_studio_draft = (draft_value as Dictionary).duplicate(true)
+		elif draft_value != null:
+			return fail("Recovery snapshot studio draft is malformed.")
 		var declared_fingerprint := String(saved.get("stateFingerprint", ""))
 		if not declared_fingerprint.is_empty():
 			if RecoveryState.fingerprint(saved) != declared_fingerprint:
 				return fail("Recovery snapshot is corrupt: its state fingerprint does not match its contents.")
-			if RecoveryState.document_fingerprint(self) != declared_fingerprint:
+			if RecoveryState.document_fingerprint(self, saved_studio_draft) != declared_fingerprint:
 				return fail("Recovery snapshot does not reproduce the saved editor state.")
+			# The draft travels only inside a fingerprint-verified artifact; a
+			# legacy artifact without one is never trusted to carry user state.
+			recovered_studio_draft = saved_studio_draft
 	elif not package.check_sources():
 		return fail(package.error)
 	ensure_layer_uids()
@@ -676,8 +690,8 @@ func open(path: String) -> bool:
 	return true
 
 
-func recovery_state_fingerprint() -> String:
-	return RecoveryState.document_fingerprint(self)
+func recovery_state_fingerprint(studio_draft: Dictionary = {}) -> String:
+	return RecoveryState.document_fingerprint(self, studio_draft)
 
 
 const SOUND_POINT_ODF := "vrv_sndpoint"

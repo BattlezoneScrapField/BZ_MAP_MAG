@@ -61,7 +61,9 @@ static func basis_array(basis: Basis) -> Array:
 
 ## The complete supported editor state, in the exact shape both the snapshot
 ## writer and MapDocument.open() use. Mutates only layer identity bookkeeping.
-static func state_record(document: Object) -> Dictionary:
+## `studio_draft` is the uncommitted Node Graph draft when one exists; it is part
+## of the fingerprint so a draft-only change is a distinct editor state.
+static func state_record(document: Object, studio_draft: Dictionary = {}) -> Dictionary:
 	var edits := {}
 	for index: int in document.edits:
 		edits[str(index)] = document.edits[index]
@@ -146,6 +148,8 @@ static func state_record(document: Object) -> Dictionary:
 		record["colorEdits"] = indexed_record(terrain.color_edits)
 	if not terrain.tile_edits.is_empty():
 		record["tileEdits"] = indexed_record(terrain.tile_edits)
+	if not studio_draft.is_empty():
+		record["studioDraft"] = studio_draft.duplicate(true)
 	return record
 
 
@@ -164,9 +168,10 @@ static func fingerprint(record: Dictionary) -> String:
 
 
 ## Fingerprint of the live document's edited state. It must equal the
-## `stateFingerprint` a recovery artifact recorded for the same state.
-static func document_fingerprint(document: Object) -> String:
-	return fingerprint(state_record(document))
+## `stateFingerprint` a recovery artifact recorded for the same state. An
+## uncommitted Node Graph draft makes the editor state larger than the document.
+static func document_fingerprint(document: Object, studio_draft: Dictionary = {}) -> String:
+	return fingerprint(state_record(document, studio_draft))
 
 
 ## Embeds the captured original member bytes. `declared` is the package's

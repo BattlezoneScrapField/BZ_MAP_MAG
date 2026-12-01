@@ -269,6 +269,9 @@ var settings_path := SETTINGS
 var playtest_root := ""
 var pending_path := ""
 var pending_discard_reload := false
+## Document the discard confirmation was armed for. The confirmation dialog is
+## shared, so the answer must be matched against the exact document that asked.
+var pending_discard_document_id := -1
 
 # Unsaved-change tracking
 var saved_edits := {}
@@ -1479,10 +1482,20 @@ func _build_allowed_dialogs() -> void:
 	add_child(confirmation)
 	confirmation.confirmed.connect(func():
 		if pending_discard_reload:
+			var armed_document := pending_discard_document_id
 			pending_discard_reload = false
+			pending_discard_document_id = -1
+			# The answer belongs to the document that asked. If the open document
+			# changed while the dialog was visible, confirming must not force a
+			# reload over the new document's unsaved work.
+			if document == null or document.document_id != armed_document:
+				report("Discard and reload cancelled: the open document changed while the confirmation was pending.")
+				return
 			_reload_from_disk(true)
 			return
 		var target := pending_path
+		if target.is_empty():
+			return
 		var draft := recovered_draft
 		var draft_slot := recovered_draft_slot
 		pending_path = ""
@@ -1498,6 +1511,7 @@ func _build_allowed_dialogs() -> void:
 	confirmation.canceled.connect(func():
 		pending_path = ""
 		pending_discard_reload = false
+		pending_discard_document_id = -1
 	)
 
 	close_confirm_dialog.title = "Unsaved Changes"
@@ -3423,6 +3437,11 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	# into another map's coordinates.
 	view_history.clear()
 	_view_motion_active = false
+	# A document that actually opened retires any confirmation that referred to
+	# the previous document: a stale answer must never act on the new one.
+	pending_path = ""
+	pending_discard_reload = false
+	pending_discard_document_id = -1
 	document = next
 	top.mask_selection = Rect2i()
 	scene_view.set_mask_selection(Rect2i())
@@ -3514,7 +3533,18 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	textures_panel.bind_document(document, [])
 	textures_panel.sync_brush_state(int(brush_panel.texture_slot.value), int(brush_panel.bg_texture_slot.value), int(brush_panel.texture_lane.value))
 	call_deferred("start_tile_thumbnails")
-	_offer_recovered_draft(draft_payload)
+	# A recovery artifact carries the uncommitted Node Graph draft the refused
+	# save captured. It was fingerprint-verified by MapDocument.open, so it is
+	# offered as a draft exactly like an autosave sidecar, never auto-committed.
+	if not _offer_recovered_draft(draft_payload) and not document.recovered_studio_draft.is_empty():
+		# The offer validates the graph payload against the same layer grammar the
+		# studio uses; an out-of-range parameter refuses the draft, never clamps it.
+		_offer_recovered_draft({
+			"schema": AutoSaveStore.DRAFT_SCHEMA,
+			"source": document.package.source_path,
+			"sourceRevision": AutoSaveStore.digest(JSON.stringify(document.package.files).to_utf8_buffer()),
+			"draft": document.recovered_studio_draft,
+		}, true)
 	if workspace_state.center_mode in [WorkspaceState.CenterMode.NODES, WorkspaceState.CenterMode.SHADER_GRAPH, WorkspaceState.CenterMode.NEW_MAP, WorkspaceState.CenterMode.SETTINGS]:
 		set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
 	if workspace_state.left_tab == WorkspaceState.LeftTab.ASSETS:
@@ -3544,30 +3574,33 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 
 ## Crash recovery never silently commits a graph draft. The committed document
 ## opens first; a matching draft is offered as a separate, inspectable restore.
-func _offer_recovered_draft(payload: Dictionary) -> void:
+## `trusted` is for a draft that came out of a fingerprint-verified recovery
+## artifact: its identity was already proven against the artifact's own record,
+## so the sidecar's source/source-revision checks do not apply.
+func _offer_recovered_draft(payload: Dictionary, trusted: bool = false) -> bool:
 	recovered_draft = {}
 	recovered_draft_slot = ""
 	if payload.is_empty() or document == null:
-		return
+		return false
 	if int(payload.get("schema", 0)) != AutoSaveStore.DRAFT_SCHEMA:
 		report("Recovery draft ignored: unsupported schema.")
-		return
-	if String(payload.get("source", "")) != document.package.source_path:
+		return false
+	if not trusted and String(payload.get("source", "")) != document.package.source_path:
 		report("Recovery draft ignored: source project differs.")
-		return
-	if String(payload.get("sourceRevision", "")) != AutoSaveStore.digest(JSON.stringify(document.package.files).to_utf8_buffer()):
+		return false
+	if not trusted and String(payload.get("sourceRevision", "")) != AutoSaveStore.digest(JSON.stringify(document.package.files).to_utf8_buffer()):
 		report("Recovery draft ignored: source revision drift.")
-		return
+		return false
 	var draft: Variant = payload.get("draft", null)
 	if not draft is Dictionary or (draft as Dictionary).is_empty():
 		report("Recovery draft ignored: invalid payload.")
-		return
+		return false
 	var inner: Dictionary = (draft as Dictionary).duplicate(true)
 	var raw_base: Variant = inner.get("baseUids", [])
 	var raw_layers: Variant = inner.get("baseLayers", [])
 	if not raw_base is Array or not raw_layers is Array:
 		report("Recovery draft ignored: invalid base stack.")
-		return
+		return false
 	document.ensure_layer_uids()
 	var recovered_base_uids: Array[int] = []
 	for uid in (raw_base as Array):
@@ -3583,7 +3616,7 @@ func _offer_recovered_draft(payload: Dictionary) -> void:
 	var graph := NodeStudio.Graph.new()
 	if not raw_working is Array or not raw_work_uids is Array or (raw_work_uids as Array).size() != (raw_working as Array).size() or not graph.validate_stack(raw_working):
 		report("Recovery draft ignored: invalid graph payload.")
-		return
+		return false
 	var diff := PackedStringArray()
 	if not base_match:
 		diff.append("Base layer stack changed since the draft was captured · three-way merge required")
@@ -3612,6 +3645,7 @@ func _offer_recovered_draft(payload: Dictionary) -> void:
 	report("Recovered project + uncommitted Node Graph draft from " + recovered_draft_slot)
 	if not base_match:
 		studio.sync_from_document(studio.selected)
+	return true
 
 
 func open_new_map_wizard() -> void:
@@ -4015,14 +4049,18 @@ func save_project(path: String) -> void:
 			var member_path := source_folder.path_join(name)
 			if FileAccess.file_exists(member_path):
 				observed[name] = FileAccess.get_sha256(member_path)
-		var saved_recovery := writer_recovery.save_recovery_snapshot(document, recovery_path, observed)
+		# The uncommitted Node Graph draft is user state too: without it the
+		# snapshot would authorize a reload that silently drops the graph work.
+		var draft := _studio_draft_record()
+		var draft_note := " including the uncommitted Node Graph draft" if not draft.is_empty() else ""
+		var saved_recovery := writer_recovery.save_recovery_snapshot(document, recovery_path, observed, draft)
 		if not saved_recovery:
 			# The selected folder may be read-only (a game install or a locked
 			# Workshop map). Keep the local edits in the writable per-user
 			# recovery store instead of losing them with the refused save.
 			var fallback := ProjectSettings.globalize_path("user://autosaves").path_join(recovery_name)
 			DirAccess.make_dir_recursive_absolute(fallback.get_base_dir())
-			if writer_recovery.save_recovery_snapshot(document, fallback, observed):
+			if writer_recovery.save_recovery_snapshot(document, fallback, observed, draft):
 				recovery_path = fallback
 				saved_recovery = true
 		if saved_recovery:
@@ -4032,18 +4070,18 @@ func save_project(path: String) -> void:
 				recovery_guard = {
 					"path": recovery_path,
 					"sha256": FileAccess.get_sha256(recovery_path),
-					"fingerprint": document.recovery_state_fingerprint(),
+					"fingerprint": document.recovery_state_fingerprint(draft),
 					"generation": document.edit_revision,
 					"classification": recovery_classification,
 					"dependencies": writer_recovery.recovery_dependencies.duplicate(),
 				}
-				report("Save refused: external changes on disk (%s). Local edits preserved in %s as a %s recovery. Reload from disk to take the disk version, then reopen this recovery snapshot to restore your work." % ["; ".join(Array(map_watch.describe(verification))), recovery_path, recovery_classification])
+				report("Save refused: external changes on disk (%s). Local edits%s preserved in %s as a %s recovery. Reload from disk to take the disk version, then reopen this recovery snapshot to restore your work." % ["; ".join(Array(map_watch.describe(verification))), draft_note, recovery_path, recovery_classification])
 			else:
 				# A partial artifact preserves the bytes but cannot reproduce the
 				# editable document without the live source. It must never authorize
 				# discarding the only complete local state.
 				recovery_guard = {}
-				report("Save refused: external changes on disk (%s). Local edits preserved in %s as a %s recovery (%s). Reload From Disk will not discard the open document until a complete baseline is available." % ["; ".join(Array(map_watch.describe(verification))), recovery_path, recovery_classification, String(writer_recovery.recovery_reason)])
+				report("Save refused: external changes on disk (%s). Local edits%s preserved in %s as a %s recovery (%s). Reload From Disk will not discard the open document until a complete baseline is available." % ["; ".join(Array(map_watch.describe(verification))), draft_note, recovery_path, recovery_classification, String(writer_recovery.recovery_reason)])
 		else:
 			report("Save refused: external changes on disk (%s). Recovery snapshot failed: %s" % ["; ".join(Array(map_watch.describe(verification))), writer_recovery.error])
 		return
@@ -4275,6 +4313,7 @@ func request_discard_reload() -> void:
 		report("Discard and reload refused: finish the active edit or preview first.")
 		return
 	pending_discard_reload = true
+	pending_discard_document_id = document.document_id
 	confirmation.title = "Discard unsaved changes"
 	confirmation.dialog_text = "Discard every unsaved edit and reload the version on disk? This cannot be undone. Capture a recovery snapshot first if the local work matters."
 	confirmation.popup_centered()
@@ -4292,7 +4331,7 @@ func _reload_from_disk(force_discard: bool) -> void:
 		var guard_classification := String(recovery_guard.get("classification", ""))
 		if not recovery_guard.is_empty() and guard_path != "" \
 			and int(recovery_guard.get("generation", -1)) == document.edit_revision \
-			and String(recovery_guard.get("fingerprint", "")) == document.recovery_state_fingerprint() \
+			and String(recovery_guard.get("fingerprint", "")) == document.recovery_state_fingerprint(_studio_draft_record()) \
 			and RecoveryState.guard_authorizes_discard(guard_classification) \
 			and FileAccess.file_exists(guard_path) \
 			and FileAccess.get_sha256(guard_path) == String(recovery_guard.get("sha256", "")):
@@ -5365,6 +5404,23 @@ func autosave_root(custom := "") -> String:
 	return root if root != "" else AutoSaveStore.DEFAULT_ROOT
 
 
+## The uncommitted Node Graph draft as the same record the autosave sidecar and
+## a recovery snapshot both carry. Empty when the studio holds no draft for the
+## open document, so a draft-free state hashes exactly as it did before.
+func _studio_draft_record() -> Dictionary:
+	if document == null or studio.document != document or not studio.has_uncommitted_draft():
+		return {}
+	return {
+		"revision": studio.draft_revision,
+		"working": studio.working.duplicate(true),
+		"workingUids": studio.working_uids.duplicate(),
+		"baseLayers": studio.base_snapshot.duplicate(true),
+		"baseUids": studio.base_uids.duplicate(),
+		"baseLayerRevision": studio.base_layer_revision,
+		"selected": studio.selected,
+	}
+
+
 func autosave_now(custom_root := "") -> bool:
 	if document == null:
 		return false
@@ -5375,17 +5431,7 @@ func autosave_now(custom_root := "") -> bool:
 	if not has_unsaved_changes():
 		return false
 	var store := AutoSaveStore.new()
-	var draft: Dictionary = {}
-	if studio.document == document and studio.has_uncommitted_draft():
-		draft = {
-			"revision": studio.draft_revision,
-			"working": studio.working.duplicate(true),
-			"workingUids": studio.working_uids.duplicate(),
-			"baseLayers": studio.base_snapshot.duplicate(true),
-			"baseUids": studio.base_uids.duplicate(),
-			"baseLayerRevision": studio.base_layer_revision,
-			"selected": studio.selected,
-		}
+	var draft := _studio_draft_record()
 	var published: String = store.publish(document, autosave_root(custom_root), AUTOSAVE_KEEP, draft)
 	if published.is_empty():
 		report("Autosave failed. " + store.error)

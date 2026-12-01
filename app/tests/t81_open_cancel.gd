@@ -301,6 +301,120 @@ func run() -> void:
 	check(editor.studio.has_uncommitted_draft(), "I: Cancel preserves the uncommitted draft")
 	check(editor.document == doc, "I: Cancel keeps the current document after a draft-aware prompt")
 
+	# ---------------------------------------------------------------------
+	# J. The recovery guard binds the complete editor state: an uncommitted
+	#    Node Graph draft is embedded, a document-only guard is refused, and
+	#    reopening the artifact restores the draft without committing it.
+	# ---------------------------------------------------------------------
+	var copy_folder := scratch.path_join("guard-map")
+	DirAccess.make_dir_recursive_absolute(copy_folder)
+	var copy_stem := brave_bzn.get_file().get_basename().to_lower()
+	for name in DirAccess.get_files_at(brave_bzn.get_base_dir()):
+		if name.get_basename().to_lower() == copy_stem:
+			var copy_bytes := FileAccess.get_file_as_bytes(brave_bzn.get_base_dir().path_join(name))
+			var copy_out := FileAccess.open(copy_folder.path_join(name.to_lower()), FileAccess.WRITE)
+			copy_out.store_buffer(copy_bytes)
+			copy_out.close()
+	var copy_bzn := copy_folder.path_join(brave_bzn.get_file().to_lower())
+	check(editor.open_map(copy_bzn), "J: the copied package opens")
+	await _settle(2)
+	editor.studio.begin(editor.document, Vector2i(16, 16))
+	editor.studio.working[0]["seed"] = 202612.0
+	check(editor.studio.has_uncommitted_draft(), "J: the recovery draft is armed")
+	var staged_target := scratch.path_join("guard-saves").path_join("saved.bzmag")
+	DirAccess.make_dir_recursive_absolute(staged_target.get_base_dir())
+	# A companion edit is a real external change the loader does not parse.
+	var dds_path := copy_folder.path_join(copy_stem + ".dds")
+	var dds_bytes := FileAccess.get_file_as_bytes(dds_path)
+	dds_bytes.append(0x20)
+	var dds_out := FileAccess.open(dds_path, FileAccess.WRITE)
+	dds_out.store_buffer(dds_bytes)
+	dds_out.close()
+	editor.save_project(staged_target)
+	check(not FileAccess.file_exists(staged_target), "J: the ordinary save is refused on the external change")
+	check(not editor.recovery_guard.is_empty(), "J: a recovery guard is captured")
+	var guard_path := String(editor.recovery_guard.get("path", ""))
+	check(FileAccess.file_exists(guard_path), "J: the guard artifact exists")
+	check(String(editor.recovery_guard.get("fingerprint", "")) == editor.document.recovery_state_fingerprint(editor._studio_draft_record()),
+		"J: the guard binds the complete editor state including the draft")
+	check(editor.document.recovery_state_fingerprint(editor._studio_draft_record()) != editor.document.recovery_state_fingerprint(),
+		"J: a draft-only state is not a document-only state")
+	# A document-only fingerprint must not authorize dropping the draft.
+	editor.recovery_guard["fingerprint"] = editor.document.recovery_state_fingerprint()
+	editor.reload_from_disk()
+	check(editor.document.package.source_path == copy_bzn and editor.studio.has_uncommitted_draft(),
+		"J: a document-only guard refuses to reload over the draft")
+	# The complete guard authorizes taking the disk version.
+	editor.recovery_guard["fingerprint"] = editor.document.recovery_state_fingerprint(editor._studio_draft_record())
+	editor.reload_from_disk()
+	check(editor.document != null and editor.document.package.source_path == copy_bzn, "J: the complete guard authorizes the reload")
+	check(not editor.studio.has_uncommitted_draft(), "J: reload closes the previous draft")
+	# Reopen the artifact: the draft returns as a draft, never committed.
+	check(editor.open_map(guard_path), "J: the recovery artifact opens")
+	await _settle(2)
+	check(not editor.document.recovered_studio_draft.is_empty(), "J: the artifact exposes the captured draft")
+	check(editor.studio.has_uncommitted_draft(), "J: the captured draft is restored as an uncommitted draft")
+	check(editor.studio.working.size() >= 1 and is_equal_approx(float(editor.studio.working[0]["seed"]), 202612.0),
+		"J: the restored draft keeps the exact graph parameter")
+	check(editor.document.layers.is_empty() or not is_equal_approx(float(editor.document.layers[0]["seed"]), 202612.0),
+		"J: restoring the draft never commits it into document.layers")
+
+	# ---------------------------------------------------------------------
+	# K. Explicit informed discard: ordinary reload refuses, Cancel keeps the
+	#    edit, a document switch retires the pending answer, Confirm discards.
+	# ---------------------------------------------------------------------
+	editor.open_map(copy_bzn)
+	await _settle(2)
+	editor.document.set_height(64 * editor.document.package.terrain.dimensions.x + 64, 123.0)
+	check(editor.has_unsaved_changes(), "K: an unsaved edit arms the discard prompt")
+	editor.reload_from_disk()
+	check(editor.document.package.source_path == copy_bzn and editor.has_unsaved_changes(),
+		"K: ordinary reload refuses without a complete guard")
+	editor.request_discard_reload()
+	check(editor.pending_discard_reload and editor.confirmation.visible, "K: the explicit discard confirmation is armed")
+	_cancel_dialog()
+	check(not editor.pending_discard_reload and editor.has_unsaved_changes(), "K: Cancel keeps the unsaved edit")
+	# A pending answer must not act on a different document.
+	editor.request_discard_reload()
+	editor.open_map(brave_bzn)
+	await _settle(2)
+	check(editor.pending_discard_document_id == -1 and not editor.pending_discard_reload,
+		"K: opening a document retires the stale confirmation")
+	editor.confirmation.confirmed.emit()
+	editor.confirmation.hide()
+	check(editor.document != null and editor.document.package.source_path == brave_bzn,
+		"K: a stale confirmation does not reload another document")
+	editor.open_map(copy_bzn)
+	await _settle(2)
+	editor.document.set_height(64 * editor.document.package.terrain.dimensions.x + 64, 321.0)
+	editor.request_discard_reload()
+	editor.confirmation.confirmed.emit()
+	editor.confirmation.hide()
+	check(editor.document != null and editor.document.package.source_path == copy_bzn, "K: Confirm reloads the disk version")
+	check(not editor.has_unsaved_changes(), "K: the explicit discard really discarded the edit")
+
+	# ---------------------------------------------------------------------
+	# L. A failed target reload leaves the document and the draft intact.
+	# ---------------------------------------------------------------------
+	editor.studio.begin(editor.document, Vector2i(16, 16))
+	editor.studio.working[0]["seed"] = 777777.0
+	check(editor.studio.has_uncommitted_draft(), "L: the draft is armed before a failed reload")
+	var dds2_bytes := FileAccess.get_file_as_bytes(dds_path)
+	dds2_bytes.append(0x20)
+	var dds2_out := FileAccess.open(dds_path, FileAccess.WRITE)
+	dds2_out.store_buffer(dds2_bytes)
+	dds2_out.close()
+	editor.save_project(staged_target)
+	check(not editor.recovery_guard.is_empty(), "L: a complete guard is captured for the reload attempt")
+	var bad_bzn := FileAccess.open(copy_bzn, FileAccess.WRITE)
+	bad_bzn.store_string("not a bzn")
+	bad_bzn.close()
+	editor.reload_from_disk()
+	check(editor.document != null and editor.document.package.source_path == copy_bzn,
+		"L: a failed target reload keeps the live document")
+	check(editor.studio.has_uncommitted_draft() and is_equal_approx(float(editor.studio.working[0]["seed"]), 777777.0),
+		"L: a failed target reload keeps the uncommitted draft")
+
 	editor.free()
 	await process_frame
 	print("T-81 non-destructive Open/Cancel verification complete.")

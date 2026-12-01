@@ -366,12 +366,14 @@ func save_project(document: Document, target: String) -> bool:
 
 
 ## Conflict-safe recovery snapshot. Captures the full editor state without
-## requiring unchanged source files; it is NOT an ordinary native export.
-func save_recovery_snapshot(document: Document, target: String, observed_files: Dictionary) -> bool:
-	return save_project_record(document, target, true, observed_files)
+## requiring unchanged source files; it is NOT an ordinary native export. An
+## uncommitted Node Graph draft is part of that editor state: without it a
+## reload would silently drop the only copy of the user's graph work.
+func save_recovery_snapshot(document: Document, target: String, observed_files: Dictionary, studio_draft: Dictionary = {}) -> bool:
+	return save_project_record(document, target, true, observed_files, studio_draft)
 
 
-func save_project_record(document: Document, target: String, recovery: bool, observed_files: Dictionary = {}) -> bool:
+func save_project_record(document: Document, target: String, recovery: bool, observed_files: Dictionary = {}, studio_draft: Dictionary = {}) -> bool:
 	recovery_classification = ""
 	recovery_reason = ""
 	recovery_dependencies = []
@@ -385,7 +387,7 @@ func save_project_record(document: Document, target: String, recovery: bool, obs
 	elif not document.package.check_sources():
 		return fail(document.package.error)
 	var record := {"schema": 2 if recovery else 1, "source": document.package.source_path, "files": document.package.files}
-	record.merge(RecoveryState.state_record(document))
+	record.merge(RecoveryState.state_record(document, studio_draft if recovery else {}))
 	if recovery:
 		var original_files := document.package.files.duplicate()
 		record["recovery"] = true
@@ -426,7 +428,7 @@ func save_project_record(document: Document, target: String, recovery: bool, obs
 			recovery_classification = RecoveryState.CLASSIFICATION_FAILED
 			recovery_reason = "The written artifact did not reopen."
 			return fail("Recovery snapshot was written to " + target + " but does not reopen: " + verify.error)
-		if String(verify.recovery_state_fingerprint()) != String(record["stateFingerprint"]):
+		if String(verify.recovery_state_fingerprint(studio_draft)) != String(record["stateFingerprint"]):
 			recovery_classification = RecoveryState.CLASSIFICATION_FAILED
 			recovery_reason = "The written artifact does not reproduce the edited state."
 			return fail("Recovery snapshot was written to " + target + " but does not reproduce the edited state.")
