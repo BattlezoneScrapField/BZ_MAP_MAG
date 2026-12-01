@@ -315,7 +315,7 @@ func run() -> void:
 			var copy_out := FileAccess.open(copy_folder.path_join(name.to_lower()), FileAccess.WRITE)
 			copy_out.store_buffer(copy_bytes)
 			copy_out.close()
-	var copy_bzn := copy_folder.path_join(brave_bzn.get_file().to_lower())
+	var copy_bzn := copy_folder.path_join(brave_bzn.get_file().to_lower()).simplify_path()
 	check(editor.open_map(copy_bzn), "J: the copied package opens")
 	await _settle(2)
 	editor.studio.begin(editor.document, Vector2i(16, 16))
@@ -382,7 +382,7 @@ func run() -> void:
 		"K: opening a document retires the stale confirmation")
 	editor.confirmation.confirmed.emit()
 	editor.confirmation.hide()
-	check(editor.document != null and editor.document.package.source_path == brave_bzn,
+	check(editor.document != null and editor.document.package.source_path == brave_bzn.simplify_path(),
 		"K: a stale confirmation does not reload another document")
 	editor.open_map(copy_bzn)
 	await _settle(2)
