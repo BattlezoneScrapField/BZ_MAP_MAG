@@ -272,6 +272,11 @@ var pending_discard_reload := false
 ## Document the discard confirmation was armed for. The confirmation dialog is
 ## shared, so the answer must be matched against the exact document that asked.
 var pending_discard_document_id := -1
+## Exact editor state the discard confirmation was armed against. A same-document
+## edit or graph-draft change while the answer is pending invalidates it: the
+## stale answer must never discard work it never saw.
+var pending_discard_state := ""
+var pending_discard_revision := -1
 
 # Unsaved-change tracking
 var saved_edits := {}
@@ -1483,13 +1488,22 @@ func _build_allowed_dialogs() -> void:
 	confirmation.confirmed.connect(func():
 		if pending_discard_reload:
 			var armed_document := pending_discard_document_id
+			var armed_state := pending_discard_state
+			var armed_revision := pending_discard_revision
 			pending_discard_reload = false
 			pending_discard_document_id = -1
-			# The answer belongs to the document that asked. If the open document
-			# changed while the dialog was visible, confirming must not force a
-			# reload over the new document's unsaved work.
+			pending_discard_state = ""
+			pending_discard_revision = -1
+			# The answer belongs to the document and the exact editor state that
+			# asked. If either changed while the dialog was visible, confirming
+			# must not force a reload over work the user never authorized.
 			if document == null or document.document_id != armed_document:
 				report("Discard and reload cancelled: the open document changed while the confirmation was pending.")
+				return
+			if armed_state.is_empty() or armed_revision < 0 \
+				or document.edit_revision != armed_revision \
+				or document.recovery_state_fingerprint(_studio_draft_record()) != armed_state:
+				report("Discard and reload cancelled: the document changed while the confirmation was pending. Capture a recovery snapshot and ask again.")
 				return
 			_reload_from_disk(true)
 			return
@@ -1512,6 +1526,8 @@ func _build_allowed_dialogs() -> void:
 		pending_path = ""
 		pending_discard_reload = false
 		pending_discard_document_id = -1
+		pending_discard_state = ""
+		pending_discard_revision = -1
 	)
 
 	close_confirm_dialog.title = "Unsaved Changes"
@@ -3442,6 +3458,8 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	pending_path = ""
 	pending_discard_reload = false
 	pending_discard_document_id = -1
+	pending_discard_state = ""
+	pending_discard_revision = -1
 	document = next
 	top.mask_selection = Rect2i()
 	scene_view.set_mask_selection(Rect2i())
@@ -4312,8 +4330,14 @@ func request_discard_reload() -> void:
 	if document.has_active_edit_gesture() or paint_view != null or object_tool.drag_view != null or path_drag_view != null:
 		report("Discard and reload refused: finish the active edit or preview first.")
 		return
+	var state := document.recovery_state_fingerprint(_studio_draft_record())
+	if state.is_empty():
+		report("Discard and reload refused: the current editor state has no fingerprint, so a stale confirmation could not be detected.")
+		return
 	pending_discard_reload = true
 	pending_discard_document_id = document.document_id
+	pending_discard_state = state
+	pending_discard_revision = document.edit_revision
 	confirmation.title = "Discard unsaved changes"
 	confirmation.dialog_text = "Discard every unsaved edit and reload the version on disk? This cannot be undone. Capture a recovery snapshot first if the local work matters."
 	confirmation.popup_centered()

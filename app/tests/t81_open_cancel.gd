@@ -387,6 +387,29 @@ func run() -> void:
 	check(editor.pending_discard_reload and editor.confirmation.visible, "K: the explicit discard confirmation is armed")
 	_cancel_dialog()
 	check(not editor.pending_discard_reload and editor.has_unsaved_changes(), "K: Cancel keeps the unsaved edit")
+	# A graph-only draft change does not move edit_revision; the complete-state
+	# fingerprint must still retire the stale confirmation.
+	editor.studio.begin(editor.document, Vector2i(16, 16))
+	editor.studio.working[0]["seed"] = 111.0
+	editor.request_discard_reload()
+	var draft_armed_revision: int = editor.document.edit_revision
+	editor.studio.working[0]["seed"] = 222.0
+	check(editor.document.edit_revision == draft_armed_revision,
+		"K: a draft-only change does not advance the document edit generation")
+	editor.confirmation.confirmed.emit()
+	editor.confirmation.hide()
+	check(editor.document.package.source_path == copy_bzn and editor.has_unsaved_changes(),
+		"K: a draft-only stale confirmation does not reload")
+	# A same-document edit advances the generation as well as the fingerprint.
+	editor.request_discard_reload()
+	var armed_complete_state: String = editor.document.recovery_state_fingerprint(editor._studio_draft_record())
+	editor.document.set_height(64 * editor.document.package.terrain.dimensions.x + 65, 222.0)
+	check(editor.document.recovery_state_fingerprint(editor._studio_draft_record()) != armed_complete_state,
+		"K: a same-document edit changes the complete state fingerprint")
+	editor.confirmation.confirmed.emit()
+	editor.confirmation.hide()
+	check(editor.document.package.source_path == copy_bzn and editor.has_unsaved_changes(),
+		"K: a stale same-document confirmation does not reload")
 	# A pending answer must not act on a different document.
 	editor.request_discard_reload()
 	editor.open_map(brave_bzn)
