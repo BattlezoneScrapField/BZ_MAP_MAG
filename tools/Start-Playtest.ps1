@@ -17,7 +17,13 @@ param(
     [switch] $WithoutMissionScript,
     [switch] $ValidateOnly,
     [string] $ValidatorCache,
-    [switch] $NoValidatorCache
+    [switch] $NoValidatorCache,
+    # A cold headless validator start measures about 14 s on the reference host;
+    # under concurrent Godot/Steam load the same start has exceeded the old 30 s
+    # cap and turned a passing validation into a TIMEOUT. This bound tolerates
+    # host variance while still refusing a hung validator: the validation result
+    # is unchanged, and a non-zero exit or empty response still fails.
+    [int] $ValidatorTimeoutMs = 90000
 )
 
 $ErrorActionPreference = 'Stop'
@@ -286,10 +292,10 @@ function Get-ValidatedPackage([string] $MissionPath) {
         }
         $argsLine = "--headless $project --log-file `"$log`" -- --validate-playtest `"$MissionPath`" `"$response`"$extraJoined"
         $process = Start-Process -FilePath $validator -ArgumentList $argsLine -WorkingDirectory $root -WindowStyle Hidden -PassThru
-        if (-not $process.WaitForExit(30000)) {
+        if (-not $process.WaitForExit([Math]::Max(1000, $ValidatorTimeoutMs))) {
             $process.Kill()
             $process.WaitForExit()
-            throw 'Playtest package validation timed out.'
+            throw "Playtest package validation timed out after $ValidatorTimeoutMs ms."
         }
         if ($process.ExitCode -ne 0 -or (Get-Item -LiteralPath $response).Length -eq 0) {
             $detail = if (Test-Path -LiteralPath $log) { (Get-Content -LiteralPath $log -Tail 6) -join ' ' }
