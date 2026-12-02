@@ -2829,7 +2829,8 @@ launched (`nativeVerification.status=NOT_REQUESTED`). Stage totals: FAST
 ### Witnesses
 
 - `object_authoring.gd`: `FAILURES: 0`, log SHA-256
-  `6496F65EEC947EE9A5996516C0242CA03BF754A2FE65B21FCF7AED5CC80A07E5`.
+  `6496F65EEC947EE9A5996516C0242CA03BF754A2FE65B21FCF7AED5CC80A07E5`
+  (`V:/_TEMP_/bzmag-t94-orientation-20261202/object-authoring.log`).
   Covers uniform (2,2,2) and nonuniform (2,3,4) scale survival through absolute
   and local orientation, mirrored/sheared/nearly-singular refusals with no
   mutation or history, disabled controls and explicit panel text for an
@@ -2840,7 +2841,8 @@ launched (`nativeVerification.status=NOT_REQUESTED`). Stage totals: FAST
   no-op, the twelve authored float32 words (nine basis + three origin), and
   byte-identical unaffected object records in the native export.
 - `conflict_recovery.gd`: 112 PASS / `FAILURES: 0`, log SHA-256
-  `E2381FD99AF3148566E8FF16EAF78C568F44798931126FC4D36243A929171274`.
+  `E2381FD99AF3148566E8FF16EAF78C568F44798931126FC4D36243A929171274`
+  (`V:/_TEMP_/bzmag-t94-orientation-20261202/conflict-recovery.log`).
   Added: an interrupted publication whose sidecar matches byte-for-byte is
   adopted and reopened with the exact state; a mismatched sidecar is refused
   with `An existing recovery blob folder does not match this baseline.` and
