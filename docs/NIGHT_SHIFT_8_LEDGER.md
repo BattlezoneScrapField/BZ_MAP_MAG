@@ -550,3 +550,40 @@ and re-proven. Product behavior was not involved.
   so this increment is a storage/portability guarantee rather than access to
   previously unsupported map sizes. Automated retention of old recovery
   generations and semantic merge remain open.
+
+## T-94 continuation — orientation scale preservation, atomic Apply and sidecar interruption adoption (2026-12-02)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| A1 | Orientation editing must not destroy a read-only native transform property | VERIFIED | `object_orientation.gd` decomposes the basis into a right-handed rotation and positive axis scales; absolute and local orientation rebuild the same scale columns. `object_authoring.gd` `FAILURES: 0` (log `6496F65E…`) proves uniform (2,2,2) and nonuniform (2,3,4) survival, mirrored/sheared/nearly-singular refusals with no mutation and no history, and an unchanged unit-basis path. |
+| A2 | Real editor controls and one logical Apply transaction | VERIFIED | The docked panel disables orientation fields/buttons with an explicit reason for unsupported bases; Apply preflights, then commits position and orientation in one `set_object_transforms_batch()` undo entry. Tests cover field apply, world yaw, local tilt, refresh-cancel, multi-selection and undo/redo; a refused Apply leaves the object unmoved. |
+| A3 | Euler edge cases and no silent rewrite | VERIFIED | Tests cover ±90° pitch, 180° yaw, near-gimbal pitch, repeated identical orientation as a no-op with no history, and a finite near-gimbal basis. |
+| A4 | Independent byte witness scope | VERIFIED | The export witness compares all twelve authored float32 words (nine basis + three origin) and proves every unaffected object record is byte-identical in the native export. |
+| A5 | Class capability boundaries | PARTIAL | All 77 objects the object reader decodes across local Stock/VSR/1200 references are unit rotations, so the supported form is bounded and mirrors the recorded classes; VRV 1197 object records are not decodable, so no claim is made about their bases. Every unsupported form is refused rather than normalized. |
+| E2 | Interrupted sidecar publication must recover without deleting a foreign folder | VERIFIED (offline) | `conflict_recovery.gd` 112 PASS / `FAILURES: 0` (log `E2381FD9…`): an interrupted publication whose sidecar is byte-for-byte the needed manifest is adopted and reopens with the exact state; a mismatched folder is refused explicitly and publishes no artifact; a folder created by this attempt is removed only when no artifact exists. |
+| A-fast | FAST on the changed tree | VERIFIED (dirty tree) | `VERDICT=PASS_PARTIAL EXIT=0 PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, master log `F1AE117C…`, 574.6 s stage time; not a release claim. |
+
+### Final report update (orientation countersign)
+
+- **New editor-facing behaviour:** Pitch/Roll/Yaw authoring now preserves the
+  native scale columns for the supported rotation+axis-scale form, refuses
+  mirrored/sheared/singular bases with a visible reason, and commits combined
+  position+orientation Apply as one undo step.
+- **Changed production files:** `app/core/object_orientation.gd` (new),
+  `app/core/map_document.gd`, `app/ui/object_attributes_panel.gd`,
+  `app/bridge/snapshots.gd`.
+- **Native orientation and scale semantics:** the supported form is a
+  right-handed unit rotation times positive axis scales; unit bases remain
+  byte-exact, scale columns survive orientation edits, and unsupported forms are
+  refused without mutation. VRV 1197 object bases are not decoded locally.
+- **Offline compatibility:** the authored transform survives native export and
+  re-import with twelve float32-exact words and byte-identical unaffected
+  records; a recovered sidecar map still exports natively after source deletion.
+- **Recovery storage and interruption guarantees:** sidecar reuse requires an
+  exact manifest match; adopted folders are never deleted; a mismatched folder
+  publishes no artifact.
+- **Actual semantic merge scope:** none. Three-way merge remains the next
+  product milestone.
+- **Genuine remaining limitation:** orientation editing does not expose scale or
+  shear authoring; unsupported bases are refused. Automated retention of old
+  recovery generations remains open.

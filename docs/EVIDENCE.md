@@ -2801,3 +2801,65 @@ launched (`nativeVerification.status=NOT_REQUESTED`). Stage totals: FAST
 - Blobs are per-artifact (`<artifact>.bzmag.blobs`). Older recovery generations
   are not pruned automatically; deleting an artifact or its blob folder destroys
   only that generation. Semantic three-way merge remains unimplemented.
+
+## 2026-12-02 — T-94 Wave A: scale-preserving orientation, atomic Apply, sidecar interruption adoption
+
+### Production changes
+
+- `app/core/object_orientation.gd` (new): decomposes a native basis into a
+  right-handed unit rotation and positive per-axis scales. Absolute pitch/yaw/
+  roll and local-axis tilt rotate the orientation part and rebuild the same
+  scale columns; the exact unit-basis bytes are unchanged for the form that
+  genuinely occurs in supported records. Mirrored, sheared, nearly singular and
+  non-finite bases are refused with a named reason instead of being normalized.
+- `app/core/map_document.gd`: `rotate_object`, `rotate_object_local`,
+  `set_object_rotation` and `rotate_objects_batch` use that contract;
+  `object_orientation_problem()` exposes the exact refusal to the UI.
+- `app/ui/object_attributes_panel.gd`: orientation fields and tilt buttons are
+  disabled with an explanation for unsupported bases; Apply preflights the
+  orientation, then commits position and orientation through one
+  `set_object_transforms_batch()` history entry. A refused orientation leaves
+  the object unmoved.
+- `app/bridge/snapshots.gd`: an existing sidecar folder is adopted only when its
+  complete file set, member sizes and SHA-256 digests equal the manifest this
+  attempt would publish; a mismatched folder is refused and never deleted. A
+  published folder is removed on a failed artifact rename only when it was
+  created by this attempt and no artifact exists.
+
+### Witnesses
+
+- `object_authoring.gd`: `FAILURES: 0`, log SHA-256
+  `6496F65EEC947EE9A5996516C0242CA03BF754A2FE65B21FCF7AED5CC80A07E5`.
+  Covers uniform (2,2,2) and nonuniform (2,3,4) scale survival through absolute
+  and local orientation, mirrored/sheared/nearly-singular refusals with no
+  mutation or history, disabled controls and explicit panel text for an
+  unsupported basis, combined position+orientation Apply as one undo/redo step,
+  a refused Apply leaving the object unmoved, refresh discarding an unapplied
+  edit, multi-selection reflecting read-only thresholds, world-axis yaw,
+  ±90° pitch, 180° yaw, near-gimbal pitch, repeated identical orientation as a
+  no-op, the twelve authored float32 words (nine basis + three origin), and
+  byte-identical unaffected object records in the native export.
+- `conflict_recovery.gd`: 112 PASS / `FAILURES: 0`, log SHA-256
+  `E2381FD99AF3148566E8FF16EAF78C568F44798931126FC4D36243A929171274`.
+  Added: an interrupted publication whose sidecar matches byte-for-byte is
+  adopted and reopened with the exact state; a mismatched sidecar is refused
+  with `An existing recovery blob folder does not match this baseline.` and
+  publishes no artifact.
+- `FAST` on the changed tree (`gitDirty=true`, 6 files, fingerprint
+  `1f47e549…`): `VERDICT=PASS_PARTIAL EXIT=0 PASS=14 FAIL=0 TIMEOUT=0
+  BLOCKED=0 SKIPPED=16`, master log SHA-256
+  `F1AE117C9BFFFC96139854B846DD5BDE45993F5A79A153D7B5B47FE7D26E1947`
+  (run `bzmag-accept-0c77311b9c45442080c7d97d888ae8d6`). Stage totals 574.6 s:
+  `draft-safety` 131.2 s, `t81-open-cancel` 53.6 s, `playtest-assets` 263.6 s,
+  `run-hygiene` 33.8 s, `conflict-recovery` 22.8 s (log `AA02723F…`).
+
+### Established basis forms and honest scope
+
+A scan of every object-decodable local reference map (Brave 1196, the blank
+map, both VSR 1197 maps and the 1200 text map) found only unit rotations in the
+77 objects the current layouts expose to the object reader; the VRV 1197 binary
+maps are path-editable but their object records are not decodable, so no claim
+is made about their bases. The supported authoring form is therefore a
+right-handed rotation times positive axis scales; anything else is refused, not
+normalized. Semantic three-way merge remains unimplemented and is the next
+product milestone.
