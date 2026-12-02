@@ -4716,6 +4716,16 @@ func apply_merge_state(state: Dictionary, direction: String) -> void:
 	package.terrain.heights = heights
 	package.terrain.original = state["original_" + suffix]
 	package.terrain.block_offsets = state["offsets_" + suffix]
+	var colour_key := "color_edits_" + suffix
+	var colour_state := state.has(colour_key)
+	if colour_state:
+		var restored_colours: Dictionary = state[colour_key]
+		package.terrain.color_edits.clear()
+		for raw_index in restored_colours:
+			var colour_index := int(raw_index)
+			if colour_index < 0 or colour_index >= heights.size():
+				continue
+			package.terrain.color_edits[colour_index] = int(restored_colours[raw_index]) & 0xffffff
 	package.files = (state["files_" + suffix] as Dictionary).duplicate()
 	package.original_members = (state["captured_" + suffix] as Dictionary).duplicate()
 	var low := INF
@@ -4726,6 +4736,8 @@ func apply_merge_state(state: Dictionary, direction: String) -> void:
 	package.terrain.min_height = low if is_finite(low) else 0.0
 	package.terrain.max_height = high if is_finite(high) else 0.0
 	terrain_changed.emit(Rect2i(Vector2i.ZERO, package.terrain.dimensions))
+	if colour_state:
+		materials_changed.emit(Rect2i(Vector2i.ZERO, package.terrain.dimensions), Terrain.Layer.COLOR)
 	merge_state_changed.emit()
 
 

@@ -687,7 +687,7 @@ func _build_top_bar(parent: Control) -> void:
 	# Frequent actions (evenly centered between Menus and Right Controls)
 	toolbar_buttons.append(add_button(bar, "Open", open_dialog.popup_centered_ratio.bind(0.72), "Open a BZN map or BZMAG project", KEY_O))
 	save_button = add_button(bar, "Save", request_save, "Create a .bzmag project snapshot", KEY_S)
-	merge_button = add_button(bar, "Merge", open_merge_dialog, "Preview and apply external terrain-height changes (three-way merge)")
+	merge_button = add_button(bar, "Merge", open_merge_dialog, "Preview and apply external terrain height and colour changes (three-way merge)")
 	toolbar_buttons.append(save_button)
 	toolbar_buttons.append(merge_button)
 	undo_button = add_button(bar, "Undo", func(): document.undo(); sync_actions(), "Undo the last edit", KEY_Z)
@@ -4296,7 +4296,7 @@ func start_asset_scan(kind: String, button: Button) -> void:
 func _update_conflict_badge() -> void:
 	if map_watch.has_unresolved_conflict():
 		conflict_badge.text = "[EXTERNAL CONFLICT]"
-		conflict_badge.tooltip_text = "Disk changed outside the editor; use File > Merge External Changes to combine terrain-height edits, or reload to take the disk version"
+		conflict_badge.tooltip_text = "Disk changed outside the editor; use File > Merge External Changes to combine terrain height and colour edits, or reload to take the disk version"
 	else:
 		conflict_badge.text = ""
 
@@ -4329,9 +4329,11 @@ func _on_merge_applied(result: Dictionary) -> void:
 	_update_conflict_badge()
 	sync_actions()
 	var counts: Dictionary = result.get("counts", {})
-	report("Merged external terrain heights: %d external-only, %d local-only, %d identical, %d conflicting sample(s) decided. Undo restores the pre-merge state." % [
+	report("Merged external terrain: heights %d external-only / %d local-only / %d identical / %d decided conflicts; colour %d external-only / %d local-only / %d identical / %d decided conflicts. Undo restores the pre-merge state." % [
 		int(counts.get("externalOnly", 0)), int(counts.get("localOnly", 0)),
-		int(counts.get("converged", 0)), int(counts.get("conflicts", 0))])
+		int(counts.get("converged", 0)), int(counts.get("conflicts", 0)),
+		int(counts.get("colourExternalOnly", 0)), int(counts.get("colourLocalOnly", 0)),
+		int(counts.get("colourConverged", 0)), int(counts.get("colourConflicts", 0))])
 
 
 ## Commit and its Undo/Redo move the documented source identity with the chosen

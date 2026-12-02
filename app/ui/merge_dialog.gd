@@ -20,6 +20,8 @@ var document: Object
 var plan: Dictionary = {}
 var decisions: Dictionary = {}
 var conflicts: Array = []
+var colour_conflicts: Array = []
+var conflict_keys: Array = []
 var conflict_set: Dictionary = {}
 var cursor := -1
 var _built := false
@@ -136,6 +138,8 @@ func begin(target: Object) -> void:
 func refresh() -> void:
 	decisions.clear()
 	conflicts.clear()
+	colour_conflicts.clear()
+	conflict_keys.clear()
 	conflict_set.clear()
 	cursor = -1
 	plan = SemanticMerge.preview(document) if document != null else {}
@@ -153,19 +157,28 @@ func refresh() -> void:
 		_update_controls()
 		return
 	conflicts = plan.get("conflicts", [])
+	colour_conflicts = plan.get("colourConflicts", [])
+	conflict_keys.clear()
 	for raw_index in conflicts:
-		conflict_set[int(raw_index)] = true
+		var height_key := int(raw_index)
+		conflict_keys.append(height_key)
+		conflict_set[height_key] = true
+	for raw_index in colour_conflicts:
+		var colour_key := "c:%d" % int(raw_index)
+		conflict_keys.append(colour_key)
+		conflict_set[colour_key] = true
 	var state := String(plan.get("state", ""))
 	if state == SemanticMerge.STATE_UP_TO_DATE:
-		summary.text = "[b]Up to date.[/b] The external package has no terrain-height change to merge."
+		summary.text = "[b]Up to date.[/b] The external package has no terrain or colour change to merge."
 	elif state == SemanticMerge.STATE_CONFLICT:
-		summary.text = "[b]%d conflicting sample(s).[/b] Every conflict needs a local or external decision before Apply." % conflicts.size()
+		summary.text = "[b]%d height, %d colour conflict(s).[/b] Every conflict needs a local or external decision before Apply." % [conflicts.size(), colour_conflicts.size()]
 	else:
 		summary.text = "[b]Merge preview ready.[/b] Independent changes are accepted automatically."
-	counts.text = "Samples: %d · local-only: %d · external-only: %d · identical: %d · conflicts: %d" % [
-		int(plan.get("samples", 0)), int(plan.get("localOnly", 0)), int(plan.get("externalOnly", 0)),
-		int(plan.get("converged", 0)), conflicts.size()]
-	if conflicts.size() > 0:
+	counts.text = "Heights: %d local-only · %d external-only · %d identical · %d conflicts  |  Colour: %d local-only · %d external-only · %d identical · %d conflicts" % [
+		int(plan.get("localOnly", 0)), int(plan.get("externalOnly", 0)), int(plan.get("converged", 0)), conflicts.size(),
+		int(plan.get("colourLocalOnly", 0)), int(plan.get("colourExternalOnly", 0)),
+		int(plan.get("colourConverged", 0)), colour_conflicts.size()]
+	if not conflict_keys.is_empty():
 		cursor = 0
 	_update_detail()
 	_update_controls()
@@ -199,6 +212,8 @@ func _on_visibility_changed() -> void:
 func _release_plan() -> void:
 	plan = {}
 	conflicts.clear()
+	colour_conflicts.clear()
+	conflict_keys.clear()
 	conflict_set.clear()
 	decisions.clear()
 	cursor = -1
@@ -213,102 +228,120 @@ func reset() -> void:
 
 
 func _step(delta: int) -> void:
-	if conflicts.is_empty():
+	if conflict_keys.is_empty():
 		return
-	var unresolved_only := decisions.size() < conflicts.size()
+	var unresolved_only := decisions.size() < conflict_keys.size()
 	var target := _seek(cursor, delta, unresolved_only)
 	if target < 0:
 		return
 	cursor = target
 	_update_detail()
 	_update_controls()
-	focus_sample.emit(int(conflicts[cursor]))
+	focus_sample.emit(_key_sample_index(conflict_keys[cursor]))
 
 
 ## Nearest conflict position in `direction` that still needs a decision. Once
 ## every conflict is decided the navigation walks the full list for review.
 func _seek(from: int, direction: int, unresolved_only: bool) -> int:
-	var total := conflicts.size()
+	var total := conflict_keys.size()
 	for offset in range(1, total + 1):
 		var probe := wrapi(from + direction * offset, 0, total)
-		if not unresolved_only or not decisions.has(int(conflicts[probe])):
+		if not unresolved_only or not decisions.has(conflict_keys[probe]):
 			return probe
 	return -1
 
 
+## A height conflict is keyed by its integer sample index; a colour conflict at
+## the same sample is a separate decision keyed "c:<index>". Both categories
+## keep the same local/external decision identity.
+static func _key_sample_index(key: Variant) -> int:
+	if key is String:
+		return int(String(key).substr(2))
+	return int(key)
+
+
 func _decide(side: String) -> void:
-	if cursor < 0 or cursor >= conflicts.size():
+	if cursor < 0 or cursor >= conflict_keys.size():
 		return
-	var index := int(conflicts[cursor])
-	if not _set_decision(index, side):
+	var key: Variant = conflict_keys[cursor]
+	if not _set_decision(key, side):
 		return
-	var next := _seek(cursor, 1, decisions.size() < conflicts.size())
+	var next := _seek(cursor, 1, decisions.size() < conflict_keys.size())
 	if next >= 0:
 		cursor = next
-		focus_sample.emit(int(conflicts[cursor]))
+		focus_sample.emit(_key_sample_index(conflict_keys[cursor]))
 	_update_detail()
 	_update_controls()
 
 
-func _set_decision(index: int, side: String) -> bool:
+func _set_decision(key: Variant, side: String) -> bool:
 	if side != "local" and side != "external":
 		return false
-	if not conflict_set.has(index):
+	if not conflict_set.has(key):
 		return false
-	decisions[index] = side
+	decisions[key] = side
 	return true
 
 
 ## Explicit bulk decisions. They only touch the conflict set, so independent
 ## nonconflicting local or external changes keep their own automatic rule.
 func _decide_all(side: String) -> void:
-	if conflicts.is_empty() or (side != "local" and side != "external"):
+	if conflict_keys.is_empty() or (side != "local" and side != "external"):
 		return
-	for raw_index in conflicts:
-		decisions[int(raw_index)] = side
+	for key: Variant in conflict_keys:
+		decisions[key] = side
 	_update_detail()
 	_update_controls()
 
 
 func _reset_all_decisions() -> void:
 	decisions.clear()
-	if not conflicts.is_empty():
+	if not conflict_keys.is_empty():
 		cursor = 0
 	_update_detail()
 	_update_controls()
 
 
 func _update_detail() -> void:
-	if cursor < 0 or cursor >= conflicts.size():
+	if cursor < 0 or cursor >= conflict_keys.size():
 		detail.text = ""
 		decision_label.text = ""
 		return
-	var index := int(conflicts[cursor])
+	var key: Variant = conflict_keys[cursor]
+	var index := _key_sample_index(key)
 	var dimensions: Vector2i = plan.get("terrainDimensions", Vector2i.ZERO)
 	var point := Vector2i(index % maxi(dimensions.x, 1), index / maxi(dimensions.x, 1))
-	var original_values: PackedFloat32Array = plan.get("baselineHeights", PackedFloat32Array())
-	var local_values: PackedFloat32Array = plan.get("localHeights", PackedFloat32Array())
-	var external_values: PackedFloat32Array = plan.get("externalHeights", PackedFloat32Array())
-	var original: float = float(original_values[index])
-	var local: float = float(local_values[index])
-	var foreign: float = float(external_values[index])
-	detail.text = "Conflict %d of %d — sample (%d, %d), index %d\nOriginal %.4f m · Local %.4f m · External %.4f m" % [
-		cursor + 1, conflicts.size(), point.x, point.y, index, original, local, foreign]
-	var current := String(decisions.get(index, ""))
+	if key is int:
+		var original_values: PackedFloat32Array = plan.get("baselineHeights", PackedFloat32Array())
+		var local_values: PackedFloat32Array = plan.get("localHeights", PackedFloat32Array())
+		var external_values: PackedFloat32Array = plan.get("externalHeights", PackedFloat32Array())
+		var original: float = float(original_values[index])
+		var local: float = float(local_values[index])
+		var foreign: float = float(external_values[index])
+		detail.text = "Height conflict %d of %d — sample (%d, %d), index %d\nOriginal %.4f m · Local %.4f m · External %.4f m" % [
+			cursor + 1, conflict_keys.size(), point.x, point.y, index, original, local, foreign]
+	else:
+		var original_colors: PackedInt32Array = plan.get("baselineColors", PackedInt32Array())
+		var local_colors: PackedInt32Array = plan.get("localColors", PackedInt32Array())
+		var external_colors: PackedInt32Array = plan.get("externalColors", PackedInt32Array())
+		detail.text = "Colour conflict %d of %d — sample (%d, %d), index %d\nOriginal #%06X · Local #%06X · External #%06X" % [
+			cursor + 1, conflict_keys.size(), point.x, point.y, index,
+			int(original_colors[index]), int(local_colors[index]), int(external_colors[index])]
+	var current := String(decisions.get(key, ""))
 	var current_text := "undecided" if current.is_empty() else ("keep local" if current == "local" else "take external")
-	decision_label.text = "Decisions: %d of %d · this sample: %s" % [decisions.size(), conflicts.size(), current_text]
+	decision_label.text = "Decisions: %d of %d · this conflict: %s" % [decisions.size(), conflict_keys.size(), current_text]
 
 
 func _update_controls() -> void:
 	var ready := not plan.is_empty() and bool(plan.get("ok", false)) \
 		and String(plan.get("state", "")) != SemanticMerge.STATE_UP_TO_DATE
-	var undecided := maxi(conflicts.size() - decisions.size(), 0)
+	var undecided := maxi(conflict_keys.size() - decisions.size(), 0)
 	get_ok_button().disabled = not ready or undecided > 0
-	prev_button.disabled = conflicts.size() <= 1
-	next_button.disabled = conflicts.size() <= 1
+	prev_button.disabled = conflict_keys.size() <= 1
+	next_button.disabled = conflict_keys.size() <= 1
 	local_button.disabled = cursor < 0
 	external_button.disabled = cursor < 0
-	bulk_local_button.disabled = not ready or conflicts.is_empty()
-	bulk_external_button.disabled = not ready or conflicts.is_empty()
+	bulk_local_button.disabled = not ready or conflict_keys.is_empty()
+	bulk_external_button.disabled = not ready or conflict_keys.is_empty()
 	reset_all_button.disabled = decisions.is_empty()
 	recheck_button.disabled = document == null

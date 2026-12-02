@@ -13,6 +13,7 @@ const Document := preload("res://core/map_document.gd")
 const SemanticMerge := preload("res://core/semantic_merge.gd")
 const Snapshots := preload("res://bridge/snapshots.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
+const ColorLayers := preload("res://core/color_layers.gd")
 
 const LAYER_SIZES := [4, 3, 1, 1, 1, 1, 2, 2]
 
@@ -242,8 +243,17 @@ func mutate_ter(path: String, heights: Dictionary, layer_mutations: Array, force
 			layers = expand_ter_block(bytes, int(span["start"]), int(span["flags"]))
 			dirty[block] = layers
 		var size: int = LAYER_SIZES[layer]
+		var serial := (point.y % 16) * 16 + point.x % 16
 		var layer_data: PackedByteArray = layers[layer]
-		layer_data[((point.y % 16) * 16 + point.x % 16) * size] = int(mutation["value"]) & 255
+		if mutation.has("word"):
+			if layer != 1:
+				return false
+			var word := int(mutation["word"]) & 0xffffff
+			layer_data[serial * 3] = (word >> 16) & 255
+			layer_data[serial * 3 + 1] = (word >> 8) & 255
+			layer_data[serial * 3 + 2] = word & 255
+		else:
+			layer_data[serial * size] = int(mutation["value"]) & 255
 		layers[layer] = layer_data
 		dirty[block] = layers
 	for raw_key in block_values:
@@ -306,6 +316,23 @@ func ter_layer_byte(path: String, layer: int, index: int) -> int:
 	var layers := expand_ter_block(bytes, int(span["start"]), int(span["flags"]))
 	var data: PackedByteArray = layers[layer]
 	return int(data[((point.y % 16) * 16 + point.x % 16) * LAYER_SIZES[layer]])
+
+
+func ter_color_word(path: String, index: int) -> int:
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var layout := ter_layout_from_bytes(bytes)
+	if layout.is_empty():
+		return -1
+	var dimensions: Vector2i = layout["dimensions"]
+	if index < 0 or index >= dimensions.x * dimensions.y:
+		return -1
+	var point := Vector2i(index % dimensions.x, index / dimensions.x)
+	var block := (point.y / 16) * int(layout["columns"]) + point.x / 16
+	var span: Dictionary = (layout["spans"] as Array)[block]
+	var layers := expand_ter_block(bytes, int(span["start"]), int(span["flags"]))
+	var data: PackedByteArray = layers[1]
+	var at := ((point.y % 16) * 16 + point.x % 16) * 3
+	return (int(data[at]) << 16) | (int(data[at + 1]) << 8) | int(data[at + 2])
 
 
 func ter_block_word(path: String, layer: int, block: int) -> int:
@@ -570,7 +597,7 @@ func _initialize() -> void:
 	check(write_bytes(trn_path, FileAccess.get_file_as_bytes(trn_path) + "// external edit\n".to_utf8_buffer()), "case7b: an unsupported companion is changed externally")
 	var plan7b := SemanticMerge.preview(doc7b)
 	check(not bool(plan7b.get("ok", false)), "case7b: a non-TER external change is refused")
-	check(String(plan7b.get("error", "")).contains("outside the terrain-height merge scope"), "case7b: the refusal names the unsupported category")
+	check(String(plan7b.get("error", "")).contains("outside the terrain merge scope"), "case7b: the refusal names the unsupported category")
 
 	# --- Case 8: external change after preview --------------------------------
 	var case8 := open_case(scratch, "merge-stale-external", brave)
@@ -641,8 +668,10 @@ func _initialize() -> void:
 	# --- Case 12: every protected material channel is part of the contract ----
 	# The old contract compared only colour and tile ids; layers 2-5 and 7 were
 	# adopted silently whenever an external height change made the plan eligible.
+	# Layer 1 (colour) is now the second supported merge channel and is covered
+	# by cases 21-25 instead of being refused.
 	var material_index := sample_index(100, 100, dims)
-	for layer in range(1, LAYER_SIZES.size()):
+	for layer in [2, 3, 4, 5, 6, 7]:
 		var case12 := open_case(scratch, "merge-channel-%d" % layer, brave)
 		if case12.is_empty():
 			quit(1)
@@ -885,6 +914,132 @@ func _initialize() -> void:
 	d20.redo()
 	check(d20.package.terrain.heights[b] == f32(field20[b] + 2.0) and d20.package.terrain.heights[c] == f32(field20[c] + 3.0), "case20: two redos restore both accepted generations")
 	check(int(d20.edit_revision) > start20, "case20: the history remained bounded and ordered")
+
+	# --- Case 21: the native RGB channel merges at sample precision -----------
+	var colour_i1 := sample_index(60, 40, dims)
+	var colour_i2 := sample_index(61, 40, dims)
+	var case21 := open_case(scratch, "merge-colour", brave)
+	if case21.is_empty():
+		quit(1)
+		return
+	var d21: Object = case21["document"]
+	var map21: String = case21["map"]
+	var base_colour1: int = d21.package.terrain.source_material_value(Terrain.Layer.COLOR, colour_i1)
+	var external_colour1: int = (base_colour1 ^ 0x008000) & 0xffffff
+	var local_colour2: int = 0x112233
+	d21.apply_materials(Terrain.Layer.COLOR, {colour_i2: local_colour2})
+	check(mutate_ter(terrain_path(map21), {}, [{"layer": 1, "index": colour_i1, "word": external_colour1}]), "case21: the external TER changes one colour sample")
+	var plan21 := SemanticMerge.preview(d21)
+	check(bool(plan21.get("ok", false)), "case21: a colour-only preview succeeds: " + String(plan21.get("error", "")))
+	check(String(plan21.get("state", "")) == SemanticMerge.STATE_READY, "case21: a colour-only external change is READY, not up to date")
+	check(int(plan21.get("colourExternalOnly", 0)) == 1, "case21: one external-only colour sample")
+	check(int(plan21.get("colourLocalOnly", 0)) == 1, "case21: one local-only colour sample")
+	check(int(plan21.get("colourConflictCount", 0)) == 0, "case21: disjoint colour changes do not conflict")
+	var commit21 := SemanticMerge.commit(d21, plan21)
+	check(bool(commit21.get("ok", false)), "case21: the colour merge commits: " + String(commit21.get("error", "")))
+	check(d21.package.terrain.material_value(Terrain.Layer.COLOR, colour_i1) == external_colour1, "case21: the external colour is adopted")
+	check(d21.package.terrain.material_value(Terrain.Layer.COLOR, colour_i2) == local_colour2, "case21: the local colour edit survives")
+	check(d21.package.terrain.source_material_value(Terrain.Layer.COLOR, colour_i1) == external_colour1, "case21: the accepted external colour becomes the base")
+	check(not d21.package.terrain.color_edits.has(colour_i1) and d21.package.terrain.color_edits[colour_i2] == local_colour2, "case21: only the local-only colour is an edit over the new base")
+	check(d21.package.check_sources(), "case21: the merged document matches the disk identity")
+	d21.undo()
+	check(d21.package.terrain.source_material_value(Terrain.Layer.COLOR, colour_i1) == base_colour1, "case21: undo restores the pre-merge colour base")
+	check(d21.package.terrain.material_value(Terrain.Layer.COLOR, colour_i2) == local_colour2, "case21: undo keeps the local colour edit")
+	d21.redo()
+	check(d21.package.terrain.material_value(Terrain.Layer.COLOR, colour_i1) == external_colour1, "case21: redo restores the accepted colour")
+
+	# --- Case 22: conflicting colours need a colour decision key --------------
+	var case22 := open_case(scratch, "merge-colour-conflict", brave)
+	if case22.is_empty():
+		quit(1)
+		return
+	var d22: Object = case22["document"]
+	var map22: String = case22["map"]
+	var base_colour22: int = d22.package.terrain.source_material_value(Terrain.Layer.COLOR, colour_i1)
+	var local_colour22: int = (base_colour22 ^ 0x010000) & 0xffffff
+	var external_colour22: int = (base_colour22 ^ 0x020000) & 0xffffff
+	d22.apply_materials(Terrain.Layer.COLOR, {colour_i1: local_colour22})
+	check(mutate_ter(terrain_path(map22), {}, [{"layer": 1, "index": colour_i1, "word": external_colour22}]), "case22: the external colour conflicts on the same sample")
+	var plan22 := SemanticMerge.preview(d22)
+	check(bool(plan22.get("ok", false)), "case22: the conflicting colour preview succeeds")
+	check(int(plan22.get("conflictCount", 0)) == 0 and int(plan22.get("colourConflictCount", 0)) == 1, "case22: the overlap is one colour conflict and no height conflict")
+	check(String(plan22.get("state", "")) == SemanticMerge.STATE_CONFLICT, "case22: the plan is CONFLICT")
+	var refused22 := SemanticMerge.commit(d22, plan22)
+	check(not bool(refused22.get("ok", false)) and String(refused22.get("error", "")).contains("Colour"), "case22: an unresolved colour conflict refuses the commit")
+	var int_key22 := SemanticMerge.commit(d22, plan22, {colour_i1: "local"})
+	check(not bool(int_key22.get("ok", false)), "case22: an integer height key cannot decide a colour conflict")
+	var bogus22 := SemanticMerge.commit(d22, plan22, {"c:%d" % colour_i2: "local"})
+	check(not bool(bogus22.get("ok", false)), "case22: a decision for a non-conflict colour sample is refused")
+	var local_choice22 := SemanticMerge.commit(d22, plan22, {"c:%d" % colour_i1: "local"})
+	check(bool(local_choice22.get("ok", false)), "case22: a colour local decision commits: " + String(local_choice22.get("error", "")))
+	check(d22.package.terrain.material_value(Terrain.Layer.COLOR, colour_i1) == local_colour22, "case22: the local colour choice is applied")
+	check(d22.package.terrain.color_edits.get(colour_i1, -1) == local_colour22, "case22: the local choice becomes an edit over the external base")
+	var case22b := open_case(scratch, "merge-colour-conflict-external", brave)
+	if case22b.is_empty():
+		quit(1)
+		return
+	var d22b: Object = case22b["document"]
+	var map22b: String = case22b["map"]
+	var base_colour22b: int = d22b.package.terrain.source_material_value(Terrain.Layer.COLOR, colour_i1)
+	var local_colour22b: int = (base_colour22b ^ 0x010000) & 0xffffff
+	var external_colour22b: int = (base_colour22b ^ 0x020000) & 0xffffff
+	d22b.apply_materials(Terrain.Layer.COLOR, {colour_i1: local_colour22b})
+	check(mutate_ter(terrain_path(map22b), {}, [{"layer": 1, "index": colour_i1, "word": external_colour22b}]), "case22b: the external colour conflicts again")
+	var plan22b := SemanticMerge.preview(d22b)
+	var external_choice22 := SemanticMerge.commit(d22b, plan22b, {"c:%d" % colour_i1: "external"})
+	check(bool(external_choice22.get("ok", false)), "case22b: a colour external decision commits")
+	check(d22b.package.terrain.material_value(Terrain.Layer.COLOR, colour_i1) == external_colour22b, "case22b: the external colour choice is applied")
+	check(not d22b.package.terrain.color_edits.has(colour_i1), "case22b: the external colour choice needs no edit")
+
+	# --- Case 23: height and colour conflicts are decided independently -------
+	var case23 := open_case(scratch, "merge-mixed-conflict", brave)
+	if case23.is_empty():
+		quit(1)
+		return
+	var d23: Object = case23["document"]
+	var map23: String = case23["map"]
+	var field23: PackedFloat32Array = d23.package.terrain.heights.duplicate()
+	var base_colour23: int = d23.package.terrain.source_material_value(Terrain.Layer.COLOR, colour_i1)
+	var local_colour23: int = (base_colour23 ^ 0x010000) & 0xffffff
+	d23.set_height(a, field23[a] + 5.0)
+	d23.apply_materials(Terrain.Layer.COLOR, {colour_i1: local_colour23})
+	check(mutate_ter(terrain_path(map23), {a: field23[a] + 7.0}, [{"layer": 1, "index": colour_i1, "word": (base_colour23 ^ 0x020000) & 0xffffff}]), "case23: height and colour both conflict")
+	var plan23 := SemanticMerge.preview(d23)
+	check(int(plan23.get("conflictCount", 0)) == 1 and int(plan23.get("colourConflictCount", 0)) == 1, "case23: one height and one colour conflict")
+	var height_only23 := SemanticMerge.commit(d23, plan23, {a: "external"})
+	check(not bool(height_only23.get("ok", false)) and String(height_only23.get("error", "")).contains("Colour"), "case23: the colour conflict still blocks a height-only decision")
+	var combined23 := SemanticMerge.commit(d23, plan23, {a: "external", "c:%d" % colour_i1: "local"})
+	check(bool(combined23.get("ok", false)), "case23: both decisions commit together: " + String(combined23.get("error", "")))
+	check(d23.package.terrain.heights[a] == f32(field23[a] + 7.0), "case23: the height external decision applies")
+	check(d23.package.terrain.material_value(Terrain.Layer.COLOR, colour_i1) == local_colour23, "case23: the colour local decision applies")
+
+	# --- Case 24: procedural colour layers stay local and compose on export --
+	var case24 := open_case(scratch, "merge-colour-layer", brave)
+	if case24.is_empty():
+		quit(1)
+		return
+	var d24: Object = case24["document"]
+	var map24: String = case24["map"]
+	var base_colour24: int = d24.package.terrain.source_material_value(Terrain.Layer.COLOR, colour_i1)
+	check(d24.add_color_layer() >= 0, "case24: a local colour layer exists")
+	check(d24.color_dab(Vector2(60.0, 40.0), 6.0, 0xFF0000), "case24: the colour layer paints: " + d24.error)
+	d24.clear_preview()
+	check(not d24.has_preview(), "case24: the live colour preview is retired before merging")
+	var layers_before24: Array = d24.color_layers.duplicate(true)
+	check(mutate_ter(terrain_path(map24), {}, [{"layer": 1, "index": colour_i1, "word": (base_colour24 ^ 0x008000) & 0xffffff}]), "case24: the external TER changes a native colour")
+	var plan24 := SemanticMerge.preview(d24)
+	var commit24 := SemanticMerge.commit(d24, plan24)
+	check(bool(commit24.get("ok", false)), "case24: the merge commits with a colour layer present: " + String(commit24.get("error", "")))
+	check(d24.color_layers == layers_before24, "case24: the procedural colour layer stack is unchanged by the merge")
+	var composed24 := ColorLayers.compose_all(d24.package.terrain, d24.color_layers, d24.package.terrain.color_edits)
+	check(not composed24.is_empty(), "case24: the colour layer composes over the merged channel")
+	var writer24 := Snapshots.new()
+	var export24 := scratch.path_join("merge-colour-export-" + writer24.nonce().left(8))
+	check(writer24.export_native(d24, export24), "case24: the merged document exports natively: " + writer24.error)
+	var reimport24 := Document.new()
+	check(reimport24.open(export24.path_join(String(case24["stem"]) + ".bzn")), "case24: the export re-imports: " + reimport24.error)
+	var painted24: int = int((composed24.keys() as Array)[0])
+	check(reimport24.package.terrain.source_material_value(Terrain.Layer.COLOR, painted24) == int(composed24[painted24]), "case24: the exported painted sample composes the colour layer over the merged native colour")
 
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

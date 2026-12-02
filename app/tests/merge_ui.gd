@@ -90,6 +90,55 @@ func patch_ter(map_path: String, changes: Dictionary) -> bool:
 	return FileAccess.get_file_as_bytes(path) == encoded
 
 
+## Rewrites one native RGB sample exactly as another editor would, expanding only
+## the containing block's colour layer.
+func patch_colour_word(map_path: String, index: int, word: int) -> bool:
+	var path := map_path.get_basename() + ".ter"
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var terrain := Terrain.new()
+	if not terrain.decode(bytes):
+		printerr("Could not decode staged TER: " + terrain.error)
+		return false
+	var point := terrain.sample_at(index)
+	var block := terrain.block_at(point)
+	var start := int(terrain.block_offsets[block])
+	var end := int(terrain.block_offsets[block + 1])
+	var flags := int(bytes[start])
+	var colour_at: int = start + 1 + int(Terrain.SIZES[0]) * (256 if flags & 1 else 1)
+	var colour := PackedByteArray()
+	if flags & 2:
+		colour = bytes.slice(colour_at, colour_at + 256 * 3)
+	else:
+		var one := bytes.slice(colour_at, colour_at + 3)
+		for sample in 256:
+			colour.append_array(one)
+	var serial := (point.y % 16) * 16 + point.x % 16
+	colour[serial * 3] = (word >> 16) & 255
+	colour[serial * 3 + 1] = (word >> 8) & 255
+	colour[serial * 3 + 2] = word & 255
+	var new_flags := flags | 2
+	var payload := PackedByteArray()
+	payload.append(new_flags)
+	var cursor := start + 1
+	for layer in Terrain.SIZES.size():
+		var size: int = Terrain.SIZES[layer]
+		var length := size * (256 if flags & (1 << layer) else 1)
+		if layer == 1:
+			payload.append_array(colour)
+		else:
+			payload.append_array(bytes.slice(cursor, cursor + length))
+		cursor += length
+	var out := bytes.slice(0, start)
+	out.append_array(payload)
+	out.append_array(bytes.slice(end, bytes.size()))
+	var output := FileAccess.open(path, FileAccess.WRITE)
+	if output == null:
+		return false
+	output.store_buffer(out)
+	output.close()
+	return FileAccess.get_file_as_bytes(path) == out
+
+
 func terrain_heights() -> PackedFloat32Array:
 	return doc.package.terrain.heights.duplicate()
 
@@ -130,7 +179,7 @@ func run() -> void:
 	var dialog = editor.merge_dialog
 	check(dialog.visible, "preview: File > Merge External Changes opens the merge dialog")
 	check(String(dialog.plan.get("state", "")) == SemanticMerge.STATE_READY, "preview: the disjoint plan is READY")
-	check(String(dialog.counts.text).contains("local-only: 1") and String(dialog.counts.text).contains("external-only: 1"), "preview: the dialog reports local and external independent counts")
+	check(String(dialog.counts.text).contains("1 local-only") and String(dialog.counts.text).contains("1 external-only"), "preview: the dialog reports local and external independent counts")
 	check(not dialog.get_ok_button().disabled, "preview: Apply is enabled with no conflicts")
 	dialog.confirmed.emit()
 	await _settle(2)
@@ -174,7 +223,7 @@ func run() -> void:
 	await _settle(1)
 	check(editor.scene_view.center.is_finite(), "conflict: navigating a conflict focuses a finite camera target")
 	check(dialog.get_ok_button().disabled, "conflict: Apply is disabled until the conflict is decided")
-	check(String(dialog.summary.text).contains("conflicting"), "conflict: the dialog summary names the conflict count")
+	check(String(dialog.summary.text).contains("conflict"), "conflict: the dialog summary names the conflict count")
 	dialog._decide("local")
 	check(not dialog.get_ok_button().disabled, "conflict: a local decision enables Apply")
 	check(dialog.focus_sample.get_connections().size() > 0, "conflict: the dialog is wired to focus the viewport")
@@ -219,6 +268,31 @@ func run() -> void:
 	check(editor.merge_dialog.get_ok_button().disabled, "up-to-date: Apply is disabled")
 	editor.merge_dialog.canceled.emit()
 	editor.merge_dialog.hide()
+
+	# --- Colour conflicts use their own decision key in the dialog -----------
+	var map7 := stage_case("ui-colour-conflict")
+	check(editor.open_map(map7), "setup: the colour-conflict map opens")
+	await _settle(3)
+	doc = editor.document
+	var dims7: Vector2i = doc.package.terrain.dimensions
+	var colour_index := 60 + 40 * dims7.x
+	var base_word: int = doc.package.terrain.source_material_value(Terrain.Layer.COLOR, colour_index)
+	var local_word: int = base_word ^ 0x010000
+	var external_word: int = base_word ^ 0x020000
+	doc.apply_materials(Terrain.Layer.COLOR, {colour_index: local_word})
+	check(patch_colour_word(map7, colour_index, external_word), "setup: the external TER conflicts on one colour sample")
+	editor.open_merge_dialog()
+	await _settle(2)
+	var colour_dialog = editor.merge_dialog
+	check(int(colour_dialog.plan.get("colourConflictCount", 0)) == 1, "colour: the dialog previews one colour conflict (state=%s error=%s)" % [String(colour_dialog.plan.get("state", "")), String(colour_dialog.plan.get("error", ""))])
+	check(String(colour_dialog.summary.text).contains("colour conflict"), "colour: the summary names the colour conflict")
+	check(colour_dialog.get_ok_button().disabled, "colour: Apply is disabled until the colour conflict is decided")
+	check(String(colour_dialog.detail.text).contains("Colour conflict"), "colour: the detail describes the colour sample")
+	colour_dialog._decide("external")
+	check(not colour_dialog.get_ok_button().disabled, "colour: a colour decision enables Apply")
+	colour_dialog.confirmed.emit()
+	await _settle(2)
+	check(doc.package.terrain.material_value(Terrain.Layer.COLOR, colour_index) == external_word, "colour: the dialog applies the colour decision")
 
 	# --- A document switch retires a pending merge preview -------------------
 	var map5 := stage_case("ui-switch-a")

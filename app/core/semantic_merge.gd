@@ -1,21 +1,23 @@
 extends RefCounted
-## Non-destructive three-way merge of terrain heights.
+## Non-destructive three-way merge of the native terrain height field and the
+## committed RGB colour channel.
 ##
 ## The three inputs are the documented native baseline (the package identity the
-## document opened with), the committed local height field and the external
-## package that is on disk now. Each sample follows the standard rule:
+## document opened with), the committed local state and the external package
+## that is on disk now. Each sample follows the standard rule:
 ##   local == original    -> take external
 ##   external == original -> keep local
 ##   local == external    -> converge
 ##   otherwise            -> explicit conflict
 ##
-## Scope is deliberately bounded. Only the committed height field is merged; the
-## sculpt, shape, shader and colour layers remain local deltas composed after the
-## merge, so nothing is flattened. Every other package member and every non-height
-## TER channel (colour, blending weights, reserved lane, tile index and drawn
-## material metadata) must keep its documented identity, otherwise the merge
-## refuses instead of guessing. A preview never mutates the document or the source
-## package; the commit revalidates the exact subject it previewed.
+## Scope is deliberately bounded. The committed height field and the committed
+## direct colour edits are merged; the sculpt, shape, shader and procedural
+## colour layers remain local deltas composed after the merge, so nothing is
+## flattened. Every other package member and every remaining TER channel
+## (blending weights, reserved lane, tile index and drawn material metadata)
+## must keep its documented identity, otherwise the merge refuses instead of
+## guessing. A preview never mutates the document or the source package; the
+## commit revalidates the exact subject it previewed.
 
 const Package := preload("res://formats/map_package.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
@@ -39,6 +41,17 @@ static func _fresh_plan() -> Dictionary:
 		"converged": 0,
 		"conflicts": [],
 		"conflictCount": 0,
+		"colourSamples": 0,
+		"colourUnchanged": 0,
+		"colourLocalOnly": 0,
+		"colourExternalOnly": 0,
+		"colourConverged": 0,
+		"colourConflicts": [],
+		"colourConflictCount": 0,
+		"baselineColors": PackedInt32Array(),
+		"localColors": PackedInt32Array(),
+		"externalColors": PackedInt32Array(),
+		"mergedColors": PackedInt32Array(),
 		"baselineFiles": {},
 		"externalFiles": {},
 		"baselineIdentity": "",
@@ -144,12 +157,45 @@ static func _layer_equal(base_terrain: Object, external_terrain: Object, block: 
 
 
 ## Returns the label of the first protected channel that differs, or "" when the
-## block's non-height data is semantically identical.
+## block's non-mergeable data is semantically identical. Layer 1 (colour) has its
+## own three-way merge and is deliberately not part of this refusal check.
 static func _changed_material_layer(base_terrain: Object, external_terrain: Object, block: int) -> String:
-	for layer in range(Terrain.Layer.COLOR, Terrain.SIZES.size()):
+	for layer in range(2, Terrain.SIZES.size()):
 		if not _layer_equal(base_terrain, external_terrain, block, layer):
 			return _layer_label(layer)
 	return ""
+
+
+## Fills the packed samples of one layer from the terrain bytes. One block read
+## per block instead of one accessor call per sample: the per-sample accessors
+## are convenient but cost several function calls each on a million samples.
+static func _fill_layer_samples(terrain: Object, layer: int, target: PackedInt32Array, dimensions: Vector2i, block_count: int, columns: int) -> void:
+	var original: PackedByteArray = terrain.original
+	var size: int = int(Terrain.SIZES[layer])
+	for block in block_count:
+		var span := _layer_span(terrain, block, layer)
+		if span.is_empty():
+			continue
+		var at := int(span["offset"])
+		var full := bool(span["full"])
+		var one := 0
+		if not full:
+			for byte in size:
+				one = (one << 8) | int(original[at + byte])
+		var row := block / columns
+		var column := block % columns
+		for z in 16:
+			var dst_row := (row * 16 + z) * dimensions.x + column * 16
+			if full:
+				for x in 16:
+					var src := at + (z * 16 + x) * size
+					var value := 0
+					for byte in size:
+						value = (value << 8) | int(original[src + byte])
+					target[dst_row + x] = value
+			else:
+				for x in 16:
+					target[dst_row + x] = one
 
 
 static func _unsupported(plan: Dictionary, message: String) -> Dictionary:
@@ -181,13 +227,13 @@ static func preview(document: Object) -> Dictionary:
 	var baseline_files: Dictionary = package.files.duplicate()
 	var external_files: Dictionary = external.files.duplicate()
 	if external_files.size() != baseline_files.size():
-		return _unsupported(plan, "The external package membership changed: only a terrain-height merge is supported.")
+		return _unsupported(plan, "The external package membership changed: only a terrain height/colour merge is supported.")
 	for name: String in baseline_files:
 		if not external_files.has(name):
-			return _unsupported(plan, "The external package removed %s; membership changes are outside the terrain-height merge scope." % name)
+			return _unsupported(plan, "The external package removed %s; membership changes are outside the terrain merge scope." % name)
 	for name: String in external_files:
 		if not baseline_files.has(name):
-			return _unsupported(plan, "The external package added %s; membership changes are outside the terrain-height merge scope." % name)
+			return _unsupported(plan, "The external package added %s; membership changes are outside the terrain merge scope." % name)
 	var terrain_name := String(package.terrain_name)
 	if terrain_name.is_empty() or not baseline_files.has(terrain_name) or not external_files.has(terrain_name):
 		return _unsupported(plan, "The package terrain member is not identified.")
@@ -195,7 +241,7 @@ static func preview(document: Object) -> Dictionary:
 		if name == terrain_name:
 			continue
 		if String(external_files[name]) != String(baseline_files[name]):
-			return _unsupported(plan, "External change to %s is outside the terrain-height merge scope. Only the .TER height layer can be merged." % name)
+			return _unsupported(plan, "External change to %s is outside the terrain merge scope. Only the .TER height and colour layers can be merged." % name)
 	if external.layout_id != package.layout_id or external.bzn_version != package.bzn_version:
 		return _unsupported(plan, "The external package uses a different native layout (%s on BZN %d)." % [external.layout_id, external.bzn_version])
 	if not is_equal_approx(float(external.granularity), float(package.granularity)):
@@ -249,6 +295,47 @@ static func preview(document: Object) -> Dictionary:
 			conflicts.append(index)
 			# Placeholder until the caller supplies an explicit decision.
 			merged[index] = local
+	# The native RGB channel follows the same three-way rule at sample precision.
+	# Only committed direct colour edits take part; procedural colour layers stay
+	# untouched local state and compose over the merged channel.
+	var colour_columns: int = base_terrain.dimensions.x / Terrain.BLOCK
+	var baseline_colors := PackedInt32Array()
+	baseline_colors.resize(sample_count)
+	_fill_layer_samples(base_terrain, Terrain.Layer.COLOR, baseline_colors, base_terrain.dimensions, block_count, colour_columns)
+	var local_colors: PackedInt32Array = baseline_colors.duplicate()
+	for raw_index in base_terrain.color_edits:
+		var edit_index := int(raw_index)
+		if edit_index >= 0 and edit_index < sample_count:
+			local_colors[edit_index] = int(base_terrain.color_edits[raw_index]) & 0xffffff
+	var external_colors := PackedInt32Array()
+	external_colors.resize(sample_count)
+	_fill_layer_samples(external_terrain, Terrain.Layer.COLOR, external_colors, external_terrain.dimensions, block_count, colour_columns)
+	var merged_colors := PackedInt32Array()
+	merged_colors.resize(sample_count)
+	var colour_conflicts: Array = []
+	var colour_unchanged := 0
+	var colour_local_only := 0
+	var colour_external_only := 0
+	var colour_converged := 0
+	for index in sample_count:
+		var original_color := baseline_colors[index]
+		var local_color := local_colors[index]
+		var external_color := external_colors[index]
+		if local_color == original_color and external_color == original_color:
+			colour_unchanged += 1
+			merged_colors[index] = original_color
+		elif local_color == original_color:
+			colour_external_only += 1
+			merged_colors[index] = external_color
+		elif external_color == original_color:
+			colour_local_only += 1
+			merged_colors[index] = local_color
+		elif local_color == external_color:
+			colour_converged += 1
+			merged_colors[index] = local_color
+		else:
+			colour_conflicts.append(index)
+			merged_colors[index] = local_color
 	plan["ok"] = true
 	plan["error"] = ""
 	plan["samples"] = sample_count
@@ -258,6 +345,17 @@ static func preview(document: Object) -> Dictionary:
 	plan["converged"] = converged
 	plan["conflicts"] = conflicts
 	plan["conflictCount"] = conflicts.size()
+	plan["colourSamples"] = sample_count
+	plan["colourUnchanged"] = colour_unchanged
+	plan["colourLocalOnly"] = colour_local_only
+	plan["colourExternalOnly"] = colour_external_only
+	plan["colourConverged"] = colour_converged
+	plan["colourConflicts"] = colour_conflicts
+	plan["colourConflictCount"] = colour_conflicts.size()
+	plan["baselineColors"] = baseline_colors
+	plan["localColors"] = local_colors
+	plan["externalColors"] = external_colors
+	plan["mergedColors"] = merged_colors
 	plan["baselineFiles"] = baseline_files
 	plan["externalFiles"] = external_files
 	plan["baselineIdentity"] = _identity(baseline_files)
@@ -272,9 +370,9 @@ static func preview(document: Object) -> Dictionary:
 	plan["merged"] = merged
 	plan["externalBytes"] = external_terrain.original
 	plan["externalOffsets"] = external_terrain.block_offsets
-	if conflicts.size() > 0:
+	if conflicts.size() > 0 or colour_conflicts.size() > 0:
 		plan["state"] = STATE_CONFLICT
-	elif external_only == 0 and converged == 0:
+	elif external_only == 0 and converged == 0 and colour_external_only == 0 and colour_converged == 0:
 		# Local-only work is already its own merged result: there is no external
 		# version to accept. The same holds for a completely unchanged package.
 		plan["state"] = STATE_UP_TO_DATE
@@ -302,7 +400,7 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 	if not bool(fresh.get("ok", false)):
 		return _failure(result, String(fresh.get("error", "The external package cannot be merged.")))
 	if String(fresh.get("state", "")) == STATE_UP_TO_DATE:
-		return _failure(result, "The external package has no terrain-height change to merge.")
+		return _failure(result, "The external package has no terrain or colour change to merge.")
 	if int(fresh.get("documentId", -1)) != int(plan.get("documentId", -2)):
 		return _failure(result, "The merge preview belongs to another open document; preview the merge again in this document.")
 	if String(fresh.get("baselineIdentity", "")) != String(plan.get("baselineIdentity", "")) \
@@ -319,10 +417,22 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 	var conflict_set := {}
 	for index: int in conflicts:
 		conflict_set[index] = true
+	var colour_conflicts: Array = fresh.get("colourConflicts", [])
+	var colour_conflict_set := {}
+	for index: int in colour_conflicts:
+		colour_conflict_set[index] = true
 	for raw_key in decisions:
-		var key := int(raw_key)
-		if not conflict_set.has(key):
-			return _failure(result, "A decision was supplied for sample %d, which is not in conflict." % key)
+		var decision := String(decisions[raw_key])
+		if decision != "local" and decision != "external":
+			return _failure(result, "A merge decision must be local or external.")
+		if raw_key is String and String(raw_key).begins_with("c:"):
+			var colour_index := int(String(raw_key).substr(2))
+			if not colour_conflict_set.has(colour_index):
+				return _failure(result, "A colour decision was supplied for sample %d, which is not in conflict." % colour_index)
+		else:
+			var key := int(raw_key)
+			if not conflict_set.has(key):
+				return _failure(result, "A decision was supplied for sample %d, which is not in conflict." % key)
 	var merged: PackedFloat32Array = fresh.get("merged", PackedFloat32Array())
 	var local_heights: PackedFloat32Array = fresh.get("localHeights", PackedFloat32Array())
 	var external_heights: PackedFloat32Array = fresh.get("externalHeights", PackedFloat32Array())
@@ -335,6 +445,15 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 		if decision != "local" and decision != "external":
 			return _failure(result, "Sample %d still needs a local or external decision." % index)
 		merged[index] = local_heights[index] if decision == "local" else external_heights[index]
+	var local_colors: PackedInt32Array = fresh.get("localColors", PackedInt32Array())
+	var external_colors: PackedInt32Array = fresh.get("externalColors", PackedInt32Array())
+	var merged_colors: PackedInt32Array = fresh.get("mergedColors", PackedInt32Array())
+	for index: int in colour_conflicts:
+		var colour_key := "c:%d" % index
+		var colour_decision := String(decisions.get(colour_key, ""))
+		if colour_decision != "local" and colour_decision != "external":
+			return _failure(result, "Colour sample %d still needs a local or external decision." % index)
+		merged_colors[index] = local_colors[index] if colour_decision == "local" else external_colors[index]
 	# The merge must not widen the writable height range: the production setters
 	# and the VRV reference editor both bound authored heights by the map's
 	# granularity (32000 steps) and by the editor's absolute safety cap. Only a
@@ -352,6 +471,11 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 			edits_after[index] = value
 	var terrain_name := String(fresh.get("terrainName", ""))
 	var package: Object = document.package
+	var color_edits_after := {}
+	for index in merged_colors.size():
+		var colour := merged_colors[index]
+		if colour != external_colors[index]:
+			color_edits_after[index] = colour
 	var captured_after: Dictionary = package.original_members.duplicate()
 	if captured_after.has(terrain_name):
 		captured_after[terrain_name] = fresh.get("externalBytes", PackedByteArray())
@@ -361,6 +485,8 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 		"base_after": external_heights.duplicate(),
 		"edits_before": document.edits.duplicate(),
 		"edits_after": edits_after,
+		"color_edits_before": package.terrain.color_edits.duplicate(),
+		"color_edits_after": color_edits_after,
 		"original_before": package.terrain.original,
 		"original_after": fresh.get("externalBytes", PackedByteArray()),
 		"offsets_before": package.terrain.block_offsets.duplicate(),
@@ -384,5 +510,9 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 		"externalOnly": int(fresh.get("externalOnly", 0)),
 		"converged": int(fresh.get("converged", 0)),
 		"conflicts": int(fresh.get("conflictCount", 0)),
+		"colourLocalOnly": int(fresh.get("colourLocalOnly", 0)),
+		"colourExternalOnly": int(fresh.get("colourExternalOnly", 0)),
+		"colourConverged": int(fresh.get("colourConverged", 0)),
+		"colourConflicts": int(fresh.get("colourConflictCount", 0)),
 	}
 	return result
