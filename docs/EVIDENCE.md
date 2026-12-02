@@ -2968,6 +2968,6 @@ SKIPPED=2`, master log SHA-256
 `gitDirty=false`, artifact `verified=true`. Only the two reason-coded opt-in
 GAME rows are skipped; no Battlezone process was launched
 (`nativeVerification.status=NOT_REQUESTED`). New stages in this run:
-`semantic-merge` 37.0 s PASS, `merge-ui` 39.5 s PASS. Stage time: FAST
-534.3 s, terrain-workflow 99.4 s, INTEGRATION 195.3 s, PERFORMANCE 67.0 s,
-GUI 149.7 s.
+`semantic-merge` 37.0 s PASS, `merge-ui` 39.5 s PASS. Stage totals: FAST
+672.0 s, INTEGRATION 217.7 s, PERFORMANCE 67.0 s, GUI 249.2 s (including
+terrain-workflow 99.4 s); 1,206.0 s of stage time.
