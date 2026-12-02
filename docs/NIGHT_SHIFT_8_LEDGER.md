@@ -562,6 +562,7 @@ and re-proven. Product behavior was not involved.
 | A5 | Class capability boundaries | PARTIAL | All 77 objects the object reader decodes across local Stock/VSR/1200 references are unit rotations, so the supported form is bounded and mirrors the recorded classes; VRV 1197 object records are not decodable, so no claim is made about their bases. Every unsupported form is refused rather than normalized. |
 | E2 | Interrupted sidecar publication must recover without deleting a foreign folder | VERIFIED (offline) | `conflict_recovery.gd` 112 PASS / `FAILURES: 0` (log `E2381FD9…`): an interrupted publication whose sidecar is byte-for-byte the needed manifest is adopted and reopens with the exact state; a mismatched folder is refused explicitly and publishes no artifact; a folder created by this attempt is removed only when no artifact exists. |
 | A-fast | FAST on the changed tree | VERIFIED (dirty tree) | `VERDICT=PASS_PARTIAL EXIT=0 PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, master log `F1AE117C…`, 574.6 s stage time; not a release claim. |
+| A-release | Scale-safe orientation and sidecar adoption ship in an exact clean artifact | VERIFIED | Artifact `65a19b8-23aeb5f1e618-clean-4d6cc687cb00` (PCK `5b413233…`, EXE `ae29b51b…`, source `23aeb5f1…`); run `bzmag-accept-f97ab5b8…`: `READY_FOR_RELEASE`, 28 PASS / 0 FAIL / 0 TIMEOUT / 0 BLOCKED / 2 reason-coded opt-in GAME skips, master log `7B12ACFD…`, `strictReleaseReady=true`, artifact verified, `gitDirty=false`. |
 
 ### Final report update (orientation countersign)
 
@@ -582,6 +583,14 @@ and re-proven. Product behavior was not involved.
 - **Recovery storage and interruption guarantees:** sidecar reuse requires an
   exact manifest match; adopted folders are never deleted; a mismatched folder
   publishes no artifact.
+- **Clean artifact and canonical RELEASE:** artifact
+  `65a19b8-23aeb5f1e618-clean-4d6cc687cb00`; run `bzmag-accept-f97ab5b8…`:
+  `READY_FOR_RELEASE`, 28 PASS / 0 FAIL / 0 TIMEOUT / 0 BLOCKED / 2 reason-coded opt-in
+  GAME skips, master log `7B12ACFD…`, `strictReleaseReady=true`, artifact
+  verified, clean tree.
+- **FAST and INTEGRATION timings (RELEASE run):** FAST 632.3 s, INTEGRATION 249.0 s,
+  PERFORMANCE 72.9 s, GUI 266.0 s; 1220.2 s stage time. Standalone dirty-tree FAST was
+  574.6 s and is not a controlled comparison.
 - **Actual semantic merge scope:** none. Three-way merge remains the next
   product milestone.
 - **Genuine remaining limitation:** orientation editing does not expose scale or

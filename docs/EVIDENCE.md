@@ -2863,3 +2863,23 @@ is made about their bases. The supported authoring form is therefore a
 right-handed rotation times positive axis scales; anything else is refused, not
 normalized. Semantic three-way merge remains unimplemented and is the next
 product milestone.
+
+### Clean artifact and canonical RELEASE
+
+`Build-Desktop.ps1 -RequireClean -ToRoot` on clean HEAD `65a19b8` published
+artifact `65a19b8-23aeb5f1e618-clean-4d6cc687cb00` (PCK
+`5b413233cd862fb4…`, EXE `ae29b51b12e607fe…`, source digest
+`23aeb5f1e6187cf9…`, helpers `069efda11deea18e…`, artifact digest
+`4d6cc687cb009194…`). Canonical run
+`bzmag-accept-f97ab5b8895845c29e51243c0daa1daa`:
+`VERDICT=READY_FOR_RELEASE EXIT=0 PASS=28 FAIL=0 TIMEOUT=0 BLOCKED=0
+SKIPPED=2`, master log SHA-256
+`7B12ACFD45664D759B6F5A4E078B57D03F9E3CAF3CF86798E2EED38114DE8243`,
+`strictReleaseReady=true`, `missingStages=[]`, `skippedRequiredStages=[]`,
+`structuralDefects=0`, artifact `verified=true`, `gitDirty=false`. Only the
+two reason-coded opt-in GAME rows are skipped; no Battlezone process was
+launched (`nativeVerification.status=NOT_REQUESTED`). Stage totals 1220.2 s:
+FAST 632.3 s (`draft-safety` 128.6 s, `playtest-assets` 300.8 s,
+`conflict-recovery` 31.0 s, log `C0C26CC2…`), INTEGRATION 249.0 s
+(`build-integrity` 13.5 s PASS, log `CAFAD4C1…`), PERFORMANCE 72.9 s, GUI
+266.0 s.
