@@ -14,6 +14,8 @@ const SemanticMerge := preload("res://core/semantic_merge.gd")
 const Snapshots := preload("res://bridge/snapshots.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
 
+const LAYER_SIZES := [4, 3, 1, 1, 1, 1, 2, 2]
+
 var failures := 0
 
 
@@ -121,6 +123,216 @@ func expected_field(baseline: PackedFloat32Array, local: Dictionary, external: D
 
 func sample_index(x: int, z: int, dimensions: Vector2i) -> int:
 	return z * dimensions.x + x
+
+
+## Independent fixture reader: the block table is derived here, never from the
+## merge helper under test.
+func ter_layout_from_bytes(bytes: PackedByteArray) -> Dictionary:
+	if bytes.size() < 16 or bytes.slice(0, 4).get_string_from_ascii() != "TERR" or bytes.decode_u32(4) != 5:
+		return {}
+	var origin := Vector2i(bytes.decode_s16(8), bytes.decode_s16(10))
+	var dimensions := Vector2i(bytes.decode_s16(12), bytes.decode_s16(14)) - origin
+	if dimensions.x <= 0 or dimensions.y <= 0 or dimensions.x % 16 != 0 or dimensions.y % 16 != 0:
+		return {}
+	var columns := dimensions.x / 16
+	var rows := dimensions.y / 16
+	var spans: Array = []
+	var offset := 16
+	for block in columns * rows:
+		if offset >= bytes.size():
+			return {}
+		var flags := int(bytes[offset])
+		var end := offset + 1
+		for layer in LAYER_SIZES.size():
+			end += int(LAYER_SIZES[layer]) * (256 if flags & (1 << layer) else 1)
+		if end > bytes.size():
+			return {}
+		spans.append({"start": offset, "end": end, "flags": flags})
+		offset = end
+	if offset != bytes.size():
+		return {}
+	return {"origin": origin, "dimensions": dimensions, "columns": columns, "rows": rows, "spans": spans}
+
+
+func expand_ter_block(bytes: PackedByteArray, start: int, flags: int) -> Array:
+	var layers: Array = []
+	var cursor := start + 1
+	for layer in LAYER_SIZES.size():
+		var size: int = LAYER_SIZES[layer]
+		if flags & (1 << layer):
+			layers.append(bytes.slice(cursor, cursor + 256 * size))
+			cursor += 256 * size
+		else:
+			var one := bytes.slice(cursor, cursor + size)
+			var expanded := PackedByteArray()
+			for sample in 256:
+				expanded.append_array(one)
+			layers.append(expanded)
+			cursor += size
+	return layers
+
+
+## Canonical block writer: a layer with 256 identical samples is stored uniform
+## unless `force` names it. `force` is how a case builds an alternate encoding.
+## Layers 6 and 7 are always block-wide (the reviewed profile has no per-sample
+## storage flag for them), so they are written as their single block word.
+func encode_ter_block(layers: Array, force: Dictionary) -> PackedByteArray:
+	var flags := 0
+	var payload := PackedByteArray()
+	for layer in LAYER_SIZES.size():
+		var size: int = LAYER_SIZES[layer]
+		var data: PackedByteArray = layers[layer]
+		var first := data.slice(0, size)
+		if layer >= 6:
+			payload.append_array(first)
+			continue
+		var repeated := PackedByteArray()
+		for sample in 256:
+			repeated.append_array(first)
+		if data == repeated and not force.has(layer):
+			payload.append_array(first)
+		else:
+			flags |= 1 << layer
+			payload.append_array(data)
+	var out := PackedByteArray()
+	out.append(flags)
+	out.append_array(payload)
+	return out
+
+
+## Rewrites only the blocks a case touches. `heights` supplies absolute height
+## values, `layer_mutations` entries carry {layer, index, value} for the six
+## per-sample lanes, `block_values` carries "block:layer" -> 16-bit word for the
+## block-wide tile/drawn lanes, and `force_expanded` names "block:layer" pairs to
+## store in expanded form.
+func mutate_ter(path: String, heights: Dictionary, layer_mutations: Array, force_expanded: Dictionary = {}, block_values: Dictionary = {}) -> bool:
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var layout := ter_layout_from_bytes(bytes)
+	if layout.is_empty():
+		return false
+	var dimensions: Vector2i = layout["dimensions"]
+	var columns: int = layout["columns"]
+	var spans: Array = layout["spans"]
+	var dirty := {}
+	for raw_index in heights:
+		var index := int(raw_index)
+		if index < 0 or index >= dimensions.x * dimensions.y:
+			return false
+		var point := Vector2i(index % dimensions.x, index / dimensions.x)
+		var block := (point.y / 16) * columns + point.x / 16
+		var layers: Array = dirty.get(block, [])
+		if layers.is_empty():
+			var span: Dictionary = spans[block]
+			layers = expand_ter_block(bytes, int(span["start"]), int(span["flags"]))
+			dirty[block] = layers
+		var height_data: PackedByteArray = layers[0]
+		height_data.encode_float(((point.y % 16) * 16 + point.x % 16) * 4, float(heights[raw_index]))
+		layers[0] = height_data
+		dirty[block] = layers
+	for mutation: Dictionary in layer_mutations:
+		var layer := int(mutation["layer"])
+		var index := int(mutation["index"])
+		if layer < 0 or layer >= 6 or index < 0 or index >= dimensions.x * dimensions.y:
+			return false
+		var point := Vector2i(index % dimensions.x, index / dimensions.x)
+		var block := (point.y / 16) * columns + point.x / 16
+		var layers: Array = dirty.get(block, [])
+		if layers.is_empty():
+			var span: Dictionary = spans[block]
+			layers = expand_ter_block(bytes, int(span["start"]), int(span["flags"]))
+			dirty[block] = layers
+		var size: int = LAYER_SIZES[layer]
+		var layer_data: PackedByteArray = layers[layer]
+		layer_data[((point.y % 16) * 16 + point.x % 16) * size] = int(mutation["value"]) & 255
+		layers[layer] = layer_data
+		dirty[block] = layers
+	for raw_key in block_values:
+		var parts := String(raw_key).split(":")
+		var block := parts[0].to_int()
+		var layer := parts[1].to_int()
+		if block < 0 or block >= spans.size() or layer < 6 or layer >= LAYER_SIZES.size():
+			return false
+		var layers: Array = dirty.get(block, [])
+		if layers.is_empty():
+			var span: Dictionary = spans[block]
+			layers = expand_ter_block(bytes, int(span["start"]), int(span["flags"]))
+		var word := int(block_values[raw_key]) & 0xffff
+		var layer_data: PackedByteArray = layers[layer]
+		for sample in 256:
+			layer_data[sample * 2] = word & 255
+			layer_data[sample * 2 + 1] = (word >> 8) & 255
+		layers[layer] = layer_data
+		dirty[block] = layers
+	for raw_key in force_expanded:
+		var parts := String(raw_key).split(":")
+		var block := parts[0].to_int()
+		var layer := parts[1].to_int()
+		if block < 0 or block >= spans.size() or layer < 0 or layer >= 6:
+			return false
+		if not dirty.has(block):
+			var span: Dictionary = spans[block]
+			dirty[block] = expand_ter_block(bytes, int(span["start"]), int(span["flags"]))
+	var out := bytes.slice(0, 16)
+	for block in spans.size():
+		var span: Dictionary = spans[block]
+		if not dirty.has(block):
+			out.append_array(bytes.slice(int(span["start"]), int(span["end"])))
+			continue
+		var force := {}
+		for raw_key in force_expanded:
+			var parts := String(raw_key).split(":")
+			if parts[0].to_int() == block:
+				force[parts[1].to_int()] = true
+		out.append_array(encode_ter_block(dirty[block], force))
+	var output := FileAccess.open(path, FileAccess.WRITE)
+	if output == null:
+		return false
+	output.store_buffer(out)
+	output.close()
+	return FileAccess.get_file_as_bytes(path) == out
+
+
+func ter_layer_byte(path: String, layer: int, index: int) -> int:
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var layout := ter_layout_from_bytes(bytes)
+	if layout.is_empty():
+		return -1
+	var dimensions: Vector2i = layout["dimensions"]
+	if index < 0 or index >= dimensions.x * dimensions.y:
+		return -1
+	var point := Vector2i(index % dimensions.x, index / dimensions.x)
+	var block := (point.y / 16) * int(layout["columns"]) + point.x / 16
+	var span: Dictionary = (layout["spans"] as Array)[block]
+	var layers := expand_ter_block(bytes, int(span["start"]), int(span["flags"]))
+	var data: PackedByteArray = layers[layer]
+	return int(data[((point.y % 16) * 16 + point.x % 16) * LAYER_SIZES[layer]])
+
+
+func ter_block_word(path: String, layer: int, block: int) -> int:
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var layout := ter_layout_from_bytes(bytes)
+	if layout.is_empty() or block < 0 or block >= (layout["spans"] as Array).size():
+		return -1
+	var span: Dictionary = (layout["spans"] as Array)[block]
+	var layers := expand_ter_block(bytes, int(span["start"]), int(span["flags"]))
+	var data: PackedByteArray = layers[layer]
+	return int(data[0]) | (int(data[1]) << 8)
+
+
+func current_observed_files(package: Object) -> Dictionary:
+	var observed := {}
+	var folder := String(package.source_path).get_base_dir()
+	for name: String in package.files:
+		var member := folder.path_join(name)
+		if FileAccess.file_exists(member):
+			observed[name] = FileAccess.get_sha256(member)
+	return observed
+
+
+func images_equal(a: Image, b: Image) -> bool:
+	if a == null or b == null or a.get_size() != b.get_size() or a.get_format() != b.get_format():
+		return false
+	return a.get_data() == b.get_data()
 
 
 func _initialize() -> void:
@@ -425,6 +637,254 @@ func _initialize() -> void:
 	var plan11 := SemanticMerge.preview(doc11)
 	check(not bool(plan11.get("ok", false)), "case11: a missing source refuses the merge")
 	check(String(plan11.get("error", "")).to_lower().contains("missing"), "case11: the refusal names the missing source")
+
+	# --- Case 12: every protected material channel is part of the contract ----
+	# The old contract compared only colour and tile ids; layers 2-5 and 7 were
+	# adopted silently whenever an external height change made the plan eligible.
+	var material_index := sample_index(100, 100, dims)
+	for layer in range(1, LAYER_SIZES.size()):
+		var case12 := open_case(scratch, "merge-channel-%d" % layer, brave)
+		if case12.is_empty():
+			quit(1)
+			return
+		var d12: Object = case12["document"]
+		var map12: String = case12["map"]
+		var field12: PackedFloat32Array = d12.package.terrain.heights.duplicate()
+		var revision12: int = int(d12.edit_revision)
+		var files12: Dictionary = d12.package.files.duplicate()
+		var ter12 := terrain_path(map12)
+		var columns12 := int(d12.package.terrain.dimensions.x) / 16
+		var material_block := (100 / 16) * columns12 + 100 / 16
+		var wrote12 := false
+		if layer < 6:
+			var before12 := ter_layer_byte(ter12, layer, material_index)
+			check(before12 >= 0, "case12.%d: the fixture layer byte is readable" % layer)
+			wrote12 = mutate_ter(ter12, {b: field12[b] + 2.0}, [{"layer": layer, "index": material_index, "value": (before12 + 1) & 255}])
+		else:
+			var before_word := ter_block_word(ter12, layer, material_block)
+			check(before_word >= 0, "case12.%d: the block-wide layer word is readable" % layer)
+			wrote12 = mutate_ter(ter12, {b: field12[b] + 2.0}, [], {}, {"%d:%d" % [material_block, layer]: (before_word + 1) & 0xffff})
+		check(wrote12, "case12.%d: the external TER changes height plus layer %d" % [layer, layer])
+		var plan12 := SemanticMerge.preview(d12)
+		var error12 := String(plan12.get("error", ""))
+		check(not bool(plan12.get("ok", false)), "case12.%d: a changed protected channel refuses the merge" % layer)
+		check(error12.contains("material") or error12.contains("colour") or error12.contains("tile") or error12.contains("drawn") or error12.contains("blending") or error12.contains("reserved"), "case12.%d: the refusal names the changed channel: %s" % [layer, error12])
+		check(d12.edit_revision == revision12, "case12.%d: the refusal creates no history" % layer)
+		check(d12.package.files == files12, "case12.%d: the refusal keeps the documented identity" % layer)
+		check(d12.package.terrain.heights[b] == field12[b], "case12.%d: the refusal keeps the local height field" % layer)
+		var refused12 := SemanticMerge.commit(d12, plan12)
+		check(not bool(refused12.get("ok", false)), "case12.%d: a refused merge does not apply" % layer)
+		check(d12.edit_revision == revision12 and d12.package.files == files12, "case12.%d: a refused merge changes no document state" % layer)
+
+	# --- Case 13: identical samples in another encoding are not a change ------
+	var case13 := open_case(scratch, "merge-alt-encoding", brave)
+	if case13.is_empty():
+		quit(1)
+		return
+	var d13: Object = case13["document"]
+	var map13: String = case13["map"]
+	var field13: PackedFloat32Array = d13.package.terrain.heights.duplicate()
+	var m13_ter := terrain_path(map13)
+	var force13 := {}
+	# Layers 6 and 7 are always block-wide in the reviewed TER profile; only the
+	# six per-sample lanes have a storage-flag choice.
+	for layer in range(0, 6):
+		force13["%d:%d" % [layer, layer]] = true
+	check(mutate_ter(m13_ter, {b: field13[b] + 3.0}, [], force13), "case13: the external TER stores identical layers expanded")
+	var before_maps: Dictionary = d13.package.terrain.material_maps()
+	var plan13 := SemanticMerge.preview(d13)
+	check(bool(plan13.get("ok", false)), "case13: a purely encoding-level difference does not conflict: " + String(plan13.get("error", "")))
+	check(int(plan13.get("externalOnly", 0)) == 1 and int(plan13.get("conflictCount", 0)) == 0, "case13: only the height sample is an external change")
+	var commit13 := SemanticMerge.commit(d13, plan13)
+	check(bool(commit13.get("ok", false)), "case13: the alternate encoding commits: " + String(commit13.get("error", "")))
+	check(d13.package.terrain.heights[b] == f32(field13[b] + 3.0), "case13: the external height is adopted")
+	var before_slots: Image = before_maps["slots"]
+	var before_colors: Image = before_maps["colors"]
+	var before_weights: Image = before_maps["weights"]
+	var after_maps: Dictionary = d13.package.terrain.material_maps()
+	check(images_equal(before_slots, after_maps["slots"]) and images_equal(before_colors, after_maps["colors"]) and images_equal(before_weights, after_maps["weights"]), "case13: material images are unchanged by a height-only merge")
+	check(String(d13.package.files[d13.package.terrain_name]) == ter_sha(map13), "case13: the document adopts the external member identity")
+	d13.undo()
+	var undo_maps: Dictionary = d13.package.terrain.material_maps()
+	var undo_slots: Image = undo_maps["slots"]
+	var undo_colors: Image = undo_maps["colors"]
+	var undo_weights: Image = undo_maps["weights"]
+	check(d13.package.terrain.heights[b] == field13[b], "case13: undo restores the pre-merge field")
+	check(images_equal(before_slots, undo_slots) and images_equal(before_colors, undo_colors) and images_equal(before_weights, undo_weights), "case13: undo material images equal the pre-merge images")
+	d13.redo()
+	var redo_maps: Dictionary = d13.package.terrain.material_maps()
+	check(d13.package.terrain.heights[b] == f32(field13[b] + 3.0), "case13: redo restores the merged field")
+	check(images_equal(before_slots, redo_maps["slots"]) and images_equal(before_colors, redo_maps["colors"]) and images_equal(before_weights, redo_maps["weights"]), "case13: redo material images stay semantically identical")
+
+	# --- Case 14: a material-only change is refused, not called up to date ----
+	var case14 := open_case(scratch, "merge-material-only", brave)
+	if case14.is_empty():
+		quit(1)
+		return
+	var d14: Object = case14["document"]
+	var map14: String = case14["map"]
+	var revision14: int = int(d14.edit_revision)
+	var files14: Dictionary = d14.package.files.duplicate()
+	var before14 := ter_layer_byte(terrain_path(map14), 3, material_index)
+	check(mutate_ter(terrain_path(map14), {}, [{"layer": 3, "index": material_index, "value": (before14 + 1) & 255}]), "case14: the external TER changes a blending weight only")
+	var plan14 := SemanticMerge.preview(d14)
+	check(not bool(plan14.get("ok", false)), "case14: a material-only external change is refused")
+	check(String(plan14.get("state", "")) != SemanticMerge.STATE_UP_TO_DATE, "case14: a changed package is not reported as up to date")
+	check(String(plan14.get("error", "")).contains("blending"), "case14: the refusal names the blending lane: " + String(plan14.get("error", "")))
+	check(d14.edit_revision == revision14 and d14.package.files == files14, "case14: the refusal changes no document state")
+
+	# --- Case 15: a local material edit does not license an external one ------
+	var case15 := open_case(scratch, "merge-local-material", brave)
+	if case15.is_empty():
+		quit(1)
+		return
+	var d15: Object = case15["document"]
+	var map15: String = case15["map"]
+	var local_color := 0x123456
+	d15.apply_materials(Terrain.Layer.COLOR, {material_index: local_color})
+	check(d15.package.terrain.material_value(Terrain.Layer.COLOR, material_index) == local_color, "case15: a local colour edit is committed")
+	var before15 := ter_layer_byte(terrain_path(map15), 4, material_index)
+	check(mutate_ter(terrain_path(map15), {}, [{"layer": 4, "index": material_index, "value": (before15 + 1) & 255}]), "case15: the external TER changes another material lane")
+	var plan15 := SemanticMerge.preview(d15)
+	check(not bool(plan15.get("ok", false)), "case15: a mixed local/material external change is refused")
+	check(d15.package.terrain.material_value(Terrain.Layer.COLOR, material_index) == local_color, "case15: the local colour edit survives the refusal")
+
+	# --- Case 16: the merged heights respect the native authoring range -------
+	var case16 := open_case(scratch, "merge-bounds", brave)
+	if case16.is_empty():
+		quit(1)
+		return
+	var d16: Object = case16["document"]
+	var map16: String = case16["map"]
+	var m16_ter := terrain_path(map16)
+	var field16: PackedFloat32Array = d16.package.terrain.heights.duplicate()
+	check(mutate_ter(m16_ter, {b: 3200.0}, []), "case16: the external package writes a value at the native limit")
+	var plan16 := SemanticMerge.preview(d16)
+	check(bool(plan16.get("ok", false)) and int(plan16.get("externalOnly", 0)) == 1, "case16: the limit value is accepted: " + String(plan16.get("error", "")))
+	var commit16 := SemanticMerge.commit(d16, plan16)
+	check(bool(commit16.get("ok", false)), "case16: the limit value commits: " + String(commit16.get("error", "")))
+	check(d16.package.terrain.heights[b] == f32(3200.0), "case16: the limit value is preserved exactly")
+	check(mutate_ter(m16_ter, {c: 3200.5}, []), "case16: a value above the native limit exists externally")
+	var plan16b := SemanticMerge.preview(d16)
+	check(bool(plan16b.get("ok", false)), "case16: preview reads the above-limit change")
+	var refused16b := SemanticMerge.commit(d16, plan16b)
+	check(not bool(refused16b.get("ok", false)), "case16: a value above the native authoring range is refused")
+	check(String(refused16b.get("error", "")).contains("authoring range"), "case16: the refusal names the native range: " + String(refused16b.get("error", "")))
+	check(d16.package.terrain.heights[c] == field16[c], "case16: the refused value never reaches the document")
+	var quantized := 1234.567
+	check(mutate_ter(m16_ter, {c: quantized}, []), "case16: an off-grid native height exists externally")
+	var plan16c := SemanticMerge.preview(d16)
+	var commit16c := SemanticMerge.commit(d16, plan16c)
+	check(bool(commit16c.get("ok", false)), "case16: the off-grid native value merges: " + String(commit16c.get("error", "")))
+	check(d16.package.terrain.heights[c] == f32(quantized), "case16: native float32 precision is preserved without snapping")
+	var writer16 := Snapshots.new()
+	var export16 := scratch.path_join("merge-bounds-export-" + writer16.nonce().left(8))
+	check(writer16.export_native(d16, export16), "case16: the bounded document exports natively: " + writer16.error)
+	var reimport16 := Document.new()
+	check(reimport16.open(export16.path_join(String(case16["stem"]) + ".bzn")), "case16: the export re-imports: " + reimport16.error)
+	check(reimport16.package.terrain.heights[b] == f32(3200.0) and reimport16.package.terrain.heights[c] == f32(quantized), "case16: both boundary values survive export/reimport")
+
+	# --- Case 17: the accepted merge survives project save and reopen ---------
+	var case17 := open_case(scratch, "merge-project", brave)
+	if case17.is_empty():
+		quit(1)
+		return
+	var d17: Object = case17["document"]
+	var map17: String = case17["map"]
+	var field17: PackedFloat32Array = d17.package.terrain.heights.duplicate()
+	d17.set_height(a, field17[a] + 5.0)
+	check(patch_ter(map17, {b: field17[b] + 2.0}), "case17: an external height change exists")
+	var plan17 := SemanticMerge.preview(d17)
+	var commit17 := SemanticMerge.commit(d17, plan17)
+	check(bool(commit17.get("ok", false)), "case17: the merge commits: " + String(commit17.get("error", "")))
+	var writer17 := Snapshots.new()
+	var project17 := scratch.path_join("merge-project-" + writer17.nonce().left(8) + ".bzmag")
+	check(writer17.save_project(d17, project17), "case17: the merged document saves as a project: " + writer17.error)
+	var reopened17 := Document.new()
+	check(reopened17.open(project17), "case17: the merged project reopens: " + reopened17.error)
+	check(reopened17.package.terrain.heights[b] == f32(field17[b] + 2.0), "case17: the accepted external height survives the project round-trip")
+	check(reopened17.edits.has(a) and reopened17.edits[a] == f32(field17[a] + 5.0), "case17: the local edit over the adopted baseline survives")
+	check(reopened17.package.check_sources(), "case17: the reopened project matches the disk identity")
+
+	# --- Case 18: recovery captures the merged state, not the old baseline ----
+	var case18 := open_case(scratch, "merge-recovery", brave)
+	if case18.is_empty():
+		quit(1)
+		return
+	var d18: Object = case18["document"]
+	var map18: String = case18["map"]
+	var field18: PackedFloat32Array = d18.package.terrain.heights.duplicate()
+	d18.set_height(a, field18[a] + 5.0)
+	check(patch_ter(map18, {b: field18[b] + 2.0}), "case18: a first external version exists")
+	var plan18 := SemanticMerge.preview(d18)
+	var commit18 := SemanticMerge.commit(d18, plan18)
+	check(bool(commit18.get("ok", false)), "case18: the merge commits: " + String(commit18.get("error", "")))
+	var merged18: PackedFloat32Array = d18.package.terrain.heights.duplicate()
+	check(patch_ter(map18, {c: merged18[c] + 1.0}), "case18: a fresh external conflict exists after the merge")
+	var writer18 := Snapshots.new()
+	var recovery18 := scratch.path_join("recovery-" + writer18.nonce().left(8) + ".bzmag")
+	check(writer18.save_recovery_snapshot(d18, recovery18, current_observed_files(d18.package)), "case18: a recovery snapshot captures the merged state: " + writer18.error)
+	for name: String in d18.package.files:
+		DirAccess.remove_absolute(String(d18.package.source_path).get_base_dir().path_join(name))
+	var recovered18 := Document.new()
+	check(recovered18.open(recovery18), "case18: the recovery reopens without its source folder: " + recovered18.error)
+	check(recovered18.package.terrain.heights[b] == f32(field18[b] + 2.0), "case18: the merged external baseline survives recovery")
+	check(recovered18.package.terrain.heights[a] == f32(field18[a] + 5.0), "case18: the local edit survives recovery")
+
+	# --- Case 19: a preview is bound to the document that produced it ---------
+	var case19 := open_case(scratch, "merge-document-a", brave)
+	var case19b := open_case(scratch, "merge-document-b", brave)
+	if case19.is_empty() or case19b.is_empty():
+		quit(1)
+		return
+	var d19: Object = case19["document"]
+	var d19b: Object = case19b["document"]
+	var revision19b: int = int(d19b.edit_revision)
+	var field19: PackedFloat32Array = d19.package.terrain.heights.duplicate()
+	check(patch_ter(case19["map"], {b: field19[b] + 2.0}), "case19: the first copy's external package changed")
+	check(patch_ter(case19b["map"], {b: field19[b] + 2.0}), "case19: the identical second copy changed identically")
+	var plan19 := SemanticMerge.preview(d19)
+	check(bool(plan19.get("ok", false)), "case19: the first document previews")
+	var foreign19 := SemanticMerge.commit(d19b, plan19)
+	check(not bool(foreign19.get("ok", false)), "case19: a plan from another document cannot authorize a merge")
+	check(String(foreign19.get("error", "")).contains("another open document"), "case19: the refusal names the document binding: " + String(foreign19.get("error", "")))
+	check(int(d19b.edit_revision) == revision19b, "case19: the other document has no new history")
+	check(d19b.package.terrain.heights[b] == field19[b], "case19: the other document field is untouched")
+	var own19 := SemanticMerge.commit(d19, plan19)
+	check(bool(own19.get("ok", false)), "case19: the owning document still commits")
+	check(int(own19.get("documentId", -1)) == int(d19.document_id), "case19: the result names the document that changed")
+
+	# --- Case 20: repeated merges keep one baseline identity per generation ---
+	var case20 := open_case(scratch, "merge-repeated", brave)
+	if case20.is_empty():
+		quit(1)
+		return
+	var d20: Object = case20["document"]
+	var map20: String = case20["map"]
+	var field20: PackedFloat32Array = d20.package.terrain.heights.duplicate()
+	var start20: int = int(d20.edit_revision)
+	d20.set_height(a, field20[a] + 5.0)
+	check(patch_ter(map20, {b: field20[b] + 2.0}), "case20: the first external version exists")
+	var first20 := SemanticMerge.commit(d20, SemanticMerge.preview(d20))
+	check(bool(first20.get("ok", false)), "case20: the first merge commits: " + String(first20.get("error", "")))
+	check(d20.package.check_sources(), "case20: the first accepted identity matches the disk")
+	check(patch_ter(map20, {c: field20[c] + 3.0}), "case20: the second external version exists")
+	var revision20_before: int = int(d20.edit_revision)
+	var second20 := SemanticMerge.commit(d20, SemanticMerge.preview(d20))
+	check(bool(second20.get("ok", false)), "case20: the second merge commits: " + String(second20.get("error", "")))
+	check(d20.package.terrain.heights[a] == f32(field20[a] + 5.0) and d20.package.terrain.heights[b] == f32(field20[b] + 2.0), "case20: the first merged values survive the second merge")
+	check(d20.package.terrain.heights[c] == f32(field20[c] + 3.0), "case20: the second external change is adopted")
+	check(d20.package.check_sources(), "case20: the second accepted identity matches the disk")
+	check(d20.edit_revision == revision20_before + 1, "case20: the second merge is one committed edit")
+	d20.undo()
+	check(d20.package.terrain.heights[c] == field20[c], "case20: undo retires only the second merge")
+	check(d20.package.terrain.heights[b] == f32(field20[b] + 2.0), "case20: the first merge stays applied under undo of the second")
+	d20.undo()
+	check(d20.package.terrain.heights[b] == field20[b] and d20.edits.has(a), "case20: the second undo restores the pre-merge baseline and the local edit")
+	d20.redo()
+	d20.redo()
+	check(d20.package.terrain.heights[b] == f32(field20[b] + 2.0) and d20.package.terrain.heights[c] == f32(field20[c] + 3.0), "case20: two redos restore both accepted generations")
+	check(int(d20.edit_revision) > start20, "case20: the history remained bounded and ordered")
 
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

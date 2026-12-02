@@ -9,6 +9,7 @@ extends SceneTree
 const EditorScene := preload("res://editor.tscn")
 const Terrain := preload("res://formats/terrain_v5.gd")
 const SemanticMerge := preload("res://core/semantic_merge.gd")
+const Document := preload("res://core/map_document.gd")
 
 var failures := 0
 var editor = null
@@ -134,10 +135,17 @@ func run() -> void:
 	dialog.confirmed.emit()
 	await _settle(2)
 	check(not dialog.visible, "apply: a successful merge closes the dialog")
+	check(dialog.plan.is_empty() and dialog.document == null, "apply: the plan and its document reference are released")
 	check(doc.package.terrain.heights[a] == local_a, "apply: the local-only sample survives")
 	check(doc.package.terrain.heights[b] == f32(original[b] + 3.0), "apply: the external-only sample is taken")
 	check(editor.conflict_badge.text == "", "apply: the conflict badge clears after the accepted merge")
 	check(editor.has_unsaved_changes(), "apply: the merge is tracked as unsaved document state")
+	var autosave_root := scratch.path_join("autosaves")
+	check(editor.autosave_now(autosave_root), "apply: the merged state autosaves")
+	var autosave_doc := Document.new()
+	check(autosave_doc.open(editor.last_autosave), "apply: the autosave reopens: " + autosave_doc.error)
+	check(autosave_doc.package.terrain.heights[b] == f32(original[b] + 3.0), "apply: the autosave keeps the accepted external height")
+	check(autosave_doc.edits.has(a), "apply: the autosave keeps the local edit over the adopted baseline")
 
 	# Undo returns to the conflict state and the real watcher notices again.
 	doc.undo()
@@ -170,6 +178,13 @@ func run() -> void:
 	dialog._decide("local")
 	check(not dialog.get_ok_button().disabled, "conflict: a local decision enables Apply")
 	check(dialog.focus_sample.get_connections().size() > 0, "conflict: the dialog is wired to focus the viewport")
+	dialog._reset_all_decisions()
+	check(dialog.decisions.is_empty() and dialog.get_ok_button().disabled, "conflict: reset retires every decision and disables Apply")
+	dialog._decide_all("external")
+	check(dialog.decisions.size() == 1 and not dialog.get_ok_button().disabled, "conflict: a bulk external decision enables Apply")
+	dialog._reset_all_decisions()
+	dialog._decide_all("local")
+	check(dialog.decisions.size() == 1 and not dialog.get_ok_button().disabled, "conflict: a bulk local decision enables Apply")
 	dialog.confirmed.emit()
 	await _settle(2)
 	check(doc.package.terrain.heights[a] == local2, "conflict: the local decision is applied")
@@ -191,6 +206,7 @@ func run() -> void:
 	await _settle(1)
 	check(int(doc.edit_revision) == revision3, "cancel: no history is created")
 	check(doc.package.terrain.heights == field3, "cancel: the document field is untouched")
+	check(dialog.plan.is_empty() and dialog.document == null, "cancel: the preview is released")
 
 	# --- Up-to-date packages expose no apply --------------------------------
 	var map4 := stage_case("ui-uptodate")
@@ -203,6 +219,23 @@ func run() -> void:
 	check(editor.merge_dialog.get_ok_button().disabled, "up-to-date: Apply is disabled")
 	editor.merge_dialog.canceled.emit()
 	editor.merge_dialog.hide()
+
+	# --- A document switch retires a pending merge preview -------------------
+	var map5 := stage_case("ui-switch-a")
+	var map6 := stage_case("ui-switch-b")
+	check(editor.open_map(map5), "setup: the first switch map opens")
+	await _settle(3)
+	doc = editor.document
+	var revision5: int = int(doc.edit_revision)
+	var field5: PackedFloat32Array = doc.package.terrain.heights.duplicate()
+	check(patch_ter(map5, {b: field5[b] + 2.0}), "setup: the first switch map has an external change")
+	editor.open_merge_dialog()
+	await _settle(2)
+	check(dialog.visible and bool(dialog.plan.get("ok", false)), "switch: a merge preview is open")
+	check(editor.open_map(map6), "switch: another map opens while the preview is pending")
+	await _settle(3)
+	check(not dialog.visible and dialog.plan.is_empty() and dialog.document == null, "switch: the old document's preview is retired")
+	check(int(doc.edit_revision) == revision5 and doc.package.terrain.heights[b] == field5[b], "switch: the outgoing document is untouched")
 
 	print("FAILURES: %d" % failures)
 	root.remove_child(editor)

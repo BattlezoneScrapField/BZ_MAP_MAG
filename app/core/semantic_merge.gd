@@ -11,10 +11,11 @@ extends RefCounted
 ##
 ## Scope is deliberately bounded. Only the committed height field is merged; the
 ## sculpt, shape, shader and colour layers remain local deltas composed after the
-## merge, so nothing is flattened. Every other package member and the external
-## TER colour/tile samples must keep their documented identity, otherwise the
-## merge refuses instead of guessing. A preview never mutates the document or the
-## source package; the commit revalidates the exact subject it previewed.
+## merge, so nothing is flattened. Every other package member and every non-height
+## TER channel (colour, blending weights, reserved lane, tile index and drawn
+## material metadata) must keep its documented identity, otherwise the merge
+## refuses instead of guessing. A preview never mutates the document or the source
+## package; the commit revalidates the exact subject it previewed.
 
 const Package := preload("res://formats/map_package.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
@@ -42,6 +43,7 @@ static func _fresh_plan() -> Dictionary:
 		"externalFiles": {},
 		"baselineIdentity": "",
 		"externalIdentity": "",
+		"documentId": -1,
 		"localRevision": -1,
 		"terrainName": "",
 		"terrainDimensions": Vector2i.ZERO,
@@ -69,37 +71,85 @@ static func _identity(files: Dictionary) -> String:
 ## concerned. Payload generation and undo state rely on that same array.
 
 
-## The semantic bytes of one supported material layer inside one TER block.
-## Uniform blocks are expanded so a storage flag change (a height writer promoting
-## one sample) never looks like a colour/tile content change.
-static func _material_block_values(terrain: Object, layer: int, block: int) -> PackedByteArray:
+## Human-readable name of a protected material channel. Only the height layer is
+## merged; layer 1 is the RGB colour, layers 2-4 are material blending weights,
+## layer 5 is reserved native data and layer 7 is the drawn material metadata, so
+## all of them must stay equal.
+static func _layer_label(layer: int) -> String:
+	if layer == Terrain.Layer.COLOR:
+		return "the colour channel"
+	if layer >= 2 and layer <= 4:
+		return "material blending weight lane %d" % layer
+	if layer == 5:
+		return "the reserved material lane"
+	if layer == Terrain.Layer.TILES:
+		return "the tile index"
+	if layer == 7:
+		return "the drawn material metadata"
+	return "material layer %d" % layer
+
+
+## Byte span of one layer inside one block. `full` records the storage encoding;
+## a layer stores either 256 samples or one sample repeated across the block.
+static func _layer_span(terrain: Object, block: int, layer: int) -> Dictionary:
 	var offsets: PackedInt32Array = terrain.block_offsets
 	var original: PackedByteArray = terrain.original
 	if block < 0 or block + 1 >= offsets.size():
-		return PackedByteArray()
+		return {}
 	var at := int(offsets[block])
-	if at < 0 or at >= original.size():
-		return PackedByteArray()
+	if at < 0 or at + 1 > original.size():
+		return {}
 	var flags := int(original[at])
-	var offset := at + 1
 	var size: int = int(Terrain.SIZES[layer])
-	for current in Terrain.SIZES.size():
-		var full := (flags & (1 << current)) != 0
-		var length: int = int(Terrain.SIZES[current]) * (256 if full else 1)
-		if current == layer:
-			if offset + (256 if full else 1) * size > original.size():
-				return PackedByteArray()
-			if full:
-				return original.slice(offset, offset + 256 * size)
-			var one := original.slice(offset, offset + size)
-			var expanded := PackedByteArray()
-			expanded.resize(256 * size)
-			for sample in 256:
-				for byte in size:
-					expanded[sample * size + byte] = one[byte]
-			return expanded
-		offset += length
-	return PackedByteArray()
+	var cursor := at + 1
+	for current in layer:
+		cursor += int(Terrain.SIZES[current]) * (256 if (flags & (1 << current)) != 0 else 1)
+	var full := (flags & (1 << layer)) != 0
+	var length := size * (256 if full else 1)
+	if cursor < 0 or cursor + length > original.size():
+		return {}
+	return {"offset": cursor, "size": size, "full": full, "length": length}
+
+
+static func _same_bytes(a: PackedByteArray, a_offset: int, b: PackedByteArray, b_offset: int, length: int) -> bool:
+	if length <= 0 or a_offset < 0 or b_offset < 0:
+		return false
+	if a_offset + length > a.size() or b_offset + length > b.size():
+		return false
+	return a.slice(a_offset, a_offset + length) == b.slice(b_offset, b_offset + length)
+
+
+## Semantic equality of one layer. Encoding is not content: a uniform block
+## stands for 256 identical samples, so identical expanded data must compare
+## equal to the uniform form and vice versa. A height write can legitimately
+## promote the whole block's flags, which must not look like a material change.
+static func _layer_equal(base_terrain: Object, external_terrain: Object, block: int, layer: int) -> bool:
+	var left := _layer_span(base_terrain, block, layer)
+	var right := _layer_span(external_terrain, block, layer)
+	if left.is_empty() or right.is_empty():
+		return false
+	var a_bytes: PackedByteArray = base_terrain.original
+	var b_bytes: PackedByteArray = external_terrain.original
+	var size: int = int(left["size"])
+	if bool(left["full"]) == bool(right["full"]):
+		return _same_bytes(a_bytes, int(left["offset"]), b_bytes, int(right["offset"]), int(left["length"]))
+	var expanded_bytes: PackedByteArray = a_bytes if bool(left["full"]) else b_bytes
+	var expanded_at := int(left["offset"]) if bool(left["full"]) else int(right["offset"])
+	var uniform_bytes: PackedByteArray = b_bytes if bool(left["full"]) else a_bytes
+	var uniform_at := int(right["offset"]) if bool(left["full"]) else int(left["offset"])
+	for sample in 256:
+		if not _same_bytes(expanded_bytes, expanded_at + sample * size, uniform_bytes, uniform_at, size):
+			return false
+	return true
+
+
+## Returns the label of the first protected channel that differs, or "" when the
+## block's non-height data is semantically identical.
+static func _changed_material_layer(base_terrain: Object, external_terrain: Object, block: int) -> String:
+	for layer in range(Terrain.Layer.COLOR, Terrain.SIZES.size()):
+		if not _layer_equal(base_terrain, external_terrain, block, layer):
+			return _layer_label(layer)
+	return ""
 
 
 static func _unsupported(plan: Dictionary, message: String) -> Dictionary:
@@ -161,9 +211,9 @@ static func preview(document: Object) -> Dictionary:
 	if block_count <= 0 or external_terrain.block_offsets.size() != base_terrain.block_offsets.size():
 		return _unsupported(plan, "The external terrain block layout differs from the documented baseline.")
 	for block in block_count:
-		for layer in [Terrain.Layer.COLOR, Terrain.Layer.TILES]:
-			if _material_block_values(base_terrain, layer, block) != _material_block_values(external_terrain, layer, block):
-				return _unsupported(plan, "External terrain colour or tile samples changed; only the height layer is inside the supported merge scope.")
+		var changed_layer := _changed_material_layer(base_terrain, external_terrain, block)
+		if not changed_layer.is_empty():
+			return _unsupported(plan, "External terrain changed %s (block %d); only the .TER height layer is inside the supported merge scope." % [changed_layer, block])
 	var baseline_heights: PackedFloat32Array = document.base_heights
 	if baseline_heights.size() != sample_count:
 		return _unsupported(plan, "The documented native baseline and the open terrain disagree on the sample count.")
@@ -212,6 +262,7 @@ static func preview(document: Object) -> Dictionary:
 	plan["externalFiles"] = external_files
 	plan["baselineIdentity"] = _identity(baseline_files)
 	plan["externalIdentity"] = _identity(external_files)
+	plan["documentId"] = int(document.document_id)
 	plan["localRevision"] = int(document.edit_revision)
 	plan["terrainName"] = terrain_name
 	plan["terrainDimensions"] = base_terrain.dimensions
@@ -252,6 +303,8 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 		return _failure(result, String(fresh.get("error", "The external package cannot be merged.")))
 	if String(fresh.get("state", "")) == STATE_UP_TO_DATE:
 		return _failure(result, "The external package has no terrain-height change to merge.")
+	if int(fresh.get("documentId", -1)) != int(plan.get("documentId", -2)):
+		return _failure(result, "The merge preview belongs to another open document; preview the merge again in this document.")
 	if String(fresh.get("baselineIdentity", "")) != String(plan.get("baselineIdentity", "")) \
 			or String(fresh.get("externalIdentity", "")) != String(plan.get("externalIdentity", "")) \
 			or int(fresh.get("localRevision", -1)) != int(plan.get("localRevision", -2)):
@@ -263,9 +316,12 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 	if (fresh.get("baselineHeights", PackedFloat32Array()) as PackedFloat32Array) != (plan.get("baselineHeights", PackedFloat32Array()) as PackedFloat32Array):
 		return _failure(result, "The documented baseline changed after the merge preview; preview the merge again.")
 	var conflicts: Array = fresh.get("conflicts", [])
+	var conflict_set := {}
+	for index: int in conflicts:
+		conflict_set[index] = true
 	for raw_key in decisions:
 		var key := int(raw_key)
-		if not conflicts.has(key):
+		if not conflict_set.has(key):
 			return _failure(result, "A decision was supplied for sample %d, which is not in conflict." % key)
 	var merged: PackedFloat32Array = fresh.get("merged", PackedFloat32Array())
 	var local_heights: PackedFloat32Array = fresh.get("localHeights", PackedFloat32Array())
@@ -279,12 +335,19 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 		if decision != "local" and decision != "external":
 			return _failure(result, "Sample %d still needs a local or external decision." % index)
 		merged[index] = local_heights[index] if decision == "local" else external_heights[index]
-	var limit := float(Document.MAX_EDITOR_ABS_HEIGHT)
+	# The merge must not widen the writable height range: the production setters
+	# and the VRV reference editor both bound authored heights by the map's
+	# granularity (32000 steps) and by the editor's absolute safety cap. Only a
+	# value this merge would newly introduce is checked, so an existing native
+	# sample above the authoring range is not rejected for an unrelated merge.
+	var limit := minf(float(Document.MAX_EDITOR_ABS_HEIGHT), float(document.package.granularity) * 32000.0)
 	var edits_after := {}
 	for index in external_heights.size():
 		var value := merged[index]
-		if not is_finite(value) or absf(value) > limit:
-			return _failure(result, "The merged height at sample %d is outside the editable range." % index)
+		if not is_finite(value):
+			return _failure(result, "The merged height at sample %d is not finite." % index)
+		if value != local_heights[index] and absf(value) > limit:
+			return _failure(result, "The merged height at sample %d exceeds the native authoring range of %.2f m." % [index, limit])
 		if value != external_heights[index]:
 			edits_after[index] = value
 	var terrain_name := String(fresh.get("terrainName", ""))
@@ -314,6 +377,7 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 	result["ok"] = true
 	result["applied"] = true
 	result["state"] = String(fresh.get("state", ""))
+	result["documentId"] = int(document.document_id)
 	result["counts"] = {
 		"unchanged": int(fresh.get("unchanged", 0)),
 		"localOnly": int(fresh.get("localOnly", 0)),

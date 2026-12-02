@@ -3421,6 +3421,9 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	if path_drag_view != null:
 		finish_point_drag(false)
 	cancel_active_paint_gesture(false)
+	# A pending merge preview belongs to the outgoing document; it must never
+	# authorize a transaction after its identity is gone.
+	merge_dialog.reset()
 	if document != null:
 		clear_active_preview()
 		if studio.document != null:
@@ -4312,6 +4315,12 @@ func open_merge_dialog() -> void:
 ## document that identity, otherwise the resolution itself looks like a conflict.
 func _on_merge_applied(result: Dictionary) -> void:
 	if document == null:
+		return
+	# The transaction carries the document it actually changed. A result for a
+	# document that is no longer open must not rebind the watcher or the status of
+	# the current map.
+	if int(result.get("documentId", -1)) != int(document.document_id):
+		report("A merge finished for a document that is no longer open; the current map was not changed.")
 		return
 	map_watch.watch(document.package.source_path.get_base_dir(), document.package.files, document.package.source_path)
 	external_change_announced = ""
