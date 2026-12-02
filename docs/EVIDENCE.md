@@ -2971,3 +2971,103 @@ GAME rows are skipped; no Battlezone process was launched
 `semantic-merge` 37.0 s PASS, `merge-ui` 39.5 s PASS. Stage totals: FAST
 672.0 s, INTEGRATION 217.7 s, PERFORMANCE 67.0 s, GUI 249.2 s (including
 terrain-workflow 99.4 s); 1,206.0 s of stage time.
+
+## T-94 — complete TER channel integrity and indexed conflict handling (2026-12-02)
+
+Subject: working tree on `235d9145429329a432a307abe44b3f5072ea395f` (the
+external audit's archived HEAD), changed by this pass. Historical RELEASE
+results do not transfer to this tree.
+
+### RED: the height-only merge silently adopted every unexamined channel
+
+The old `SemanticMerge.preview()` compared only layer 1 (colour) and layer 6
+(tile index). A native TER fixture that changed the height lane plus layer 2,
+3, 4, 5 or 7 was accepted, and the commit adopted the complete external TER
+bytes. The new focused oracle ran against the old core (log SHA-256
+`324A41819C9A2A002DED08449F23EBF3BA5EBC18704E07C49575B3B32086A4FC`): 193
+PASS and **32 FAIL**, naming exactly `case12.2`/`.3`/`.4`/`.5`/`.7` (changed
+blending weights, reserved lane and drawn metadata), `case14` (a material-only
+change reported up to date), `case15` (a mixed local/external material edit),
+`case16` (an above-limit adopted height) and `case19` (a plan from another
+document applied to a foreign document).
+
+### GREEN: every non-height channel is now part of the contract
+
+- `SemanticMerge._layer_equal()` compares layers 1-7 semantically per block.
+  A uniform layer stands for 256 identical samples, so an expanded encoding of
+  identical data compares equal and a height write that promotes the block
+  flags is not a material change. Layers 6 and 7 are block-wide in the
+  reviewed TER profile; the codec still refuses the invalid per-sample flag
+  bits. A difference refuses before any mutation and names the channel:
+  colour, blending weight lane 2-4, reserved material lane, tile index or
+  drawn material metadata.
+- The commit revalidates the same subject and binds the preview to the exact
+  `document_id`; a plan generated for another open document (including an
+  identical same-bytes copy) is refused and leaves the foreign document
+  untouched. Editor map switches call `merge_dialog.reset()`.
+- Merged heights use the same authoring bound as the production setters and
+  the VRV reference `HeightLimit`: `min(100000, granularity * 32000)`. Only a
+  value the merge would newly introduce is checked, so an existing native
+  sample above that range is not rejected for an unrelated merge. Off-grid
+  native float32 values merge without snapping.
+- `semantic_merge.gd` focused oracle: **243 PASS / `FAILURES: 0`**, log
+  SHA-256 `4B6CA9CA710BF30A1C9DA798FEE8F717BBD68F6022CA487803550CA4682B17F6`.
+  Cases 12-20 cover: every protected lane detected with and without a height
+  change and refused with no history; alternate uniform/expanded encodings
+  accepted with identical material images before, after, under Undo and under
+  Redo; material-only changes refused rather than called up to date; mixed
+  local/external material edits refused with the local edit intact; the
+  authoring-limit boundary accepted at 3200.0 m and refused at 3200.5 m; an
+  off-grid 1234.567 m value preserved through export/reimport; project
+  save/reopen keeping the accepted baseline and local edits; a recovery
+  snapshot taken after the merge reopening with the merged baseline after
+  every editable source member is deleted; and repeated merges with exact
+  Undo/Redo restoration of both accepted generations.
+- `merge_ui.gd` production-editor oracle: **45 PASS / `FAILURES: 0`**, log
+  SHA-256 `B1C788BB4C6F390AE65ED49836DEC21DED0B3AA82517E4F23AD72576629C9010`.
+  Adds bulk Keep All Local / Take All External / Reset All Decisions through
+  the real dialog, plan release after Apply and Cancel, autosave of the merged
+  state reopened with the accepted external height and the local edit, and a
+  document switch retiring the pending preview without touching the outgoing
+  document. A real desktop/mouse witness is still NOT claimed.
+
+### Conflict handling complexity
+
+`MergeDialog` now keeps a `conflict_set` dictionary and an incremental
+decided count; membership, decided counts and Apply state are O(1) instead of
+a full conflict scan per decision. Navigation seeks the nearest undecided
+conflict; bulk decisions touch only the conflict set.
+
+`merge_scaling.gd` (focused oracle, log SHA-256
+`262CC6DE8F1E69DB2C8E856D24316F174F3503EE98C1F600FD4BAFE7B726E774`) builds
+real 1024 x 1024 Brave packages with 100, 1,000, 10,000 and 100,000
+conflicting samples and drives the production preview, individual decisions,
+reset, bulk decision and commit:
+
+| Conflicts | Preview | Individual | Reset | Bulk | Commit |
+|---|---|---|---|---|---|
+| 100 | 682 ms | 1 ms | 0 ms | 0 ms | 799 ms |
+| 1,000 | 719 ms | 19 ms | 0 ms | 0 ms | 903 ms |
+| 10,000 | 731 ms | 212 ms | 0 ms | 1 ms | 1,010 ms |
+| 100,000 | 757 ms | 1,873 ms | 6 ms | 31 ms | 1,190 ms |
+
+Per-decision cost fell from 21.2 us at 10,000 to 18.7 us at 100,000, i.e.
+near-linear rather than the old quadratic rescan; the oracle asserts the
+10x-growth step stays below a 25x slope. Preview and commit are dominated by
+the fixed 1,048,576-sample scan and the full revalidation, not the conflict
+count. These are single observations on this host, not medians.
+
+### Integration regression
+
+`Test-Terrain.ps1` on the changed tree: three chained `FAILURES: 0` blocks
+(terrain workflow, BZN layout profiles, autosave failure injection).
+
+### Honest remaining work
+
+Region grouping/selection, a Top View conflict heatmap, region-scoped bulk
+decisions, an integrated non-modal merge workspace with real desktop
+verification, RGB sample merge, material-tuple merge, object/path merge and
+environment merge are NOT implemented in this pass. The dialog is now
+non-modal so the viewport can be inspected, but no OS-level desktop witness
+was produced. Recovery generations from repeated merges are not automatically
+pruned.

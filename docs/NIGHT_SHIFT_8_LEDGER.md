@@ -617,3 +617,34 @@ merge; historical BZN/TER blind byte merging remains forbidden. A real
 desktop/mouse witness of the dialog and colour/object/path/environment merge
 categories remain open. The release claim above covers exactly artifact
 `8aba038-14dec367fa6c-clean-3eb5e44f74c1`.
+
+## T-94 continuation — TER channel integrity, conflict scalability and merge transactions (2026-12-02, SAIHANDOFF-65)
+
+Subject: working tree on `235d914` (the audit's archived HEAD), changed by this
+pass. The historical RELEASE for artifact
+`8aba038-14dec367fa6c-clean-3eb5e44f74c1` is a prior subject and is not a claim
+for this tree.
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| A1/A2 | A height-only merge must not silently adopt any non-height TER channel | VERIFIED | RED: the old core compared only colour and tile ids; a new oracle failed 32 checks for changed layers 2, 3, 4, 5 and 7, material-only changes and mixed local/external materials (log `324A4181…`). GREEN: `SemanticMerge._layer_equal()` compares layers 1-7 per block with uniform/expanded equivalence; every difference refuses before mutation and names the channel. `semantic_merge.gd` 243 PASS / `FAILURES: 0` (log `4B6CA9CA…`). |
+| A3 | Independent byte and semantic witnesses per non-height channel | VERIFIED | Case 12 changes heights plus each protected lane on real Brave packages and proves refusal, no history, no document change. Case 13 forces identical samples into expanded encodings and proves no false conflict. Case 14 refuses material-only changes instead of reporting up to date. Case 15 keeps a local colour edit across a refused external material change. Expected values come from the independent fixture reader (block table derived in the test), not from the merge helper. |
+| A4 | Material refresh contract | VERIFIED (height-only scope) | The merge leaves every material channel semantically invariant, and case 13 compares the Top View material images (`slots`, `colors`, `weights`) before the merge, after it, after Undo and after Redo: all equal. `terrain_changed` (full region) plus `merge_state_changed` therefore remain the complete refresh contract while the scope is height-only. Cached 3D texture/shader refresh is not separately driven because no material data changes. |
+| A5 | Near-linear conflict handling | VERIFIED | `MergeDialog` keeps a conflict-set dictionary and incremental counts; `commit` validates decisions through a set instead of `Array.has`. Scaling oracle on real 1024² Brave packages: 100 / 1,000 / 10,000 / 100,000 conflicts measured preview 682-757 ms, individual decisions 1-1,873 ms, bulk 0-31 ms, commit 799-1,190 ms; per-decision cost 21.2 us -> 18.7 us across the 10x step (log `262CC6DE…`). Single observations on this host, not medians. |
+| A6 | Bulk conflict controls | PARTIAL | Keep All Local, Take All External and Reset All Decisions are implemented and driven through the real dialog (`merge_ui.gd` 45 PASS). Region-scoped keep/take/reset are NOT implemented; they depend on the region selection and heatmap work. |
+| A7 | Conflict regions and heatmap | DEFERRED | No spatial grouping, region counts or Top View overlay yet. No claim is made. |
+| A8 | Preview usability | PARTIAL | The dialog is now non-modal (`exclusive = false`) so the viewport can be inspected while the preview is open, and Apply revalidates the exact subject. No OS-level desktop/mouse witness and no integrated dock workspace; a real desktop review remains NOT RUN. |
+| A9 | Preview bound to the exact document | VERIFIED | The plan records `documentId`; the commit refuses a plan from another document (including an identical same-bytes copy) and the result names the document that changed. Editor document switches call `merge_dialog.reset()`. `semantic_merge.gd` case 19 and `merge_ui.gd` switch case. Graph-draft and active-gesture cases remain unwitnessed. |
+| A10 | Native height bounds | VERIFIED | The commit bound is now `min(100000, granularity * 32000)`, matching the production setters and the VRV reference `HeightLimit()`; only values newly introduced by the merge are checked. Case 16 proves 3200.0 m accepted, 3200.5 m refused with no mutation, and an off-grid 1234.567 m value preserved through export/reimport. |
+| A11 | Layered editing intent | PARTIAL | Unchanged: layer stacks are still preserved byte-identically and compose over the merged field; the merge UI still does not display a composed preview and overlapping external height changes versus local sculpt deltas are not separately witnessed. |
+| A12 | Save, recovery and autosave integration | VERIFIED (offline) | Case 17 saves the merged document as a project and reopens it with the accepted external height and the local edit; case 18 forces a fresh external conflict after the merge, writes a recovery snapshot, deletes every editable source member, and reopens the merged baseline plus local edit; `merge_ui.gd` autosaves the merged state and reopens it. Case 20 covers repeated merges and Undo/Redo of both generations. Application restart is approximated by new `Document` instances. |
+| A13 | Memory release | VERIFIED | The dialog releases its plan, conflict structures, decisions and document reference after Apply, Cancel, a visibility change and an editor map switch; `merge_ui.gd` asserts the released state. Repeated 2048² merge memory is not separately measured. |
+| A14-A17 | RGB, material-tuple, object/path and environment merge | DEFERRED | No additional merge category was implemented in this pass. Height-only remains the complete claim. |
+| Release | Clean artifact and canonical RELEASE for these bytes | NOT RUN | The working tree changed; the historical `8aba038` RELEASE does not transfer. A clean rebuild and the canonical synthetic RELEASE remain pending for the next integration pass. |
+| FAST | FAST on this tree | NOT RUN at ledger write | To be recorded after the focused oracles; no acceptance result is inherited. |
+
+Honest limits: region selection/heatmap, an integrated merge workspace,
+RGB/material/object/path/environment merge, composed layered previews and a
+real desktop witness remain open. The 100,000-conflict measurement is on the
+1024² Brave fixture, the largest supported fixture available locally; no
+2048² dense-conflict map was constructed.
