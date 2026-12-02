@@ -4407,7 +4407,7 @@ func _verify_recovery_guard(guard_path: String, expected_sha: String, expected_f
 		return {"ok": false, "reason": "The recovery artifact records a different editor state."}
 	if int(record.get("editGeneration", -1)) != expected_generation:
 		return {"ok": false, "reason": "The recovery artifact belongs to a different edit generation."}
-	var classification := RecoveryState.classify_artifact(record)
+	var classification := RecoveryState.classify_artifact(record, guard_path.get_base_dir())
 	var kind := String(classification.get("classification", RecoveryState.CLASSIFICATION_FAILED))
 	if not RecoveryState.guard_authorizes_discard(kind):
 		return {"ok": false, "reason": String(classification.get("reason", "The recovery artifact is incomplete."))}

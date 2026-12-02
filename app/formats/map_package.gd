@@ -288,7 +288,13 @@ func _open_parsed(path: String, roles: Dictionary, disk_mode: bool) -> bool:
 		sky_name = roles["sky"]
 		sky_bytes = _member_bytes(sky_name)
 		sky_env = SkyEnv.decode_sky(sky_bytes)
-	_capture_original_members()
+	if _baseline_mode:
+		# The baseline members are already the captured original bytes; reuse the
+		# same buffers instead of hashing and copying every member a second time.
+		original_members = _baseline_members.duplicate()
+		original_members_reason = ""
+	else:
+		_capture_original_members()
 	# The single-read observation has served hashing, parsing and baseline
 	# capture. Keep only the bounded editable baseline; later export/source
 	# checks read the live folder under an explicit identity check.
@@ -312,8 +318,8 @@ func _capture_original_members() -> void:
 			original_members_reason = "The editable member " + name + " could not be read."
 			return
 		total += bytes.size()
-		if total > RecoveryState.MAX_BASELINE_BYTES:
-			original_members_reason = "The editable baseline exceeds the %d-byte recovery budget." % RecoveryState.MAX_BASELINE_BYTES
+		if total > RecoveryState.MAX_SIDECAR_BASELINE_BYTES:
+			original_members_reason = "The editable baseline exceeds the %d-byte recovery budget." % RecoveryState.MAX_SIDECAR_BASELINE_BYTES
 			return
 		captured[name] = bytes
 	original_members = captured

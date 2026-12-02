@@ -17,9 +17,20 @@ const Terrain := preload("res://formats/terrain_v5.gd")
 ## editor never writes, and copying them would duplicate game/workshop assets.
 const EDIT_MEMBER_EXTENSIONS := ["bzn", "ter", "trn", "inf", "wat", "sky"]
 
-## Bounded storage: a baseline larger than this is recorded as partial instead of
-## silently bloating every recovery artifact.
+## Embedded baselines stay one portable JSON artifact. A baseline larger than
+## this is published as content-addressed sidecar blobs next to the artifact, so
+## a large map never inflates the artifact itself.
+const EMBEDDED_BASELINE_LIMIT := 8 * 1024 * 1024
+
+## Hard cap for a legacy single-file embedded baseline.
 const MAX_BASELINE_BYTES := 32 * 1024 * 1024
+
+## Hard cap for a sidecar baseline. Sidecar members are hashed and streamed
+## from disk, so this bound protects recovery work, not the artifact schema.
+const MAX_SIDECAR_BASELINE_BYTES := 256 * 1024 * 1024
+
+const BASELINE_SCHEMA_EMBEDDED := "bzmag.recovery-baseline/1"
+const BASELINE_SCHEMA_SIDECAR := "bzmag.recovery-baseline/2"
 
 ## Recovery outcomes are deliberately distinct. A written artifact is not a
 ## complete recovery, and a complete edit state is not necessarily independent of
@@ -178,8 +189,10 @@ static func document_fingerprint(document: Object, studio_draft: Dictionary = {}
 ## recorded hash map and `captured` is the byte set the package took at open
 ## time; a member whose captured bytes no longer hash to the recorded identity is
 ## omitted, which downgrades the artifact to partial instead of mixing identities.
-static func encode_baseline(declared: Dictionary, captured: Dictionary, capture_reason: String = "") -> Dictionary:
-	var members := {}
+## Small baselines stay embedded in the artifact; larger baselines reference
+## content-addressed blobs in `blob_dir_name` and keep only hashes in the record.
+static func encode_baseline(declared: Dictionary, captured: Dictionary, capture_reason: String = "", blob_dir_name: String = "") -> Dictionary:
+	var gathered := {}
 	var missing := []
 	var excluded := []
 	var total := 0
@@ -198,22 +211,36 @@ static func encode_baseline(declared: Dictionary, captured: Dictionary, capture_
 			missing.append(name)
 			continue
 		total += member_bytes.size()
-		members[name] = {"sha256": digest, "size": member_bytes.size(), "base64": Marshalls.raw_to_base64(member_bytes)}
+		gathered[name] = {"sha256": digest, "size": member_bytes.size(), "bytes": member_bytes}
 	var baseline := {
-		"schema": "bzmag.recovery-baseline/1",
+		"schema": BASELINE_SCHEMA_EMBEDDED,
+		"storage": "embedded",
 		"complete": false,
-		"limitBytes": MAX_BASELINE_BYTES,
+		"limitBytes": EMBEDDED_BASELINE_LIMIT,
 		"totalBytes": 0,
 		"members": {},
 		"missing": missing,
 		"excluded": excluded,
 	}
-	if total > MAX_BASELINE_BYTES:
-		baseline["reason"] = "The editable baseline is %d bytes, above the %d-byte recovery limit." % [total, MAX_BASELINE_BYTES]
+	if total > MAX_SIDECAR_BASELINE_BYTES:
+		baseline["reason"] = "The editable baseline is %d bytes, above the %d-byte recovery limit." % [total, MAX_SIDECAR_BASELINE_BYTES]
 		return baseline
+	if total > EMBEDDED_BASELINE_LIMIT:
+		if not valid_blob_dir_name(blob_dir_name):
+			baseline["reason"] = "The editable baseline is %d bytes and needs a safe sidecar blob folder." % total
+			return baseline
+		baseline["schema"] = BASELINE_SCHEMA_SIDECAR
+		baseline["storage"] = "sidecar"
+		baseline["blobDir"] = blob_dir_name
+		baseline["limitBytes"] = MAX_SIDECAR_BASELINE_BYTES
+		for name: String in gathered:
+			baseline["members"][name] = {"sha256": String(gathered[name]["sha256"]), "size": int(gathered[name]["size"])}
+	else:
+		for name: String in gathered:
+			baseline["members"][name] = {"sha256": String(gathered[name]["sha256"]), "size": int(gathered[name]["size"]),
+				"base64": Marshalls.raw_to_base64(gathered[name]["bytes"])}
 	baseline["totalBytes"] = total
-	baseline["members"] = members
-	if missing.is_empty() and not members.is_empty():
+	if missing.is_empty() and not baseline["members"].is_empty():
 		baseline["complete"] = true
 	else:
 		baseline["reason"] = "The editable baseline is incomplete: " + (capture_reason if not capture_reason.is_empty() else ", ".join(missing))
@@ -264,11 +291,22 @@ static func safe_package_name(name: String) -> bool:
 	return not name.get_extension().is_empty()
 
 
+## A sidecar blob folder must stay a single relative name inside the artifact's
+## own folder. Absolute forms, separators, traversal and empty names are refused
+## before any filesystem operation.
+static func valid_blob_dir_name(name: String) -> bool:
+	if name.is_empty() or name.length() > 96 or name == "." or name == "..":
+		return false
+	if name != name.get_file() or name.contains("..") or name.contains("/") or name.contains("\\") or name.contains(":"):
+		return false
+	return true
+
+
 ## Strict correspondence between the recorded original identities and a COMPLETE
-## embedded baseline manifest. Every original member must be embedded or declared
-## external, every embedded member must carry the declared original hash, case
-## collisions are refused, and an editable member can never be reclassified as
-## an external dependency. Returns "" when the manifest accounts for the package.
+## baseline manifest. Every original member must be embedded or declared external,
+## every embedded member must carry the declared original hash, case collisions
+## are refused, and an editable member can never be reclassified as an external
+## dependency. Returns "" when the manifest accounts for the package.
 static func original_manifest_problem(original_files: Variant, baseline: Variant) -> String:
 	if not original_files is Dictionary:
 		return "Recovery original member identities are missing or malformed."
@@ -359,9 +397,9 @@ static func baseline_identity(original_files: Dictionary, baseline: Dictionary) 
 
 
 ## Structural classification from the artifact's own declared shape. It checks
-## the flags and dependency manifest, not the Base64 payload; decode_baseline()
-## remains the integrity check. A missing or malformed baseline is PARTIAL, never
-## a silently complete recovery.
+## the flags and dependency manifest, not the payload; decode_baseline() remains
+## the integrity check. A missing or malformed baseline is PARTIAL, never a
+## silently complete recovery.
 static func classify_baseline(baseline: Variant) -> Dictionary:
 	if not baseline is Dictionary:
 		return {"classification": CLASSIFICATION_PARTIAL, "reason": "Recovery baseline is missing.", "dependencies": []}
@@ -370,8 +408,11 @@ static func classify_baseline(baseline: Variant) -> Dictionary:
 		return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline complete flag is malformed.", "dependencies": []}
 	if not bool(record.get("complete", false)):
 		return {"classification": CLASSIFICATION_PARTIAL, "reason": String(record.get("reason", "Recovery baseline is partial.")), "dependencies": []}
-	if String(record.get("schema", "")) != "bzmag.recovery-baseline/1":
+	var schema := String(record.get("schema", ""))
+	if schema != BASELINE_SCHEMA_EMBEDDED and schema != BASELINE_SCHEMA_SIDECAR:
 		return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline schema is unsupported.", "dependencies": []}
+	if schema == BASELINE_SCHEMA_SIDECAR and not valid_blob_dir_name(String(record.get("blobDir", ""))):
+		return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline sidecar folder is unsafe or missing.", "dependencies": []}
 	var raw: Variant = record.get("members", null)
 	if not raw is Dictionary or (raw as Dictionary).is_empty():
 		return {"classification": CLASSIFICATION_FAILED, "reason": "A complete recovery baseline has no members.", "dependencies": []}
@@ -394,7 +435,9 @@ static func classify_baseline(baseline: Variant) -> Dictionary:
 
 ## Full artifact classification. A baseline that claims completeness is decoded
 ## and every member hash is verified before the artifact may authorize a reload.
-static func classify_artifact(record: Dictionary) -> Dictionary:
+## `artifact_dir` is the folder holding the .bzmag file; a sidecar baseline is
+## verified against its blobs there and cannot establish completeness without it.
+static func classify_artifact(record: Dictionary, artifact_dir: String = "") -> Dictionary:
 	if not bool(record.get("recovery", false)):
 		return {"classification": CLASSIFICATION_NOT_RECOVERY, "reason": "Not a recovery artifact.", "dependencies": []}
 	var result := classify_baseline(record.get("baseline", null))
@@ -408,8 +451,12 @@ static func classify_artifact(record: Dictionary) -> Dictionary:
 				return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline identity inputs are missing.", "dependencies": []}
 			if baseline_identity(original_value as Dictionary, baseline_value as Dictionary) != declared_identity:
 				return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline identity does not match its contents.", "dependencies": []}
-		var decoded := decode_baseline(record.get("baseline", null))
+		var decoded := decode_baseline(record.get("baseline", null), artifact_dir)
 		if not bool(decoded.get("ok", false)):
+			var missing_blobs: Array = decoded.get("missing", [])
+			if not missing_blobs.is_empty():
+				return {"classification": CLASSIFICATION_PARTIAL, "reason": String(decoded.get("error", "Recovery baseline blobs are missing.")),
+					"dependencies": result.get("dependencies", [])}
 			return {"classification": CLASSIFICATION_FAILED, "reason": String(decoded.get("error", "Recovery baseline is corrupt.")), "dependencies": []}
 	return result
 
@@ -421,27 +468,32 @@ static func guard_authorizes_discard(classification: String) -> bool:
 		or classification == CLASSIFICATION_COMPLETE_EDIT_STATE_WITH_EXTERNAL_DEPENDENCIES
 
 
-## Decodes an embedded baseline into {name: PackedByteArray} with every member's
-## recorded SHA-256 verified. The entire surrounding schema is checked before any
-## bytes are trusted: name shape, extension, case collisions, sizes, declared
-## totals and Base64 shape. A corrupt member refuses the whole baseline; a
-## recovery is never assembled from mixed original and unknown bytes.
-static func decode_baseline(baseline: Variant) -> Dictionary:
+## Decodes a baseline into {name: PackedByteArray} with every member's recorded
+## SHA-256 verified. The entire surrounding schema is checked before any bytes
+## are trusted: name shape, extension, case collisions, sizes, declared totals,
+## Base64 shape and sidecar containment. A corrupt member refuses the whole
+## baseline; a recovery is never assembled from mixed original and unknown bytes.
+## A sidecar baseline is read from `artifact_dir` and reports missing blobs
+## separately so a removed sidecar is PARTIAL, not silently complete.
+static func decode_baseline(baseline: Variant, artifact_dir: String = "") -> Dictionary:
 	if not baseline is Dictionary:
 		return {"ok": false, "error": "Recovery baseline is missing."}
 	var record: Dictionary = baseline
-	if String(record.get("schema", "")) != "bzmag.recovery-baseline/1":
+	var schema := String(record.get("schema", ""))
+	if schema != BASELINE_SCHEMA_EMBEDDED and schema != BASELINE_SCHEMA_SIDECAR:
 		return {"ok": false, "error": "Recovery baseline schema is unsupported."}
+	var sidecar := schema == BASELINE_SCHEMA_SIDECAR
+	var cap := MAX_SIDECAR_BASELINE_BYTES if sidecar else MAX_BASELINE_BYTES
 	if not record.get("complete") is bool:
 		return {"ok": false, "error": "Recovery baseline complete flag is malformed."}
 	if not bool(record.get("complete", false)):
 		return {"ok": false, "error": "Recovery baseline is partial."}
-	var limit := MAX_BASELINE_BYTES
+	var limit := cap
 	if record.has("limitBytes"):
 		var declared_limit := _as_int(record["limitBytes"])
 		if declared_limit <= 0:
 			return {"ok": false, "error": "Recovery baseline limit is malformed."}
-		limit = mini(declared_limit, MAX_BASELINE_BYTES)
+		limit = mini(declared_limit, cap)
 	var declared_total := _as_int(record.get("totalBytes", -1))
 	if declared_total <= 0 or declared_total > limit:
 		return {"ok": false, "error": "Recovery baseline declared total is invalid."}
@@ -456,11 +508,20 @@ static func decode_baseline(baseline: Variant) -> Dictionary:
 	for name in (excluded_value as Array):
 		if not name is String or String(name).is_empty():
 			return {"ok": false, "error": "Recovery baseline excluded list is malformed."}
+	var blob_dir := ""
+	if sidecar:
+		var blob_name := String(record.get("blobDir", ""))
+		if not valid_blob_dir_name(blob_name):
+			return {"ok": false, "error": "Recovery baseline sidecar folder is unsafe or missing."}
+		if artifact_dir.is_empty():
+			return {"ok": false, "error": "Recovery baseline sidecar folder cannot be resolved without the artifact location."}
+		blob_dir = artifact_dir.path_join(blob_name)
 	var raw_value: Variant = record.get("members", null)
 	if not raw_value is Dictionary or (raw_value as Dictionary).is_empty():
 		return {"ok": false, "error": "Recovery baseline has no members."}
 	var raw: Dictionary = raw_value
 	var members := {}
+	var missing_blobs := []
 	var seen_lower := {}
 	var total := 0
 	var max_encoded := ((MAX_BASELINE_BYTES + 2) / 3) * 4 + 4
@@ -479,7 +540,7 @@ static func decode_baseline(baseline: Variant) -> Dictionary:
 			return {"ok": false, "error": "Recovery baseline member is malformed: " + name}
 		var entry: Dictionary = entry_value
 		var size := _as_int(entry.get("size", -1))
-		if size <= 0 or size > MAX_BASELINE_BYTES:
+		if size <= 0 or size > cap:
 			return {"ok": false, "error": "Recovery baseline member size is invalid: " + name}
 		total += size
 		if total > limit:
@@ -487,6 +548,25 @@ static func decode_baseline(baseline: Variant) -> Dictionary:
 		var digest := String(entry.get("sha256", ""))
 		if not _is_sha256(digest):
 			return {"ok": false, "error": "Recovery baseline member digest is malformed: " + name}
+		if sidecar:
+			var blob_path := blob_dir.path_join(digest)
+			var input := FileAccess.open(blob_path, FileAccess.READ)
+			if input == null:
+				missing_blobs.append(name)
+				continue
+			var length := input.get_length()
+			if length != size:
+				input.close()
+				return {"ok": false, "error": "Recovery baseline member size disagrees: " + name}
+			if length <= 0 or length > cap:
+				input.close()
+				return {"ok": false, "error": "Recovery baseline member size is invalid: " + name}
+			var bytes := input.get_buffer(length)
+			input.close()
+			if sha256_bytes(bytes) != digest:
+				return {"ok": false, "error": "Recovery baseline member is corrupt: " + name}
+			members[name] = bytes
+			continue
 		var encoded := String(entry.get("base64", ""))
 		if encoded.is_empty() or encoded.length() % 4 != 0 or encoded.length() > max_encoded:
 			return {"ok": false, "error": "Recovery baseline member payload is malformed: " + name}
@@ -496,6 +576,8 @@ static func decode_baseline(baseline: Variant) -> Dictionary:
 		if sha256_bytes(bytes) != digest:
 			return {"ok": false, "error": "Recovery baseline member is corrupt: " + name}
 		members[name] = bytes
+	if not missing_blobs.is_empty():
+		return {"ok": false, "error": "Recovery baseline blob is missing: " + ", ".join(missing_blobs), "missing": missing_blobs}
 	if total != declared_total:
 		return {"ok": false, "error": "Recovery baseline declared total disagrees with its members."}
 	return {"ok": true, "error": "", "members": members}

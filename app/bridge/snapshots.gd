@@ -377,6 +377,9 @@ func save_project_record(document: Document, target: String, recovery: bool, obs
 	recovery_classification = ""
 	recovery_reason = ""
 	recovery_dependencies = []
+	var blob_dir_name := ""
+	var blob_target := ""
+	var blob_published := false
 	if document.has_active_edit_gesture():
 		return fail("Finish the active edit gesture before saving.")
 	if not target.is_absolute_path() or target.get_extension().to_lower() != "bzmag" or exists(target):
@@ -400,24 +403,42 @@ func save_project_record(document: Document, target: String, recovery: bool, obs
 		record["stateFingerprint"] = RecoveryState.fingerprint(record)
 		# Immutable original bytes: the recovery no longer depends on the live
 		# source folder still holding the bytes the edits were made against.
-		# The classification is declared here and independently re-derived by the
-		# reader, so a partial baseline is never reported as a complete recovery.
-		var baseline := RecoveryState.encode_baseline(document.package.files, document.package.original_members, String(document.package.original_members_reason))
+		# Small baselines travel inside the artifact; larger ones are published
+		# as content-addressed sidecar blobs next to it.
+		blob_dir_name = target.get_file() + ".blobs"
+		var baseline := RecoveryState.encode_baseline(document.package.files, document.package.original_members, String(document.package.original_members_reason), blob_dir_name)
 		var baseline_classification := RecoveryState.classify_baseline(baseline)
 		record["baseline"] = baseline
 		record["baselineIdentity"] = RecoveryState.baseline_identity(original_files, baseline)
 		record["recoveryClassification"] = String(baseline_classification.get("classification", RecoveryState.CLASSIFICATION_FAILED))
 		record["recoveryReason"] = String(baseline_classification.get("reason", ""))
 		record["recoveryDependencies"] = baseline_classification.get("dependencies", [])
+		if String(baseline.get("storage", "embedded")) == "sidecar" and exists(target.get_base_dir().path_join(blob_dir_name)):
+			return fail("A recovery blob folder already exists next to the chosen artifact.")
 	var stage := target.get_base_dir().path_join(".bzmag-" + nonce())
 	if DirAccess.make_dir_absolute(stage) != OK:
 		return fail("Could not reserve staging folder.")
 	var temporary := stage.path_join("project.bzmag")
 	var bytes := JSON.stringify(record, "", true, true).to_utf8_buffer()
 	var ok := write_bytes(temporary, bytes) and FileAccess.get_file_as_bytes(temporary) == bytes
+	var baseline_record: Dictionary = record.get("baseline", {})
+	var sidecar_baseline := recovery and String(baseline_record.get("storage", "embedded")) == "sidecar"
+	if ok and sidecar_baseline:
+		ok = write_recovery_blobs(stage.path_join(blob_dir_name), baseline_record, document.package.original_members)
 	if ok:
+		if sidecar_baseline:
+			# Blobs publish before the artifact: an artifact must never reference a
+			# sidecar that is not already complete and verified.
+			blob_target = target.get_base_dir().path_join(blob_dir_name)
+			if exists(blob_target) or DirAccess.rename_absolute(stage.path_join(blob_dir_name), blob_target) != OK:
+				remove_tree(stage)
+				return fail("Could not publish the recovery blob folder.")
+			blob_published = true
 		ok = not exists(target) and DirAccess.rename_absolute(temporary, target) == OK
-	discard(stage, PackedStringArray(["project.bzmag"]))
+		if not ok and blob_published:
+			remove_tree(blob_target)
+			blob_published = false
+	remove_tree(stage)
 	if ok and recovery:
 		# A recovery save is only reported successful when the artifact it just
 		# published reopens, reproduces the exact state it recorded, and its own
@@ -437,7 +458,7 @@ func save_project_record(document: Document, target: String, recovery: bool, obs
 			recovery_classification = RecoveryState.CLASSIFICATION_FAILED
 			recovery_reason = "The written artifact is not valid JSON."
 			return fail("Recovery snapshot was written to " + target + " but is not a valid artifact.")
-		var artifact_classification := RecoveryState.classify_artifact(artifact_record)
+		var artifact_classification := RecoveryState.classify_artifact(artifact_record, target.get_base_dir())
 		var classification := String(artifact_classification.get("classification", RecoveryState.CLASSIFICATION_FAILED))
 		if classification != String(record["recoveryClassification"]):
 			recovery_classification = RecoveryState.CLASSIFICATION_FAILED
@@ -788,6 +809,48 @@ func discard(stage: String, names: PackedStringArray) -> void:
 	for name in names:
 		DirAccess.remove_absolute(stage.path_join(name))
 	DirAccess.remove_absolute(stage)
+
+
+## Removes a folder tree this writer created itself (a private stage or a
+## just-published sidecar whose artifact rename failed). Never used on a path
+## the writer does not own.
+func remove_tree(path: String) -> void:
+	if DirAccess.dir_exists_absolute(path):
+		for name in DirAccess.get_directories_at(path):
+			remove_tree(path.path_join(name))
+		for name in DirAccess.get_files_at(path):
+			DirAccess.remove_absolute(path.path_join(name))
+		DirAccess.remove_absolute(path)
+	elif FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+
+
+## Writes a sidecar baseline's content-addressed blobs into a private staging
+## folder. Every member is re-hashed from the captured bytes and read back, so a
+## published sidecar is exactly the manifest the artifact declares.
+func write_recovery_blobs(dir: String, baseline: Dictionary, captured: Dictionary) -> bool:
+	if DirAccess.make_dir_recursive_absolute(dir) != OK:
+		return false
+	var members: Variant = baseline.get("members", {})
+	if not members is Dictionary or (members as Dictionary).is_empty():
+		return false
+	for name_value in (members as Dictionary):
+		var name := String(name_value)
+		var entry_value: Variant = (members as Dictionary)[name]
+		if not entry_value is Dictionary:
+			return false
+		var entry: Dictionary = entry_value
+		var bytes_value: Variant = captured.get(name, null)
+		if not bytes_value is PackedByteArray or (bytes_value as PackedByteArray).is_empty():
+			return false
+		var bytes: PackedByteArray = bytes_value
+		var digest := RecoveryState.sha256_bytes(bytes)
+		if digest != String(entry.get("sha256", "")) or bytes.size() != int(entry.get("size", -1)):
+			return false
+		var path := dir.path_join(digest)
+		if not write_bytes(path, bytes) or FileAccess.get_file_as_bytes(path) != bytes:
+			return false
+	return true
 
 
 func rollback(stage: String, names: PackedStringArray, message: String) -> bool:

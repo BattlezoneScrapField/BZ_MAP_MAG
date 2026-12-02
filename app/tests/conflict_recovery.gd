@@ -13,6 +13,7 @@ const Snapshots := preload("res://bridge/snapshots.gd")
 const Watch := preload("res://core/external_change.gd")
 const RecoveryState := preload("res://formats/recovery_state.gd")
 const Graph := preload("res://nodes/height_graph.gd")
+const Terrain := preload("res://formats/terrain_v5.gd")
 
 var failures := 0
 
@@ -34,6 +35,52 @@ func write_json(path: String, value: Variant) -> void:
 	var handle := FileAccess.open(path, FileAccess.WRITE)
 	handle.store_string(JSON.stringify(value, "", true, true))
 	handle.close()
+
+
+func copy_tree(from_dir: String, to_dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(to_dir)
+	for name: String in DirAccess.get_files_at(from_dir):
+		copy_file(from_dir.path_join(name), to_dir.path_join(name))
+	for name: String in DirAccess.get_directories_at(from_dir):
+		copy_tree(from_dir.path_join(name), to_dir.path_join(name))
+
+
+## A valid TER v5 with a height layer and a color layer in every block. At the
+## maximum native map size this is the largest editable member a supported map
+## can carry, so the recovery baseline exercises the sidecar storage path.
+func write_max_ter(path: String, origin: Vector2i, dims: Vector2i) -> bool:
+	if dims.x % Terrain.BLOCK != 0 or dims.y % Terrain.BLOCK != 0:
+		return false
+	var columns := dims.x / Terrain.BLOCK
+	var rows := dims.y / Terrain.BLOCK
+	# flags + height layer + color layer + the eight scalar fallback bytes the
+	# decoder expects for the remaining layers.
+	var block_bytes := 1 + 256 * 4 + 256 * 3 + 8
+	var bytes := PackedByteArray()
+	bytes.resize(16 + columns * rows * block_bytes)
+	bytes.encode_u32(0, 0x52524554)
+	bytes.encode_u32(4, 5)
+	bytes.encode_s16(8, origin.x)
+	bytes.encode_s16(10, origin.y)
+	bytes.encode_s16(12, origin.x + dims.x)
+	bytes.encode_s16(14, origin.y + dims.y)
+	var at := 16
+	for block in columns * rows:
+		bytes[at] = 3
+		for sample in 256:
+			var height := 100.0 + float((block + sample) % 97) * 0.25 + float(sample % 7) * 0.03125
+			bytes.encode_float(at + 1 + sample * 4, height)
+			var color_at := at + 1 + 1024 + sample * 3
+			bytes[color_at] = (block + sample) & 255
+			bytes[color_at + 1] = (sample * 7) & 255
+			bytes[color_at + 2] = (block * 13) & 255
+		at += block_bytes
+	var output := FileAccess.open(path, FileAccess.WRITE)
+	if output == null:
+		return false
+	output.store_buffer(bytes)
+	output.close()
+	return FileAccess.get_file_as_bytes(path).size() == bytes.size()
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -336,6 +383,112 @@ func _initialize() -> void:
 	second_handle.close()
 	var stale_doc := Document.new()
 	check(not stale_doc.open(partial_path), "a partial artifact refuses a further external change")
+
+	# C1: a maximum-size native map carries a baseline above the embedded limit.
+	# The immutable bytes must publish as content-addressed sidecar blobs that
+	# survive source loss and relocation, and never claim completeness when a
+	# blob is missing or corrupt.
+	var side_root := scratch.path_join("sidecar")
+	DirAccess.make_dir_recursive_absolute(side_root)
+	var flat := Snapshots.new()
+	check(flat.create_native_flat_map(source_dir.path_join("braveliltoaster.bzn"), side_root.path_join("big-map"), 4096),
+		"a 4096 m native map is created: " + flat.error)
+	for name: String in DirAccess.get_files_at(source_dir):
+		if name.get_basename().to_lower() == "braveliltoaster" and name.get_extension().to_lower() in ["dds", "des", "tga"]:
+			copy_file(source_dir.path_join(name), side_root.path_join("big-map").path_join(name))
+	var big_map := side_root.path_join("big-map/braveliltoaster.bzn")
+	var big_ter_path := side_root.path_join("big-map/braveliltoaster.ter")
+	var flat_ter := Terrain.new()
+	check(flat_ter.decode(FileAccess.get_file_as_bytes(big_ter_path)), "the generated terrain decodes: " + flat_ter.error)
+	check(write_max_ter(big_ter_path, flat_ter.origin, flat_ter.dimensions), "the terrain grows to the maximum layered native size")
+	var big_doc := Document.new()
+	check(big_doc.open(big_map), "the maximum-size native map opens: " + big_doc.error)
+	var baseline_bytes := 0
+	for member: String in big_doc.package.original_members:
+		baseline_bytes += (big_doc.package.original_members[member] as PackedByteArray).size()
+	check(baseline_bytes > RecoveryState.EMBEDDED_BASELINE_LIMIT, "the fixture baseline exceeds the embedded limit (%d bytes)" % baseline_bytes)
+	var big_center := (big_doc.package.terrain.dimensions.x * big_doc.package.terrain.dimensions.y) / 2 + 37
+	var big_intended := big_doc.package.terrain.heights[big_center] + 4.0
+	big_doc.set_height(big_center, big_intended)
+	var big_state := big_doc.recovery_state_fingerprint()
+	var big_bzn_bytes := FileAccess.get_file_as_bytes(big_map)
+	big_bzn_bytes.append(0x20)
+	var big_handle := FileAccess.open(big_map, FileAccess.WRITE)
+	big_handle.store_buffer(big_bzn_bytes)
+	big_handle.close()
+	var big_observed := big_doc.package.files.duplicate()
+	big_observed["braveliltoaster.bzn"] = FileAccess.get_sha256(big_map)
+	var big_writer := Snapshots.new()
+	var big_recovery := side_root.path_join("recovery-big.bzmag")
+	var started := Time.get_ticks_msec()
+	check(big_writer.save_recovery_snapshot(big_doc, big_recovery, big_observed), "the large recovery snapshot is written: " + big_writer.error)
+	var elapsed := Time.get_ticks_msec() - started
+	var big_record: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(big_recovery))
+	var big_baseline: Dictionary = big_record.get("baseline", {})
+	check(String(big_baseline.get("storage", "")) == "sidecar", "the large baseline is stored in sidecar blobs")
+	check(String(big_baseline.get("schema", "")) == RecoveryState.BASELINE_SCHEMA_SIDECAR, "the large baseline declares the sidecar schema")
+	var artifact_bytes := FileAccess.get_file_as_bytes(big_recovery).size()
+	check(artifact_bytes < 2 * 1024 * 1024, "the sidecar artifact stays small (%d bytes)" % artifact_bytes)
+	var big_blob_dir := side_root.path_join("recovery-big.bzmag.blobs")
+	check(DirAccess.dir_exists_absolute(big_blob_dir), "the sidecar blob folder is published next to the artifact")
+	var blob_names := DirAccess.get_files_at(big_blob_dir)
+	check(blob_names.size() == (big_baseline.get("members", {}) as Dictionary).size(), "every baseline member has one content-addressed blob")
+	var big_read := Document.new()
+	check(big_read.open(big_recovery), "the sidecar recovery reopens: " + big_read.error)
+	check(big_read.recovery_baseline == "sidecar-baseline", "the reader names the sidecar baseline route")
+	check(big_read.package.terrain.heights[big_center] == big_intended, "the sidecar recovery keeps the local height edit")
+	check(big_read.recovery_state_fingerprint() == big_state, "the sidecar recovery reproduces the exact editor state")
+	for name: String in DirAccess.get_files_at(side_root.path_join("big-map")):
+		if name.get_extension().to_lower() in ["bzn", "trn", "inf", "ter", "wat", "sky"]:
+			DirAccess.remove_absolute(side_root.path_join("big-map").path_join(name))
+	var big_after_delete := Document.new()
+	check(big_after_delete.open(big_recovery), "the sidecar recovery reopens after source deletion: " + big_after_delete.error)
+	check(big_after_delete.package.terrain.heights[big_center] == big_intended, "deleted-source sidecar recovery keeps the edit")
+	var big_export := Snapshots.new()
+	var big_export_dir := side_root.path_join("export-big")
+	check(big_export.export_native(big_after_delete, big_export_dir), "the sidecar recovery exports natively: " + big_export.error)
+	check(FileAccess.file_exists(big_export_dir.path_join("braveliltoaster.ter")), "the native export contains the embedded terrain")
+	var moved_big_dir := side_root.path_join("moved")
+	DirAccess.make_dir_recursive_absolute(moved_big_dir)
+	copy_file(big_recovery, moved_big_dir.path_join("recovery-big.bzmag"))
+	copy_tree(big_blob_dir, moved_big_dir.path_join("recovery-big.bzmag.blobs"))
+	var big_moved := Document.new()
+	check(big_moved.open(moved_big_dir.path_join("recovery-big.bzmag")), "a relocated artifact and blob folder reopen: " + big_moved.error)
+	var missing_dir := side_root.path_join("missing")
+	DirAccess.make_dir_recursive_absolute(missing_dir)
+	copy_file(big_recovery, missing_dir.path_join("recovery-big.bzmag"))
+	copy_tree(big_blob_dir, missing_dir.path_join("recovery-big.bzmag.blobs"))
+	var missing_victim := String(blob_names[0])
+	DirAccess.remove_absolute(missing_dir.path_join("recovery-big.bzmag.blobs").path_join(missing_victim))
+	var missing_read := Document.new()
+	check(not missing_read.open(missing_dir.path_join("recovery-big.bzmag")), "a missing sidecar blob refuses the recovery")
+	check(missing_read.error.contains("missing"), "the refusal names the missing blob: " + missing_read.error)
+	var missing_record: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(missing_dir.path_join("recovery-big.bzmag")))
+	var missing_class := RecoveryState.classify_artifact(missing_record, missing_dir)
+	check(String(missing_class.get("classification", "")) == RecoveryState.CLASSIFICATION_PARTIAL, "a missing blob classifies PARTIAL")
+	check(not RecoveryState.guard_authorizes_discard(String(missing_class.get("classification", ""))), "a missing blob never authorizes discarding unsaved work")
+	var corrupt_dir := side_root.path_join("corrupt")
+	DirAccess.make_dir_recursive_absolute(corrupt_dir)
+	copy_file(big_recovery, corrupt_dir.path_join("recovery-big.bzmag"))
+	copy_tree(big_blob_dir, corrupt_dir.path_join("recovery-big.bzmag.blobs"))
+	var corrupt_blob_path := corrupt_dir.path_join("recovery-big.bzmag.blobs").path_join(missing_victim)
+	var corrupt_blob := FileAccess.get_file_as_bytes(corrupt_blob_path)
+	corrupt_blob[0] = corrupt_blob[0] ^ 1
+	var corrupt_out := FileAccess.open(corrupt_blob_path, FileAccess.WRITE)
+	corrupt_out.store_buffer(corrupt_blob)
+	corrupt_out.close()
+	var corrupt_read := Document.new()
+	check(not corrupt_read.open(corrupt_dir.path_join("recovery-big.bzmag")), "a corrupt sidecar blob refuses the recovery")
+	check(corrupt_read.error.contains("corrupt"), "the refusal names the corrupt blob: " + corrupt_read.error)
+	var big_corrupt_record: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(corrupt_dir.path_join("recovery-big.bzmag")))
+	check(String(RecoveryState.classify_artifact(big_corrupt_record, corrupt_dir).get("classification", "")) == RecoveryState.CLASSIFICATION_FAILED, "a corrupt blob classifies FAILED")
+	var collision_dir := side_root.path_join("collision")
+	DirAccess.make_dir_recursive_absolute(collision_dir)
+	DirAccess.make_dir_recursive_absolute(collision_dir.path_join("recovery-collision.bzmag.blobs"))
+	var collision_writer := Snapshots.new()
+	check(not collision_writer.save_recovery_snapshot(big_doc, collision_dir.path_join("recovery-collision.bzmag"), big_observed), "a pre-existing blob folder refuses the snapshot")
+	check(not FileAccess.file_exists(collision_dir.path_join("recovery-collision.bzmag")), "a refused sidecar snapshot publishes no artifact")
+	print("sidecar artifact_bytes=", artifact_bytes, " blobs=", blob_names.size(), " baseline_bytes=", baseline_bytes, " save_ms=", elapsed)
 
 	print("FAILURES: ", failures)
 	quit(1 if failures > 0 else 0)

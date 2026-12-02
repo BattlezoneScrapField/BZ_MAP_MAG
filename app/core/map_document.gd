@@ -181,8 +181,9 @@ var _grayscale_restore_sculpt := false
 var edit_revision := 0
 ## Recovery provenance for the currently open document. Empty means this is an
 ## ordinary project/native load. `embedded-baseline` means the pre-conflict bytes
-## came from the artifact itself; `observed-fallback` means the legacy path had to
-## read the live source because the artifact carried no complete baseline.
+## came from the artifact itself, `sidecar-baseline` means they came from its
+## content-addressed blob folder, and `observed-fallback` means the legacy path
+## had to read the live source because the artifact carried no complete baseline.
 var recovery_baseline := ""
 var recovery_edit_generation := 0
 ## Explicit outcome of the recovery artifact that produced this document. An
@@ -336,7 +337,9 @@ func _admit_tool_preview(owner: String) -> bool:
 func open(path: String) -> bool:
 	var source := path
 	var saved: Dictionary = {}
+	var artifact_dir := ""
 	if path.get_extension().to_lower() == "bzmag":
+		artifact_dir = path.get_base_dir()
 		var input := FileAccess.open(path, FileAccess.READ)
 		if input == null or input.get_length() > 64 * 1024 * 1024:
 			return fail("Could not read bounded project file.")
@@ -437,7 +440,7 @@ func open(path: String) -> bool:
 		# an external replacement, deletion or reordering.
 		var baseline: Variant = saved.get("baseline", null)
 		if baseline is Dictionary and bool((baseline as Dictionary).get("complete", false)):
-			var decoded := RecoveryState.decode_baseline(baseline)
+			var decoded := RecoveryState.decode_baseline(baseline, artifact_dir)
 			if not bool(decoded.get("ok", false)):
 				return fail(String(decoded.get("error", "Recovery baseline is unusable.")))
 			var baseline_classification := RecoveryState.classify_baseline(baseline)
@@ -474,7 +477,7 @@ func open(path: String) -> bool:
 				for name: String in original:
 					if not package.files.has(name):
 						package.files[name] = String((original as Dictionary)[name])
-			recovery_load = "embedded-baseline"
+			recovery_load = "sidecar-baseline" if String((baseline as Dictionary).get("schema", "")) == RecoveryState.BASELINE_SCHEMA_SIDECAR else "embedded-baseline"
 		else:
 			if not package.open(source):
 				return fail(package.error)
