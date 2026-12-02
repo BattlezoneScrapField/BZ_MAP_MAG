@@ -3138,17 +3138,18 @@ to ~300-400 ms; the scaling oracle now measures:
 | 10,000 | 1,097 ms | 199 ms | 2 ms | 1,378 ms |
 | 100,000 | 1,132 ms | 2,246 ms | 44 ms | 1,699 ms |
 
-`semantic_merge.gd` (focused oracle): **279 PASS / `FAILURES: 0`**, log SHA-256
-`A376755A0D3735B7D7710A785EC41D6DFC90DA72916B6663BB8147B4B575A3B6`. Cases
+`semantic_merge.gd` (focused oracle): **284 PASS / `FAILURES: 0`**, log SHA-256
+`2F7D43FA04002CCD2FE74E40E3A67AD034CDB076EE66D003D86277851BCE8F86`. Cases
 21-24 prove: an external-only colour change is READY (not up to date) and is
 adopted while a disjoint local colour edit survives; a colour-only external
 change becomes the new base with no redundant edit; Undo/Redo restore the
 colour base; a colour conflict refuses until a `c:<index>` decision is given,
 an integer height key cannot decide it, and both local and external decisions
-apply; height and colour conflicts at different samples require both decisions
-in one commit; a procedural Color Layer stays byte-identical through the merge
-and its painted sample composes over the merged native colour in the exported
-and re-imported TER.
+apply; the accepted colour and the local colour edit survive project
+save/reopen with the exact disk identity; height and colour conflicts at
+different samples require both decisions in one commit; a procedural Color
+Layer stays byte-identical through the merge and its painted sample composes
+over the merged native colour in the exported and re-imported TER.
 
 `merge_ui.gd` (production editor): **53 PASS / `FAILURES: 0`**, log SHA-256
 `B15F3ED6540CD81594AB9F2163BA683074D819E41CAF8013E14550A504AD6F2E`. The
@@ -3164,3 +3165,15 @@ editable component; the plan carries four additional `PackedInt32Array`s
 (~16.8 MB at 1024², ~67 MB at 2048²) for conflict display; no 2048² colour
 merge was measured; procedural colour-layer/external-native conflicts are not
 merged; tile/material-tuple merge remains outside the scope.
+
+### FAST on the RGB-merge tree (pre-test-addition commit)
+
+Run `bzmag-accept-fbd42cd6c656423f8d984297355596fd` on clean HEAD `0dceb53`:
+`VERDICT=PASS_PARTIAL EXIT=0 PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`,
+master log SHA-256
+`281065DA5B0061AD0D9947545AC2E0AF3A41F48602E619A88EE52D6EFB917EFE`,
+report `gitDirty=false`, `profileComplete=true`. `semantic-merge` PASS 109.8 s,
+`merge-ui` PASS 81.1 s, `draft-safety` 125.2 s, `playtest-assets` 326.7 s;
+847.2 s of summed stage time. The subsequent test-only save/reopen addition is
+covered by the focused oracle above; the production code is unchanged from the
+committed subject, but no FAST claim is made for the later test-only revision.
