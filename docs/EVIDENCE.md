@@ -2700,3 +2700,84 @@ EXIT=0 PASS=28 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2`, master log SHA-256
 `strictReleaseReady=true`, `missingStages=[]`, `skippedRequiredStages=[]`,
 `nativeVerification.status=NOT_REQUESTED`. Only the two reason-coded opt-in GAME
 rows are skipped; no Battlezone process was launched.
+
+## 2026-12-02 — T-94 product increment: bounded durable baseline storage (sidecar blobs)
+
+### Production changes
+
+- `app/formats/recovery_state.gd`: recovery baseline schema 2. A captured
+  baseline at or below 8 MiB stays embedded in the JSON artifact; a larger
+  baseline publishes content-addressed member blobs into a single sibling
+  folder recorded as `blobDir`. The sidecar folder name is validated (relative,
+  no separators, no traversal) before any filesystem operation, members keep
+  only `sha256` and `size`, and the sidecar budget is 256 MiB. `decode_baseline`
+  verifies every blob size and digest; a missing blob reports a PARTIAL
+  dependency, while a present-but-wrong blob is FAILED. `classify_artifact` now
+  takes the artifact folder so a sidecar baseline can never be called complete
+  from its metadata alone.
+- `app/bridge/snapshots.gd`: recovery publication is two-step and crash-safe:
+  the artifact and every blob are staged privately, each blob is re-hashed and
+  read back, the blob folder is renamed into place first, then the artifact.
+  A failed artifact rename removes the just-published blob folder; an existing
+  blob folder refuses the snapshot. `remove_tree` only touches writer-owned
+  staging/published paths.
+- `app/core/map_document.gd`: recovery loading resolves the sidecar folder from
+  the artifact's own location and reports `sidecar-baseline`. The 8 MiB embed
+  threshold changes no reader behavior for existing embedded artifacts.
+- `app/formats/map_package.gd`: the open-time baseline capture budget follows
+  the 256 MiB sidecar bound, and a baseline-mode load reuses the captured
+  baseline buffers instead of hashing and copying them a second time.
+- `app/editor.gd`: the reload guard classifies the artifact against its own
+  folder, so a sidecar recovery authorizes a discard only when its blobs verify.
+
+### Witnesses
+
+- `conflict_recovery.gd`: 105 PASS, `FAILURES: 0`, log SHA-256
+  `30A006332746B6E944A84D5134D77E90C9C84DBB69A849658B97E621591D8376`
+  (`V:/_TEMP_/bzmag-t94-sidecar-20261202/conflict-recovery.log`).
+  The new large-baseline fixture is a real 4096 m native map with a maximal
+  layered TER (2048x2048, height + color in every block). Its editable baseline
+  is 29,551,876 bytes, above the 8 MiB embed limit and below the 256 MiB bound.
+  The published artifact is 4,321 bytes and references 5 blobs; the snapshot
+  including staging, blob verification and a full reopen took 1,219 ms. The
+  artifact reopens with the local height edit and exact state fingerprint,
+  survives deletion of every editable source member, exports its native BZN/TER,
+  and reopens after the artifact and blob folder move together.
+- Missing blob: the recovery is refused with
+  `Recovery baseline blob is missing: braveliltoaster.ter`, classifies PARTIAL
+  and never authorizes discarding unsaved work. Corrupt blob: refused with
+  `Recovery baseline member is corrupt: braveliltoaster.ter` and classifies
+  FAILED. A pre-existing blob folder refuses the snapshot and publishes no
+  artifact.
+- Embedded path unchanged: the 1024x1024 Brave fixture (6.1 MB TER) still
+  embeds its baseline and passes every previous case in the same run.
+- `t81_open_cancel.gd`: `FAILURES: 0`, log SHA-256
+  `F5BDC963C2E5D0400B491A8DD797603C08ACDBD1F945E3ABB012A7A77C9DD9DA` — the
+  guard integration produces the same log as the previous run.
+- `external_change.gd`: 74 PASS, `FAILURES: 0`, log SHA-256
+  `91E309051E4CF1994B085CA4A84B125AAE74577676D82C627FD6509EDE5EE43`.
+
+### FAST integration (changed tree)
+
+`VERDICT=PASS_PARTIAL EXIT=0 PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`,
+master log SHA-256
+`74E1A56C08AB4B54FA2F06DACFBFF7DF284E347DC66CB2956698EBD01A89D2DE`
+(run `bzmag-accept-1cb3d7dd1bf945d1a67e745a31487ece`, dirty fingerprint
+`c7c4c515fd48b30d71cfea36cf642a561875008bdcb843ae83bce33861d8d376`).
+The `conflict-recovery` stage ran the new large-baseline cases (105 PASS, log
+`97EE403A935838769ADFB623F110AB2AB0B8BF52DD9AEB4573577EFAAB4322CC`) in
+19.6 s. Stage durations: `draft-safety` 130.8 s, `t81-open-cancel` 52.4 s,
+`playtest-assets` 233.9 s, `run-hygiene` 51.6 s, total stage time 549.9 s.
+The artifact row is the previous clean build and is unverified for this tree;
+this FAST run is not a release claim.
+
+### Honest scope
+
+- A maximum supported map (2048x2048 samples, height + color layers) measures a
+  29.5 MB editable baseline, so the earlier 32 MiB embedded cap was close to the
+  physical native maximum rather than a low ceiling. The sidecar's proven value
+  is bounded storage and a small portable artifact (4.3 KB instead of a ~39 MB
+  Base64 JSON), not unlimited map size. Baselines above 256 MiB stay PARTIAL.
+- Blobs are per-artifact (`<artifact>.bzmag.blobs`). Older recovery generations
+  are not pruned automatically; deleting an artifact or its blob folder destroys
+  only that generation. Semantic three-way merge remains unimplemented.

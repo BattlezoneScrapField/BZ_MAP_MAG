@@ -488,3 +488,40 @@ and re-proven. Product behavior was not involved.
   are unmet. These stay carried forward for the next shift.
 - **Current SAIPEN lifecycle state:** BUILD T-94; history `PARTIAL_ACCEPTED`,
   `history_complete=false`; no synthetic event was created.
+
+## T-94 continuation — bounded durable baseline storage (2026-12-02, sidecar increment)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| C1 | A baseline above the embedded budget must publish bounded, durable, independently verifiable bytes | VERIFIED (offline) | Recovery baseline schema 2 stores members as content-addressed sidecar blobs (`<artifact>.bzmag.blobs/<sha256>`) with a 256 MiB bound; the writer stages artifact and blobs privately, re-hashes and reads back every blob, publishes blobs before the artifact and rolls the blob folder back if the artifact rename fails. |
+| C1-large | A real large native package must recover independently of the source folder | VERIFIED (offline) | `conflict_recovery.gd` 105 PASS / `FAILURES: 0`, log `30A00633…`: a 4096 m map with a maximal layered TER (29,551,876-byte baseline) publishes a 4,321-byte artifact plus 5 blobs in 1,219 ms, reopens with the height edit and exact fingerprint, survives deletion of every editable source member, exports natively and reopens after relocation. |
+| C3 | Recovery classifications stay honest for sidecar storage | VERIFIED | A missing blob refuses the open, classifies PARTIAL and cannot establish the reload guard; a corrupt blob refuses with a named error and classifies FAILED; a pre-existing blob folder refuses the snapshot without publishing an artifact. |
+| C1-retention | Bounded retention and cleanup of older recovery generations | PARTIAL | One blob folder per artifact; repeated recovery saves create independent generations, and no automatic pruning of recovery snapshots or their blob folders exists yet. The 256 MiB sidecar bound is a hard refusal, not an unlimited store. |
+| C1-fast | The changed tree passes the focused FAST profile | VERIFIED (dirty tree) | `VERDICT=PASS_PARTIAL EXIT=0 PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, master log `74E1A56C…`; `conflict-recovery` 105 PASS in 19.6 s (log `97EE403A…`); total stage time 549.9 s. Not a release claim. |
+| C2-merge | Actual semantic three-way merge | DEFERRED | Not implemented; no unsupported merge is exposed. |
+
+### Final report update (sidecar countersign)
+
+- **New editor-facing capability:** conflict-safe recovery now covers large
+  native maps without a ~39 MB Base64 JSON artifact; the artifact stays
+  kilobytes and the immutable bytes live in verified content-addressed blobs.
+  Reload authorization re-verifies those blobs on every decision.
+- **Changed production files:** `app/formats/recovery_state.gd`,
+  `app/bridge/snapshots.gd`, `app/core/map_document.gd`,
+  `app/formats/map_package.gd`, `app/editor.gd`.
+- **Native offline compatibility:** the recovered large map exports its native
+  BZN and TER after every editable source member is deleted; the existing
+  1024x1024 embedded-baseline cases are unchanged.
+- **Large-map recovery scope:** bounded baseline capture at 256 MiB (sidecar)
+  and 8 MiB (embedded). No map above 256 MiB is supported. Blob folders are
+  per-artifact and are not shared or automatically reaped.
+- **Actual semantic merge scope:** none.
+- **Measured performance:** 29.5 MB baseline snapshot 1,219 ms end-to-end
+  (stage, blob hashing/read-back, artifact publication, full reopen); artifact
+  4,321 bytes, 5 blobs. The embedded path for the 6.1 MB Brave fixture is
+  unchanged.
+- **Honest remaining limitation:** the 32 MiB embedded limit was nearly the
+  maximum editable native baseline (29.5 MB measured for a 2048² layered TER),
+  so this increment is a storage/portability guarantee rather than access to
+  previously unsupported map sizes. Automated retention of old recovery
+  generations and semantic merge remain open.
