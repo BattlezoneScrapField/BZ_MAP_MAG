@@ -596,3 +596,23 @@ and re-proven. Product behavior was not involved.
 - **Genuine remaining limitation:** orientation editing does not expose scale or
   shear authoring; unsupported bases are refused. Automated retention of old
   recovery generations remains open.
+
+## T-94 continuation — semantic three-way terrain merge (2026-12-02)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| M1 | A non-destructive three-way merge of terrain heights must exist in the product | VERIFIED | `app/core/semantic_merge.gd`: preview reads the documented baseline, the committed local field and the external `.TER`; per-sample take-external / keep-local / converge / conflict rules at native float32 precision. `semantic_merge.gd` 114 PASS / `FAILURES: 0` (log `114084D0…`). |
+| M2 | The workflow must be reachable through ordinary editor controls | VERIFIED | File > Merge External Changes… and a top-bar `Merge` button open the docked `MergeDialog` (preview counts, conflict navigation with viewport focus, Keep Local / Take External, Apply, Cancel, Recheck). `merge_ui.gd` drives the real editor scene and dialog headlessly (`FAILURES: 0`, log `18ECD3AA…`). A real desktop/mouse witness is not claimed. |
+| M3 | A merge preview must not modify the document or the source package | VERIFIED | Core oracle: preview leaves `edit_revision`, heights and disk hashes unchanged; cancel leaves the same state. `semantic_merge.gd` cases 1 and 10. |
+| M4 | Conflicts must be explicit and decisions complete before mutation | VERIFIED | Unresolved conflict refuses with a named decision error; a decision for a non-conflict sample is refused; refused commits leave heights, baseline, member identity and history untouched. Local and external decisions both produce the expected field. |
+| M5 | The commit must be transactional and undoable | VERIFIED | One history entry carries both sides (`base`, committed heights, edits, `.TER` bytes, block offsets, member hashes, captured original members); Undo restores the pre-merge identity and Redo the accepted external identity without rewriting the source. `package.check_sources()` is false after Undo while the disk still holds the external bytes, so the conflict is honestly re-armed. |
+| M6 | Unsupported categories and incompatible grids must fail safely | VERIFIED | Membership changes, non-TER member changes, layout/version/granularity changes, terrain dimensions/origin changes and external colour/tile sample changes are refused before mutation; the resize case is witnessed with and without a WATR companion. |
+| M7 | Layers must not be flattened to simplify the merge | VERIFIED | A sculpt layer added before the merge is byte-identical after the commit, and native export/reimport composes its delta over the merged field at the expected sample. |
+| M8 | Native offline round-trip after a merge | VERIFIED | The merged document exports and re-imports; the unaffected BZN member hash is byte-identical, the grid and origin are preserved, and the merged external height plus the preserved sculpt delta appear in the re-imported TER. |
+| M9 | Honest bounded scope | VERIFIED | Only the `.TER` height layer is merged. Colour samples, objects, paths, environment, layer deltas and Graph Studio drafts are outside the merge; no unsupported capability is exposed (R036/R037 remain honoured). |
+| M10 | Focused and suite verification on the changed tree | VERIFIED (partial acceptance) | `Test-Terrain` three chained `FAILURES: 0`; `conflict_recovery` 112 PASS; FAST `VERDICT=PASS_PARTIAL EXIT=0 PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, master log `09B4A439…`, new stages `semantic-merge` 34.4 s and `merge-ui` 39.8 s PASS. Not a release claim. |
+
+Honest limits: the merge is a terrain-height merge, not a general package
+merge; historical BZN/TER blind byte merging remains forbidden. A real
+desktop witness of the dialog, colour/object/path/environment merge
+categories, and a clean-artifact RELEASE for this increment remain open.

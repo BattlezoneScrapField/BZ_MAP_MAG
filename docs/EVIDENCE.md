@@ -2885,3 +2885,68 @@ FAST 632.3 s (`draft-safety` 128.6 s, `playtest-assets` 300.8 s,
 `conflict-recovery` 31.0 s, log `C0C26CC2…`), INTEGRATION 249.0 s
 (`build-integrity` 13.5 s PASS, log `CAFAD4C1…`), PERFORMANCE 72.9 s, GUI
 266.0 s.
+
+## Semantic three-way terrain merge (2026-12-02)
+
+The editor now has a production non-destructive merge of the committed
+terrain-height field (`app/core/semantic_merge.gd`, `app/ui/merge_dialog.gd`,
+document transaction in `app/core/map_document.gd`). The three inputs are the
+documented native baseline (`MapDocument.base_heights`), the committed local
+field (`package.terrain.heights`, already float32) and the external `.TER`
+currently on disk. Per sample: local == original takes the external value,
+external == original keeps local, equal local/external converge, anything else
+is an explicit conflict. A preview only reads; `commit()` revalidates the exact
+baseline identity, local edit generation, local field bytes and external
+member identity, requires a decision for every conflict, and then applies one
+history transaction that adopts the external `.TER` bytes, block layout and
+member identity. Undo restores the previous baseline arrays, native bytes,
+member hashes and captured original members; Redo restores the accepted
+external identity. Native export then composes the untouched sculpt/shape/
+shader/colour layers over the merged field.
+
+Bounded scope, stated honestly: only the `.TER` height layer is merged. Any
+non-TER member change, a terrain resize or origin change, a layout/granularity
+change, and an external colour or tile sample change are refused before any
+mutation. Layer deltas are preserved, never flattened, and are not themselves
+merged. An active stroke/preview must be finished first. A Graph Studio draft
+is independent editor state and is preserved, not merged.
+
+### Witnesses
+
+- `semantic_merge.gd` (new focused oracle): 114 PASS / `FAILURES: 0`, log
+  SHA-256 `114084D0D666725AE54AA71EF111B41D3A025D2B56237A315200AE14C7B6B9AD`
+  (`V:/_TEMP_/bzmag-merge-stage/semantic/godot.log`). Cases: disjoint local and
+  external edits; identical overlap converging; conflicting overlap refusing
+  without decisions and committing with `local` or `external`; external-only
+  and local-only changes; unchanged package; UP_TO_DATE refusal; origin and
+  dimension changes refused; non-TER member change refused; external rewrite
+  after preview refused; local edit after preview refused; cancel
+  non-mutation; missing source refused; decision for a non-conflict sample
+  refused; no history on refusals; Undo/Redo restoring both baseline
+  identities; native export/reimport with a preserved sculpt layer composing
+  over the merged field and byte-identical unaffected BZN. Expected heights
+  were computed from the three inputs with native float32 precision, not read
+  back from the merge result.
+- Measured on the 1024 x 1024 (1,048,576-sample) Brave fixture on this host:
+  merge preview 963 ms; commit 1,129 ms including the full preview
+  revalidation. These are single observations, not a benchmark median.
+- `merge_ui.gd` (new production-workflow oracle): `FAILURES: 0`, log SHA-256
+  `18ECD3AA60ED6F9792FE971F5C3810F9A30BA54C69D415E9310655B395F4F6DC`
+  (`V:/_TEMP_/bzmag-merge-stage/ui/godot.log`). Drives the real editor scene
+  and the real docked `MergeDialog`: File > Merge External Changes opens the
+  preview, independent counts are shown, Apply commits, the conflict badge
+  clears, the document is marked unsaved, Undo restores the pre-merge field
+  and the real watcher re-arms `[EXTERNAL CONFLICT]`, Redo returns; a conflict
+  keeps Apply disabled until `Keep Local Here` is chosen; Cancel creates no
+  history and changes no field; an up-to-date package disables Apply.
+- FAST on the changed tree (`gitDirty=true`): `VERDICT=PASS_PARTIAL EXIT=0
+  PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16` (the 16 are the
+  INTEGRATION/PERFORMANCE/GUI/GAME stages not in FAST), master log SHA-256
+  `09B4A439A92EDD74F676F533C03C8D3F7DE7239D28FF9FD73BA35A4785749AF4`
+  (run `bzmag-accept-690b9e7537ed48ceba69024a44dd9e35`). New stages:
+  `semantic-merge` 34.4 s PASS, `merge-ui` 39.8 s PASS. Dirty-tree partial is
+  not a release claim.
+- `Test-Terrain.ps1` on the changed tree: three chained `FAILURES: 0` blocks
+  (terrain workflow, BZN layout profiles, autosave failure injection).
+- `conflict_recovery.gd` regression on the changed tree: 112 PASS /
+  `FAILURES: 0`.
