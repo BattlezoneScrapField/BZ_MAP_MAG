@@ -532,6 +532,19 @@ and re-proven. Product behavior was not involved.
 - **FAST and INTEGRATION timings (RELEASE run):** FAST 667.3 s, INTEGRATION 159.8 s,
   PERFORMANCE 67.8 s, GUI 210.7 s; 1105.6 s of stage time. FAST alone on the dirty
   tree measured 549.9 s (`draft-safety` 130.8 s, `conflict-recovery` 19.6 s).
+- **A4 sound-point investigation (bounded negative result):** no genuine
+  `vrv_sndpoint` BZN record exists in the local references. A content search over
+  the VRV checkout archive (1,005 BZNs), the VRV source tree, the installed BZ2R
+  content and `map_references` found the class only in DLL strings
+  (`VRV/Core/Missions/Instant.dll`, `Strategy02.dll`) and in the editor's
+  label-crafted fixture, whose body belongs to a different native class. A
+  from-scratch sound-point builder was therefore not invented; it stays pending
+  until a real reference record is available.
+- **Storage after this pass:** `Clean-Build.ps1 -Apply` removed 121.37 MiB of
+  generated run folders; `Clean-TempEvidence.ps1 -Apply` removed two superseded
+  acceptance folders and freed 1,145.01 MiB. `build/releases/` holds 53 entries
+  (1.6 GB); its dry run proposes 654.9 MB of older snapshots, left in place
+  because several are historical dirty builds cited in `docs/EVIDENCE.md`.
 - **Honest remaining limitation:** the 32 MiB embedded limit was nearly the
   maximum editable native baseline (29.5 MB measured for a 2048² layered TER),
   so this increment is a storage/portability guarantee rather than access to
