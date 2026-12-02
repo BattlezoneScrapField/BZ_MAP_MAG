@@ -498,6 +498,7 @@ and re-proven. Product behavior was not involved.
 | C3 | Recovery classifications stay honest for sidecar storage | VERIFIED | A missing blob refuses the open, classifies PARTIAL and cannot establish the reload guard; a corrupt blob refuses with a named error and classifies FAILED; a pre-existing blob folder refuses the snapshot without publishing an artifact. |
 | C1-retention | Bounded retention and cleanup of older recovery generations | PARTIAL | One blob folder per artifact; repeated recovery saves create independent generations, and no automatic pruning of recovery snapshots or their blob folders exists yet. The 256 MiB sidecar bound is a hard refusal, not an unlimited store. |
 | C1-fast | The changed tree passes the focused FAST profile | VERIFIED (dirty tree) | `VERDICT=PASS_PARTIAL EXIT=0 PASS=14 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, master log `74E1A56C…`; `conflict-recovery` 105 PASS in 19.6 s (log `97EE403A…`); total stage time 549.9 s. Not a release claim. |
+| C1-release | The sidecar bytes ship in an exact clean artifact with a canonical synthetic RELEASE | VERIFIED | Artifact `e63b024-a41dbd865f38-clean-47fe0cf9364f` (PCK `8af91fe3…`, EXE `ae29b51b…`, source `a41dbd86…`); run `bzmag-accept-11700f6a…`: `READY_FOR_RELEASE`, 28 PASS / 0 FAIL / 0 TIMEOUT / 0 BLOCKED / 2 reason-coded opt-in GAME skips, master log `8F90E36F…`, `strictReleaseReady=true`, artifact verified. |
 | C2-merge | Actual semantic three-way merge | DEFERRED | Not implemented; no unsupported merge is exposed. |
 
 ### Final report update (sidecar countersign)
@@ -520,6 +521,17 @@ and re-proven. Product behavior was not involved.
   (stage, blob hashing/read-back, artifact publication, full reopen); artifact
   4,321 bytes, 5 blobs. The embedded path for the 6.1 MB Brave fixture is
   unchanged.
+- **Clean artifact and canonical RELEASE:** artifact `e63b024-a41dbd865f38-clean-47fe0cf9364f`
+  (PCK `8af91fe36f8195be…`, EXE `ae29b51b12e607fe…`, source digest
+  `a41dbd865f38f640…`, helpers `069efda11deea18e…`), published from clean HEAD
+  `e63b024`. Run `bzmag-accept-11700f6abfbb43abaa4658dd8b99644e`:
+  `READY_FOR_RELEASE`, exit 0, 28 PASS / 0 FAIL / 0 TIMEOUT / 0 BLOCKED / 2 reason-coded
+  opt-in GAME skips, master log
+  `8F90E36F5723BD9EFE6D50D775C59F4C48CA1DFEAB7497DB982AB61C6B88FC6F`,
+  `strictReleaseReady=true`, artifact `verified=true`, `gitDirty=false`.
+- **FAST and INTEGRATION timings (RELEASE run):** FAST 667.3 s, INTEGRATION 159.8 s,
+  PERFORMANCE 67.8 s, GUI 210.7 s; 1105.6 s of stage time. FAST alone on the dirty
+  tree measured 549.9 s (`draft-safety` 130.8 s, `conflict-recovery` 19.6 s).
 - **Honest remaining limitation:** the 32 MiB embedded limit was nearly the
   maximum editable native baseline (29.5 MB measured for a 2048² layered TER),
   so this increment is a storage/portability guarantee rather than access to

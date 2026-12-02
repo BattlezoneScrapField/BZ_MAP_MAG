@@ -2771,6 +2771,26 @@ The `conflict-recovery` stage ran the new large-baseline cases (105 PASS, log
 The artifact row is the previous clean build and is unverified for this tree;
 this FAST run is not a release claim.
 
+### Clean artifact and canonical RELEASE
+
+`Build-Desktop.ps1 -RequireClean -ToRoot` on clean HEAD `e63b024` published
+artifact `e63b024-a41dbd865f38-clean-47fe0cf9364f` (PCK
+`8af91fe36f8195be…`, EXE `ae29b51b12e607fe…`, source digest
+`a41dbd865f38f640…`, helpers `069efda11deea18e…`, artifact digest
+`47fe0cf9364f6f1e…`). Canonical run
+`bzmag-accept-11700f6abfbb43abaa4658dd8b99644e`:
+`VERDICT=READY_FOR_RELEASE EXIT=0 PASS=28 FAIL=0 TIMEOUT=0 BLOCKED=0
+SKIPPED=2`, master log SHA-256
+`8F90E36F5723BD9EFE6D50D775C59F4C48CA1DFEAB7497DB982AB61C6B88FC6F`,
+`strictReleaseReady=true`, `missingStages=[]`, `skippedRequiredStages=[]`,
+`structuralDefects=0`, artifact `verified=true`, `gitDirty=false`. Only the
+two reason-coded opt-in GAME rows are skipped; no Battlezone process was
+launched (`nativeVerification.status=NOT_REQUESTED`). Stage totals: FAST
+667.3 s (`draft-safety` 144.5 s, `playtest-assets` 298.6 s,
+`conflict-recovery` 28.1 s, log `68648ABF…`), INTEGRATION 159.8 s
+(`build-integrity` 11.0 s PASS), PERFORMANCE 67.8 s, GUI 210.7 s; total
+1105.6 s of stage time.
+
 ### Honest scope
 
 - A maximum supported map (2048x2048 samples, height + color layers) measures a
