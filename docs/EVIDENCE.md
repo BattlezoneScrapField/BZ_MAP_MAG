@@ -3071,3 +3071,17 @@ environment merge are NOT implemented in this pass. The dialog is now
 non-modal so the viewport can be inspected, but no OS-level desktop witness
 was produced. Recovery generations from repeated merges are not automatically
 pruned.
+
+### FAST on the committed tree
+
+Run `bzmag-accept-6ee18524b0824ec09394339ec18351b8` on clean HEAD `9e80d33`:
+`VERDICT=PASS_PARTIAL EXIT=0 PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`,
+master log SHA-256
+`8AE7ECBD5F2B783B2E4F4047A6053A2E3F43DEF1E600CE660F51BB6FF48034B9`,
+report `gitDirty=false`, `profileComplete=true`, `ready=true`,
+`strictReleaseReady=false` (FAST is not a release profile),
+`artifact.verified=false` (no rebuilt package), `nativeVerification.status=NOT_REQUESTED`.
+`semantic-merge` PASS 57.2 s (was 34.4 s; the new channel/lifecycle cases add
+coverage), `merge-ui` PASS 44.4 s, `draft-safety` 124.9 s,
+`playtest-assets` 219.1 s; 613.1 s of summed stage time. Dirty-tree/partial
+status is not a release claim.

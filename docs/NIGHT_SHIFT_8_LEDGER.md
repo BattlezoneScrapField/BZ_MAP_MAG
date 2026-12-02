@@ -641,7 +641,7 @@ for this tree.
 | A13 | Memory release | VERIFIED | The dialog releases its plan, conflict structures, decisions and document reference after Apply, Cancel, a visibility change and an editor map switch; `merge_ui.gd` asserts the released state. Repeated 2048² merge memory is not separately measured. |
 | A14-A17 | RGB, material-tuple, object/path and environment merge | DEFERRED | No additional merge category was implemented in this pass. Height-only remains the complete claim. |
 | Release | Clean artifact and canonical RELEASE for these bytes | NOT RUN | The working tree changed; the historical `8aba038` RELEASE does not transfer. A clean rebuild and the canonical synthetic RELEASE remain pending for the next integration pass. |
-| FAST | FAST on this tree | NOT RUN at ledger write | To be recorded after the focused oracles; no acceptance result is inherited. |
+| FAST | FAST on this tree | VERIFIED (clean tree, partial profile) | Run `bzmag-accept-6ee18524b0824ec09394339ec18351b8` on clean HEAD `9e80d33`: `VERDICT=PASS_PARTIAL EXIT=0 PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, master log `8AE7ECBD…`, `gitDirty=false`, `profileComplete=true`; `semantic-merge` 57.2 s and `merge-ui` 44.4 s PASS; artifact unverified because FAST does not rebuild, and the GAME rows remain reason-coded opt-in skips. Not a release claim. |
 
 Honest limits: region selection/heatmap, an integrated merge workspace,
 RGB/material/object/path/environment merge, composed layered previews and a
