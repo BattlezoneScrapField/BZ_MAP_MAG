@@ -1,0 +1,208 @@
+extends SceneTree
+## Production-workflow witness for the semantic terrain merge.
+##
+## Drives the real editor scene and the real docked Merge dialog headlessly:
+## local edit + external native rewrite + File > Merge External Changes preview,
+## Apply, watcher re-binding, Undo conflict re-arm, per-conflict local decision,
+## Cancel and the up-to-date refusal. No standalone script path is used.
+
+const EditorScene := preload("res://editor.tscn")
+const Terrain := preload("res://formats/terrain_v5.gd")
+const SemanticMerge := preload("res://core/semantic_merge.gd")
+
+var failures := 0
+var editor = null
+var doc = null
+var scratch := ""
+var brave := ""
+
+
+func _initialize() -> void:
+	call_deferred("run")
+	create_timer(240.0).timeout.connect(func():
+		printerr("FAIL: watchdog timeout")
+		quit(2))
+
+
+func check(condition: bool, label: String) -> void:
+	if condition:
+		print("PASS ", label)
+	else:
+		failures += 1
+		printerr("FAIL ", label)
+
+
+func _settle(frames: int = 2) -> void:
+	for _i in frames:
+		await process_frame
+
+
+func f32(value: float) -> float:
+	var one := PackedFloat32Array()
+	one.resize(1)
+	one[0] = value
+	return one[0]
+
+
+func copy_file(from_path: String, to_path: String) -> bool:
+	var input := FileAccess.open(from_path, FileAccess.READ)
+	if input == null:
+		return false
+	var output := FileAccess.open(to_path, FileAccess.WRITE)
+	if output == null:
+		input.close()
+		return false
+	output.store_buffer(input.get_buffer(input.get_length()))
+	output.close()
+	input.close()
+	return true
+
+
+func stage_case(tag: String) -> String:
+	var folder := scratch.path_join(tag)
+	DirAccess.make_dir_recursive_absolute(folder)
+	var stem := brave.get_file().get_basename().to_lower()
+	var source_dir := brave.get_base_dir()
+	for name: String in DirAccess.get_files_at(source_dir):
+		var lower := name.to_lower()
+		if lower.get_basename() != stem:
+			continue
+		if lower.get_extension() in ["bzn", "trn", "inf", "ter", "wat", "sky", "dds", "des", "tga"]:
+			copy_file(source_dir.path_join(name), folder.path_join(name))
+	return folder.path_join(stem + ".bzn")
+
+
+func patch_ter(map_path: String, changes: Dictionary) -> bool:
+	var path := map_path.get_basename() + ".ter"
+	var terrain := Terrain.new()
+	if not terrain.decode(FileAccess.get_file_as_bytes(path)):
+		printerr("Could not decode staged TER: " + terrain.error)
+		return false
+	var encoded := terrain.encode(changes)
+	if encoded.is_empty():
+		return false
+	var output := FileAccess.open(path, FileAccess.WRITE)
+	if output == null:
+		return false
+	output.store_buffer(encoded)
+	output.close()
+	return FileAccess.get_file_as_bytes(path) == encoded
+
+
+func terrain_heights() -> PackedFloat32Array:
+	return doc.package.terrain.heights.duplicate()
+
+
+func run() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() < 2:
+		printerr("FAIL: pass <brave.bzn> <scratch_dir>")
+		quit(1)
+		return
+	brave = String(args[0])
+	scratch = String(args[1])
+	DirAccess.make_dir_recursive_absolute(scratch)
+	var cfg_path := scratch.path_join("merge-ui.cfg")
+	if FileAccess.file_exists(cfg_path):
+		DirAccess.remove_absolute(cfg_path)
+	root.size = Vector2i(1280, 720)
+	editor = EditorScene.instantiate()
+	editor.settings_path = cfg_path
+	root.add_child(editor)
+	editor.size = Vector2(1280, 720)
+	await _settle(4)
+
+	# --- Production ready-merge flow through the docked Merge dialog ---------
+	var map1 := stage_case("ui-ready")
+	check(editor.open_map(map1), "setup: the staged map opens in the editor")
+	await _settle(3)
+	doc = editor.document
+	var dimensions: Vector2i = doc.package.terrain.dimensions
+	var a := 1 + 1 * dimensions.x
+	var b := 17 + 1 * dimensions.x
+	var original: PackedFloat32Array = doc.package.terrain.heights.duplicate()
+	var local_a := f32(original[a] + 5.0)
+	doc.set_height(a, original[a] + 5.0)
+	check(patch_ter(map1, {b: original[b] + 3.0}), "setup: the external native TER changed")
+	editor.open_merge_dialog()
+	await _settle(2)
+	var dialog = editor.merge_dialog
+	check(dialog.visible, "preview: File > Merge External Changes opens the merge dialog")
+	check(String(dialog.plan.get("state", "")) == SemanticMerge.STATE_READY, "preview: the disjoint plan is READY")
+	check(String(dialog.counts.text).contains("local-only: 1") and String(dialog.counts.text).contains("external-only: 1"), "preview: the dialog reports local and external independent counts")
+	check(not dialog.get_ok_button().disabled, "preview: Apply is enabled with no conflicts")
+	dialog.confirmed.emit()
+	await _settle(2)
+	check(not dialog.visible, "apply: a successful merge closes the dialog")
+	check(doc.package.terrain.heights[a] == local_a, "apply: the local-only sample survives")
+	check(doc.package.terrain.heights[b] == f32(original[b] + 3.0), "apply: the external-only sample is taken")
+	check(editor.conflict_badge.text == "", "apply: the conflict badge clears after the accepted merge")
+	check(editor.has_unsaved_changes(), "apply: the merge is tracked as unsaved document state")
+
+	# Undo returns to the conflict state and the real watcher notices again.
+	doc.undo()
+	await _settle(2)
+	check(doc.package.terrain.heights[b] == original[b], "undo: the pre-merge field is restored")
+	editor.map_watch.verify_now()
+	editor._update_conflict_badge()
+	check(editor.conflict_badge.text == "[EXTERNAL CONFLICT]", "undo: the real watcher re-arms the external conflict")
+	doc.redo()
+	await _settle(2)
+	check(doc.package.terrain.heights[b] == f32(original[b] + 3.0), "redo: the accepted merge returns")
+
+	# --- Conflict decisions are made in the dialog ---------------------------
+	var map2 := stage_case("ui-conflict")
+	check(editor.open_map(map2), "setup: the conflicting map opens")
+	await _settle(3)
+	doc = editor.document
+	var original2: PackedFloat32Array = doc.package.terrain.heights.duplicate()
+	var local2 := f32(original2[a] + 5.0)
+	doc.set_height(a, original2[a] + 5.0)
+	check(patch_ter(map2, {a: original2[a] + 7.0}), "setup: the external TER conflicts on the same sample")
+	editor.open_merge_dialog()
+	await _settle(2)
+	check(int(dialog.plan.get("conflictCount", 0)) == 1, "conflict: the dialog previews exactly one conflict")
+	check(dialog.get_ok_button().disabled, "conflict: Apply is disabled until the conflict is decided")
+	check(String(dialog.summary.text).contains("conflicting"), "conflict: the dialog summary names the conflict count")
+	dialog._decide("local")
+	check(not dialog.get_ok_button().disabled, "conflict: a local decision enables Apply")
+	check(dialog.focus_sample.get_connections().size() > 0, "conflict: the dialog is wired to focus the viewport")
+	dialog.confirmed.emit()
+	await _settle(2)
+	check(doc.package.terrain.heights[a] == local2, "conflict: the local decision is applied")
+
+	# --- Cancel leaves everything untouched ----------------------------------
+	var map3 := stage_case("ui-cancel")
+	check(editor.open_map(map3), "setup: the cancel map opens")
+	await _settle(3)
+	doc = editor.document
+	var original3: PackedFloat32Array = doc.package.terrain.heights.duplicate()
+	doc.set_height(a, original3[a] + 2.0)
+	check(patch_ter(map3, {b: original3[b] + 4.0}), "setup: an external version exists")
+	editor.open_merge_dialog()
+	await _settle(2)
+	var revision3: int = int(doc.edit_revision)
+	var field3: PackedFloat32Array = doc.package.terrain.heights.duplicate()
+	dialog.canceled.emit()
+	dialog.hide()
+	await _settle(1)
+	check(int(doc.edit_revision) == revision3, "cancel: no history is created")
+	check(doc.package.terrain.heights == field3, "cancel: the document field is untouched")
+
+	# --- Up-to-date packages expose no apply --------------------------------
+	var map4 := stage_case("ui-uptodate")
+	check(editor.open_map(map4), "setup: the unchanged map opens")
+	await _settle(3)
+	doc = editor.document
+	editor.open_merge_dialog()
+	await _settle(2)
+	check(String(editor.merge_dialog.plan.get("state", "")) == SemanticMerge.STATE_UP_TO_DATE, "up-to-date: the dialog reports no external change")
+	check(editor.merge_dialog.get_ok_button().disabled, "up-to-date: Apply is disabled")
+	editor.merge_dialog.canceled.emit()
+	editor.merge_dialog.hide()
+
+	print("FAILURES: %d" % failures)
+	root.remove_child(editor)
+	editor.free()
+	await _settle(2)
+	quit(0 if failures == 0 else 1)

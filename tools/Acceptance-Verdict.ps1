@@ -24,6 +24,8 @@ function Get-BzmagAcceptanceStageGroups {
             't81-asset-truth'
             'external-change'
             'conflict-recovery'
+            'semantic-merge'
+            'merge-ui'
             'playtest-assets'
             'run-hygiene'
         )

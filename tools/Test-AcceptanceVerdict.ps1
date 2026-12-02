@@ -86,18 +86,18 @@ function Assert-Outcome($Info, [int] $ExitCode, [string] $RecordVerdict, [string
 }
 
 $groups = Get-BzmagAcceptanceStageGroups
-Assert-Verdict (@($groups['FAST']).Count -eq 14) 'FAST stage inventory does not match the runner.'
+Assert-Verdict (@($groups['FAST']).Count -eq 16) 'FAST stage inventory does not match the runner.'
 Assert-Verdict (@($groups['INTEGRATION']).Count -eq 10) 'INTEGRATION stage inventory does not match the runner.'
 Assert-Verdict (@($groups['PERFORMANCE']).Count -eq 1) 'PERFORMANCE stage inventory does not match the runner.'
 Assert-Verdict (@($groups['GUI']).Count -eq 3) 'GUI stage inventory does not match the runner.'
 Assert-Verdict (@($groups['GAME']).Count -eq 2) 'GAME stage inventory does not match the runner.'
-Assert-Verdict (@(Get-BzmagAcceptanceRequiredStages -Level RELEASE).Count -eq 28) 'RELEASE must require exactly the 28 synthetic stages.'
-Assert-Verdict (@(Get-BzmagAcceptanceKnownStageNames).Count -eq 30) 'The known stage inventory must contain exactly 30 identities.'
+Assert-Verdict (@(Get-BzmagAcceptanceRequiredStages -Level RELEASE).Count -eq 30) 'RELEASE must require exactly the 30 synthetic stages.'
+Assert-Verdict (@(Get-BzmagAcceptanceKnownStageNames).Count -eq 32) 'The known stage inventory must contain exactly 32 identities.'
 
 # 1. Routine synthetic RELEASE: the two opt-in GAME witnesses are the only skips.
 $routine = Solve-Verdict (New-SyntheticStages -Level RELEASE)
 Assert-Verdict ($routine.verdict -eq 'READY_FOR_RELEASE') "Routine synthetic RELEASE produced $($routine.verdict), not READY_FOR_RELEASE."
-Assert-Verdict ($routine.counts.pass -eq 28 -and $routine.counts.skipped -eq 2) "Routine RELEASE counts are PASS=$($routine.counts.pass) SKIPPED=$($routine.counts.skipped)."
+Assert-Verdict ($routine.counts.pass -eq 30 -and $routine.counts.skipped -eq 2) "Routine RELEASE counts are PASS=$($routine.counts.pass) SKIPPED=$($routine.counts.skipped)."
 Assert-Verdict ($routine.syntheticReady -eq $true) 'Routine synthetic RELEASE is not synthetically ready.'
 Assert-Verdict ($routine.strictSyntheticReady -eq $true) 'Routine synthetic RELEASE is not strictly release ready.'
 Assert-Verdict ($routine.nativeVerification.status -eq 'NOT_REQUESTED') 'Routine RELEASE claimed a native verification status.'
@@ -187,8 +187,8 @@ Assert-Verdict ($gui.verdict -eq 'PASS_PARTIAL') "GUI produced $($gui.verdict), 
 $emptyFast = Solve-Verdict @() -Level FAST
 Assert-Verdict ($emptyFast.verdict -eq 'NOT_READY') "Empty FAST records produced $($emptyFast.verdict), not NOT_READY."
 Assert-Outcome $emptyFast 2 'FAIL' 'NOT_READY' | Out-Null
-# 14 missing synthetic rows plus the lost GAME skip inventory = 15 defects.
-Assert-Verdict ((Get-BzmagAcceptanceOutcome $emptyFast).failuresLine -eq 15) "An empty FAST report would print FAILURES: $((Get-BzmagAcceptanceOutcome $emptyFast).failuresLine)."
+# 16 missing synthetic rows plus the lost GAME skip inventory = 17 defects.
+Assert-Verdict ((Get-BzmagAcceptanceOutcome $emptyFast).failuresLine -eq 17) "An empty FAST report would print FAILURES: $((Get-BzmagAcceptanceOutcome $emptyFast).failuresLine)."
 foreach ($case in @(
     @{ Level = 'FAST'; Remove = 'draft-safety' },
     @{ Level = 'FAST'; Remove = 'acceptance-verdict' },
