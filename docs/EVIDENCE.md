@@ -2931,14 +2931,15 @@ is independent editor state and is preserved, not merged.
   merge preview 963 ms; commit 1,129 ms including the full preview
   revalidation. These are single observations, not a benchmark median.
 - `merge_ui.gd` (new production-workflow oracle): `FAILURES: 0`, log SHA-256
-  `18ECD3AA60ED6F9792FE971F5C3810F9A30BA54C69D415E9310655B395F4F6DC`
+  `691F92CBC7C55B9A05EACE017EFA987F975C28D6FC085EFE7A69E2D8B7E1962E`
   (`V:/_TEMP_/bzmag-merge-stage/ui/godot.log`). Drives the real editor scene
   and the real docked `MergeDialog`: File > Merge External Changes opens the
   preview, independent counts are shown, Apply commits, the conflict badge
   clears, the document is marked unsaved, Undo restores the pre-merge field
   and the real watcher re-arms `[EXTERNAL CONFLICT]`, Redo returns; a conflict
-  keeps Apply disabled until `Keep Local Here` is chosen; Cancel creates no
-  history and changes no field; an up-to-date package disables Apply.
+  keeps Apply disabled until `Keep Local Here` is chosen; conflict
+  navigation focuses a finite camera target; Cancel creates no history and
+  changes no field; an up-to-date package disables Apply.
 - FAST on the changed tree (`gitDirty=true`): `VERDICT=PASS_PARTIAL EXIT=0
   PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16` (the 16 are the
   INTEGRATION/PERFORMANCE/GUI/GAME stages not in FAST), master log SHA-256
