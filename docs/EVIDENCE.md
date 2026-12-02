@@ -3114,3 +3114,53 @@ composes from; both the readout and the current-angle comparison use them.
 
 Native export/reimport of the scaled basis was already proven by the same
 oracle's float32-exact twelve-word witness; this pass changed no writer code.
+
+## T-94 — native RGB three-way merge (2026-12-02)
+
+The merge now covers the committed native RGB channel as a second category.
+Each sample follows the same rule as heights: external-only takes the external
+word, local-only keeps the local word, identical sides converge, anything else
+is an explicit conflict keyed `c:<sample>`. The commit adopts the external TER
+bytes as the new base and rebuilds `color_edits` relative to it, so a local
+choice becomes an edit over the accepted external colour. Procedural Color
+Layers are not flattened: they stay local state and compose over the merged
+native channel on export.
+
+Performance: a first per-sample implementation used the convenience accessors
+and preview rose to ~7.1 s on the 1024² Brave map. Filling the packed sample
+arrays block-by-block (one layer span read per block) brought the colour merge
+to ~300-400 ms; the scaling oracle now measures:
+
+| Conflicts | Preview | Individual | Bulk | Commit |
+|---|---|---|---|---|
+| 100 | 1,093 ms | 1 ms | 0 ms | 1,227 ms |
+| 1,000 | 976 ms | 22 ms | 0 ms | 1,236 ms |
+| 10,000 | 1,097 ms | 199 ms | 2 ms | 1,378 ms |
+| 100,000 | 1,132 ms | 2,246 ms | 44 ms | 1,699 ms |
+
+`semantic_merge.gd` (focused oracle): **279 PASS / `FAILURES: 0`**, log SHA-256
+`A376755A0D3735B7D7710A785EC41D6DFC90DA72916B6663BB8147B4B575A3B6`. Cases
+21-24 prove: an external-only colour change is READY (not up to date) and is
+adopted while a disjoint local colour edit survives; a colour-only external
+change becomes the new base with no redundant edit; Undo/Redo restore the
+colour base; a colour conflict refuses until a `c:<index>` decision is given,
+an integer height key cannot decide it, and both local and external decisions
+apply; height and colour conflicts at different samples require both decisions
+in one commit; a procedural Color Layer stays byte-identical through the merge
+and its painted sample composes over the merged native colour in the exported
+and re-imported TER.
+
+`merge_ui.gd` (production editor): **53 PASS / `FAILURES: 0`**, log SHA-256
+`B15F3ED6540CD81594AB9F2163BA683074D819E41CAF8013E14550A504AD6F2E`. The
+real dialog previews one colour conflict, names it in the summary and detail,
+keeps Apply disabled until a side is chosen, applies the external colour
+decision, and still passes the height-conflict, bulk, autosave, release and
+document-switch cases.
+
+`Test-Terrain.ps1`: three chained `FAILURES: 0` blocks on the changed tree.
+
+Honest limits: colour conflicts are per RGB sample, not per independently
+editable component; the plan carries four additional `PackedInt32Array`s
+(~16.8 MB at 1024², ~67 MB at 2048²) for conflict display; no 2048² colour
+merge was measured; procedural colour-layer/external-native conflicts are not
+merged; tile/material-tuple merge remains outside the scope.
