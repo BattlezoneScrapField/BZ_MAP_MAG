@@ -3085,3 +3085,32 @@ report `gitDirty=false`, `profileComplete=true`, `ready=true`,
 coverage), `merge-ui` PASS 44.4 s, `draft-safety` 124.9 s,
 `playtest-assets` 219.1 s; 613.1 s of summed stage time. Dirty-tree/partial
 status is not a release claim.
+
+## T-94 — scaled Attributes orientation readout (2026-12-02)
+
+The docked Attributes panel read `Basis.get_euler()` directly from a scaled
+matrix. For an R*S basis the raw euler is not an orientation: a mixed
+20°/35°/10° rotation with column scales (2,3,4) displayed **pitch 90.0°, yaw
+5.0°, roll 0.0°**. `apply_transform()` compared the fields against the same
+wrong value, so a position-only Apply rewrote the basis, a repeated Apply was
+not a no-op, and a pitch-only edit composed from the false yaw/roll.
+
+`ObjectOrientation.editable_euler()` and `editable_scale()` decompose the
+basis first and return the rotation/column values the writer actually
+composes from; both the readout and the current-angle comparison use them.
+
+- RED: `object_authoring.gd` against the old panel, log SHA-256
+  `3CF0F2B29DCFC80FE7B3CA891EC86A8B9F69A06F2B879E6E76C8DDFDF093FF0B`:
+  **9 FAIL** — the three displayed angles, position-only basis preservation,
+  repeated-Apply no-op, pitch-only angle, and both undo checks.
+- GREEN: same oracle with the decomposition, log SHA-256
+  `1E183BC10B835C7586C2AB704DD166BBEDE18F07C27AE1F804DFC335F8DEE2C7`,
+  `FAILURES: 0`. The added checks cover: accurate pitch/yaw/roll on a mixed
+  rotated nonuniformly scaled basis; refresh without edits not rewriting the
+  basis; position-only Apply preserving all nine components as one undo step;
+  a repeated Apply being a no-op; a pitch-only panel change reaching the
+  requested angle while keeping (2,3,4); exact Undo/Redo of both steps; and a
+  finite editable readout for an extreme (1e6, 2e6, 3e6) scaled basis.
+
+Native export/reimport of the scaled basis was already proven by the same
+oracle's float32-exact twelve-word witness; this pass changed no writer code.

@@ -648,3 +648,10 @@ RGB/material/object/path/environment merge, composed layered previews and a
 real desktop witness remain open. The 100,000-conflict measurement is on the
 1024² Brave fixture, the largest supported fixture available locally; no
 2048² dense-conflict map was constructed.
+
+## T-94 continuation — scaled Attributes readout (2026-12-02)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| C1 | Attributes readout, comparison and editing must use the authoritative rotation/scale decomposition | VERIFIED | `ObjectOrientation.editable_euler()/editable_scale()` now feed both the panel readout and `apply_transform()`'s current-angle comparison. RED: the old panel displayed pitch 90°/yaw 5°/roll 0° for a true 20°/35°/10° mixed rotation with (2,3,4) scale, rewrote the basis on a position-only Apply and was not idempotent (9 FAIL, log `3CF0F2B2…`). GREEN: `object_authoring.gd` `FAILURES: 0` (log `1E183BC1…`) proves accurate display, refresh without rewrite, position-only preservation of all nine components, repeated Apply no-op, pitch-only scale preservation, exact Undo/Redo and a finite extreme 1e6 scaled basis. |
+| C1-native | Native export/reimport of the authored basis | VERIFIED (carried, unchanged writer) | The same oracle's float32-exact twelve-word export witness remains green; this pass changed no writer code. |
