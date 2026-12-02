@@ -30,6 +30,7 @@ const EnvironmentStudio := preload("res://tools/environment_studio.gd")
 const SoundEditor := preload("res://tools/sound_editor.gd")
 const AutoSaveStore := preload("res://core/autosave_store.gd")
 const ExternalChange := preload("res://core/external_change.gd")
+const MergeDialog := preload("res://ui/merge_dialog.gd")
 const RecoveryState := preload("res://formats/recovery_state.gd")
 const WorkspaceState := preload("res://ui/workspace_state.gd")
 const DockLayout := preload("res://ui/dock_layout.gd")
@@ -249,6 +250,8 @@ var tool_search := LineEdit.new()
 var empty_state_hint := Label.new()
 var toolbar_buttons: Array[Button] = []
 var confirmation := ConfirmationDialog.new()
+var merge_dialog := MergeDialog.new()
+var merge_button: Button
 var draft_save_dialog := ConfirmationDialog.new()
 var keys_dialog := AcceptDialog.new()
 var game_path := LineEdit.new()
@@ -280,6 +283,7 @@ var pending_discard_revision := -1
 
 # Unsaved-change tracking
 var saved_edits := {}
+var saved_files := {}
 var saved_layers: Array = []
 var saved_sculpt_layers: Array = []
 var saved_color_layers: Array = []
@@ -598,6 +602,7 @@ func _build_top_bar(parent: Control) -> void:
 		["Open Map / Project… (Ctrl+O)", func(): open_dialog.popup_centered_ratio(0.72)],
 		["New Map…", open_new_map_wizard],
 		["Save Project… (Ctrl+S)", request_save],
+		["Merge External Changes…", open_merge_dialog],
 		["Reload From Disk (external changes)", reload_from_disk],
 		["Discard Unsaved and Reload…", request_discard_reload],
 		["Recover Autosave…", recover_autosaves],
@@ -682,7 +687,9 @@ func _build_top_bar(parent: Control) -> void:
 	# Frequent actions (evenly centered between Menus and Right Controls)
 	toolbar_buttons.append(add_button(bar, "Open", open_dialog.popup_centered_ratio.bind(0.72), "Open a BZN map or BZMAG project", KEY_O))
 	save_button = add_button(bar, "Save", request_save, "Create a .bzmag project snapshot", KEY_S)
+	merge_button = add_button(bar, "Merge", open_merge_dialog, "Preview and apply external terrain-height changes (three-way merge)")
 	toolbar_buttons.append(save_button)
+	toolbar_buttons.append(merge_button)
 	undo_button = add_button(bar, "Undo", func(): document.undo(); sync_actions(), "Undo the last edit", KEY_Z)
 	toolbar_buttons.append(undo_button)
 	redo_button = add_button(bar, "Redo", func(): document.redo(); sync_actions(), "Redo the last edit", KEY_Y)
@@ -1481,6 +1488,10 @@ func _build_allowed_dialogs() -> void:
 	asset_profile_picker.file_selected.connect(func(path: String): asset_profile_path.text = path)
 	game_picker.use_native_dialog = true
 	vrv_picker.use_native_dialog = true
+
+	merge_dialog.applied.connect(_on_merge_applied)
+	merge_dialog.focus_sample.connect(focus_merge_sample)
+	add_child(merge_dialog)
 
 	confirmation.title = "Open another map"
 	confirmation.dialog_text = "Open another map and discard unsaved edits?"
@@ -3188,6 +3199,8 @@ func sync_actions() -> void:
 	undo_button.disabled = locked or document.undo_stack.is_empty()
 	redo_button.disabled = locked or document.redo_stack.is_empty()
 	save_button.disabled = locked
+	if merge_button != null:
+		merge_button.disabled = locked
 	export_button.disabled = locked
 	playtest_button.disabled = locked or launcher_pid > 0 or game_pid > 0 or OS.get_name() != "Windows"
 	focus_button.disabled = locked
@@ -3235,7 +3248,7 @@ func sync_actions() -> void:
 
 
 func has_unsaved_changes() -> bool:
-	return document != null and (document.edits != saved_edits or document.layers != saved_layers
+	return document != null and (document.edits != saved_edits or document.package.files != saved_files or document.layers != saved_layers
 		or document.sculpt_layers != saved_sculpt_layers
 		or document.color_layers != saved_color_layers
 		or (studio.document == document and studio.has_uncommitted_draft())
@@ -3267,6 +3280,7 @@ func has_pending_edit_context() -> bool:
 
 func remember_saved_changes() -> void:
 	saved_edits = document.edits.duplicate()
+	saved_files = document.package.files.duplicate()
 	saved_layers = document.layers.duplicate(true)
 	saved_sculpt_layers = document.sculpt_layers.duplicate(true)
 	saved_color_layers = document.color_layers.duplicate(true)
@@ -3443,6 +3457,8 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 			document.tile_textures_changed.disconnect(_on_document_tile_textures_changed)
 		if document.preview_state_changed.is_connected(_on_document_preview_state_changed):
 			document.preview_state_changed.disconnect(_on_document_preview_state_changed)
+		if document.merge_state_changed.is_connected(_on_document_merge_state_changed):
+			document.merge_state_changed.disconnect(_on_document_merge_state_changed)
 
 	leave_water_paint()
 	cancel_place_object(false)
@@ -3511,6 +3527,7 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	document.shader_layers_changed.connect(_on_document_structure_changed)
 	document.tile_textures_changed.connect(_on_document_tile_textures_changed)
 	document.preview_state_changed.connect(_on_document_preview_state_changed)
+	document.merge_state_changed.connect(_on_document_merge_state_changed)
 	workspace_state.select_objects()
 	top.bind(document)
 	scene_view.bind(document)
@@ -4276,9 +4293,61 @@ func start_asset_scan(kind: String, button: Button) -> void:
 func _update_conflict_badge() -> void:
 	if map_watch.has_unresolved_conflict():
 		conflict_badge.text = "[EXTERNAL CONFLICT]"
-		conflict_badge.tooltip_text = "Disk changed outside the editor; reload or accept the disk version to resolve"
+		conflict_badge.tooltip_text = "Disk changed outside the editor; use File > Merge External Changes to combine terrain-height edits, or reload to take the disk version"
 	else:
 		conflict_badge.text = ""
+
+
+## Opens the production three-way terrain merge. The dialog previews without
+## touching the document; the commit is revalidated against the exact previewed
+## baseline, local generation and external identity.
+func open_merge_dialog() -> void:
+	if document == null:
+		report("Open a map before merging external changes.")
+		return
+	merge_dialog.begin(document)
+
+
+## The accepted merge adopted the external package identity. The watcher must
+## document that identity, otherwise the resolution itself looks like a conflict.
+func _on_merge_applied(result: Dictionary) -> void:
+	if document == null:
+		return
+	map_watch.watch(document.package.source_path.get_base_dir(), document.package.files, document.package.source_path)
+	external_change_announced = ""
+	external_change_state = ExternalChange.STATE_UNCHANGED
+	external_change_report = {}
+	_update_conflict_badge()
+	sync_actions()
+	var counts: Dictionary = result.get("counts", {})
+	report("Merged external terrain heights: %d external-only, %d local-only, %d identical, %d conflicting sample(s) decided. Undo restores the pre-merge state." % [
+		int(counts.get("externalOnly", 0)), int(counts.get("localOnly", 0)),
+		int(counts.get("converged", 0)), int(counts.get("conflicts", 0))])
+
+
+## Commit and its Undo/Redo move the documented source identity with the chosen
+## side. Rebind the watcher so the badge reflects the identity the document now
+## holds instead of the one from before the merge.
+func _on_document_merge_state_changed() -> void:
+	if document == null:
+		return
+	map_watch.watch(document.package.source_path.get_base_dir(), document.package.files, document.package.source_path)
+	external_change_announced = ""
+	_update_conflict_badge()
+	sync_actions()
+
+
+func focus_merge_sample(index: int) -> void:
+	if document == null:
+		return
+	var dimensions: Vector2i = document.package.terrain.dimensions
+	if index < 0 or index >= dimensions.x * dimensions.y:
+		return
+	var point := Vector2i(index % dimensions.x, index / dimensions.x)
+	push_view_history()
+	scene_view.center = scene_view.point_world(Vector2(float(point.x), float(point.y)))
+	scene_view.update_camera()
+	report("Merge conflict at sample (%d, %d)." % [point.x, point.y])
 
 
 ## Reports external changes to the open package without ever acting on them. The
@@ -4575,7 +4644,7 @@ func store_playtest_settings() -> void:
 func all_dialogs() -> Array[Window]:
 	var wins: Array[Window] = [
 		open_dialog, blank_dialog, flat_template_dialog, flat_output_dialog, save_dialog, export_dialog,
-		confirmation, close_confirm_dialog, palette_add_dialog, draft_save_dialog, keys_dialog, recover_dialog,
+		confirmation, close_confirm_dialog, palette_add_dialog, draft_save_dialog, keys_dialog, recover_dialog, merge_dialog,
 		game_picker, vrv_picker, autosave_picker, asset_profile_picker, new_map_wizard.source_picker,
 		new_map_wizard.ter_picker, new_map_wizard.output_picker, target_profile_dialog.custom_dir_picker,
 	]

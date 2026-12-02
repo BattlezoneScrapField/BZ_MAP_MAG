@@ -375,6 +375,12 @@ func has_embedded_member(name: String) -> bool:
 	return _baseline_mode and _baseline_members.has(name)
 
 
+## True when this package was reconstructed from a recovery baseline instead of
+## the live folder. Such a document has no external subject to merge against.
+func is_baseline_mode() -> bool:
+	return _baseline_mode
+
+
 func member_bytes(name: String) -> PackedByteArray:
 	return _member_bytes(name)
 

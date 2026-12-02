@@ -1,0 +1,324 @@
+extends RefCounted
+## Non-destructive three-way merge of terrain heights.
+##
+## The three inputs are the documented native baseline (the package identity the
+## document opened with), the committed local height field and the external
+## package that is on disk now. Each sample follows the standard rule:
+##   local == original    -> take external
+##   external == original -> keep local
+##   local == external    -> converge
+##   otherwise            -> explicit conflict
+##
+## Scope is deliberately bounded. Only the committed height field is merged; the
+## sculpt, shape, shader and colour layers remain local deltas composed after the
+## merge, so nothing is flattened. Every other package member and the external
+## TER colour/tile samples must keep their documented identity, otherwise the
+## merge refuses instead of guessing. A preview never mutates the document or the
+## source package; the commit revalidates the exact subject it previewed.
+
+const Package := preload("res://formats/map_package.gd")
+const Terrain := preload("res://formats/terrain_v5.gd")
+const Document := preload("res://core/map_document.gd")
+
+const STATE_UNSUPPORTED := "UNSUPPORTED"
+const STATE_UP_TO_DATE := "UP_TO_DATE"
+const STATE_READY := "READY"
+const STATE_CONFLICT := "CONFLICT"
+
+
+static func _fresh_plan() -> Dictionary:
+	return {
+		"ok": false,
+		"state": STATE_UNSUPPORTED,
+		"error": "",
+		"samples": 0,
+		"unchanged": 0,
+		"localOnly": 0,
+		"externalOnly": 0,
+		"converged": 0,
+		"conflicts": [],
+		"conflictCount": 0,
+		"baselineFiles": {},
+		"externalFiles": {},
+		"baselineIdentity": "",
+		"externalIdentity": "",
+		"localRevision": -1,
+		"terrainName": "",
+		"terrainDimensions": Vector2i.ZERO,
+		"baselineHeights": PackedFloat32Array(),
+		"localHeights": PackedFloat32Array(),
+		"externalHeights": PackedFloat32Array(),
+		"merged": PackedFloat32Array(),
+		"externalBytes": PackedByteArray(),
+		"externalOffsets": PackedInt32Array(),
+	}
+
+
+static func _identity(files: Dictionary) -> String:
+	var names := files.keys()
+	names.sort()
+	var text := ""
+	for name in names:
+		text += String(name) + "=" + String(files[name]) + "\n"
+	return text.sha256_text()
+
+
+## A stable value comparison at native precision comes from the typed storage:
+## `Terrain.heights` is a PackedFloat32Array, so an editor value that does not
+## survive the native representation is the same height as far as a merge is
+## concerned. Payload generation and undo state rely on that same array.
+
+
+## The semantic bytes of one supported material layer inside one TER block.
+## Uniform blocks are expanded so a storage flag change (a height writer promoting
+## one sample) never looks like a colour/tile content change.
+static func _material_block_values(terrain: Object, layer: int, block: int) -> PackedByteArray:
+	var offsets: PackedInt32Array = terrain.block_offsets
+	var original: PackedByteArray = terrain.original
+	if block < 0 or block + 1 >= offsets.size():
+		return PackedByteArray()
+	var at := int(offsets[block])
+	if at < 0 or at >= original.size():
+		return PackedByteArray()
+	var flags := int(original[at])
+	var offset := at + 1
+	var size: int = int(Terrain.SIZES[layer])
+	for current in Terrain.SIZES.size():
+		var full := (flags & (1 << current)) != 0
+		var length: int = int(Terrain.SIZES[current]) * (256 if full else 1)
+		if current == layer:
+			if offset + (256 if full else 1) * size > original.size():
+				return PackedByteArray()
+			if full:
+				return original.slice(offset, offset + 256 * size)
+			var one := original.slice(offset, offset + size)
+			var expanded := PackedByteArray()
+			expanded.resize(256 * size)
+			for sample in 256:
+				for byte in size:
+					expanded[sample * size + byte] = one[byte]
+			return expanded
+		offset += length
+	return PackedByteArray()
+
+
+static func _unsupported(plan: Dictionary, message: String) -> Dictionary:
+	plan["ok"] = false
+	plan["state"] = STATE_UNSUPPORTED
+	plan["error"] = message
+	return plan
+
+
+## Computes the merge subject without touching the document or the disk. The
+## returned plan carries the exact identities a later commit has to revalidate.
+static func preview(document: Object) -> Dictionary:
+	var plan := _fresh_plan()
+	if document == null or document.package == null:
+		return _unsupported(plan, "Open a map before merging external changes.")
+	var package: Object = document.package
+	if package.is_baseline_mode():
+		return _unsupported(plan, "This document was loaded from a recovery baseline, not a live source folder; there is no external package to merge.")
+	if document.has_active_edit_gesture():
+		return _unsupported(plan, "Finish the active edit gesture before merging external changes.")
+	if document.has_active_preview_context():
+		return _unsupported(plan, "Apply or cancel the current preview before merging external changes.")
+	var source := String(package.source_path)
+	if not source.is_absolute_path() or not FileAccess.file_exists(source):
+		return _unsupported(plan, "The source map file is missing; restore it before merging.")
+	var external := Package.new()
+	if not external.open(source):
+		return _unsupported(plan, "The external package is not a verified native map: " + external.error)
+	var baseline_files: Dictionary = package.files.duplicate()
+	var external_files: Dictionary = external.files.duplicate()
+	if external_files.size() != baseline_files.size():
+		return _unsupported(plan, "The external package membership changed: only a terrain-height merge is supported.")
+	for name: String in baseline_files:
+		if not external_files.has(name):
+			return _unsupported(plan, "The external package removed %s; membership changes are outside the terrain-height merge scope." % name)
+	for name: String in external_files:
+		if not baseline_files.has(name):
+			return _unsupported(plan, "The external package added %s; membership changes are outside the terrain-height merge scope." % name)
+	var terrain_name := String(package.terrain_name)
+	if terrain_name.is_empty() or not baseline_files.has(terrain_name) or not external_files.has(terrain_name):
+		return _unsupported(plan, "The package terrain member is not identified.")
+	for name: String in baseline_files:
+		if name == terrain_name:
+			continue
+		if String(external_files[name]) != String(baseline_files[name]):
+			return _unsupported(plan, "External change to %s is outside the terrain-height merge scope. Only the .TER height layer can be merged." % name)
+	if external.layout_id != package.layout_id or external.bzn_version != package.bzn_version:
+		return _unsupported(plan, "The external package uses a different native layout (%s on BZN %d)." % [external.layout_id, external.bzn_version])
+	if not is_equal_approx(float(external.granularity), float(package.granularity)):
+		return _unsupported(plan, "The external package uses a different height granularity (%.6f m)." % external.granularity)
+	var base_terrain: Object = package.terrain
+	var external_terrain: Object = external.terrain
+	if base_terrain.dimensions != external_terrain.dimensions or base_terrain.origin != external_terrain.origin:
+		return _unsupported(plan, "The external terrain changed dimensions or coordinate origin; a different grid cannot be merged by sample index.")
+	var sample_count: int = base_terrain.heights.size()
+	if sample_count <= 0 or external_terrain.heights.size() != sample_count:
+		return _unsupported(plan, "The external terrain sample count differs from the documented baseline.")
+	var block_count: int = base_terrain.block_offsets.size() - 1
+	if block_count <= 0 or external_terrain.block_offsets.size() != base_terrain.block_offsets.size():
+		return _unsupported(plan, "The external terrain block layout differs from the documented baseline.")
+	for block in block_count:
+		for layer in [Terrain.Layer.COLOR, Terrain.Layer.TILES]:
+			if _material_block_values(base_terrain, layer, block) != _material_block_values(external_terrain, layer, block):
+				return _unsupported(plan, "External terrain colour or tile samples changed; only the height layer is inside the supported merge scope.")
+	var baseline_heights: PackedFloat32Array = document.base_heights
+	if baseline_heights.size() != sample_count:
+		return _unsupported(plan, "The documented native baseline and the open terrain disagree on the sample count.")
+	var local_heights := PackedFloat32Array()
+	local_heights.resize(sample_count)
+	for index in sample_count:
+		local_heights[index] = float(base_terrain.heights[index])
+	var external_heights: PackedFloat32Array = external_terrain.heights
+	var merged := PackedFloat32Array()
+	merged.resize(sample_count)
+	var conflicts: Array = []
+	var unchanged := 0
+	var local_only := 0
+	var external_only := 0
+	var converged := 0
+	for index in sample_count:
+		var original := baseline_heights[index]
+		var local := local_heights[index]
+		var foreign := external_heights[index]
+		if local == original and foreign == original:
+			unchanged += 1
+			merged[index] = original
+		elif local == original:
+			external_only += 1
+			merged[index] = foreign
+		elif foreign == original:
+			local_only += 1
+			merged[index] = local
+		elif local == foreign:
+			converged += 1
+			merged[index] = local
+		else:
+			conflicts.append(index)
+			# Placeholder until the caller supplies an explicit decision.
+			merged[index] = local
+	plan["ok"] = true
+	plan["error"] = ""
+	plan["samples"] = sample_count
+	plan["unchanged"] = unchanged
+	plan["localOnly"] = local_only
+	plan["externalOnly"] = external_only
+	plan["converged"] = converged
+	plan["conflicts"] = conflicts
+	plan["conflictCount"] = conflicts.size()
+	plan["baselineFiles"] = baseline_files
+	plan["externalFiles"] = external_files
+	plan["baselineIdentity"] = _identity(baseline_files)
+	plan["externalIdentity"] = _identity(external_files)
+	plan["localRevision"] = int(document.edit_revision)
+	plan["terrainName"] = terrain_name
+	plan["terrainDimensions"] = base_terrain.dimensions
+	plan["baselineHeights"] = baseline_heights.duplicate()
+	plan["localHeights"] = local_heights
+	plan["externalHeights"] = external_heights.duplicate()
+	plan["merged"] = merged
+	plan["externalBytes"] = external_terrain.original
+	plan["externalOffsets"] = external_terrain.block_offsets
+	if conflicts.size() > 0:
+		plan["state"] = STATE_CONFLICT
+	elif external_only == 0 and converged == 0:
+		# Local-only work is already its own merged result: there is no external
+		# version to accept. The same holds for a completely unchanged package.
+		plan["state"] = STATE_UP_TO_DATE
+	else:
+		plan["state"] = STATE_READY
+	return plan
+
+
+static func _failure(result: Dictionary, message: String) -> Dictionary:
+	result["ok"] = false
+	result["error"] = message
+	result["applied"] = false
+	return result
+
+
+## Applies a previously previewed merge as one undoable document transaction.
+## Every conflict must carry an explicit "local" or "external" decision. The
+## commit revalidates baseline identity, local edit generation and the external
+## subject; a stale preview or a failed precondition leaves the document intact.
+static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {}) -> Dictionary:
+	var result := {"ok": false, "error": "", "applied": false, "state": "", "counts": {}}
+	if document == null or plan.is_empty():
+		return _failure(result, "Preview the merge before applying it.")
+	var fresh := preview(document)
+	if not bool(fresh.get("ok", false)):
+		return _failure(result, String(fresh.get("error", "The external package cannot be merged.")))
+	if String(fresh.get("state", "")) == STATE_UP_TO_DATE:
+		return _failure(result, "The external package has no terrain-height change to merge.")
+	if String(fresh.get("baselineIdentity", "")) != String(plan.get("baselineIdentity", "")) \
+			or String(fresh.get("externalIdentity", "")) != String(plan.get("externalIdentity", "")) \
+			or int(fresh.get("localRevision", -1)) != int(plan.get("localRevision", -2)):
+		return _failure(result, "The map or the document changed after the merge preview; preview the merge again.")
+	# An exact field comparison catches a direct height mutation that did not
+	# create a history entry; the revision alone is only a cheap first gate.
+	if (fresh.get("localHeights", PackedFloat32Array()) as PackedFloat32Array) != (plan.get("localHeights", PackedFloat32Array()) as PackedFloat32Array):
+		return _failure(result, "The local height field changed after the merge preview; preview the merge again.")
+	if (fresh.get("baselineHeights", PackedFloat32Array()) as PackedFloat32Array) != (plan.get("baselineHeights", PackedFloat32Array()) as PackedFloat32Array):
+		return _failure(result, "The documented baseline changed after the merge preview; preview the merge again.")
+	var conflicts: Array = fresh.get("conflicts", [])
+	for raw_key in decisions:
+		var key := int(raw_key)
+		if not conflicts.has(key):
+			return _failure(result, "A decision was supplied for sample %d, which is not in conflict." % key)
+	var merged: PackedFloat32Array = fresh.get("merged", PackedFloat32Array())
+	var local_heights: PackedFloat32Array = fresh.get("localHeights", PackedFloat32Array())
+	var external_heights: PackedFloat32Array = fresh.get("externalHeights", PackedFloat32Array())
+	for index: int in conflicts:
+		var decision := ""
+		if decisions.has(index):
+			decision = String(decisions[index])
+		elif decisions.has(str(index)):
+			decision = String(decisions[str(index)])
+		if decision != "local" and decision != "external":
+			return _failure(result, "Sample %d still needs a local or external decision." % index)
+		merged[index] = local_heights[index] if decision == "local" else external_heights[index]
+	var limit := float(Document.MAX_EDITOR_ABS_HEIGHT)
+	var edits_after := {}
+	for index in external_heights.size():
+		var value := merged[index]
+		if not is_finite(value) or absf(value) > limit:
+			return _failure(result, "The merged height at sample %d is outside the editable range." % index)
+		if value != external_heights[index]:
+			edits_after[index] = value
+	var terrain_name := String(fresh.get("terrainName", ""))
+	var package: Object = document.package
+	var captured_after: Dictionary = package.original_members.duplicate()
+	if captured_after.has(terrain_name):
+		captured_after[terrain_name] = fresh.get("externalBytes", PackedByteArray())
+	var change := {"merge_state": {
+		"terrain": terrain_name,
+		"base_before": document.base_heights.duplicate(),
+		"base_after": external_heights.duplicate(),
+		"edits_before": document.edits.duplicate(),
+		"edits_after": edits_after,
+		"original_before": package.terrain.original,
+		"original_after": fresh.get("externalBytes", PackedByteArray()),
+		"offsets_before": package.terrain.block_offsets.duplicate(),
+		"offsets_after": fresh.get("externalOffsets", PackedInt32Array()),
+		"files_before": package.files.duplicate(),
+		"files_after": (fresh.get("externalFiles", {}) as Dictionary).duplicate(),
+		"captured_before": package.original_members.duplicate(),
+		"captured_after": captured_after,
+	}}
+	# The candidate is complete before mutation: push_history then applies the
+	# whole state atomically, and Undo restores the pre-merge baseline identity.
+	document.push_history(change)
+	document.apply_merge_state(change["merge_state"], "after")
+	result["ok"] = true
+	result["applied"] = true
+	result["state"] = String(fresh.get("state", ""))
+	result["counts"] = {
+		"unchanged": int(fresh.get("unchanged", 0)),
+		"localOnly": int(fresh.get("localOnly", 0)),
+		"externalOnly": int(fresh.get("externalOnly", 0)),
+		"converged": int(fresh.get("converged", 0)),
+		"conflicts": int(fresh.get("conflictCount", 0)),
+	}
+	return result

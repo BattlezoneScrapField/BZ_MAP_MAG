@@ -38,6 +38,10 @@ signal profile_changed
 signal environment_changed
 signal tile_textures_changed
 signal layers_changed(selected_index: int)
+## Emitted when a semantic merge transaction changes the documented source
+## identity (commit or its Undo/Redo). Callers re-bind external watchers to the
+## identity the document now holds instead of assuming the disk version.
+signal merge_state_changed
 
 const WATER_LAYERS := 8
 const WATER_BLOCK := 16
@@ -4228,6 +4232,8 @@ func push_history(change: Dictionary) -> void:
 
 
 func _history_domain(change: Dictionary) -> String:
+	if change.has("merge_state"):
+		return "merge"
 	if change.has("shape_layers") or change.has("shape_before"):
 		return "shape_layer"
 	if change.has("shader_layers"):
@@ -4552,7 +4558,9 @@ func revert_history_entry(entry_id: int) -> bool:
 
 func apply_history(change: Dictionary, direction: String) -> void:
 	edit_revision += 1
-	if change.has("path"):
+	if change.has("merge_state"):
+		apply_merge_state(change["merge_state"], direction)
+	elif change.has("path"):
 		set_path_edit(change["path"], change[direction])
 	elif change.has("path_batch"):
 		var batch: Array = change["path_batch"]
@@ -4681,6 +4689,44 @@ func apply_history(change: Dictionary, direction: String) -> void:
 			_apply_shape_layers(change[sh_key] as Array)
 			if change.has("shape_uid_before") and change.has("shape_uid_after"):
 				next_shape_uid = int(change["shape_uid_before"] if direction == "before" else change["shape_uid_after"])
+
+
+## Applies one side of a semantic merge transaction. The complete state is carried
+## in the history entry, so Undo restores the exact pre-merge baseline identity and
+## Redo restores the accepted external identity without re-reading either disk
+## version. `direction` is "before" or "after"; edit_revision is owned by
+## push_history / apply_history, never by this method.
+func apply_merge_state(state: Dictionary, direction: String) -> void:
+	if package == null:
+		return
+	var suffix := "before" if direction == "before" else "after"
+	base_heights = (state["base_" + suffix] as PackedFloat32Array).duplicate()
+	var restored_edits: Dictionary = state.get("edits_" + suffix, {})
+	edits.clear()
+	var heights := base_heights.duplicate()
+	for raw_index in restored_edits:
+		var index := int(raw_index)
+		if index < 0 or index >= heights.size():
+			continue
+		var value := float(restored_edits[raw_index])
+		if not is_finite(value):
+			continue
+		edits[index] = value
+		heights[index] = value
+	package.terrain.heights = heights
+	package.terrain.original = state["original_" + suffix]
+	package.terrain.block_offsets = state["offsets_" + suffix]
+	package.files = (state["files_" + suffix] as Dictionary).duplicate()
+	package.original_members = (state["captured_" + suffix] as Dictionary).duplicate()
+	var low := INF
+	var high := -INF
+	for value in heights:
+		low = minf(low, value)
+		high = maxf(high, value)
+	package.terrain.min_height = low if is_finite(low) else 0.0
+	package.terrain.max_height = high if is_finite(high) else 0.0
+	terrain_changed.emit(Rect2i(Vector2i.ZERO, package.terrain.dimensions))
+	merge_state_changed.emit()
 
 
 func path_at(index: int) -> Dictionary:
