@@ -18,6 +18,7 @@ const SlopeShapes := preload("res://core/slope_shapes.gd")
 const VrvShapes := preload("res://core/vrv_shapes.gd")
 const ModRegistry := preload("res://core/mod_registry.gd")
 const MissionProfiles := preload("res://core/mission_profiles.gd")
+const ObjectOrientation := preload("res://core/object_orientation.gd")
 const HISTORY_LIMIT := 64
 const MAX_EDITOR_ABS_HEIGHT := 100000.0
 enum Brush { OFFSET, SMOOTH, FLATTEN, SPRAY }
@@ -5817,8 +5818,9 @@ func rotate_object(view: int, radians: float) -> bool:
 	if not valid_view_object(view) or not is_finite(radians):
 		return fail("Select an object and a finite rotation.")
 	var before := object_transform(view)
-	if not before.basis.is_finite():
-		return fail("The object basis is not finite.")
+	var problem := ObjectOrientation.orientation_problem(before.basis)
+	if not problem.is_empty():
+		return fail(problem)
 	var rotated := before.basis.rotated(Vector3.UP, radians)
 	var after := Transform3D(rotated, before.origin)
 	if before == after:
@@ -5830,16 +5832,18 @@ func rotate_object(view: int, radians: float) -> bool:
 
 ## Rotates one object about a local axis: X = pitch, Y = yaw, Z = roll. The
 ## native BZN record stores the complete 3x3 basis, so pitch and roll travel the
-## same verified writer path as yaw. Scale is never touched.
+## same verified writer path as yaw. The orientation rotation changes while the
+## existing scale columns survive; an unsupported basis is refused untouched.
 func rotate_object_local(view: int, axis: Vector3, radians: float) -> bool:
 	if not _admit_document_mutation("rotating objects"):
 		return false
 	if not valid_view_object(view) or not axis.is_finite() or axis.length_squared() <= 1e-12 or not is_finite(radians):
 		return fail("Select an object, a finite local axis and a finite rotation.")
 	var before := object_transform(view)
-	if not before.basis.is_finite():
-		return fail("The object basis is not finite.")
-	var after := Transform3D(before.basis * Basis(axis.normalized(), radians), before.origin)
+	var composed := ObjectOrientation.compose_local(before.basis, axis, radians)
+	if not bool(composed.get("ok", false)):
+		return fail(String(composed.get("error", "The object basis cannot be reoriented safely.")))
+	var after := Transform3D(composed["basis"], before.origin)
 	if before == after:
 		return true
 	push_history({"object": object_history_key(view), "before": before, "after": after})
@@ -5848,26 +5852,33 @@ func rotate_object_local(view: int, axis: Vector3, radians: float) -> bool:
 
 
 ## Sets one object's absolute orientation from pitch/yaw/roll degrees, keeping
-## its origin. Godot's default YXZ Euler order matches the existing Yaw control;
-## the complete native basis is written so save/reopen and export reproduce the
-## same orientation. A no-op when the requested basis already matches.
+## its origin and scale columns. Godot's default YXZ Euler order matches the
+## existing Yaw control; the complete native basis is written so save/reopen and
+## export reproduce the same orientation. A no-op when the requested basis
+## already matches.
 func set_object_rotation(view: int, pitch_deg: float, yaw_deg: float, roll_deg: float) -> bool:
 	if not _admit_document_mutation("rotating objects"):
 		return false
 	if not valid_view_object(view) or not is_finite(pitch_deg) or not is_finite(yaw_deg) or not is_finite(roll_deg):
 		return fail("Select an object and finite pitch, yaw and roll.")
 	var before := object_transform(view)
-	if not before.basis.is_finite():
-		return fail("The object basis is not finite.")
-	var basis := Basis.from_euler(Vector3(deg_to_rad(pitch_deg), deg_to_rad(yaw_deg), deg_to_rad(roll_deg)))
-	if not basis.is_finite():
-		return fail("The requested orientation is not finite.")
-	var after := Transform3D(basis, before.origin)
+	var composed := ObjectOrientation.compose_absolute(before.basis, pitch_deg, yaw_deg, roll_deg)
+	if not bool(composed.get("ok", false)):
+		return fail(String(composed.get("error", "The object basis cannot be reoriented safely.")))
+	var after := Transform3D(composed["basis"], before.origin)
 	if before.is_equal_approx(after):
 		return true
 	push_history({"object": object_history_key(view), "before": before, "after": after})
 	set_object_transform(view, after)
 	return true
+
+
+## Empty when this object's native basis can safely accept orientation edits;
+## otherwise the exact reason the UI shows and the writer refuses with.
+func object_orientation_problem(view: int) -> String:
+	if not valid_view_object(view):
+		return "Select one valid object."
+	return ObjectOrientation.orientation_problem(object_transform(view).basis)
 
 
 ## Group rotation around an explicit pivot: one atomic history entry, relative
@@ -5891,8 +5902,9 @@ func rotate_objects_batch(views: Array[int], pivot: Vector3, radians: float) -> 
 	var batch: Array[Dictionary] = []
 	for v in unique_views:
 		var before := object_transform(v)
-		if not before.basis.is_finite():
-			return fail("The object basis is not finite.")
+		var problem := ObjectOrientation.orientation_problem(before.basis)
+		if not problem.is_empty():
+			return fail("Object #%d: %s" % [v, problem])
 		var offset := before.origin - pivot
 		var after := Transform3D(before.basis.rotated(Vector3.UP, radians), pivot + offset.rotated(Vector3.UP, radians))
 		if not valid_object_position(after.origin):

@@ -380,6 +380,8 @@ func save_project_record(document: Document, target: String, recovery: bool, obs
 	var blob_dir_name := ""
 	var blob_target := ""
 	var blob_published := false
+	var blob_reuse := false
+	var sidecar_baseline := false
 	if document.has_active_edit_gesture():
 		return fail("Finish the active edit gesture before saving.")
 	if not target.is_absolute_path() or target.get_extension().to_lower() != "bzmag" or exists(target):
@@ -413,8 +415,17 @@ func save_project_record(document: Document, target: String, recovery: bool, obs
 		record["recoveryClassification"] = String(baseline_classification.get("classification", RecoveryState.CLASSIFICATION_FAILED))
 		record["recoveryReason"] = String(baseline_classification.get("reason", ""))
 		record["recoveryDependencies"] = baseline_classification.get("dependencies", [])
-		if String(baseline.get("storage", "embedded")) == "sidecar" and exists(target.get_base_dir().path_join(blob_dir_name)):
-			return fail("A recovery blob folder already exists next to the chosen artifact.")
+		sidecar_baseline = String(baseline.get("storage", "embedded")) == "sidecar"
+		if sidecar_baseline:
+			# An existing folder is adopted only when it is byte-for-byte the
+			# manifest this attempt would publish. That makes an interrupted
+			# publication between blob and artifact rename recoverable without
+			# deleting or trusting a folder by its name or age.
+			blob_target = target.get_base_dir().path_join(blob_dir_name)
+			if exists(blob_target):
+				if not recovery_blobs_match(blob_target, baseline, document.package.original_members):
+					return fail("An existing recovery blob folder does not match this baseline.")
+				blob_reuse = true
 	var stage := target.get_base_dir().path_join(".bzmag-" + nonce())
 	if DirAccess.make_dir_absolute(stage) != OK:
 		return fail("Could not reserve staging folder.")
@@ -422,20 +433,18 @@ func save_project_record(document: Document, target: String, recovery: bool, obs
 	var bytes := JSON.stringify(record, "", true, true).to_utf8_buffer()
 	var ok := write_bytes(temporary, bytes) and FileAccess.get_file_as_bytes(temporary) == bytes
 	var baseline_record: Dictionary = record.get("baseline", {})
-	var sidecar_baseline := recovery and String(baseline_record.get("storage", "embedded")) == "sidecar"
-	if ok and sidecar_baseline:
+	if ok and sidecar_baseline and not blob_reuse:
 		ok = write_recovery_blobs(stage.path_join(blob_dir_name), baseline_record, document.package.original_members)
 	if ok:
-		if sidecar_baseline:
+		if sidecar_baseline and not blob_reuse:
 			# Blobs publish before the artifact: an artifact must never reference a
 			# sidecar that is not already complete and verified.
-			blob_target = target.get_base_dir().path_join(blob_dir_name)
 			if exists(blob_target) or DirAccess.rename_absolute(stage.path_join(blob_dir_name), blob_target) != OK:
 				remove_tree(stage)
 				return fail("Could not publish the recovery blob folder.")
 			blob_published = true
 		ok = not exists(target) and DirAccess.rename_absolute(temporary, target) == OK
-		if not ok and blob_published:
+		if not ok and blob_published and not exists(target):
 			remove_tree(blob_target)
 			blob_published = false
 	remove_tree(stage)
@@ -823,6 +832,50 @@ func remove_tree(path: String) -> void:
 		DirAccess.remove_absolute(path)
 	elif FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)
+
+
+## True when an existing folder is exactly the sidecar this baseline would
+## publish: the same file set, and every file's size and SHA-256 match the
+## manifest. Only such a folder may be adopted; it is never removed afterwards.
+func recovery_blobs_match(dir: String, baseline: Dictionary, captured: Dictionary) -> bool:
+	var members: Variant = baseline.get("members", {})
+	if not members is Dictionary or (members as Dictionary).is_empty():
+		return false
+	var found := DirAccess.get_files_at(dir)
+	var expected := {}
+	for name_value in (members as Dictionary):
+		var name := String(name_value)
+		var entry_value: Variant = (members as Dictionary)[name]
+		if not entry_value is Dictionary:
+			return false
+		var digest := String((entry_value as Dictionary).get("sha256", ""))
+		if digest.is_empty():
+			return false
+		expected[digest] = true
+		var path := dir.path_join(digest)
+		var bytes_value: Variant = captured.get(name, null)
+		if not bytes_value is PackedByteArray or (bytes_value as PackedByteArray).is_empty():
+			return false
+		var bytes: PackedByteArray = bytes_value
+		if bytes.size() != int((entry_value as Dictionary).get("size", -1)):
+			return false
+		if RecoveryState.sha256_bytes(bytes) != digest:
+			return false
+		var input := FileAccess.open(path, FileAccess.READ)
+		if input == null or input.get_length() != bytes.size():
+			if input != null:
+				input.close()
+			return false
+		var stored := input.get_buffer(bytes.size())
+		input.close()
+		if RecoveryState.sha256_bytes(stored) != digest:
+			return false
+	if found.size() != expected.size():
+		return false
+	for file_name in found:
+		if not expected.has(file_name):
+			return false
+	return true
 
 
 ## Writes a sidecar baseline's content-addressed blobs into a private staging

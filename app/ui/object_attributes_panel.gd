@@ -4,6 +4,7 @@ extends VBoxContainer
 ## label, native capability, and safe actions right beside the viewport.
 
 const Document := preload("res://core/map_document.gd")
+const ObjectOrientation := preload("res://core/object_orientation.gd")
 const BznObjects := preload("res://formats/bzn_objects.gd")
 const SliderField := preload("res://themes/slider_field.gd")
 const CollapsibleSection := preload("res://ui/collapsible_section.gd")
@@ -279,15 +280,19 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 	selected_view = selected_views[selected_views.size() - 1] if not selected_views.is_empty() else -1
 	var is_multi := selected_views.size() > 1
 	var valid := document != null and selected_view >= 0
+	var orientation_problem := ""
+	if valid and not is_multi:
+		orientation_problem = document.object_orientation_problem(selected_view)
+	var orientation_ok := orientation_problem.is_empty()
 	for ctrl in [pos_x, pos_y, pos_z]:
 		(ctrl as SliderField).editable = valid
-	yaw_deg.editable = valid and not is_multi
-	pitch_deg.editable = valid and not is_multi
-	roll_deg.editable = valid and not is_multi
+	yaw_deg.editable = valid and not is_multi and orientation_ok
+	pitch_deg.editable = valid and not is_multi and orientation_ok
+	roll_deg.editable = valid and not is_multi and orientation_ok
 	for rbtn in [rot_m90_btn, rot_m15_btn, rot_p15_btn, rot_p90_btn]:
-		(rbtn as Button).disabled = not valid
+		(rbtn as Button).disabled = not valid or not orientation_ok
 	for tbtn in [pitch_m15_btn, pitch_p15_btn, roll_m15_btn, roll_p15_btn]:
-		(tbtn as Button).disabled = not valid or is_multi
+		(tbtn as Button).disabled = not valid or is_multi or not orientation_ok
 	grid_snap_check.disabled = not valid
 	apply_xform_btn.disabled = not valid
 	apply_xform_btn.text = "Apply Group Move" if is_multi else "Apply Transform"
@@ -380,6 +385,8 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 	roll_deg.set_value_no_signal(rad_to_deg(euler.z))
 	orientation_readonly_label.text = "Pitch %.1f° · Yaw %.1f° · Roll %.1f° · Scale %.2f, %.2f, %.2f (native 3x3 basis; scale read-only; in-game direction unverified)" % [
 		rad_to_deg(euler.x), rad_to_deg(euler.y), rad_to_deg(euler.z), sc.x, sc.y, sc.z]
+	if not orientation_problem.is_empty():
+		orientation_readonly_label.text += " · orientation editing unavailable: " + orientation_problem
 	label_field.text = lbl
 
 	var human_name := ""
@@ -644,26 +651,30 @@ func apply_transform() -> void:
 		return
 	var cur := document.object_transform(selected_view)
 	var cur_euler := cur.basis.get_euler()
-	var moved := false
-	if cur.origin.distance_to(target_pos) > 0.001:
-		if not document.move_object(selected_view, target_pos):
-			status_label.text = "[ERR] " + document.error
-			return
-		moved = true
+	var target_basis := cur.basis
 	var d_pitch := pitch_deg.value - rad_to_deg(cur_euler.x)
 	var d_yaw := yaw_deg.value - rad_to_deg(cur_euler.y)
 	var d_roll := roll_deg.value - rad_to_deg(cur_euler.z)
 	if absf(d_pitch) > 0.05 or absf(d_yaw) > 0.05 or absf(d_roll) > 0.05:
-		if not document.set_object_rotation(selected_view, pitch_deg.value, yaw_deg.value, roll_deg.value):
-			status_label.text = "[ERR] " + document.error
+		var composed := ObjectOrientation.compose_absolute(cur.basis, pitch_deg.value, yaw_deg.value, roll_deg.value)
+		if not bool(composed.get("ok", false)):
+			# Refuse before any mutation: a failed orientation must not leave an
+			# unintended partial position change behind.
+			status_label.text = "[ERR] " + String(composed.get("error", "The object basis cannot be reoriented safely."))
 			return
-		moved = true
-	if moved:
-		refresh(document, selected_view)
-		status_label.text = "[OK] Updated object #%d transform." % selected_view
-		updated.emit("Updated object #%d (%s) transform." % [selected_view, document.object_odf(selected_view)])
-	else:
+		target_basis = composed["basis"]
+	var after := Transform3D(target_basis, target_pos)
+	if cur.is_equal_approx(after):
 		status_label.text = "Transform unchanged."
+		return
+	# Position and orientation share one history entry, so Apply is one logical
+	# undo step and a refused orientation cannot leave a moved object behind.
+	if not document.set_object_transforms_batch([selected_view], [after]):
+		status_label.text = "[ERR] " + document.error
+		return
+	refresh(document, selected_view)
+	status_label.text = "[OK] Updated object #%d transform (1 undo step)." % selected_view
+	updated.emit("Updated object #%d (%s) transform (1 undo step)." % [selected_view, document.object_odf(selected_view)])
 
 
 ## Snaps each selected object onto the terrain surface (bilinear at its XZ) plus the

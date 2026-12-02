@@ -488,6 +488,32 @@ func _initialize() -> void:
 	var collision_writer := Snapshots.new()
 	check(not collision_writer.save_recovery_snapshot(big_doc, collision_dir.path_join("recovery-collision.bzmag"), big_observed), "a pre-existing blob folder refuses the snapshot")
 	check(not FileAccess.file_exists(collision_dir.path_join("recovery-collision.bzmag")), "a refused sidecar snapshot publishes no artifact")
+	# An interrupted publication between blob and artifact rename leaves exactly
+	# the manifest this attempt needs. It is adopted byte-for-byte, not deleted.
+	var orphan_dir := side_root.path_join("orphan")
+	DirAccess.make_dir_recursive_absolute(orphan_dir)
+	copy_tree(big_blob_dir, orphan_dir.path_join("recovery-orphan.bzmag.blobs"))
+	var orphan_writer := Snapshots.new()
+	var orphan_path := orphan_dir.path_join("recovery-orphan.bzmag")
+	check(orphan_writer.save_recovery_snapshot(big_doc, orphan_path, big_observed), "an interrupted matching sidecar is adopted: " + orphan_writer.error)
+	var orphan_read := Document.new()
+	check(orphan_read.open(orphan_path), "the adopted-sidecar recovery reopens: " + orphan_read.error)
+	check(orphan_read.recovery_state_fingerprint() == big_state, "the adopted sidecar reproduces the exact editor state")
+	check(DirAccess.dir_exists_absolute(orphan_dir.path_join("recovery-orphan.bzmag.blobs")), "the adopted blob folder is kept")
+	# A folder whose bytes differ is never adopted or removed.
+	var mismatched_dir := side_root.path_join("mismatched")
+	DirAccess.make_dir_recursive_absolute(mismatched_dir)
+	copy_tree(big_blob_dir, mismatched_dir.path_join("recovery-mismatch.bzmag.blobs"))
+	var mismatched_blob_path := mismatched_dir.path_join("recovery-mismatch.bzmag.blobs").path_join(String(blob_names[0]))
+	var mismatched_blob := FileAccess.get_file_as_bytes(mismatched_blob_path)
+	mismatched_blob[0] = mismatched_blob[0] ^ 1
+	var mismatched_out := FileAccess.open(mismatched_blob_path, FileAccess.WRITE)
+	mismatched_out.store_buffer(mismatched_blob)
+	mismatched_out.close()
+	var mismatched_writer := Snapshots.new()
+	check(not mismatched_writer.save_recovery_snapshot(big_doc, mismatched_dir.path_join("recovery-mismatch.bzmag"), big_observed), "a mismatched blob folder refuses the snapshot")
+	check(String(mismatched_writer.error).contains("does not match"), "the mismatch refusal is explicit: " + mismatched_writer.error)
+	check(not FileAccess.file_exists(mismatched_dir.path_join("recovery-mismatch.bzmag")), "a mismatched sidecar publishes no artifact")
 	print("sidecar artifact_bytes=", artifact_bytes, " blobs=", blob_names.size(), " baseline_bytes=", baseline_bytes, " save_ms=", elapsed)
 
 	print("FAILURES: ", failures)

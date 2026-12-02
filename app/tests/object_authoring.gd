@@ -277,6 +277,132 @@ func run() -> void:
 		"Pitch and Roll are editable for a single selected object")
 	var rock_final: Transform3D = editor.document.object_transform(rock_view)
 
+	# Step 5c (Wave A): orientation authoring must preserve the native scale
+	# columns and refuse forms that cannot be edited without rewriting a
+	# read-only property. Disposable synthetic bases on a placed object.
+	var scale_view := placed_views[3]
+	var scale_origin: Transform3D = editor.document.object_transform(scale_view)
+	var uniform := Transform3D(Basis.from_scale(Vector3(2.0, 2.0, 2.0)), scale_origin.origin)
+	editor.document.set_object_transform(scale_view, uniform)
+	var uniform_undo: int = editor.document.undo_stack.size()
+	check(editor.document.set_object_rotation(scale_view, 10.0, 25.0, -5.0), "a uniform non-unit scale basis accepts orientation: " + editor.document.error)
+	var uniform_after: Transform3D = editor.document.object_transform(scale_view)
+	var uniform_sc := uniform_after.basis.get_scale()
+	check(is_equal_approx(uniform_sc.x, 2.0) and is_equal_approx(uniform_sc.y, 2.0) and is_equal_approx(uniform_sc.z, 2.0),
+		"uniform non-unit scale survives orientation (%.3f, %.3f, %.3f)" % [uniform_sc.x, uniform_sc.y, uniform_sc.z])
+	check(editor.document.undo_stack.size() == uniform_undo + 1, "orientation commit is one undo step")
+	editor.document.undo()
+	check(editor.document.object_transform(scale_view) == uniform, "undo restores the exact scaled basis")
+	var nonuniform := Transform3D(Basis.from_scale(Vector3(2.0, 3.0, 4.0)), scale_origin.origin)
+	editor.document.set_object_transform(scale_view, nonuniform)
+	check(editor.document.set_object_rotation(scale_view, 0.0, 40.0, 0.0), "a nonuniform scale basis accepts absolute orientation: " + editor.document.error)
+	var nonuniform_after: Transform3D = editor.document.object_transform(scale_view)
+	var nonuniform_sc := nonuniform_after.basis.get_scale()
+	check(is_equal_approx(nonuniform_sc.x, 2.0) and is_equal_approx(nonuniform_sc.y, 3.0) and is_equal_approx(nonuniform_sc.z, 4.0),
+		"nonuniform scale survives absolute orientation (%.3f, %.3f, %.3f)" % [nonuniform_sc.x, nonuniform_sc.y, nonuniform_sc.z])
+	var local_before: Transform3D = editor.document.object_transform(scale_view)
+	check(editor.document.rotate_object_local(scale_view, Vector3.UP, deg_to_rad(30.0)), "a nonuniform scale basis accepts local yaw: " + editor.document.error)
+	var local_after: Transform3D = editor.document.object_transform(scale_view)
+	var local_sc := local_after.basis.get_scale()
+	check(is_equal_approx(local_sc.x, 2.0) and is_equal_approx(local_sc.y, 3.0) and is_equal_approx(local_sc.z, 4.0),
+		"local rotation keeps the nonuniform scale columns")
+	check(not local_after.basis.is_equal_approx(local_before.basis), "local rotation changes the orientation")
+	editor.document.undo()
+	check(editor.document.object_transform(scale_view).basis.is_equal_approx(nonuniform_after.basis),
+		"undo restores the nonuniform basis after local rotation")
+
+	var refused_forms := {
+		"mirrored": Basis.from_scale(Vector3(-2.0, 2.0, 2.0)),
+		"sheared": Basis(Vector3(2.0, 0.0, 0.0), Vector3(0.8, 3.0, 0.0), Vector3(0.0, 0.0, 4.0)),
+		"nearly singular": Basis.from_scale(Vector3(0.000001, 2.0, 2.0)),
+	}
+	for form_name: String in refused_forms:
+		editor.document.set_object_transform(scale_view, Transform3D(refused_forms[form_name], scale_origin.origin))
+		var refusal_undo: int = editor.document.undo_stack.size()
+		check(not editor.document.set_object_rotation(scale_view, 10.0, 20.0, 30.0),
+			"a %s basis refuses orientation" % form_name)
+		check(String(editor.document.error).contains(form_name),
+			"the %s refusal is explicit: %s" % [form_name, editor.document.error])
+		check(editor.document.object_transform(scale_view).basis == refused_forms[form_name],
+			"the %s refusal leaves the basis untouched" % form_name)
+		check(editor.document.undo_stack.size() == refusal_undo,
+			"the %s refusal creates no history" % form_name)
+	editor.document.set_object_transform(scale_view, scale_origin)
+
+	# Combined Apply is one logical undo transaction; a refused orientation
+	# cannot leave a moved object behind.
+	editor.object_attributes.refresh(editor.document, scale_view)
+	var pending_before: Transform3D = editor.document.object_transform(scale_view)
+	editor.object_attributes.pos_x.set_value_no_signal(pending_before.origin.x + 6.0)
+	editor.object_attributes.pos_z.set_value_no_signal(pending_before.origin.z - 4.0)
+	editor.object_attributes.pitch_deg.set_value_no_signal(12.0)
+	editor.object_attributes.yaw_deg.set_value_no_signal(40.0)
+	editor.object_attributes.roll_deg.set_value_no_signal(-8.0)
+	var apply_target := Vector3(editor.object_attributes.pos_x.value, editor.object_attributes.pos_y.value, editor.object_attributes.pos_z.value)
+	var apply_undo: int = editor.document.undo_stack.size()
+	editor.object_attributes.apply_transform()
+	var apply_after: Transform3D = editor.document.object_transform(scale_view)
+	check(apply_after.origin.distance_to(apply_target) <= 0.001, "Apply commits position and orientation together")
+	check(editor.document.undo_stack.size() == apply_undo + 1, "combined position and orientation Apply is one undo step")
+	editor.document.undo()
+	check(editor.document.object_transform(scale_view) == pending_before, "one undo reverts the combined Apply")
+	editor.document.redo()
+	check(editor.document.object_transform(scale_view) == apply_after, "redo restores the combined Apply")
+	editor.object_attributes.pos_x.set_value_no_signal(apply_after.origin.x + 99.0)
+	editor.object_attributes.refresh(editor.document, scale_view)
+	check(absf(editor.object_attributes.pos_x.value - apply_after.origin.x) <= 0.11,
+		"refresh discards an unapplied position edit")
+	var world_before: Transform3D = editor.document.object_transform(scale_view)
+	var world_undo: int = editor.document.undo_stack.size()
+	editor.object_attributes.quick_rotate_selected(15.0)
+	check(editor.document.object_transform(scale_view).basis.is_equal_approx(world_before.basis.rotated(Vector3.UP, deg_to_rad(15.0))),
+		"the world-axis yaw control rotates around world UP")
+	check(editor.document.undo_stack.size() == world_undo + 1, "world-axis yaw is one undo step")
+	editor.document.undo()
+	editor.document.set_object_transform(scale_view, scale_origin)
+
+	editor.document.set_object_transform(scale_view, Transform3D(Basis.from_scale(Vector3(-2.0, 2.0, 2.0)), scale_origin.origin))
+	editor.object_attributes.refresh(editor.document, scale_view)
+	check(not editor.object_attributes.pitch_deg.editable and not editor.object_attributes.roll_deg.editable
+		and not editor.object_attributes.yaw_deg.editable,
+		"an unsupported basis disables every orientation field")
+	check(editor.object_attributes.pitch_p15_btn.disabled and editor.object_attributes.roll_m15_btn.disabled,
+		"an unsupported basis disables the local tilt buttons")
+	check(editor.object_attributes.orientation_readonly_label.text.contains("orientation editing unavailable"),
+		"the panel explains why orientation editing is unavailable")
+	var refused_before: Transform3D = editor.document.object_transform(scale_view)
+	var refused_panel_undo: int = editor.document.undo_stack.size()
+	editor.object_attributes.pos_x.set_value_no_signal(refused_before.origin.x + 5.0)
+	editor.object_attributes.pitch_deg.set_value_no_signal(20.0)
+	editor.object_attributes.apply_transform()
+	check(editor.document.object_transform(scale_view) == refused_before,
+		"a refused orientation Apply leaves the object unmoved")
+	check(editor.document.undo_stack.size() == refused_panel_undo,
+		"a refused orientation Apply creates no history")
+	editor.document.set_object_transform(scale_view, scale_origin)
+	var multi_views: Array[int] = [rock_view, scale_view]
+	editor.object_attributes.refresh_selection(editor.document, multi_views)
+	check(not editor.object_attributes.yaw_deg.editable and not editor.object_attributes.pitch_deg.editable,
+		"multi-selection keeps pitch/roll/yaw read-only")
+	var multi_undo: int = editor.document.undo_stack.size()
+	editor.object_attributes.quick_rotate_local_selected(Vector3.RIGHT, 15.0)
+	check(editor.document.undo_stack.size() == multi_undo, "Quick Tilt refuses a multi-selection")
+	editor.object_attributes.refresh(editor.document, scale_view)
+
+	# Euler edge cases: exact requested basis, gimbal proximity, 180° wrap and a
+	# repeated identical request that must not create history.
+	var euler_undo: int = editor.document.undo_stack.size()
+	check(editor.document.set_object_rotation(scale_view, 90.0, 0.0, 0.0), "±90° pitch is accepted")
+	var euler_basis: Basis = editor.document.object_transform(scale_view).basis
+	check(euler_basis.is_equal_approx(Basis.from_euler(Vector3(deg_to_rad(90.0), 0.0, 0.0))),
+		"±90° pitch writes the requested basis")
+	check(editor.document.set_object_rotation(scale_view, 90.0, 0.0, 0.0), "an identical repeated orientation is a safe no-op")
+	check(editor.document.undo_stack.size() == euler_undo + 1, "the identical repeat adds no history")
+	check(editor.document.set_object_rotation(scale_view, 0.0, 180.0, 0.0), "180° yaw is accepted")
+	check(editor.document.set_object_rotation(scale_view, 89.9, 45.0, 0.0), "near-gimbal pitch is accepted")
+	check(editor.document.object_transform(scale_view).basis.is_finite(), "the near-gimbal basis stays finite")
+	editor.document.set_object_transform(scale_view, scale_origin)
+
 	# Step 6: Undo & Redo check on last placement
 	var rock_extra_before: int = editor.document.object_count()
 	var temp_view: int = editor.document.place_native_object("iblite", Vector3(32.0, 100.0, 32.0), 0)
@@ -323,19 +449,34 @@ func run() -> void:
 		"reimported BZN has synthesized ibpgen on team 1 with custom label")
 	check(found_odfs.has("morock03") and (found_odfs["morock03"]["transform"] as Transform3D).basis.is_equal_approx(rock_final.basis),
 		"reimported BZN preserves the authored pitch/yaw/roll basis")
-	# Independent byte-level witness: the twelve floats of the native 64-byte
-	# matrix equal float32 of the authored basis, and every unaffected record
-	# keeps its transform through the same export.
+	# Independent byte-level witness: the twelve authored float32 words in the
+	# native record (nine basis components plus three origin components) equal
+	# the authored transform, and every unaffected record keeps its exact bytes.
 	var exp_bytes := FileAccess.get_file_as_bytes(exp_bzn)
 	var matrix_at := int(found_odfs["morock03"]["matrix_offset"])
-	var matrix_bytes_ok := true
+	var origin_at := int(found_odfs["morock03"]["position_offset"])
+	var witness_ok := true
 	for axis in 3:
 		var vec: Vector3 = rock_final.basis.x if axis == 0 else (rock_final.basis.y if axis == 1 else rock_final.basis.z)
 		for comp in 3:
 			var expected32 := PackedFloat32Array([vec[comp]])[0]
 			if exp_bytes.decode_float(matrix_at + axis * 16 + comp * 4) != expected32:
-				matrix_bytes_ok = false
-	check(matrix_bytes_ok, "the exported native matrix carries the exact authored basis floats")
+				witness_ok = false
+	for comp in 3:
+		var expected_origin32 := PackedFloat32Array([rock_final.origin[comp]])[0]
+		if exp_bytes.decode_float(origin_at + comp * 4) != expected_origin32:
+			witness_ok = false
+	check(witness_ok, "the exported native record carries the exact twelve authored floats (nine basis + three origin)")
+	var base_pkg := Package.new()
+	check(base_pkg.open(base_bzn), "reopen the source package for the unaffected-byte witness: " + base_pkg.error)
+	var base_bytes := FileAccess.get_file_as_bytes(base_bzn)
+	var unaffected_bytes_ok := true
+	for i in mini(base_pkg.objects.size(), verify_pkg.objects.size()):
+		var base_entry: Dictionary = base_pkg.objects[i]
+		var export_entry: Dictionary = verify_pkg.objects[i]
+		if base_bytes.slice(int(base_entry["start"]), int(base_entry["end"])) != exp_bytes.slice(int(export_entry["start"]), int(export_entry["end"])):
+			unaffected_bytes_ok = false
+	check(unaffected_bytes_ok, "every unaffected object record is byte-identical in the native export")
 	var unaffected_ok := true
 	for i in mini(editor.document.object_count(), verify_pkg.objects.size()):
 		if i == rock_view:

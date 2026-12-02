@@ -1,0 +1,81 @@
+extends RefCounted
+
+## Native object orientation math. A BZN record stores the complete 3x3 basis,
+## so an orientation edit must never silently rewrite another native property.
+## Editing is supported only for the form that genuinely occurs in supported
+## records: a right-handed unit rotation times positive axis scales. Sheared,
+## mirrored or nearly singular bases are refused instead of being normalized.
+## Decomposition keeps the exact bytes for a unit basis and preserves the three
+## column lengths for the scaled form the same way the native readonly Scale
+## readout reports them.
+
+const MIN_SCALE := 1e-5
+const ORTHO_EPSILON := 1e-4
+const DET_EPSILON := 1e-6
+
+
+static func _fail(message: String) -> Dictionary:
+	return {"ok": false, "error": message, "rotation": Basis.IDENTITY, "scales": Vector3.ONE, "basis": Basis.IDENTITY}
+
+
+## Splits a basis into its orientation rotation and positive per-axis scales.
+## `rotation` is orthonormal and right-handed; `scales` are the column lengths
+## the native Scale readout already exposes.
+static func decompose(basis: Basis) -> Dictionary:
+	if not basis.is_finite():
+		return _fail("The object basis is not finite and cannot be reoriented.")
+	var scales := Vector3(basis.x.length(), basis.y.length(), basis.z.length())
+	if scales.x < MIN_SCALE or scales.y < MIN_SCALE or scales.z < MIN_SCALE:
+		return _fail("The object basis is nearly singular and cannot be reoriented safely.")
+	var rotation := Basis(basis.x / scales.x, basis.y / scales.y, basis.z / scales.z)
+	var dot_xy := absf(rotation.x.dot(rotation.y))
+	var dot_xz := absf(rotation.x.dot(rotation.z))
+	var dot_yz := absf(rotation.y.dot(rotation.z))
+	if maxf(dot_xy, maxf(dot_xz, dot_yz)) > ORTHO_EPSILON:
+		return _fail("The object basis is sheared and cannot be reoriented safely.")
+	if rotation.determinant() < -DET_EPSILON:
+		return _fail("The object basis is mirrored and cannot be reoriented safely.")
+	return {"ok": true, "error": "", "rotation": rotation.orthonormalized(), "scales": scales, "basis": basis}
+
+
+## Empty when orientation editing is safe for this basis; otherwise the exact
+## refusal shown to the user.
+static func orientation_problem(basis: Basis) -> String:
+	var parts := decompose(basis)
+	return "" if bool(parts.get("ok", false)) else String(parts.get("error", "The object basis cannot be reoriented."))
+
+
+static func _scaled(rotation: Basis, scales: Vector3) -> Basis:
+	return Basis(rotation.x * scales.x, rotation.y * scales.y, rotation.z * scales.z)
+
+
+## Absolute pitch/yaw/roll (Godot's default YXZ order, matching the existing Yaw
+## control) applied to the orientation part only; the scale columns survive.
+static func compose_absolute(basis: Basis, pitch_deg: float, yaw_deg: float, roll_deg: float) -> Dictionary:
+	if not is_finite(pitch_deg) or not is_finite(yaw_deg) or not is_finite(roll_deg):
+		return _fail("Choose finite pitch, yaw and roll.")
+	var parts := decompose(basis)
+	if not bool(parts.get("ok", false)):
+		return parts
+	var target := Basis.from_euler(Vector3(deg_to_rad(pitch_deg), deg_to_rad(yaw_deg), deg_to_rad(roll_deg)))
+	if not target.is_finite():
+		return _fail("The requested orientation is not finite.")
+	var result := _scaled(target, parts["scales"])
+	if not result.is_finite():
+		return _fail("The requested orientation is not finite.")
+	return {"ok": true, "error": "", "basis": result}
+
+
+## Rotation about a local axis (X pitch, Y yaw, Z roll) applied to the
+## orientation part; the scale columns survive. The axis is normalized.
+static func compose_local(basis: Basis, axis: Vector3, radians: float) -> Dictionary:
+	if not axis.is_finite() or axis.length_squared() <= 1e-12 or not is_finite(radians):
+		return _fail("Choose a finite local axis and a finite rotation.")
+	var parts := decompose(basis)
+	if not bool(parts.get("ok", false)):
+		return parts
+	var target := (parts["rotation"] as Basis) * Basis(axis.normalized(), radians)
+	var result := _scaled(target, parts["scales"])
+	if not result.is_finite():
+		return _fail("The requested orientation is not finite.")
+	return {"ok": true, "error": "", "basis": result}
