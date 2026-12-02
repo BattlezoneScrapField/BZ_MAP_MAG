@@ -2950,3 +2950,23 @@ is independent editor state and is preserved, not merged.
   (terrain workflow, BZN layout profiles, autosave failure injection).
 - `conflict_recovery.gd` regression on the changed tree: 112 PASS /
   `FAILURES: 0`.
+
+### Clean artifact and canonical RELEASE for the merge
+
+`Build-Desktop.ps1 -RequireClean -ToRoot` on clean HEAD `8aba038` published
+artifact `8aba038-14dec367fa6c-clean-3eb5e44f74c1` (PCK
+`406327f09b4ee158…`, EXE `ae29b51b12e607fe…`, source digest
+`14dec367fa6cf364…`, helpers `069efda11deea18e…`, artifact digest
+`3eb5e44f74c19f6c…`). Canonical run
+`bzmag-accept-206fec0826eb434c9545d8f6a0a1d257`:
+`VERDICT=READY_FOR_RELEASE EXIT=0 PASS=30 FAIL=0 TIMEOUT=0 BLOCKED=0
+SKIPPED=2`, master log SHA-256
+`2AD8F91DA73FA47072FAD943D4EA2671D5858BF49D6E8543248E8BCF11B4DF21`,
+`syntheticReadiness.strictReleaseReady=true`, `profileComplete=true`,
+`missingStages=[]`, `skippedRequiredStages=[]`, `structuralDefects=0`,
+`gitDirty=false`, artifact `verified=true`. Only the two reason-coded opt-in
+GAME rows are skipped; no Battlezone process was launched
+(`nativeVerification.status=NOT_REQUESTED`). New stages in this run:
+`semantic-merge` 37.0 s PASS, `merge-ui` 39.5 s PASS. Stage time: FAST
+534.3 s, terrain-workflow 99.4 s, INTEGRATION 195.3 s, PERFORMANCE 67.0 s,
+GUI 149.7 s.

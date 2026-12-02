@@ -610,9 +610,10 @@ and re-proven. Product behavior was not involved.
 | M7 | Layers must not be flattened to simplify the merge | VERIFIED | A sculpt layer added before the merge is byte-identical after the commit, and native export/reimport composes its delta over the merged field at the expected sample. |
 | M8 | Native offline round-trip after a merge | VERIFIED | The merged document exports and re-imports; the unaffected BZN member hash is byte-identical, the grid and origin are preserved, and the merged external height plus the preserved sculpt delta appear in the re-imported TER. |
 | M9 | Honest bounded scope | VERIFIED | Only the `.TER` height layer is merged. Colour samples, objects, paths, environment, layer deltas and Graph Studio drafts are outside the merge; no unsupported capability is exposed (R036/R037 remain honoured). |
-| M10 | Focused and suite verification on the changed tree | VERIFIED (partial acceptance) | `Test-Terrain` three chained `FAILURES: 0`; `conflict_recovery` 112 PASS; FAST `VERDICT=PASS_PARTIAL EXIT=0 PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, master log `09B4A439…`, new stages `semantic-merge` 34.4 s and `merge-ui` 39.8 s PASS. Not a release claim. |
+| M10 | Focused and suite verification on the changed tree | VERIFIED | `Test-Terrain` three chained `FAILURES: 0`; `conflict_recovery` 112 PASS; FAST `VERDICT=PASS_PARTIAL EXIT=0 PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, master log `09B4A439…`, new stages `semantic-merge` 34.4 s and `merge-ui` 39.8 s PASS. Clean artifact `8aba038-14dec367fa6c-clean-3eb5e44f74c1` and canonical RELEASE `bzmag-accept-206fec0826eb434c9545d8f6a0a1d257`: `READY_FOR_RELEASE`, 30 PASS / 0 FAIL / 0 TIMEOUT / 0 BLOCKED / 2 reason-coded opt-in GAME skips, master log `2AD8F91D…`, `strictReleaseReady=true`, artifact verified, clean tree. |
 
 Honest limits: the merge is a terrain-height merge, not a general package
 merge; historical BZN/TER blind byte merging remains forbidden. A real
-desktop witness of the dialog, colour/object/path/environment merge
-categories, and a clean-artifact RELEASE for this increment remain open.
+desktop/mouse witness of the dialog and colour/object/path/environment merge
+categories remain open. The release claim above covers exactly artifact
+`8aba038-14dec367fa6c-clean-3eb5e44f74c1`.
