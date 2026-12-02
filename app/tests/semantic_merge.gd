@@ -947,6 +947,14 @@ func _initialize() -> void:
 	check(d21.package.terrain.material_value(Terrain.Layer.COLOR, colour_i2) == local_colour2, "case21: undo keeps the local colour edit")
 	d21.redo()
 	check(d21.package.terrain.material_value(Terrain.Layer.COLOR, colour_i1) == external_colour1, "case21: redo restores the accepted colour")
+	var writer21 := Snapshots.new()
+	var project21 := scratch.path_join("merge-colour-" + writer21.nonce().left(8) + ".bzmag")
+	check(writer21.save_project(d21, project21), "case21: the colour merge saves as a project: " + writer21.error)
+	var reopened21 := Document.new()
+	check(reopened21.open(project21), "case21: the colour project reopens: " + reopened21.error)
+	check(reopened21.package.terrain.material_value(Terrain.Layer.COLOR, colour_i1) == external_colour1, "case21: the accepted external colour survives save/reopen")
+	check(reopened21.package.terrain.material_value(Terrain.Layer.COLOR, colour_i2) == local_colour2, "case21: the local colour edit survives save/reopen")
+	check(reopened21.package.check_sources(), "case21: the reopened colour project matches the disk identity")
 
 	# --- Case 22: conflicting colours need a colour decision key --------------
 	var case22 := open_case(scratch, "merge-colour-conflict", brave)
