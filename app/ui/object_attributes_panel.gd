@@ -375,8 +375,8 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 	var team := document.object_team(selected_view)
 	var xform := document.object_transform(selected_view)
 	var lbl := document.object_label(selected_view)
-	var euler := xform.basis.get_euler()
-	var sc := xform.basis.get_scale()
+	var euler := ObjectOrientation.editable_euler(xform.basis)
+	var sc := ObjectOrientation.editable_scale(xform.basis)
 	pos_x.set_value_no_signal(xform.origin.x)
 	pos_y.set_value_no_signal(xform.origin.y)
 	pos_z.set_value_no_signal(xform.origin.z)
@@ -650,7 +650,7 @@ func apply_transform() -> void:
 	if not document.valid_view_object(selected_view):
 		return
 	var cur := document.object_transform(selected_view)
-	var cur_euler := cur.basis.get_euler()
+	var cur_euler := ObjectOrientation.editable_euler(cur.basis)
 	var target_basis := cur.basis
 	var d_pitch := pitch_deg.value - rad_to_deg(cur_euler.x)
 	var d_yaw := yaw_deg.value - rad_to_deg(cur_euler.y)

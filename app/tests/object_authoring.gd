@@ -17,6 +17,7 @@ const Document := preload("res://core/map_document.gd")
 const Package := preload("res://formats/map_package.gd")
 const Snapshots := preload("res://bridge/snapshots.gd")
 const BznObjects := preload("res://formats/bzn_objects.gd")
+const ObjectOrientation := preload("res://core/object_orientation.gd")
 const ObjectBrowser := preload("res://tools/object_browser.gd")
 const ModRegistry := preload("res://core/mod_registry.gd")
 const AssetIndex := preload("res://core/asset_index.gd")
@@ -310,6 +311,71 @@ func run() -> void:
 	editor.document.undo()
 	check(editor.document.object_transform(scale_view).basis.is_equal_approx(nonuniform_after.basis),
 		"undo restores the nonuniform basis after local rotation")
+
+	# The docked panel must read the decomposed rotation, not the raw euler of a
+	# scaled matrix, and Apply must use the same authoritative values. A pure-yaw
+	# matrix happens to decompose identically; a mixed rotation does not (the raw
+	# euler of an R*S basis is not an orientation).
+	var mixed_pose := ObjectOrientation.compose_absolute(nonuniform_after.basis, 20.0, 35.0, 10.0)
+	check(bool(mixed_pose.get("ok", false)), "a mixed rotation composes onto the scaled basis: " + String(mixed_pose.get("error", "")))
+	var mixed_basis: Basis = mixed_pose["basis"]
+	editor.document.set_object_transform(scale_view, Transform3D(mixed_basis, scale_origin.origin))
+	editor.object_attributes.refresh(editor.document, scale_view)
+	check(absf(editor.object_attributes.pitch_deg.value - 20.0) < 0.2,
+		"the panel displays the true pitch of a mixed scaled basis (%.3f)" % editor.object_attributes.pitch_deg.value)
+	check(absf(editor.object_attributes.yaw_deg.value - 35.0) < 0.2,
+		"the panel displays the true yaw of a mixed scaled basis (%.3f)" % editor.object_attributes.yaw_deg.value)
+	check(absf(editor.object_attributes.roll_deg.value - 10.0) < 0.2,
+		"the panel displays the true roll of a mixed scaled basis (%.3f)" % editor.object_attributes.roll_deg.value)
+	var scaled_refresh: Transform3D = editor.document.object_transform(scale_view)
+	var scaled_refresh_undo: int = editor.document.undo_stack.size()
+	editor.object_attributes.refresh(editor.document, scale_view)
+	check(editor.document.object_transform(scale_view) == scaled_refresh and editor.document.undo_stack.size() == scaled_refresh_undo,
+		"a panel refresh without edits does not rewrite the scaled basis")
+	var scaled_panel_target := Vector3(editor.object_attributes.pos_x.value + 3.0,
+		editor.object_attributes.pos_y.value, editor.object_attributes.pos_z.value)
+	editor.object_attributes.pos_x.set_value_no_signal(scaled_panel_target.x)
+	var scaled_apply_undo: int = editor.document.undo_stack.size()
+	editor.object_attributes.apply_transform()
+	var scaled_position_only: Transform3D = editor.document.object_transform(scale_view)
+	check(scaled_position_only.origin.distance_to(Vector3(editor.object_attributes.pos_x.value,
+		editor.object_attributes.pos_y.value, editor.object_attributes.pos_z.value)) <= 0.001,
+		"position-only Apply on a scaled basis reaches the target")
+	check(scaled_position_only.basis == scaled_refresh.basis,
+		"position-only Apply preserves all nine scaled basis components")
+	check(editor.document.undo_stack.size() == scaled_apply_undo + 1, "position-only Apply is one undo step")
+	var scaled_repeat_undo: int = editor.document.undo_stack.size()
+	editor.object_attributes.apply_transform()
+	check(editor.document.undo_stack.size() == scaled_repeat_undo and editor.object_attributes.status_label.text.contains("unchanged"),
+		"a repeated Apply with no edits is a no-op")
+	editor.object_attributes.refresh(editor.document, scale_view)
+	var scaled_pitch: float = editor.object_attributes.pitch_deg.value + 10.0
+	editor.object_attributes.pitch_deg.set_value_no_signal(scaled_pitch)
+	editor.object_attributes.apply_transform()
+	var scaled_pitch_after: Transform3D = editor.document.object_transform(scale_view)
+	var scaled_pitch_scale := scaled_pitch_after.basis.get_scale()
+	check(is_equal_approx(scaled_pitch_scale.x, 2.0) and is_equal_approx(scaled_pitch_scale.y, 3.0) and is_equal_approx(scaled_pitch_scale.z, 4.0),
+		"a panel pitch-only change preserves the nonuniform scale")
+	check(absf(rad_to_deg(ObjectOrientation.editable_euler(scaled_pitch_after.basis).x) - scaled_pitch) < 0.2,
+		"a panel pitch-only change reaches the requested angle")
+	editor.document.undo()
+	check(editor.document.object_transform(scale_view).basis.is_equal_approx(mixed_basis),
+		"undo restores the mixed scaled basis after the panel pitch change")
+	editor.document.undo()
+	check(editor.document.object_transform(scale_view) == scaled_refresh, "undo restores the pre-Apply position and basis")
+	editor.document.redo()
+	check(editor.document.object_transform(scale_view) == scaled_position_only, "redo restores the position-only Apply")
+	editor.document.undo()
+
+	var extreme := Transform3D(Basis.from_scale(Vector3(1e6, 2e6, 3e6)).rotated(Vector3.UP, deg_to_rad(25.0)), scale_origin.origin)
+	editor.document.set_object_transform(scale_view, extreme)
+	editor.object_attributes.refresh(editor.document, scale_view)
+	check(is_finite(editor.object_attributes.yaw_deg.value) and is_finite(editor.object_attributes.pitch_deg.value) \
+		and is_finite(editor.object_attributes.roll_deg.value) and editor.object_attributes.pitch_deg.editable,
+		"an extreme finite scaled basis still displays a finite editable orientation")
+	check(absf(editor.object_attributes.yaw_deg.value - 25.0) < 0.2,
+		"the extreme scaled basis reads its true yaw")
+	editor.document.set_object_transform(scale_view, scale_origin)
 
 	var refused_forms := {
 		"mirrored": Basis.from_scale(Vector3(-2.0, 2.0, 2.0)),

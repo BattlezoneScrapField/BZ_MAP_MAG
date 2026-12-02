@@ -45,6 +45,26 @@ static func orientation_problem(basis: Basis) -> String:
 	return "" if bool(parts.get("ok", false)) else String(parts.get("error", "The object basis cannot be reoriented."))
 
 
+## Euler angles of the editable orientation part. A scaled basis is decomposed
+## first, so the readout and the current-angle comparison use exactly the
+## rotation an orientation edit composes from. Raw matrix euler angles of a
+## scaled basis are not an orientation and must never be shown as one.
+static func editable_euler(basis: Basis) -> Vector3:
+	var parts := decompose(basis)
+	if bool(parts.get("ok", false)):
+		return (parts["rotation"] as Basis).get_euler()
+	return basis.get_euler()
+
+
+## Per-axis column lengths for the readout. An unsupported basis still reports
+## its actual columns; the orientation fields are disabled in that case.
+static func editable_scale(basis: Basis) -> Vector3:
+	var parts := decompose(basis)
+	if bool(parts.get("ok", false)):
+		return parts["scales"] as Vector3
+	return basis.get_scale()
+
+
 static func _scaled(rotation: Basis, scales: Vector3) -> Basis:
 	return Basis(rotation.x * scales.x, rotation.y * scales.y, rotation.z * scales.z)
 
