@@ -3305,3 +3305,57 @@ PASS / `FAILURES: 0` (log SHA-256
 observations are single runs on this host; no medians or 2048² dense-conflict
 fixture are claimed. Spatial regions, the Top View heatmap and the integrated
 merge dock remain unimplemented and are not claimed.
+
+### Spatial conflict regions and region-scoped merge decisions (2026-12-03)
+
+Subject: working tree on HEAD `2324c95`, changed by this pass. Not a RELEASE
+claim. This is the first spatial conflict implementation (A6 plus the
+region-decision half of A8); the Top View heatmap and the integrated dock (A7,
+A9) are still absent and unclaimed.
+
+- **A6 — conflict regions follow native storage.** `SemanticMerge._conflict_regions()`
+  maps each conflicting sample to its native 16x16 terrain block, groups dirty
+  blocks by four-neighbour connectivity, and numbers regions by ascending block
+  order. The plan carries `heightRegions`/`colourRegions` (sorted block
+  membership and conflict counts) and a `heightConflictRegion`/
+  `colourConflictRegion` mapping parallel to each conflict list. Case 28 builds
+  three height conflicts: two in horizontally adjacent blocks and one in an
+  isolated block, plus one colour conflict. It proves two height regions, one
+  colour region, `[0,0,1]` assignment, sorted membership and identical output on
+  a repeated preview. `semantic_merge.gd` 359 PASS / `FAILURES: 0` (log
+  SHA-256 `A0190E0A59C380D420560A6BAE61E5C60E6EE6E856489D4149D246DFCA9841A8`).
+- **A8 (partial) — region navigation and region-scoped decisions.** The
+  production dialog reports region totals in the counts line, offers a
+  Both/Height/Colour category filter, previous/next region navigation that
+  prefers a region with an undecided conflict in the selected category, a
+  current-region label, and Keep Local / Take External / Reset / Remaining
+  Local / Remaining External actions scoped to the selected category and region.
+  Region keys are single-category, so a region action cannot silently decide the
+  other category. The editor workflow proves two isolated height regions, one
+  colour region, filter narrowing, navigation, outside-region preservation,
+  region reset, skip-to-undecided navigation, a combined commit and the applied
+  external/local/colour choices. `merge_ui.gd` 112 PASS / `FAILURES: 0` (log
+  SHA-256 `62365A46CEFC4E83AA09DFEA1650B4FD8B05C5BC762410143FF1987029FBE542`).
+- **Measured regression caught before commit.** The first region implementation
+  recounted undecided conflicts by scanning on every decision; the scaling
+  oracle measured 31,071 ms for 10,000 individual decisions (partial log,
+  SHA-256 `8D09CE2194FF4083328EB7CC45CAB7AF7199545799F8228966F726E33EB9C130`).
+  Replacing those scans with incremental active/region counters and a direct
+  region-position map restored near-linear growth before any commit. Final
+  `merge_scaling.gd`: 30 PASS / `FAILURES: 0` (log SHA-256
+  `18217C343F33D447D6BDDEDB3FC756AC29F066E62BCE24768DA75CE1889BEACE`):
+
+| Conflicts | Preview | Individual | Reset | Bulk | Commit |
+|---|---|---|---|---|---|
+| 100 | 1,057 ms | 3 ms | 0 ms | 0 ms | 1,263 ms |
+| 1,000 | 1,049 ms | 43 ms | 1 ms | 2 ms | 1,373 ms |
+| 10,000 | 1,111 ms | 433 ms | 19 ms | 17 ms | 1,254 ms |
+| 100,000 | 1,310 ms | 3,960 ms | 194 ms | 298 ms | 2,107 ms |
+
+- **Honest limits.** Regions are connected native-block components, not a
+  heatmap; there is no Top View overlay and no integrated dock. Region
+  navigation scans the active region list, and conflict navigation still walks
+  the filtered conflict list in adversarial sparse cases (A11 remains partial).
+  100,000 conflicts on the 1024² Brave fixture is the largest local witness; no
+  2048² case, median or desktop/mouse session is claimed. The region build adds
+  roughly 0.2-0.5 s to a 100,000-conflict preview and commit revalidation.

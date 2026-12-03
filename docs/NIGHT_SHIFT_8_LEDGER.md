@@ -751,3 +751,25 @@ layer previews, the integrated merge dock and material/object/path/environment
 merge remain unimplemented. The 2048² dense-conflict case and median latency are
 not measured; 100,000 conflicts on the 1024² Brave fixture remains the largest
 local witness.
+
+## T-94 continuation — spatial conflict regions and region-scoped decisions (2026-12-03)
+
+The previous section's "spatial grouping ... unimplemented" is the state of that
+earlier pass; this section supersedes it. Subject: working tree on `2324c95`,
+changed by this pass. No RELEASE is claimed.
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| A6 | Spatial conflict model based on the actual native storage unit | VERIFIED (offline) | `_conflict_regions()` maps conflicting samples to native 16x16 blocks, groups them by four-neighbour connectivity and numbers regions by ascending block order; the plan carries sorted block membership, conflict counts and a mapping parallel to the conflict list. Case 28 proves an adjacent two-block region plus an isolated region, one colour region, `[0,0,1]` assignment and identical output on a repeated preview. `semantic_merge.gd` 359 PASS / `FAILURES: 0` (log `A0190E0A…`). |
+| A6-ui | Total/region counts, category filter, deterministic navigation, current region | VERIFIED | The dialog counts height and colour regions, filters Both/Height/Colour, navigates previous/next region (preferring a region with an undecided conflict in the selected category), and labels the current region. `merge_ui.gd` 112 PASS / `FAILURES: 0` (log `62365A46…`). |
+| A8 | Region-scoped production decisions | PARTIAL | Keep Local in Region, Take External in Region, Reset Region, Remaining Local/External in Region are implemented and prove outside-region preservation, region reset, skip-to-undecided navigation and a combined commit. Regions are single-category by construction. Select/focus are realised as region navigation + viewport focus; the dedicated integrated dock is absent. |
+| A7/A9 | Top View conflict heatmap and integrated merge workspace | DEFERRED | No overlay or dock exists; no unit, material, object or path merge is claimed. |
+| A11 | Efficient navigation for heavily pre-resolved maps | PARTIAL | Active and per-region undecided counts and the region lookup are incremental; the first implementation scanned per decision and measured 31,071 ms at 10,000 conflicts (partial log `8D09CE21…`), caught before commit. Final scaling: individual 3/43/433/3,960 ms at 100/1k/10k/100k conflicts, reset 0/1/19/194 ms, bulk 0/2/17/298 ms, commit 1,263/1,373/1,254/2,107 ms; preview 1,057/1,049/1,111/1,310 ms; `FAILURES: 0` (log `18217C34…`). `_seek` still walks the filtered list in adversarial sparse cases. |
+| Release | Clean artifact and canonical RELEASE for these bytes | NOT RUN | Production bytes changed; a clean build and canonical synthetic RELEASE remain for the integration pass. |
+| Desktop | Real desktop/mouse witness | NOT RUN | The workflow is driven headlessly through the real editor scene and dialog; no OS-level input/DPI witness is claimed. |
+
+Honest limits: the heatmap, integrated dock, composed layered preview,
+material-tuple/object/path/environment merge, 2048² dense-conflict fixture,
+median latency and native runtime remain open. Region navigation scans the
+region list and sparse conflict navigation still has a linear worst case. The
+region build adds about 0.2-0.5 s to a 100,000-conflict preview.
