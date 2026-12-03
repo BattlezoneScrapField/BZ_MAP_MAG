@@ -790,3 +790,11 @@ Honest limits: the determinant guard is defensive (constructible dependent axes
 are rejected by the orthogonality check first, so no fixture isolates it); scale
 authoring remains unexposed and unsupported bases are refused, not normalized.
 The overflow fixture relies on single-precision `Vector3` lengths as shipped.
+
+## T-94 continuation — FAST on the combined tree (2026-12-03)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| FAST | The combined A1-A5, spatial-region and orientation tree passes the canonical FAST profile | VERIFIED (partial profile) | Run `bzmag-accept-0a0f99accdd4408ba4314338dbc92ecc` on clean HEAD `89c6469`: `VERDICT=PASS_PARTIAL EXIT=0 PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, master log `D20EDC71…`, `Dirty=False`. FAST stages: `draft-safety` 136.1 s, `playtest-assets` 287.3 s, `semantic-merge` 123.4 s, `merge-ui` 95.2 s, `t81-open-cancel` 62.4 s, `run-hygiene` 32.7 s, `conflict-recovery` 27.5 s; 838.0 s summed. The 16 skips are out-of-profile rows, not required FAST stages. |
+| Release | Clean artifact and canonical synthetic RELEASE for these bytes | NOT RUN | The artifact was not rebuilt; the production bytes changed after `ba12bfa`, so FAST is not a release claim. |
+| Native | Real BZCC runtime | NOT REQUESTED | Both GAME rows remain reason-coded opt-in skips; no game was launched. |

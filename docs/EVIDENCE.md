@@ -3394,3 +3394,20 @@ claim. This is Job C1 from SAIHANDOFF-68 §8.
   The `1e20` fixture depends on single-precision `Vector3` lengths, which is the
   shipped build; a double-precision build would need a correspondingly larger
   finite fixture.
+
+### FAST acceptance on the combined tree (2026-12-03)
+
+`powershell -NoProfile -ExecutionPolicy Bypass -File tools/Test-Acceptance.ps1
+-Level FAST -StageTimeoutMs 480000` on clean HEAD `89c6469` (the A1-A5, spatial
+region and orientation increments): run
+`bzmag-accept-0a0f99accdd4408ba4314338dbc92ecc`,
+`VERDICT=PASS_PARTIAL EXIT=0 PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`,
+master log SHA-256
+`D20EDC71E145DF9A030EEB4C255B54E6EC0C8EE20A3EA936F53D454E4B9FED96`,
+report `V:/_TEMP_/bzmag-accept-0a0f99accdd4408ba4314338dbc92ecc/acceptance-report.json`,
+console `Dirty=False`. The 16 skips are the out-of-profile GAME/GUI/INTEGRATION/
+PERFORMANCE rows, not required FAST stages. FAST stages: `draft-safety` 136.1 s,
+`playtest-assets` 287.3 s, `semantic-merge` 123.4 s, `merge-ui` 95.2 s,
+`t81-open-cancel` 62.4 s, `run-hygiene` 32.7 s, `conflict-recovery` 27.5 s;
+838.0 s of summed stage time. This is a partial profile, not a release claim;
+the artifact was not rebuilt and the production bytes changed after `ba12bfa`.
