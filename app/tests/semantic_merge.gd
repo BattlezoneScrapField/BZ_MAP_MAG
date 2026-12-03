@@ -1169,5 +1169,54 @@ func _initialize() -> void:
 	check(reimport27.open(export27.path_join(String(case27["stem"]) + ".bzn")), "case27: the native export re-imports: " + reimport27.error)
 	check(reimport27.package.terrain.heights[a] == f32(field27[a] + 2.0), "case27: the native re-import keeps the local edit")
 
+	# --- Case 28: conflicts group by contiguous native 16x16 block regions ----
+	var case28 := open_case(scratch, "merge-regions", brave)
+	if case28.is_empty():
+		quit(1)
+		return
+	var d28: Object = case28["document"]
+	var map28: String = case28["map"]
+	var dims28: Vector2i = d28.package.terrain.dimensions
+	var columns28 := dims28.x / 16
+	var field28: PackedFloat32Array = d28.package.terrain.heights.duplicate()
+	var region_a1 := sample_index(1, 1, dims28)
+	var region_a2 := sample_index(20, 1, dims28)
+	var region_b := sample_index(33, 33, dims28)
+	var region_c := sample_index(3, 3, dims28)
+	var block_a1 := (1 / 16) * columns28 + 1 / 16
+	var block_a2 := (1 / 16) * columns28 + 20 / 16
+	var block_b := (33 / 16) * columns28 + 33 / 16
+	check(block_a1 + 1 == block_a2, "case28: the two adjacent blocks form one horizontal region")
+	d28.set_height(region_a1, field28[region_a1] + 5.0)
+	d28.set_height(region_a2, field28[region_a2] + 5.0)
+	d28.set_height(region_b, field28[region_b] + 5.0)
+	var base_colour28: int = d28.package.terrain.source_material_value(Terrain.Layer.COLOR, region_c)
+	d28.apply_materials(Terrain.Layer.COLOR, {region_c: (base_colour28 ^ 0x010000) & 0xffffff})
+	check(mutate_ter(terrain_path(map28), {region_a1: field28[region_a1] + 7.0, region_a2: field28[region_a2] + 7.0, region_b: field28[region_b] + 7.0}, [{"layer": 1, "index": region_c, "word": (base_colour28 ^ 0x020000) & 0xffffff}]), "case28: three height conflicts and one colour conflict exist")
+	var plan28 := SemanticMerge.preview(d28)
+	check(bool(plan28.get("ok", false)), "case28: the region preview succeeds: " + String(plan28.get("error", "")))
+	check(int(plan28.get("conflictCount", 0)) == 3 and int(plan28.get("colourConflictCount", 0)) == 1, "case28: the fixture has three height and one colour conflict")
+	check(int(plan28.get("heightRegionCount", 0)) == 2, "case28: the height conflicts form two regions")
+	check(int(plan28.get("colourRegionCount", 0)) == 1, "case28: the colour conflict forms one region")
+	var height_regions28: Array = plan28.get("heightRegions", [])
+	var colour_regions28: Array = plan28.get("colourRegions", [])
+	check(height_regions28.size() == 2, "case28: two height region records")
+	check((height_regions28[0] as Dictionary).get("blocks", []) == [block_a1, block_a2], "case28: the adjacent blocks are one region with sorted membership")
+	check(int((height_regions28[0] as Dictionary).get("conflicts", 0)) == 2, "case28: the first region holds the two adjacent conflicts")
+	check((height_regions28[1] as Dictionary).get("blocks", []) == [block_b], "case28: the isolated block is its own region")
+	check(int((height_regions28[1] as Dictionary).get("conflicts", 0)) == 1, "case28: the isolated region holds one conflict")
+	check(colour_regions28.size() == 1 and (colour_regions28[0] as Dictionary).get("blocks", []) == [(3 / 16) * columns28 + 3 / 16], "case28: the colour conflict is its own single-block region")
+	var assignment28: PackedInt32Array = plan28.get("heightConflictRegion", PackedInt32Array())
+	check(assignment28.size() == 3, "case28: the region mapping is parallel to the conflict list")
+	check(assignment28[0] == 0 and assignment28[1] == 0 and assignment28[2] == 1, "case28: the mapping assigns both adjacent samples to the first region")
+	var colour_assignment28: PackedInt32Array = plan28.get("colourConflictRegion", PackedInt32Array())
+	check(colour_assignment28.size() == 1 and colour_assignment28[0] == 0, "case28: the colour mapping assigns the single sample to region zero")
+	var plan28b := SemanticMerge.preview(d28)
+	var height_regions28b: Array = plan28b.get("heightRegions", [])
+	check(height_regions28b.size() == 2 \
+		and (height_regions28b[0] as Dictionary).get("blocks", []) == [block_a1, block_a2] \
+		and (height_regions28b[1] as Dictionary).get("blocks", []) == [block_b] \
+		and plan28b.get("heightConflictRegion") == plan28.get("heightConflictRegion"), "case28: a repeated preview produces the same deterministic regions and mapping")
+
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

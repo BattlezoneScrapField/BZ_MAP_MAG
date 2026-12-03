@@ -71,6 +71,12 @@ static func _fresh_plan() -> Dictionary:
 		"merged": PackedFloat32Array(),
 		"externalBytes": PackedByteArray(),
 		"externalOffsets": PackedInt32Array(),
+		"heightRegions": [],
+		"colourRegions": [],
+		"heightConflictRegion": PackedInt32Array(),
+		"colourConflictRegion": PackedInt32Array(),
+		"heightRegionCount": 0,
+		"colourRegionCount": 0,
 	}
 
 
@@ -169,6 +175,72 @@ static func _changed_material_layer(base_terrain: Object, external_terrain: Obje
 		if not _layer_equal(base_terrain, external_terrain, block, layer):
 			return _layer_label(layer)
 	return ""
+
+
+## Groups conflicting samples into contiguous regions of native 16x16 blocks.
+## Regions follow the actual terrain storage unit, so a region is a spatial area
+## a map editor can navigate, not a synthetic sample window. Ordering is
+## deterministic: blocks are sorted and regions numbered by their first block in
+## ascending order; `assignment` is parallel to the conflict list so the dialog
+## can bucket keys without rescanning sample coordinates.
+static func _conflict_regions(conflicts: Array, dimensions: Vector2i) -> Dictionary:
+	var columns: int = maxi(dimensions.x / Terrain.BLOCK, 1)
+	var rows: int = maxi(dimensions.y / Terrain.BLOCK, 1)
+	var dirty := {}
+	for raw_index in conflicts:
+		var index := int(raw_index)
+		var x := index % dimensions.x
+		var z := index / dimensions.x
+		dirty[(z / Terrain.BLOCK) * columns + x / Terrain.BLOCK] = true
+	var ordered := dirty.keys()
+	ordered.sort()
+	var seen := {}
+	var block_region := {}
+	var regions: Array = []
+	for raw_start in ordered:
+		var start := int(raw_start)
+		if seen.has(start):
+			continue
+		var queue: Array = [start]
+		seen[start] = true
+		var members: Array = []
+		var cursor := 0
+		while cursor < queue.size():
+			var block := int(queue[cursor])
+			cursor += 1
+			members.append(block)
+			var column := block % columns
+			var row := block / columns
+			if column > 0:
+				_region_neighbor(block - 1, dirty, seen, queue)
+			if column + 1 < columns:
+				_region_neighbor(block + 1, dirty, seen, queue)
+			if row > 0:
+				_region_neighbor(block - columns, dirty, seen, queue)
+			if row + 1 < rows:
+				_region_neighbor(block + columns, dirty, seen, queue)
+		members.sort()
+		var region_id := regions.size()
+		regions.append({"id": region_id, "blocks": members, "conflicts": 0})
+		for block: int in members:
+			block_region[block] = region_id
+	var assignment := PackedInt32Array()
+	assignment.resize(conflicts.size())
+	for offset in conflicts.size():
+		var index := int(conflicts[offset])
+		var x := index % dimensions.x
+		var z := index / dimensions.x
+		var block := (z / Terrain.BLOCK) * columns + x / Terrain.BLOCK
+		var region_id := int(block_region[block])
+		assignment[offset] = region_id
+		regions[region_id]["conflicts"] = int(regions[region_id]["conflicts"]) + 1
+	return {"regions": regions, "assignment": assignment}
+
+
+static func _region_neighbor(block: int, dirty: Dictionary, seen: Dictionary, queue: Array) -> void:
+	if dirty.has(block) and not seen.has(block):
+		seen[block] = true
+		queue.append(block)
 
 
 ## Fills the packed samples of one layer from the terrain bytes. One block read
@@ -341,6 +413,8 @@ static func preview(document: Object) -> Dictionary:
 		else:
 			colour_conflicts.append(index)
 			merged_colors[index] = local_color
+	var height_regions := _conflict_regions(conflicts, base_terrain.dimensions)
+	var colour_regions := _conflict_regions(colour_conflicts, base_terrain.dimensions)
 	plan["ok"] = true
 	plan["error"] = ""
 	plan["samples"] = sample_count
@@ -357,6 +431,12 @@ static func preview(document: Object) -> Dictionary:
 	plan["colourConverged"] = colour_converged
 	plan["colourConflicts"] = colour_conflicts
 	plan["colourConflictCount"] = colour_conflicts.size()
+	plan["heightRegions"] = height_regions["regions"]
+	plan["heightConflictRegion"] = height_regions["assignment"]
+	plan["heightRegionCount"] = int((height_regions["regions"] as Array).size())
+	plan["colourRegions"] = colour_regions["regions"]
+	plan["colourConflictRegion"] = colour_regions["assignment"]
+	plan["colourRegionCount"] = int((colour_regions["regions"] as Array).size())
 	plan["baselineColors"] = baseline_colors
 	plan["localColors"] = local_colors
 	plan["externalColors"] = external_colors
