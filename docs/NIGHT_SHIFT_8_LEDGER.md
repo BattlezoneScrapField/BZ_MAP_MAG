@@ -688,3 +688,37 @@ does not describe the live tree. Live HEAD `f073477`, clean tree, SAIPEN
 | C2/C3 | Additional serializers / environment authoring | DEFERRED | No new native class or environment control was implemented this pass. |
 | D | Recovery concurrency/storage/validation/interruption | DEFERRED | Previous findings remain actionable; no new witness this pass. |
 | FAST | FAST on the final tree | VERIFIED (partial profile) | Run `bzmag-accept-e431f869202d4f44ade149c577f33fee`, HEAD `f073477`: `PASS_PARTIAL`, 16 PASS / 0 FAIL / 0 TIMEOUT / 0 BLOCKED, master log `9BAB4799…`, `gitDirty=false`. |
+
+## T-94 continuation — clean artifact and synthetic RELEASE for the merge increment (2026-12-03)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| Artifact | Exact clean distribution artifact for this tree | VERIFIED | `Build-Desktop.ps1 -RequireClean -ToRoot` on clean HEAD `ba12bfa` published `ba12bfa-65a0713d2601-clean-489b40a85d70` (PCK `7204049102…`, EXE `ae29b51b…`, source digest `65a0713d26…`, artifact digest `489b40a85d70…`) with pointer, release directory, manifest and helper identities consistent. |
+| Release | Canonical synthetic RELEASE, zero required skips | VERIFIED | Run `bzmag-accept-d9f305cb9a8f40d7985c6b83d54e1182`: `READY_FOR_RELEASE`, exit 0, 30 PASS / 0 FAIL / 0 TIMEOUT / 0 BLOCKED / 2 reason-coded opt-in GAME skips, master log `34071D38…`, `strictReleaseReady=true`, artifact `verified=true`, `gitDirty=false`. Stage time 1,004.4 s (FAST 622.1, INTEGRATION 137.8, PERFORMANCE 56.6, GUI 187.9). |
+| GAME | Real BZCC native runtime | BLOCKED (operator opt-in) | `nativeVerification.status=NOT_REQUESTED`; both GAME rows are reason-coded skips. No game session was started or manipulated and no historical native result is transferred. |
+
+Final report (this increment)
+
+- **New editor-facing functionality:** the merge now protects every TER
+  channel, resolves conflicts with indexed bookkeeping and bulk controls,
+  binds previews to the exact document, enforces the native height range,
+  releases its state on close, and merges the native RGB channel while
+  preserving procedural Color Layers. The Attributes panel reads the true
+  decomposed orientation of a scaled object.
+- **Changed production files:** `app/core/semantic_merge.gd`,
+  `app/core/map_document.gd`, `app/core/object_orientation.gd`,
+  `app/ui/merge_dialog.gd`, `app/ui/object_attributes_panel.gd`,
+  `app/editor.gd`.
+- **Independent witnesses:** `semantic_merge.gd` 284 PASS, `merge_ui.gd`
+  53 PASS, `merge_scaling.gd` 100-100,000 conflicts, `object_authoring.gd`
+  scaled/basis cases, three chained `Test-Terrain` suites, FAST and the
+  canonical RELEASE above.
+- **Measured performance:** 1024² preview ~1.0-1.1 s and commit ~1.2-1.7 s
+  with 100,000 conflicts; per-decision bookkeeping near-linear; RELEASE stage
+  time 1,004.4 s. FAST remains above the 2-3 minute objective.
+- **Honest remaining work:** spatial region selection, Top View conflict
+  heatmap, integrated merge dock, material-tuple/object/path/environment
+  merge, additional native serializers, environment authoring, recovery
+  concurrency/storage/validation and performance objectives are NOT delivered.
+  R068 and R089-R091 remain BLOCKED on operator-controlled restart or native
+  game execution.

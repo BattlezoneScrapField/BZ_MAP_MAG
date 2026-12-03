@@ -3208,3 +3208,24 @@ warnings (the accepted `accept-584504204b82` boundary), receipt
 because the sealed segment is genuinely absent and the accepted history is
 `PARTIAL_ACCEPTED` with `history_complete=false`; that is the truthful state,
 not a new defect, and nothing was forged or restored to make an archive green.
+
+### Clean artifact and canonical synthetic RELEASE for this tree
+
+`Build-Desktop.ps1 -Godot … -RequireClean -ToRoot` on clean HEAD `ba12bfa`
+published artifact `ba12bfa-65a0713d2601-clean-489b40a85d70` (PCK
+`7204049102dbbc9d…`, EXE `ae29b51b12e607fe…`, source digest
+`65a0713d260140db…`, helpers `069efda11deea18e…`, artifact digest
+`489b40a85d701830…`, manifest `695b3e4a…`).
+
+Canonical run `bzmag-accept-d9f305cb9a8f40d7985c6b83d54e1182`:
+`VERDICT=READY_FOR_RELEASE EXIT=0 PASS=30 FAIL=0 TIMEOUT=0 BLOCKED=0
+SKIPPED=2`, master log SHA-256
+`34071D389E50A04B9FA21A7A20E56DBA1F757DDE4E608A72B3484F58FE5E50F9`,
+`syntheticReadiness.strictReleaseReady=true`, `profileComplete=true`,
+`missingStages=[]`, `skippedRequiredStages=[]`, `structuralDefects=0`,
+`gitDirty=false`, artifact `verified=true` and the report's identity matches the
+release pointer. Only the two reason-coded opt-in GAME rows are skipped; no
+Battlezone process was launched (`nativeVerification.status=NOT_REQUESTED`).
+Stage totals: FAST 622.1 s, INTEGRATION 137.8 s, PERFORMANCE 56.6 s, GUI
+187.9 s; 1,004.4 s of stage time. `semantic-merge` 73.1 s, `merge-ui` 48.2 s,
+`draft-safety` 136.1 s, `playtest-assets` 207.7 s.
