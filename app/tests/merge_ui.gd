@@ -478,6 +478,39 @@ func run() -> void:
 	await _settle(2)
 	check(doc.package.terrain.material_value(Terrain.Layer.COLOR, colour_index) == external_word, "colour: the dialog applies the colour decision")
 
+	# --- Bounded deterministic regression in the normal FAST profile ----------
+	# The standalone scaling oracle is the detailed performance profile; this
+	# bounded case keeps the O(N^2) per-decision regression out of the routine
+	# suite. The old scanning implementation measured ~31 s for 10,000 decisions
+	# before the production viewport focus, so the generous 20 s cap still fails
+	# it by a wide margin while the indexed path (including a focus per decision)
+	# finishes in a few seconds.
+	var map9 := stage_case("ui-bounded-scale")
+	check(editor.open_map(map9), "setup: the bounded-scale map opens")
+	await _settle(3)
+	doc = editor.document
+	var count9 := 10000
+	var field9: PackedFloat32Array = doc.package.terrain.heights.duplicate()
+	var external9 := {}
+	for index9 in count9:
+		doc.set_height(index9, field9[index9] + 5.0)
+		external9[index9] = field9[index9] + 7.0
+	check(patch_ter(map9, external9), "setup: the bounded-scale external package exists")
+	editor.open_merge_dialog()
+	await _settle(2)
+	check(int(dialog.plan.get("conflictCount", 0)) == count9, "bounded-scale: the dialog previews %d conflicts" % count9)
+	var decisions_started := Time.get_ticks_msec()
+	for step9 in count9:
+		dialog._decide("local")
+	var decisions_ms := Time.get_ticks_msec() - decisions_started
+	check(dialog.decisions.size() == count9 and not dialog.get_ok_button().disabled, "bounded-scale: every decision completes and enables Apply")
+	check(decisions_ms < 20000, "bounded-scale: %d decisions stay bounded (%d ms)" % [count9, decisions_ms])
+	dialog._reset_all_decisions()
+	check(dialog.decisions.is_empty() and dialog.get_ok_button().disabled, "bounded-scale: reset retires the bounded decisions")
+	dialog.canceled.emit()
+	dialog.hide()
+	await _settle(1)
+
 	# --- A document switch retires a pending merge preview -------------------
 	var map5 := stage_case("ui-switch-a")
 	var map6 := stage_case("ui-switch-b")

@@ -155,12 +155,14 @@ func _initialize() -> void:
 			quit(1)
 			return
 		results[count] = result
-	# Near-linear check: a quadratic per-decision cost would grow ~100x when the
-	# conflict count grows 10x. The measured per-decision time must stay below a
-	# generous 25x slope across the largest step.
+	# Near-linear check. A per-decision rescan makes aggregate cost quadratic, and
+	# the average per-decision cost of a quadratic algorithm grows about 10x for
+	# every 10x conflict increase (not 100x). The indexed structures must stay
+	# near-flat across the largest 10x step; the small additive allowance only
+	# absorbs single-run timer noise.
 	var small_us := float(results[SCALES[2]]["individual_us"]) / float(SCALES[2])
 	var large_us := float(results[SCALES[3]]["individual_us"]) / float(SCALES[3])
-	check(large_us <= small_us * 25.0 + 50.0, "scaling: per-decision cost stays near-linear (%.3f us -> %.3f us)" % [small_us, large_us])
+	check(large_us <= small_us * 3.0 + 5.0, "scaling: per-decision cost stays near-linear (%.3f us -> %.3f us)" % [small_us, large_us])
 	check(float(results[SCALES[3]]["bulk_us"]) <= float(results[SCALES[3]]["individual_us"]) + 1.0, "scaling: the bulk decision is not slower than %d individual decisions" % SCALES[3])
 	for dialog in dialogs:
 		root.remove_child(dialog)
