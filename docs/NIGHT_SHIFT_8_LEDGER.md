@@ -773,3 +773,20 @@ material-tuple/object/path/environment merge, 2048² dense-conflict fixture,
 median latency and native runtime remain open. Region navigation scans the
 region list and sparse conflict navigation still has a linear worst case. The
 region build adds about 0.2-0.5 s to a 100,000-conflict preview.
+
+## T-94 continuation — orientation decomposition numerical safety (2026-12-03)
+
+Subject: working tree on `6f907e7`, changed by this pass. Job C1 from
+SAIHANDOFF-68 §8. No RELEASE is claimed.
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| C1 | Finite inputs must not overflow derived scale, determinant or normalized rotation | VERIFIED | `decompose()` validates the derived column lengths, normalized rotation, finite non-degenerate determinant, then the mirrored sign. `compose_local()` rejects an axis whose squared length overflows and verifies the normalized direction is finite and unit-length. A finite `1e20` single-precision component produces an infinite `length()`. |
+| C1-editor | Unsafe orientation must refuse before history or document mutation | VERIFIED | The huge finite basis is placed as a fixture; `set_object_rotation` refuses, names the derived scale, leaves the basis untouched, creates no history, and `object_orientation_problem` reports it unsupported. RED against the pre-fix math: 4 FAIL (`0E047FA1…`). GREEN `object_authoring.gd` `FAILURES: 0` (`227C75B8…`). |
+| C1-native | Positive-scale semantics and native round-trip stay unchanged | VERIFIED (carried) | The unchanged writer path still passes the uniform/nonuniform scale, mixed-orientation, refused-form, extreme 1e6-scale and float32-exact export cases in the same oracle. |
+| Release | Clean artifact and canonical RELEASE for these bytes | NOT RUN | Production bytes changed; a clean build and canonical synthetic RELEASE remain for the integration pass. |
+
+Honest limits: the determinant guard is defensive (constructible dependent axes
+are rejected by the orthogonality check first, so no fixture isolates it); scale
+authoring remains unexposed and unsupported bases are refused, not normalized.
+The overflow fixture relies on single-precision `Vector3` lengths as shipped.

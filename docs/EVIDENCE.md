@@ -3359,3 +3359,38 @@ A9) are still absent and unclaimed.
   100,000 conflicts on the 1024² Brave fixture is the largest local witness; no
   2048² case, median or desktop/mouse session is claimed. The region build adds
   roughly 0.2-0.5 s to a 100,000-conflict preview and commit revalidation.
+
+### Orientation decomposition numerical safety (2026-12-03)
+
+Subject: working tree on HEAD `6f907e7`, changed by this pass. Not a RELEASE
+claim. This is Job C1 from SAIHANDOFF-68 §8.
+
+- **Derived quantities are validated, not just the input basis.**
+  `ObjectOrientation.decompose()` now refuses a basis whose column lengths
+  overflow, whose normalized rotation is not finite, whose determinant is not
+  finite or is degenerate (|det| < `DET_EPSILON`), and only then applies the
+  mirrored check. `compose_local()` refuses an axis whose squared length
+  overflows and verifies the normalized direction is finite and unit-length
+  before composing. A finite single-precision component ~`1e20` produces an
+  infinite `length()`, which is the real failure the old guard missed.
+- **RED/GREEN.** With the pre-fix `object_orientation.gd`, the new
+  `object_authoring.gd` cases reported 4 failures (log
+  `V:/_TEMP_/bzmag-merge-focus/oa-red.log`, SHA-256
+  `0E047FA17B12BF77B967BA0033F2EEB4BC0BEF13A308C717B90209757EA279A0`):
+  the overflowing decomposition was accepted, the refusal did not name the
+  derived scale, the editor refusal used the generic non-finite message, and
+  `object_orientation_problem` returned empty. GREEN on the final bytes:
+  `object_authoring.gd` `FAILURES: 0` (log SHA-256
+  `227C75B8EFFD39662EF8C46A3962EA4AC6FFA6A8F5BE2BC8BD2E381DD6DBEAD0`); the
+  fixture asserts the huge basis itself is finite while `length()` overflows,
+  the editor refusal leaves the basis untouched and creates no history, and the
+  panel reports it as unsupported. Existing unit, uniform/nonuniform scale,
+  mixed-orientation, mirrored/sheared/nearly-singular, extreme 1e6-scale and
+  native export/reimport cases remain green (same oracle, unchanged writer).
+- **Honest limits.** The determinant guard is defensive: for representable
+  near-orthogonal bases the orthogonality check rejects dependent axes first, so
+  no constructible fixture isolates the determinant branch. Scale authoring is
+  still not exposed and unsupported bases remain refused rather than normalized.
+  The `1e20` fixture depends on single-precision `Vector3` lengths, which is the
+  shipped build; a double-precision build would need a correspondingly larger
+  finite fixture.
