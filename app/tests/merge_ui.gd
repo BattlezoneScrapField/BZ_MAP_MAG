@@ -10,6 +10,7 @@ const EditorScene := preload("res://editor.tscn")
 const Terrain := preload("res://formats/terrain_v5.gd")
 const SemanticMerge := preload("res://core/semantic_merge.gd")
 const Document := preload("res://core/map_document.gd")
+const Snapshots := preload("res://bridge/snapshots.gd")
 
 var failures := 0
 var editor = null
@@ -143,6 +144,51 @@ func terrain_heights() -> PackedFloat32Array:
 	return doc.package.terrain.heights.duplicate()
 
 
+## Rewrites one block into the expanded equivalent representation: the uniform
+## colour sample is repeated across all 256 slots and the storage flag is
+## promoted. Decoded values are identical; only the native file identity changes.
+func expand_colour_representation(map_path: String) -> bool:
+	var path := map_path.get_basename() + ".ter"
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var terrain := Terrain.new()
+	if not terrain.decode(bytes):
+		printerr("Could not decode staged TER: " + terrain.error)
+		return false
+	for block in terrain.block_offsets.size() - 1:
+		var start := int(terrain.block_offsets[block])
+		var end := int(terrain.block_offsets[block + 1])
+		var flags := int(bytes[start])
+		if flags & 2:
+			continue
+		var cursor := start + 1 + int(Terrain.SIZES[0]) * (256 if flags & 1 else 1)
+		var one := bytes.slice(cursor, cursor + 3)
+		var colour := PackedByteArray()
+		for sample in 256:
+			colour.append_array(one)
+		var new_flags := flags | 2
+		var payload := PackedByteArray()
+		payload.append(new_flags)
+		var at := start + 1
+		for layer in Terrain.SIZES.size():
+			var size: int = Terrain.SIZES[layer]
+			var length := size * (256 if flags & (1 << layer) else 1)
+			if layer == 1:
+				payload.append_array(colour)
+			else:
+				payload.append_array(bytes.slice(at, at + length))
+			at += length
+		var out := bytes.slice(0, start)
+		out.append_array(payload)
+		out.append_array(bytes.slice(end, bytes.size()))
+		var output := FileAccess.open(path, FileAccess.WRITE)
+		if output == null:
+			return false
+		output.store_buffer(out)
+		output.close()
+		return FileAccess.get_file_as_bytes(path) == out
+	return false
+
+
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() < 2:
@@ -238,6 +284,42 @@ func run() -> void:
 	await _settle(2)
 	check(doc.package.terrain.heights[a] == local2, "conflict: the local decision is applied")
 
+	# --- Resolve Remaining preserves manual choices; Replace All overwrites ----
+	var map2b := stage_case("ui-conflict-bulk")
+	check(editor.open_map(map2b), "setup: the two-conflict map opens")
+	await _settle(3)
+	doc = editor.document
+	var original2b: PackedFloat32Array = doc.package.terrain.heights.duplicate()
+	var dims2b: Vector2i = doc.package.terrain.dimensions
+	var conflict_a2b := 1 + 1 * dims2b.x
+	var conflict_b2b := 2 + 2 * dims2b.x
+	doc.set_height(conflict_a2b, original2b[conflict_a2b] + 5.0)
+	doc.set_height(conflict_b2b, original2b[conflict_b2b] + 5.0)
+	check(patch_ter(map2b, {conflict_a2b: original2b[conflict_a2b] + 7.0, conflict_b2b: original2b[conflict_b2b] + 7.0}), "setup: two height conflicts exist")
+	editor.open_merge_dialog()
+	await _settle(2)
+	check(int(dialog.plan.get("conflictCount", 0)) == 2, "bulk: the dialog previews two conflicts")
+	check(String(dialog.remaining_local_button.text).contains("Remaining") and String(dialog.bulk_local_button.text).contains("Replace All"), "bulk: remaining and replace-all are separate explicit actions")
+	check(String(dialog.remaining_local_button.tooltip_text).contains("preserved") and String(dialog.bulk_local_button.tooltip_text).contains("Overwrite"), "bulk: the tooltips state the difference")
+	var manual_key2b: Variant = dialog.conflict_keys[dialog.cursor]
+	dialog._decide("local")
+	check(String(dialog.decisions.get(manual_key2b, "")) == "local", "bulk: the manual decision is recorded")
+	dialog._decide_remaining("external")
+	check(dialog.decisions.size() == 2, "bulk: resolving remaining decides the undecided conflict")
+	check(String(dialog.decisions.get(manual_key2b, "")) == "local", "bulk: resolving remaining preserves the earlier manual choice")
+	var undecided_key2b: Variant = dialog.conflict_keys[0] if dialog.conflict_keys[0] != manual_key2b else dialog.conflict_keys[1]
+	check(String(dialog.decisions.get(undecided_key2b, "")) == "external", "bulk: resolving remaining applies the requested side to the undecided conflict")
+	dialog._decide_all("local")
+	var all_local2b := true
+	for key: Variant in dialog.conflict_keys:
+		all_local2b = all_local2b and String(dialog.decisions.get(key, "")) == "local"
+	check(all_local2b, "bulk: replace-all explicitly overwrites every decision")
+	dialog._reset_all_decisions()
+	check(dialog.decisions.is_empty() and dialog.get_ok_button().disabled, "bulk: reset clears every decision and disables Apply")
+	dialog.canceled.emit()
+	dialog.hide()
+	await _settle(1)
+
 	# --- Cancel leaves everything untouched ----------------------------------
 	var map3 := stage_case("ui-cancel")
 	check(editor.open_map(map3), "setup: the cancel map opens")
@@ -265,9 +347,52 @@ func run() -> void:
 	editor.open_merge_dialog()
 	await _settle(2)
 	check(String(editor.merge_dialog.plan.get("state", "")) == SemanticMerge.STATE_UP_TO_DATE, "up-to-date: the dialog reports no external change")
+	check(not bool(editor.merge_dialog.plan.get("identityOnly", false)), "up-to-date: an unchanged file identity is not identity-only")
 	check(editor.merge_dialog.get_ok_button().disabled, "up-to-date: Apply is disabled")
 	editor.merge_dialog.canceled.emit()
 	editor.merge_dialog.hide()
+
+	# --- A value-identical external representation is an identity-only update --
+	var map8 := stage_case("ui-identity-only")
+	check(editor.open_map(map8), "setup: the identity-only map opens")
+	await _settle(3)
+	doc = editor.document
+	var dims8: Vector2i = doc.package.terrain.dimensions
+	var sample8 := 1 + 1 * dims8.x
+	var field8: PackedFloat32Array = doc.package.terrain.heights.duplicate()
+	var local8 := f32(field8[sample8] + 4.0)
+	doc.set_height(sample8, field8[sample8] + 4.0)
+	check(expand_colour_representation(map8), "setup: the external TER rewrites one block as an equivalent expanded encoding")
+	editor.map_watch.verify_now()
+	editor._update_conflict_badge()
+	check(editor.conflict_badge.text == "[EXTERNAL CONFLICT]", "identity-only: the watcher reports the different native bytes")
+	editor.open_merge_dialog()
+	await _settle(2)
+	var identity_dialog = editor.merge_dialog
+	check(String(identity_dialog.plan.get("state", "")) == SemanticMerge.STATE_IDENTITY_ONLY, "identity-only: the dialog reports a representation-only change, not up to date")
+	check(bool(identity_dialog.plan.get("identityOnly", false)), "identity-only: the plan marks the identity-only fact")
+	check(String(identity_dialog.summary.text).contains("identity"), "identity-only: the summary describes the explicit identity acceptance")
+	check(not identity_dialog.get_ok_button().disabled, "identity-only: Apply is available for the explicit acceptance")
+	check(String(identity_dialog.get_ok_button().text).contains("Identity"), "identity-only: the Apply action is named as an identity acceptance")
+	identity_dialog.confirmed.emit()
+	await _settle(2)
+	check(not identity_dialog.visible and identity_dialog.plan.is_empty(), "identity-only: a successful acceptance closes and releases the dialog")
+	check(editor.conflict_badge.text == "", "identity-only: the acceptance clears the watcher conflict")
+	check(not editor.map_watch.has_unresolved_conflict(), "identity-only: the watcher holds no unresolved fact")
+	check(doc.package.check_sources(), "identity-only: the document matches the exact external identity")
+	check(doc.package.terrain.heights[sample8] == local8, "identity-only: the local edit survives")
+	var project8 := scratch.path_join("ui-identity-" + str(Time.get_ticks_usec()) + ".bzmag")
+	editor.save_project(project8)
+	check(FileAccess.file_exists(project8), "identity-only: Save Project writes after the acceptance")
+	var reopened8 := Document.new()
+	check(reopened8.open(project8), "identity-only: the saved project reopens: " + reopened8.error)
+	check(reopened8.package.terrain.heights[sample8] == local8, "identity-only: the saved project keeps the local edit")
+	var writer8 := Snapshots.new()
+	var export8 := scratch.path_join("ui-identity-export-" + writer8.nonce().left(8))
+	check(writer8.export_native(doc, export8), "identity-only: the accepted document exports natively: " + writer8.error)
+	var reimport8 := Document.new()
+	check(reimport8.open(export8.path_join(map8.get_file().get_basename() + ".bzn")), "identity-only: the native export re-imports: " + reimport8.error)
+	check(reimport8.package.terrain.heights[sample8] == local8, "identity-only: the native re-import keeps the local edit")
 
 	# --- Colour conflicts use their own decision key in the dialog -----------
 	var map7 := stage_case("ui-colour-conflict")

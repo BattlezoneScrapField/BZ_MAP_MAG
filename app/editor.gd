@@ -4328,6 +4328,9 @@ func _on_merge_applied(result: Dictionary) -> void:
 	external_change_report = {}
 	_update_conflict_badge()
 	sync_actions()
+	if bool(result.get("identityOnly", false)):
+		report("Accepted the external native file identity: the decoded height, colour and protected material values were already equivalent, and local edits were preserved. Undo restores the previous file identity.")
+		return
 	var counts: Dictionary = result.get("counts", {})
 	report("Merged external terrain: heights %d external-only / %d local-only / %d identical / %d decided conflicts; colour %d external-only / %d local-only / %d identical / %d decided conflicts. Undo restores the pre-merge state." % [
 		int(counts.get("externalOnly", 0)), int(counts.get("localOnly", 0)),

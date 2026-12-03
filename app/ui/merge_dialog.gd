@@ -3,7 +3,8 @@ extends ConfirmationDialog
 ##
 ## Opens inside the editor as one purposeful dialog: it previews the exact merge
 ## plan, shows the independent and conflicting sample counts, lets the user walk
-## conflicts and choose local or external for each, or resolve them in bulk, then
+## conflicts and choose local or external for each, resolve only the remaining
+## undecided conflicts, explicitly replace every decision, or reset them, then
 ## applies the result as a single undoable transaction. The dialog itself never
 ## mutates the document; the Apply path revalidates the previewed identities
 ## before committing. Conflict bookkeeping is indexed: membership, decided counts
@@ -35,6 +36,8 @@ var next_button := Button.new()
 var local_button := Button.new()
 var external_button := Button.new()
 var recheck_button := Button.new()
+var remaining_local_button := Button.new()
+var remaining_external_button := Button.new()
 var bulk_local_button := Button.new()
 var bulk_external_button := Button.new()
 var reset_all_button := Button.new()
@@ -90,17 +93,29 @@ func _ready() -> void:
 	external_button.pressed.connect(func(): _decide("external"))
 	nav.add_child(external_button)
 	root.add_child(nav)
+	var remaining := HBoxContainer.new()
+	remaining.add_theme_constant_override("separation", 4)
+	remaining_local_button.text = "Resolve Remaining Local"
+	remaining_local_button.tooltip_text = "Decide only the conflicts that still have no decision; every conflict you already decided is preserved"
+	remaining_local_button.pressed.connect(func(): _decide_remaining("local"))
+	remaining.add_child(remaining_local_button)
+	remaining_external_button.text = "Resolve Remaining External"
+	remaining_external_button.tooltip_text = "Decide only the conflicts that still have no decision; every conflict you already decided is preserved"
+	remaining_external_button.pressed.connect(func(): _decide_remaining("external"))
+	remaining.add_child(remaining_external_button)
+	root.add_child(remaining)
 	var bulk := HBoxContainer.new()
 	bulk.add_theme_constant_override("separation", 4)
-	bulk_local_button.text = "Keep All Local"
-	bulk_local_button.tooltip_text = "Decide every remaining conflict as local; independent external changes are unaffected"
+	bulk_local_button.text = "Replace All with Local"
+	bulk_local_button.tooltip_text = "Overwrite every conflict decision with local, including ones you made manually; independent external changes are unaffected"
 	bulk_local_button.pressed.connect(func(): _decide_all("local"))
 	bulk.add_child(bulk_local_button)
-	bulk_external_button.text = "Take All External"
-	bulk_external_button.tooltip_text = "Decide every remaining conflict as external; independent local changes are unaffected"
+	bulk_external_button.text = "Replace All with External"
+	bulk_external_button.tooltip_text = "Overwrite every conflict decision with external, including ones you made manually; independent local changes are unaffected"
 	bulk_external_button.pressed.connect(func(): _decide_all("external"))
 	bulk.add_child(bulk_external_button)
 	reset_all_button.text = "Reset All Decisions"
+	reset_all_button.tooltip_text = "Clear every conflict decision; nothing else changes"
 	reset_all_button.pressed.connect(func(): _reset_all_decisions())
 	bulk.add_child(reset_all_button)
 	root.add_child(bulk)
@@ -111,7 +126,7 @@ func _ready() -> void:
 	recheck_button.pressed.connect(func(): refresh())
 	bottom.add_child(recheck_button)
 	var hint := Label.new()
-	hint.text = "Unchanged samples take the external value; local-only samples stay local. Every conflict needs an explicit side."
+	hint.text = "Unchanged samples take the external value; local-only samples stay local. Every conflict needs an explicit side. Resolve Remaining keeps earlier choices; Replace All overwrites them."
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.custom_minimum_size.x = 360
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -170,6 +185,8 @@ func refresh() -> void:
 	var state := String(plan.get("state", ""))
 	if state == SemanticMerge.STATE_UP_TO_DATE:
 		summary.text = "[b]Up to date.[/b] The external package has no terrain or colour change to merge."
+	elif state == SemanticMerge.STATE_IDENTITY_ONLY:
+		summary.text = "[b]External file identity only.[/b] The native bytes differ but every supported height, colour and protected material value is equivalent. Apply adopts the exact external file identity and keeps your local edits."
 	elif state == SemanticMerge.STATE_CONFLICT:
 		summary.text = "[b]%d height, %d colour conflict(s).[/b] Every conflict needs a local or external decision before Apply." % [conflicts.size(), colour_conflicts.size()]
 	else:
@@ -187,7 +204,8 @@ func refresh() -> void:
 func _on_confirmed() -> void:
 	if plan.is_empty() or not bool(plan.get("ok", false)):
 		return
-	var result := SemanticMerge.commit(document, plan, decisions)
+	var accept_identity := String(plan.get("state", "")) == SemanticMerge.STATE_IDENTITY_ONLY
+	var result := SemanticMerge.commit(document, plan, decisions, accept_identity)
 	if not bool(result.get("ok", false)):
 		summary.text = "[color=#ff8a8a]Merge not applied: %s[/color]" % String(result.get("error", "unknown failure"))
 		return
@@ -283,8 +301,21 @@ func _set_decision(key: Variant, side: String) -> bool:
 	return true
 
 
-## Explicit bulk decisions. They only touch the conflict set, so independent
-## nonconflicting local or external changes keep their own automatic rule.
+## Resolve only the conflicts that still lack a decision. A conflict the user
+## already decided, manually or in an earlier bulk operation, keeps its choice.
+func _decide_remaining(side: String) -> void:
+	if conflict_keys.is_empty() or (side != "local" and side != "external"):
+		return
+	for key: Variant in conflict_keys:
+		if not decisions.has(key):
+			decisions[key] = side
+	_update_detail()
+	_update_controls()
+
+
+## Explicit replace-all: every conflict receives the chosen side, including ones
+## the user decided earlier. This is deliberately distinct from Resolve
+## Remaining so a bulk action never silently overwrites a manual choice.
 func _decide_all(side: String) -> void:
 	if conflict_keys.is_empty() or (side != "local" and side != "external"):
 		return
@@ -333,15 +364,20 @@ func _update_detail() -> void:
 
 
 func _update_controls() -> void:
+	var state := String(plan.get("state", "")) if not plan.is_empty() else ""
 	var ready := not plan.is_empty() and bool(plan.get("ok", false)) \
-		and String(plan.get("state", "")) != SemanticMerge.STATE_UP_TO_DATE
+		and state != SemanticMerge.STATE_UP_TO_DATE
 	var undecided := maxi(conflict_keys.size() - decisions.size(), 0)
+	var has_conflicts := not conflict_keys.is_empty()
+	get_ok_button().text = "Accept External Identity" if state == SemanticMerge.STATE_IDENTITY_ONLY else "Apply Merge"
 	get_ok_button().disabled = not ready or undecided > 0
 	prev_button.disabled = conflict_keys.size() <= 1
 	next_button.disabled = conflict_keys.size() <= 1
 	local_button.disabled = cursor < 0
 	external_button.disabled = cursor < 0
-	bulk_local_button.disabled = not ready or conflict_keys.is_empty()
-	bulk_external_button.disabled = not ready or conflict_keys.is_empty()
+	remaining_local_button.disabled = not ready or undecided == 0
+	remaining_external_button.disabled = not ready or undecided == 0
+	bulk_local_button.disabled = not ready or not has_conflicts
+	bulk_external_button.disabled = not ready or not has_conflicts
 	reset_all_button.disabled = decisions.is_empty()
 	recheck_button.disabled = document == null

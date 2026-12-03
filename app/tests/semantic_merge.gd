@@ -1049,5 +1049,125 @@ func _initialize() -> void:
 	var painted24: int = int((composed24.keys() as Array)[0])
 	check(reimport24.package.terrain.source_material_value(Terrain.Layer.COLOR, painted24) == int(composed24[painted24]), "case24: the exported painted sample composes the colour layer over the merged native colour")
 
+	# --- Case 25: a direct committed RGB write after preview is revalidated ----
+	# A committed material write does not advance edit_revision, so the exact
+	# colour arrays are the only proof that the previewed subject is still current.
+	var case25 := open_case(scratch, "merge-stale-colour", brave)
+	if case25.is_empty():
+		quit(1)
+		return
+	var d25: Object = case25["document"]
+	var map25: String = case25["map"]
+	var base_colour25: int = d25.package.terrain.source_material_value(Terrain.Layer.COLOR, colour_i1)
+	var local_colour25: int = (base_colour25 ^ 0x010000) & 0xffffff
+	var external_colour25: int = (base_colour25 ^ 0x020000) & 0xffffff
+	var newer_colour25: int = (base_colour25 ^ 0x030000) & 0xffffff
+	d25.apply_materials(Terrain.Layer.COLOR, {colour_i1: local_colour25})
+	check(mutate_ter(terrain_path(map25), {}, [{"layer": 1, "index": colour_i1, "word": external_colour25}]), "case25: the colour conflict exists at preview time")
+	var plan25 := SemanticMerge.preview(d25)
+	check(int(plan25.get("colourConflictCount", 0)) == 1, "case25: one colour conflict at preview time")
+	var revision25: int = int(d25.edit_revision)
+	d25.apply_materials(Terrain.Layer.COLOR, {colour_i1: newer_colour25})
+	check(int(d25.edit_revision) == revision25, "case25: the direct committed RGB write does not advance the edit generation")
+	var stale25 := SemanticMerge.commit(d25, plan25, {"c:%d" % colour_i1: "external"})
+	check(not bool(stale25.get("ok", false)), "case25: a stale committed colour is refused even at the same revision")
+	check(String(stale25.get("error", "")).to_lower().contains("colour channel changed"), "case25: the refusal names the changed colour channel")
+	check(d25.package.terrain.material_value(Terrain.Layer.COLOR, colour_i1) == newer_colour25, "case25: the refused commit leaves the newer colour intact")
+
+	# --- Case 26: decision keys are strict canonical sample identities ---------
+	var case26 := open_case(scratch, "merge-decision-grammar", brave)
+	if case26.is_empty():
+		quit(1)
+		return
+	var d26: Object = case26["document"]
+	var map26: String = case26["map"]
+	var dims26: Vector2i = d26.package.terrain.dimensions
+	var field26: PackedFloat32Array = d26.package.terrain.heights.duplicate()
+	var base_colour26: int = d26.package.terrain.source_material_value(Terrain.Layer.COLOR, colour_i1)
+	d26.set_height(a, field26[a] + 5.0)
+	d26.apply_materials(Terrain.Layer.COLOR, {colour_i1: (base_colour26 ^ 0x010000) & 0xffffff})
+	check(mutate_ter(terrain_path(map26), {a: field26[a] + 7.0}, [{"layer": 1, "index": colour_i1, "word": (base_colour26 ^ 0x020000) & 0xffffff}]), "case26: one height and one colour conflict exist")
+	var plan26 := SemanticMerge.preview(d26)
+	check(int(plan26.get("conflictCount", 0)) == 1 and int(plan26.get("colourConflictCount", 0)) == 1, "case26: the fixture has one conflict per category")
+	var revision26: int = int(d26.edit_revision)
+	var field_before26: PackedFloat32Array = d26.package.terrain.heights.duplicate()
+	var colours_before26: Dictionary = d26.package.terrain.color_edits.duplicate()
+	var valid_height26 := str(a)
+	var valid_colour26 := "c:%d" % colour_i1
+	for bad_key: String in ["%dabc" % a, "+%d" % a, " %d" % a, "%d.0" % a, "0%d" % a, "0x%x" % a, "-1", "", "c:", "c:abc", "c:-1", "c:0%d" % colour_i1, "C:%d" % colour_i1]:
+		var refused26 := SemanticMerge.commit(d26, plan26, {bad_key: "local", valid_height26: "local", valid_colour26: "local"})
+		check(not bool(refused26.get("ok", false)), "case26: decision key '%s' is refused" % bad_key)
+	var float_key26 := SemanticMerge.commit(d26, plan26, {float(a): "local", valid_height26: "local", valid_colour26: "local"})
+	check(not bool(float_key26.get("ok", false)) and String(float_key26.get("error", "")).contains("unsupported type"), "case26: a float key is refused as an unsupported type")
+	var bool_key26 := SemanticMerge.commit(d26, plan26, {true: "local", valid_height26: "local", valid_colour26: "local"})
+	check(not bool(bool_key26.get("ok", false)), "case26: a boolean key is refused")
+	var negative26 := SemanticMerge.commit(d26, plan26, {-1: "local", valid_height26: "local", valid_colour26: "local"})
+	check(not bool(negative26.get("ok", false)) and String(negative26.get("error", "")).contains("outside the terrain grid"), "case26: a negative index is refused")
+	var out_of_range26 := SemanticMerge.commit(d26, plan26, {int(dims26.x * dims26.y): "local", valid_height26: "local", valid_colour26: "local"})
+	check(not bool(out_of_range26.get("ok", false)), "case26: an out-of-range sample is refused")
+	var duplicate26 := SemanticMerge.commit(d26, plan26, {a: "local", str(a): "external", valid_colour26: "local"})
+	check(not bool(duplicate26.get("ok", false)) and String(duplicate26.get("error", "")).contains("more than once"), "case26: contradictory integer/string aliases are refused")
+	var wrong_category26 := SemanticMerge.commit(d26, plan26, {colour_i1: "external", valid_height26: "local", valid_colour26: "local"})
+	check(not bool(wrong_category26.get("ok", false)) and String(wrong_category26.get("error", "")).contains("not a height conflict"), "case26: a height key cannot decide a colour conflict")
+	var wrong_side26 := SemanticMerge.commit(d26, plan26, {valid_height26: "mine", valid_colour26: "local"})
+	check(not bool(wrong_side26.get("ok", false)) and String(wrong_side26.get("error", "")).contains("local or external"), "case26: an unknown decision side is refused")
+	check(int(d26.edit_revision) == revision26, "case26: every rejected grammar leaves the edit generation unchanged")
+	check(d26.package.terrain.heights == field_before26, "case26: every rejected grammar leaves the height field unchanged")
+	check(d26.package.terrain.color_edits == colours_before26, "case26: every rejected grammar leaves the colour field unchanged")
+	var alias26 := SemanticMerge.commit(d26, plan26, {valid_height26: "local", valid_colour26: "external"})
+	check(bool(alias26.get("ok", false)), "case26: the canonical decimal string alias is accepted: " + String(alias26.get("error", "")))
+	check(d26.package.terrain.heights[a] == f32(field26[a] + 5.0), "case26: the string-alias height decision applies")
+	check(d26.package.terrain.material_value(Terrain.Layer.COLOR, colour_i1) == ((base_colour26 ^ 0x020000) & 0xffffff), "case26: the colour decision applies")
+
+	# --- Case 27: an equivalent external representation is identity-only -------
+	# The external file expands one block's uniform colour into full 256-sample
+	# storage without changing a single decoded value. That is a real file change,
+	# but never a silent adoption: it needs an explicit identity-only acceptance.
+	var case27 := open_case(scratch, "merge-identity-only", brave)
+	if case27.is_empty():
+		quit(1)
+		return
+	var d27: Object = case27["document"]
+	var map27: String = case27["map"]
+	var field27: PackedFloat32Array = d27.package.terrain.heights.duplicate()
+	var identity_before27 := String(d27.package.files[d27.package.terrain_name])
+	d27.set_height(a, field27[a] + 2.0)
+	check(mutate_ter(terrain_path(map27), {}, [], {"0:1": true}), "case27: the external TER expands one block into a value-identical encoding")
+	var identity_external27 := String(FileAccess.get_sha256(terrain_path(map27)))
+	check(identity_external27 != identity_before27, "case27: the external native file identity differs")
+	var plan27 := SemanticMerge.preview(d27)
+	check(bool(plan27.get("ok", false)), "case27: the equivalent representation previews: " + String(plan27.get("error", "")))
+	check(String(plan27.get("state", "")) == SemanticMerge.STATE_IDENTITY_ONLY, "case27: the plan is IDENTITY_ONLY, not UP_TO_DATE")
+	check(bool(plan27.get("identityOnly", false)), "case27: the identity-only fact is explicit")
+	check(int(plan27.get("externalOnly", 0)) == 0 and int(plan27.get("colourExternalOnly", 0)) == 0, "case27: no decoded height or colour value changed")
+	check(int(plan27.get("localOnly", 0)) == 1, "case27: the independent local edit is still part of the plan")
+	check(not d27.package.check_sources(), "case27: the external identity is unresolved before acceptance")
+	var silent27 := SemanticMerge.commit(d27, plan27)
+	check(not bool(silent27.get("ok", false)) and String(silent27.get("error", "")).contains("confirm"), "case27: the identity is never adopted without an explicit acknowledgement")
+	var accepted27 := SemanticMerge.commit(d27, plan27, {}, true)
+	check(bool(accepted27.get("ok", false)), "case27: an explicit identity-only acceptance commits: " + String(accepted27.get("error", "")))
+	check(bool(accepted27.get("identityOnly", false)), "case27: the commit reports the identity-only state")
+	check(d27.package.check_sources(), "case27: the accepted document matches the exact external identity")
+	check(String(d27.package.files[d27.package.terrain_name]) == identity_external27, "case27: the external member identity is adopted exactly")
+	check(d27.package.terrain.heights[a] == f32(field27[a] + 2.0), "case27: the local edit survives the identity-only adoption")
+	check(d27.edits.has(a), "case27: the local edit stays recorded over the new base")
+	d27.undo()
+	check(not d27.package.check_sources(), "case27: undo restores the previous identity and re-arms the difference")
+	check(d27.package.terrain.heights[a] == f32(field27[a] + 2.0), "case27: undo keeps the local edit over the restored base")
+	d27.redo()
+	check(d27.package.check_sources(), "case27: redo restores the accepted external identity")
+	var writer27 := Snapshots.new()
+	var project27 := scratch.path_join("merge-identity-" + writer27.nonce().left(8) + ".bzmag")
+	check(writer27.save_project(d27, project27), "case27: the identity-only document saves as a project: " + writer27.error)
+	var reopened27 := Document.new()
+	check(reopened27.open(project27), "case27: the project reopens: " + reopened27.error)
+	check(reopened27.package.terrain.heights[a] == f32(field27[a] + 2.0), "case27: the identity-only save/reopen keeps the local edit")
+	check(reopened27.package.check_sources(), "case27: the reopened project matches the external identity")
+	var export27 := scratch.path_join("merge-identity-export-" + writer27.nonce().left(8))
+	check(writer27.export_native(d27, export27), "case27: the identity-only document exports natively: " + writer27.error)
+	var reimport27 := Document.new()
+	check(reimport27.open(export27.path_join(String(case27["stem"]) + ".bzn")), "case27: the native export re-imports: " + reimport27.error)
+	check(reimport27.package.terrain.heights[a] == f32(field27[a] + 2.0), "case27: the native re-import keeps the local edit")
+
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

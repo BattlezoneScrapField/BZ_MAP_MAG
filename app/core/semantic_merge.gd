@@ -25,6 +25,10 @@ const Document := preload("res://core/map_document.gd")
 
 const STATE_UNSUPPORTED := "UNSUPPORTED"
 const STATE_UP_TO_DATE := "UP_TO_DATE"
+## The decoded height, colour and protected material values are all equivalent
+## but the external native bytes differ (a uniform block expanded into its full
+## representation, for example). Applying is a safe identity-only adoption.
+const STATE_IDENTITY_ONLY := "IDENTITY_ONLY"
 const STATE_READY := "READY"
 const STATE_CONFLICT := "CONFLICT"
 
@@ -33,6 +37,7 @@ static func _fresh_plan() -> Dictionary:
 	return {
 		"ok": false,
 		"state": STATE_UNSUPPORTED,
+		"identityOnly": false,
 		"error": "",
 		"samples": 0,
 		"unchanged": 0,
@@ -259,7 +264,7 @@ static func preview(document: Object) -> Dictionary:
 	for block in block_count:
 		var changed_layer := _changed_material_layer(base_terrain, external_terrain, block)
 		if not changed_layer.is_empty():
-			return _unsupported(plan, "External terrain changed %s (block %d); only the .TER height layer is inside the supported merge scope." % [changed_layer, block])
+			return _unsupported(plan, "External terrain changed %s (block %d); only the .TER height and colour layers are inside the supported merge scope." % [changed_layer, block])
 	var baseline_heights: PackedFloat32Array = document.base_heights
 	if baseline_heights.size() != sample_count:
 		return _unsupported(plan, "The documented native baseline and the open terrain disagree on the sample count.")
@@ -375,7 +380,13 @@ static func preview(document: Object) -> Dictionary:
 	elif external_only == 0 and converged == 0 and colour_external_only == 0 and colour_converged == 0:
 		# Local-only work is already its own merged result: there is no external
 		# version to accept. The same holds for a completely unchanged package.
-		plan["state"] = STATE_UP_TO_DATE
+		# A changed file identity with equal decoded values is a distinct,
+		# explicitly acceptable fact, never a silent adoption.
+		if String(plan["externalIdentity"]) != String(plan["baselineIdentity"]):
+			plan["identityOnly"] = true
+			plan["state"] = STATE_IDENTITY_ONLY
+		else:
+			plan["state"] = STATE_UP_TO_DATE
 	else:
 		plan["state"] = STATE_READY
 	return plan
@@ -388,19 +399,73 @@ static func _failure(result: Dictionary, message: String) -> Dictionary:
 	return result
 
 
+## Strict canonical decision identity. A height decision is a non-negative sample
+## index; its canonical decimal string is accepted only as an exact alias. A
+## colour decision must be exactly "c:<index>". Coerced forms ("12abc", "007",
+## "+3", "C:4", floats, booleans, negative or out-of-range values) are refused so
+## an ambiguous key can never authorize a different sample.
+static func _decision_identity(raw: Variant, sample_count: int) -> Dictionary:
+	if raw is int:
+		var value := int(raw)
+		if value < 0 or value >= sample_count:
+			return {"ok": false, "error": "Merge decision sample %d is outside the terrain grid." % value}
+		return {"ok": true, "kind": "height", "index": value, "key": value}
+	if raw is String:
+		var text := String(raw)
+		if text.begins_with("c:"):
+			var colour_index := _canonical_sample(text.substr(2), sample_count)
+			if colour_index < 0:
+				return {"ok": false, "error": "Merge decision colour identity '%s' is not a canonical c:<index> sample." % text}
+			return {"ok": true, "kind": "colour", "index": colour_index, "key": "c:%d" % colour_index}
+		var height_index := _canonical_sample(text, sample_count)
+		if height_index < 0:
+			return {"ok": false, "error": "Merge decision key '%s' is not a canonical sample index." % text}
+		return {"ok": true, "kind": "height", "index": height_index, "key": height_index}
+	return {"ok": false, "error": "Merge decision key has an unsupported type (%d)." % typeof(raw)}
+
+
+## Canonical digits only: no sign, whitespace, padding, radix or suffix, and the
+## value must address an existing sample.
+static func _canonical_sample(text: String, sample_count: int) -> int:
+	if text.is_empty() or text.length() > 10:
+		return -1
+	if text.length() > 1 and text.begins_with("0"):
+		return -1
+	for offset in text.length():
+		var code := text.unicode_at(offset)
+		if code < 48 or code > 57:
+			return -1
+	var value := text.to_int()
+	if value < 0 or value >= sample_count:
+		return -1
+	return value
+
+
+static func _canonical_text(key: Variant) -> String:
+	if key is String:
+		return "'%s'" % String(key)
+	return str(int(key))
+
+
+
 ## Applies a previously previewed merge as one undoable document transaction.
-## Every conflict must carry an explicit "local" or "external" decision. The
-## commit revalidates baseline identity, local edit generation and the external
+## Every conflict must carry an explicit "local" or "external" decision. An
+## identity-only plan (equal decoded values, different native bytes) requires the
+## explicit `accept_identity` acknowledgement. The commit revalidates baseline
+## identity, local edit generation, both exact merged fields and the external
 ## subject; a stale preview or a failed precondition leaves the document intact.
-static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {}) -> Dictionary:
-	var result := {"ok": false, "error": "", "applied": false, "state": "", "counts": {}}
+static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {}, accept_identity: bool = false) -> Dictionary:
+	var result := {"ok": false, "error": "", "applied": false, "state": "", "identityOnly": false, "counts": {}}
 	if document == null or plan.is_empty():
 		return _failure(result, "Preview the merge before applying it.")
 	var fresh := preview(document)
 	if not bool(fresh.get("ok", false)):
 		return _failure(result, String(fresh.get("error", "The external package cannot be merged.")))
-	if String(fresh.get("state", "")) == STATE_UP_TO_DATE:
+	var fresh_state := String(fresh.get("state", ""))
+	if fresh_state == STATE_UP_TO_DATE:
 		return _failure(result, "The external package has no terrain or colour change to merge.")
+	if fresh_state == STATE_IDENTITY_ONLY and not accept_identity:
+		return _failure(result, "The external package changed only its native file representation; confirm accepting the external identity explicitly.")
 	if int(fresh.get("documentId", -1)) != int(plan.get("documentId", -2)):
 		return _failure(result, "The merge preview belongs to another open document; preview the merge again in this document.")
 	if String(fresh.get("baselineIdentity", "")) != String(plan.get("baselineIdentity", "")) \
@@ -413,6 +478,12 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 		return _failure(result, "The local height field changed after the merge preview; preview the merge again.")
 	if (fresh.get("baselineHeights", PackedFloat32Array()) as PackedFloat32Array) != (plan.get("baselineHeights", PackedFloat32Array()) as PackedFloat32Array):
 		return _failure(result, "The documented baseline changed after the merge preview; preview the merge again.")
+	# The colour channel needs the same exact revalidation as the height field:
+	# a direct committed RGB write does not necessarily advance edit_revision.
+	if (fresh.get("baselineColors", PackedInt32Array()) as PackedInt32Array) != (plan.get("baselineColors", PackedInt32Array()) as PackedInt32Array):
+		return _failure(result, "The documented baseline colour channel changed after the merge preview; preview the merge again.")
+	if (fresh.get("localColors", PackedInt32Array()) as PackedInt32Array) != (plan.get("localColors", PackedInt32Array()) as PackedInt32Array):
+		return _failure(result, "The committed colour channel changed after the merge preview; preview the merge again.")
 	var conflicts: Array = fresh.get("conflicts", [])
 	var conflict_set := {}
 	for index: int in conflicts:
@@ -421,27 +492,30 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 	var colour_conflict_set := {}
 	for index: int in colour_conflicts:
 		colour_conflict_set[index] = true
+	var sample_count := int(fresh.get("samples", 0))
+	var normalized := {}
 	for raw_key in decisions:
+		var identity := _decision_identity(raw_key, sample_count)
+		if not bool(identity.get("ok", false)):
+			return _failure(result, String(identity.get("error", "Invalid merge decision.")))
+		var canonical: Variant = identity["key"]
+		if normalized.has(canonical):
+			return _failure(result, "Merge decision %s is supplied more than once; use one canonical identity." % _canonical_text(canonical))
 		var decision := String(decisions[raw_key])
 		if decision != "local" and decision != "external":
 			return _failure(result, "A merge decision must be local or external.")
-		if raw_key is String and String(raw_key).begins_with("c:"):
-			var colour_index := int(String(raw_key).substr(2))
-			if not colour_conflict_set.has(colour_index):
-				return _failure(result, "A colour decision was supplied for sample %d, which is not in conflict." % colour_index)
-		else:
-			var key := int(raw_key)
-			if not conflict_set.has(key):
-				return _failure(result, "A decision was supplied for sample %d, which is not in conflict." % key)
+		var decision_index := int(identity["index"])
+		if String(identity["kind"]) == "height":
+			if not conflict_set.has(decision_index):
+				return _failure(result, "A decision was supplied for sample %d, which is not a height conflict." % decision_index)
+		elif not colour_conflict_set.has(decision_index):
+			return _failure(result, "A colour decision was supplied for sample %d, which is not in conflict." % decision_index)
+		normalized[canonical] = decision
 	var merged: PackedFloat32Array = fresh.get("merged", PackedFloat32Array())
 	var local_heights: PackedFloat32Array = fresh.get("localHeights", PackedFloat32Array())
 	var external_heights: PackedFloat32Array = fresh.get("externalHeights", PackedFloat32Array())
 	for index: int in conflicts:
-		var decision := ""
-		if decisions.has(index):
-			decision = String(decisions[index])
-		elif decisions.has(str(index)):
-			decision = String(decisions[str(index)])
+		var decision := String(normalized.get(index, ""))
 		if decision != "local" and decision != "external":
 			return _failure(result, "Sample %d still needs a local or external decision." % index)
 		merged[index] = local_heights[index] if decision == "local" else external_heights[index]
@@ -449,8 +523,7 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 	var external_colors: PackedInt32Array = fresh.get("externalColors", PackedInt32Array())
 	var merged_colors: PackedInt32Array = fresh.get("mergedColors", PackedInt32Array())
 	for index: int in colour_conflicts:
-		var colour_key := "c:%d" % index
-		var colour_decision := String(decisions.get(colour_key, ""))
+		var colour_decision := String(normalized.get("c:%d" % index, ""))
 		if colour_decision != "local" and colour_decision != "external":
 			return _failure(result, "Colour sample %d still needs a local or external decision." % index)
 		merged_colors[index] = local_colors[index] if colour_decision == "local" else external_colors[index]
@@ -502,7 +575,8 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 	document.apply_merge_state(change["merge_state"], "after")
 	result["ok"] = true
 	result["applied"] = true
-	result["state"] = String(fresh.get("state", ""))
+	result["state"] = fresh_state
+	result["identityOnly"] = fresh_state == STATE_IDENTITY_ONLY
 	result["documentId"] = int(document.document_id)
 	result["counts"] = {
 		"unchanged": int(fresh.get("unchanged", 0)),
