@@ -3177,3 +3177,34 @@ report `gitDirty=false`, `profileComplete=true`. `semantic-merge` PASS 109.8 s,
 847.2 s of summed stage time. The subsequent test-only save/reopen addition is
 covered by the focused oracle above; the production code is unchanged from the
 committed subject, but no FAST claim is made for the later test-only revision.
+
+### FAST on the final RGB tree
+
+Run `bzmag-accept-e431f869202d4f44ade149c577f33fee` on clean HEAD `f073477`:
+`VERDICT=PASS_PARTIAL EXIT=0 PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`,
+master log SHA-256
+`9BAB4799B38F165BF7D2554BF9D9539BA7D0609F95D9EFC2042B9714B833CE13`,
+report `gitDirty=false`, `profileComplete=true`. `semantic-merge` 93.1 s,
+`merge-ui` 59.7 s, `draft-safety` 191.1 s, `playtest-assets` 263.5 s;
+922.4 s of summed stage time.
+
+An earlier FAST on the same tree
+(`bzmag-accept-5be905555d2e492797f7cc5138d09ea1`) returned `NOT_READY`
+only because `playtest-assets` hit its 480 s cap under host load
+(`[TIMEOUT] playtest-assets exit=124 dur=480.3s`); the same oracle PASSed
+standalone immediately afterwards and in the clean rerun above. The TIMEOUT is
+reported, not inherited as a PASS and no timeout was raised for it.
+
+### Live state vs the 21:40 audit archive
+
+The audit snapshot `_BZ_MAP_MAG_02.12.26-T21-40-18.zip` predates the persisted
+commits of this session. Live state: HEAD `f073477`, clean tree, five feature
+commits (`9e80d33`, `b99721b`, `9416653`, `3bce155`, docs) and the evidence
+ledger in `docs/NIGHT_SHIFT_8_LEDGER.md`. `saipen validate --json` on this
+tree returns `VALID` / `CURRENT_PASS` with the documented two history-retention
+warnings (the accepted `accept-584504204b82` boundary), receipt
+`receipt-788c386eea04`, `source_head f073477…`. The AUDAPACK manifests report
+`PROTOCOL_INCOMPLETE` / `authoritative_state=false` / missing `LOG-002.md`
+because the sealed segment is genuinely absent and the accepted history is
+`PARTIAL_ACCEPTED` with `history_complete=false`; that is the truthful state,
+not a new defect, and nothing was forged or restored to make an archive green.

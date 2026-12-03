@@ -667,3 +667,24 @@ real desktop witness remain open. The 100,000-conflict measurement is on the
 | A14-perf | The added channel must not regress the large-map merge path | VERIFIED (measured) | Block-fill sampling replaced per-sample accessors: 1024² preview ~1.0-1.1 s and commit ~1.2-1.7 s at 100-100,000 conflicts (log `5FE90524…`); the first per-sample version measured ~7.1 s and was not kept. Single observations on this host. |
 | A15 | Material-tuple merge (tiles, rotation, blending weights, drawn flags) | DEFERRED | Unknown or coupled material lanes remain protected by `_changed_material_layer()` and the merge refuses any external difference in them. No claim is made. |
 | A14-scope | Per-component versus per-sample colour conflict granularity | BOUNDED | Conflicts are per RGB sample; an independent per-component edit is not modelled. This is recorded in the merge UI scope and is not claimed as component-level merge. |
+
+## T-94 continuation — SAIHANDOFF-67 live-state reconciliation (2026-12-03)
+
+The 21:40 audit archive is a snapshot taken before this session's commits; it
+does not describe the live tree. Live HEAD `f073477`, clean tree, SAIPEN
+`VALID`/`CURRENT_PASS` (`receipt-788c386eea04`). The archive's
+`PROTOCOL_INCOMPLETE` is the accepted-history state (`PARTIAL_ACCEPTED`,
+`history_complete=false`, missing sealed `LOG-002.md`), not stale success.
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| A1 | Protect every non-height/non-colour TER channel | VERIFIED | Earlier section: layers 2-5, 6 and 7 are semantically compared and refused on change; RED 32 failures against the old core; `semantic_merge.gd` 284 PASS. |
+| A2 | Near-linear conflict processing | VERIFIED | Indexed dialog + set-based commit; 100/1,000/10,000/100,000 conflicts on real 1024² packages: preview ~1.0-1.1 s, bulk 0-44 ms, per-decision cost near-linear. |
+| A3 | Bulk resolution and unresolved navigation | PARTIAL | Keep All Local, Take All External, Reset All and unresolved-only navigation work in the production dialog. Spatial region selection and the Top View heatmap are NOT implemented. |
+| A4 | Transaction identity, bounds, lifecycle, memory | VERIFIED | `documentId` binding, VRV/production height bound, project/autosave/recovery/reopen/repeated-merge/Undo/Redo/export witnesses, plan release on close and map switch. |
+| A5 | Expand semantic merge scope | PARTIAL | Native RGB merge is implemented and shipped; material-tuple, object/path and environment merge remain open. |
+| B | Production performance | NOT RUN this pass | FAST on the final tree is 922.4 s summed (draft-safety 191.1 s, playtest-assets 263.5 s); no optimization was claimed. A same-tree FAST under load produced one playtest-assets TIMEOUT, re-run clean and green. |
+| C1 | Scaled orientation UI | VERIFIED | Earlier section: decomposed readout/comparison, position-only basis preservation, idempotent Apply, extreme-scale witness. |
+| C2/C3 | Additional serializers / environment authoring | DEFERRED | No new native class or environment control was implemented this pass. |
+| D | Recovery concurrency/storage/validation/interruption | DEFERRED | Previous findings remain actionable; no new witness this pass. |
+| FAST | FAST on the final tree | VERIFIED (partial profile) | Run `bzmag-accept-e431f869202d4f44ade149c577f33fee`, HEAD `f073477`: `PASS_PARTIAL`, 16 PASS / 0 FAIL / 0 TIMEOUT / 0 BLOCKED, master log `9BAB4799…`, `gitDirty=false`. |
