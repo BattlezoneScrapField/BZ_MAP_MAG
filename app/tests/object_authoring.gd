@@ -395,6 +395,28 @@ func run() -> void:
 			"the %s refusal creates no history" % form_name)
 	editor.document.set_object_transform(scale_view, scale_origin)
 
+	# Numerical safety: finite components can overflow the derived column length,
+	# so decomposition validates its own derived scale, determinant and normalized
+	# rotation before treating a basis as an editable orientation.
+	var huge_axis := Vector3(1e20, 0.0, 0.0)
+	check(is_finite(huge_axis.x) and not is_finite(huge_axis.length()), "the huge-axis fixture is finite but its length overflows")
+	var huge_components := Basis(Vector3(1e20, 0.0, 0.0), Vector3(0.0, 1e20, 0.0), Vector3(0.0, 0.0, 1e20))
+	check(huge_components.is_finite(), "the huge basis fixture itself is finite")
+	var huge_parts := ObjectOrientation.decompose(huge_components)
+	check(not bool(huge_parts.get("ok", false)), "an overflowing derived scale is refused")
+	check(String(huge_parts.get("error", "")).contains("scale"), "the overflow refusal names the derived scale: %s" % String(huge_parts.get("error", "")))
+	var huge_local := ObjectOrientation.compose_local(huge_components, huge_axis, 0.5)
+	check(not bool(huge_local.get("ok", false)), "a local rotation with an overflowing axis is refused")
+	editor.document.set_object_transform(scale_view, Transform3D(huge_components, scale_origin.origin))
+	check(editor.document.object_transform(scale_view).basis == huge_components, "the fixture places the finite huge basis")
+	var huge_undo: int = editor.document.undo_stack.size()
+	check(not editor.document.set_object_rotation(scale_view, 10.0, 20.0, 30.0), "orientation editing refuses the overflowing derived scale")
+	check(String(editor.document.error).contains("scale"), "the editor refusal names the derived scale: %s" % editor.document.error)
+	check(editor.document.object_transform(scale_view).basis == huge_components, "the overflowing refusal leaves the basis untouched")
+	check(editor.document.undo_stack.size() == huge_undo, "the overflowing refusal creates no history")
+	check(not editor.document.object_orientation_problem(scale_view).is_empty(), "the panel reports the overflowing basis as unsupported")
+	editor.document.set_object_transform(scale_view, scale_origin)
+
 	# Combined Apply is one logical undo transaction; a refused orientation
 	# cannot leave a moved object behind.
 	editor.object_attributes.refresh(editor.document, scale_view)

@@ -24,18 +24,31 @@ static func _fail(message: String) -> Dictionary:
 static func decompose(basis: Basis) -> Dictionary:
 	if not basis.is_finite():
 		return _fail("The object basis is not finite and cannot be reoriented.")
+	# Finite input components can still overflow the derived column lengths
+	# (`1e20 * 1e20` overflows a single-precision length), so every derived
+	# quantity is validated before it is treated as an orientation.
 	var scales := Vector3(basis.x.length(), basis.y.length(), basis.z.length())
+	if not scales.is_finite():
+		return _fail("The object basis scale overflows the supported range and cannot be reoriented safely.")
 	if scales.x < MIN_SCALE or scales.y < MIN_SCALE or scales.z < MIN_SCALE:
 		return _fail("The object basis is nearly singular and cannot be reoriented safely.")
 	var rotation := Basis(basis.x / scales.x, basis.y / scales.y, basis.z / scales.z)
+	if not rotation.is_finite():
+		return _fail("The object basis cannot be normalized to a finite rotation.")
 	var dot_xy := absf(rotation.x.dot(rotation.y))
 	var dot_xz := absf(rotation.x.dot(rotation.z))
 	var dot_yz := absf(rotation.y.dot(rotation.z))
 	if maxf(dot_xy, maxf(dot_xz, dot_yz)) > ORTHO_EPSILON:
 		return _fail("The object basis is sheared and cannot be reoriented safely.")
-	if rotation.determinant() < -DET_EPSILON:
+	var determinant := rotation.determinant()
+	if not is_finite(determinant) or absf(determinant) < DET_EPSILON:
+		return _fail("The object basis is degenerate and cannot be reoriented safely.")
+	if determinant < 0.0:
 		return _fail("The object basis is mirrored and cannot be reoriented safely.")
-	return {"ok": true, "error": "", "rotation": rotation.orthonormalized(), "scales": scales, "basis": basis}
+	var normalized := rotation.orthonormalized()
+	if not normalized.is_finite():
+		return _fail("The object basis cannot be normalized to a finite rotation.")
+	return {"ok": true, "error": "", "rotation": normalized, "scales": scales, "basis": basis}
 
 
 ## Empty when orientation editing is safe for this basis; otherwise the exact
@@ -89,12 +102,18 @@ static func compose_absolute(basis: Basis, pitch_deg: float, yaw_deg: float, rol
 ## Rotation about a local axis (X pitch, Y yaw, Z roll) applied to the
 ## orientation part; the scale columns survive. The axis is normalized.
 static func compose_local(basis: Basis, axis: Vector3, radians: float) -> Dictionary:
-	if not axis.is_finite() or axis.length_squared() <= 1e-12 or not is_finite(radians):
+	if not axis.is_finite() or not is_finite(radians):
+		return _fail("Choose a finite local axis and a finite rotation.")
+	var length_squared := axis.length_squared()
+	if not is_finite(length_squared) or length_squared <= 1e-12:
+		return _fail("Choose a finite local axis and a finite rotation.")
+	var direction := axis.normalized()
+	if not direction.is_finite() or absf(direction.length() - 1.0) > 0.01:
 		return _fail("Choose a finite local axis and a finite rotation.")
 	var parts := decompose(basis)
 	if not bool(parts.get("ok", false)):
 		return parts
-	var target := (parts["rotation"] as Basis) * Basis(axis.normalized(), radians)
+	var target := (parts["rotation"] as Basis) * Basis(direction, radians)
 	var result := _scaled(target, parts["scales"])
 	if not result.is_finite():
 		return _fail("The requested orientation is not finite.")
