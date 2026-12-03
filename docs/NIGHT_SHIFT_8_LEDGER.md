@@ -798,3 +798,15 @@ The overflow fixture relies on single-precision `Vector3` lengths as shipped.
 | FAST | The combined A1-A5, spatial-region and orientation tree passes the canonical FAST profile | VERIFIED (partial profile) | Run `bzmag-accept-0a0f99accdd4408ba4314338dbc92ecc` on clean HEAD `89c6469`: `VERDICT=PASS_PARTIAL EXIT=0 PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, master log `D20EDC71…`, `Dirty=False`. FAST stages: `draft-safety` 136.1 s, `playtest-assets` 287.3 s, `semantic-merge` 123.4 s, `merge-ui` 95.2 s, `t81-open-cancel` 62.4 s, `run-hygiene` 32.7 s, `conflict-recovery` 27.5 s; 838.0 s summed. The 16 skips are out-of-profile rows, not required FAST stages. |
 | Release | Clean artifact and canonical synthetic RELEASE for these bytes | NOT RUN | The artifact was not rebuilt; the production bytes changed after `ba12bfa`, so FAST is not a release claim. |
 | Native | Real BZCC runtime | NOT REQUESTED | Both GAME rows remain reason-coded opt-in skips; no game was launched. |
+
+## T-94 continuation — scaling threshold and bounded FAST regression (2026-12-03)
+
+Subject: test-only change on `5870b2c`; production bytes are identical to the
+FAST-tested `89c6469` tree.
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| B4 | The scaling oracle must not mistake quadratic growth for linear | VERIFIED | The misleading 25x threshold/100x comment is replaced by 3x + 5 µs; per-decision 45.150 µs at 10,000 -> 40.797 µs at 100,000. `merge_scaling.gd` 30 PASS / `FAILURES: 0` (log `33167D20…`). |
+| B4-pipeline | An appropriately bounded regression must run in the normal pipeline | VERIFIED | `merge_ui.gd` (a FAST stage) builds 10,000 conflicts, decides all through the real dialog with viewport focus, and caps the loop at 20 s; measured 4,170 ms versus the fault-injected scanning implementation's 31,071 ms. 118 PASS / `FAILURES: 0` (log `44BADF82…`). No new stage or inventory row. |
+| FAST | Re-run the profile for this test-only change | NOT RUN | Production bytes are unchanged and already covered by the FAST run above; the new case was executed standalone through the production editor. |
+| Release | Clean artifact and canonical synthetic RELEASE | NOT RUN | Test-only change; no release claim. |

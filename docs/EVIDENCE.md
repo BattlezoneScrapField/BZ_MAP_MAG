@@ -3411,3 +3411,31 @@ PERFORMANCE rows, not required FAST stages. FAST stages: `draft-safety` 136.1 s,
 `t81-open-cancel` 62.4 s, `run-hygiene` 32.7 s, `conflict-recovery` 27.5 s;
 838.0 s of summed stage time. This is a partial profile, not a release claim;
 the artifact was not rebuilt and the production bytes changed after `ba12bfa`.
+
+### Scaling threshold correction and bounded FAST regression (2026-12-03)
+
+Subject: test-only change on HEAD `5870b2c`; production bytes are identical to
+the FAST-tested `89c6469` tree.
+
+- **Threshold semantics corrected.** An aggregate quadratic algorithm makes the
+  *per-decision* cost grow about 10x per 10x conflict increase, not 100x. The
+  standalone oracle's comment said 100x and allowed a 25x slope, which could not
+  distinguish linear from quadratic. The check is now 3x plus a 5 µs timer-noise
+  allowance. Final run `merge_scaling.gd`: 30 PASS / `FAILURES: 0`, per-decision
+  45.150 µs at 10,000 conflicts -> 40.797 µs at 100,000; preview
+  1,118/1,096/1,075/1,259 ms, individual 4/35/451/4,079 ms, reset
+  0/1/14/157 ms, bulk 0/1/21/189 ms, commit 1,329/1,440/1,280/1,962 ms (log
+  SHA-256 `33167D2063B3523A178FDB2112B912EFE98CBFB04FD529A3068D7A9205C20A93`).
+- **Bounded regression in the normal FAST profile.** `merge_ui.gd` now builds a
+  10,000-conflict map, decides every conflict through the real editor dialog
+  (including one viewport focus per decision), asserts the decisions complete
+  and enable Apply, and caps the measured loop at 20 s. The current path took
+  4,170 ms; the fault-injected scanning implementation measured 31,071 ms
+  standalone for the same conflict count, so the bound fails that regression by
+  a wide margin. No acceptance stage or inventory row was added. The stage
+  reports 118 PASS / `FAILURES: 0` (log SHA-256
+  `44BADF827FFD30339235C884C84C347A719A7A4D82CFE5E88FB030AD54EDCCFB`).
+- **Boundary.** FAST was not re-run for this test-only change; the earlier FAST
+  claim covers the identical production bytes, and the new case is proven by the
+  standalone production-dialog run above. Host timing bounds remain regression
+  guards, not performance claims.
