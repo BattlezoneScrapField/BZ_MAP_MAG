@@ -3229,3 +3229,79 @@ Battlezone process was launched (`nativeVerification.status=NOT_REQUESTED`).
 Stage totals: FAST 622.1 s, INTEGRATION 137.8 s, PERFORMANCE 56.6 s, GUI
 187.9 s; 1,004.4 s of stage time. `semantic-merge` 73.1 s, `merge-ui` 48.2 s,
 `draft-safety` 136.1 s, `playtest-assets` 207.7 s.
+
+### Merge decision integrity and identity-only acceptance (2026-12-03)
+
+Subject: working tree on HEAD `5ad81f3`, changed by this pass. These are the
+four concrete findings in SAIHANDOFF-68 §4 plus the scope-wording correction;
+nothing else in the merge was rewritten. Not a RELEASE claim: the production
+bytes changed, so the `ba12bfa` artifact no longer covers the tree.
+
+- **A1 — stale committed RGB is revalidated.** The commit now compares the exact
+  `baselineColors` and `localColors` arrays in addition to the height arrays and
+  `edit_revision`. A committed `apply_materials()` write does not advance the
+  edit generation, so those arrays are the only current-state proof. RED: with
+  the colour comparisons fault-injected out, the core oracle reported 22
+  failures across cases 25-27 before the fault-injected subject aborted its
+  final reopen (log `V:/_TEMP_/bzmag-merge-focus/sm-red.log`, SHA-256
+  `19A0BE962D107954803D00DEA293BFD03FBD357EBF324C560B7CA34AC2BAF619`). GREEN:
+  `semantic_merge.gd` 343 PASS / `FAILURES: 0` (log SHA-256
+  `7ECE646A59CA1B13CEE997E6CDD08C71DAFFC4BE2E7E478E79F645CBD0AD6988`).
+  Case 25 previews a colour conflict, rewrites the same committed colour sample
+  without a revision change, and proves the commit refuses with "the committed
+  colour channel changed" while leaving the newer colour intact.
+- **A4 — strict canonical decision identity.** Height decisions accept a
+  non-negative integer or its exact canonical decimal string; colour decisions
+  are exactly `c:<index>`. Sign, whitespace, padding, radix, suffixes, floats,
+  booleans, negatives, out-of-range samples, wrong categories, unknown sides and
+  duplicate integer/string aliases are refused before mutation (case 26). The
+  same case proves every refusal leaves the height field, colour field and edit
+  generation untouched, and that one canonical string alias still commits. The
+  RED run accepted the coerced `1025abc`, float, negative and alias keys because
+  the pre-fix commit used `int(raw_key)`.
+- **A3 — Resolve Remaining is distinct from Replace All.** The dialog exposes
+  "Resolve Remaining Local/External" (only undecided conflicts; earlier manual
+  choices preserved) and "Replace All with Local/External" (explicit overwrite),
+  plus Reset All, with tooltips and an inline contract sentence. RED: restoring
+  the old overwrite behaviour and old labels produced 3 failures
+  (`mu-red.log`, SHA-256
+  `A976A49733F65DFC09A829DC18DE0E368D2B38F7471C4B19EDEBF16A0F35F4A8`). GREEN:
+  `merge_ui.gd` 84 PASS / `FAILURES: 0` (log SHA-256
+  `2FAAEF8CB9ED577F724E68B717EF663B59B8B14E74721458A6BC890450F405E2`); the
+  two-conflict case proves a manual local choice survives Resolve Remaining
+  External and is overwritten only by the explicit Replace All.
+- **A2 — representation-only external bytes need explicit identity acceptance.**
+  A preview whose decoded heights, colours and protected TER lanes are all
+  equal but whose native file identity differs is now `IDENTITY_ONLY`, not
+  `UP_TO_DATE`. The commit refuses without `accept_identity` and otherwise
+  adopts the exact external member bytes as the new base, keeps effective local
+  edits as edits over that base, records one undoable merge transaction, and
+  leaves Undo able to re-arm the previous identity. Case 27 (uniform colour
+  block rewritten into full 256-sample storage) proves the state, the explicit
+  gate, identity equality through `check_sources()`, save/reopen and native
+  export/reimport. The production workflow (`merge_ui.gd`) proves the watcher
+  badge, the dialog's "Accept External Identity" action, badge clearing, Save
+  Project and native export after acceptance. No desktop/mouse witness is
+  claimed.
+- **A5 — wording.** The protected-channel refusal now names "height and colour
+  layers", matching the actual supported scope; no cosmetic-only cycle was
+  spent.
+
+Measured scaling on the final production code (real 1024² Brave packages,
+`merge_scaling.gd`, 30 PASS / `FAILURES: 0`, log SHA-256
+`A5B9838D0C682C15AD9FD207E96E2096DB1FCE7ACE558B76D910038274E6C81B`):
+
+| Conflicts | Preview | Individual | Reset | Bulk | Commit |
+|---|---|---|---|---|---|
+| 100 | 766 ms | 1 ms | 0 ms | 0 ms | 957 ms |
+| 1,000 | 930 ms | 11 ms | 0 ms | 0 ms | 1,088 ms |
+| 10,000 | 844 ms | 124 ms | 0 ms | 1 ms | 1,128 ms |
+| 100,000 | 863 ms | 1,296 ms | 4 ms | 15 ms | 1,360 ms |
+
+Per-decision cost is 10 µs at 100 conflicts and 13 µs at 100,000 (≈1.3x for a
+1,000x conflict increase). `external_change.gd` was rerun as a regression: 74
+PASS / `FAILURES: 0` (log SHA-256
+`91E309051E4CF1994B085CAA4A84B125AAE74577676D82C627FD6509EDE5EE43`). All
+observations are single runs on this host; no medians or 2048² dense-conflict
+fixture are claimed. Spatial regions, the Top View heatmap and the integrated
+merge dock remain unimplemented and are not claimed.

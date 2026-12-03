@@ -722,3 +722,32 @@ Final report (this increment)
   concurrency/storage/validation and performance objectives are NOT delivered.
   R068 and R089-R091 remain BLOCKED on operator-controlled restart or native
   game execution.
+
+## T-94 continuation — merge decision integrity and identity-only acceptance (2026-12-03, SAIHANDOFF-68 §4)
+
+Subject: working tree on `5ad81f3` (the 12:23 archive HEAD), changed by this
+pass. The `ba12bfa` RELEASE is a prior subject; no RELEASE is claimed for these
+bytes. This pass addresses the four concrete findings in handoff §4 plus the
+scope-wording item; it does not attempt the spatial workspace milestone.
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| A1 | Committed RGB must be revalidated exactly, not only by `edit_revision` | VERIFIED (offline) | `commit` compares `baselineColors`/`localColors` arrays; a direct `apply_materials()` write after preview (no revision change) refuses with "the committed colour channel changed". Case 25. RED with the comparisons removed: 22 FAIL across cases 25-27 (log `19A0BE96…`); GREEN `semantic_merge.gd` 343 PASS / `FAILURES: 0` (`7ECE646A…`). |
+| A2 | A value-identical external representation must have an explicit identity-only acceptance route | VERIFIED (offline) | New `STATE_IDENTITY_ONLY` when all decoded height/colour/protected values are equal but the native identity differs; `commit(..., accept_identity=true)` adopts the exact external member bytes, keeps effective local edits, Undo re-arms the old identity. Case 27 proves state, gate, `check_sources()`, save/reopen and native export/reimport; `merge_ui.gd` drives watcher badge -> "Accept External Identity" -> badge cleared -> Save Project -> native export. No desktop/mouse witness. |
+| A3 | Resolve Remaining must preserve earlier decisions; Replace All must be explicit | VERIFIED | Separate "Resolve Remaining Local/External" and "Replace All with Local/External" actions with matching tooltips and hint. Two-conflict editor case: manual local choice survives Resolve Remaining External, is overwritten only by Replace All, and Reset clears. RED with old overwrite behaviour: 3 FAIL (`A976A497…`); GREEN `merge_ui.gd` 84 PASS / `FAILURES: 0` (`2FAAEF8C…`). |
+| A4 | Decision keys must be strict canonical identities | VERIFIED | Integer or exact decimal string for height, exactly `c:<index>` for colour; signs, padding, suffixes, radix, whitespace, floats, booleans, negatives, out-of-range, wrong category, unknown side and integer/string aliases are refused with no mutation; canonical alias still commits (case 26). The RED run accepted `1025abc`, float, negative and alias keys. |
+| A5 | User-visible scope must describe height and colour support | VERIFIED | The protected-channel refusal now names the "height and colour layers"; no cosmetic-only pass was spent. |
+| Scale | Conflict handling must stay near-linear after the changes | VERIFIED | `merge_scaling.gd` 30 PASS on real 1024² packages: 100 / 1,000 / 10,000 / 100,000 conflicts; preview 766/930/844/863 ms, individual 1/11/124/1,296 ms, commit 957/1,088/1,128/1,360 ms; per-decision ≈10 µs -> 13 µs (log `A5B9838D…`). Single observations, no medians. |
+| Regression | External-change watcher oracle on the changed tree | VERIFIED | `external_change.gd` 74 PASS / `FAILURES: 0` (log `91E30905…`). |
+| Release | Clean artifact and canonical RELEASE for these bytes | NOT RUN | Production bytes changed; the historical `ba12bfa` artifact does not transfer. A clean build and canonical synthetic RELEASE remain for the integration pass. |
+| Desktop | Real desktop/mouse merge witness | NOT RUN | The production dialog workflow is headless; no OS-level input or DPI witness is claimed. |
+
+Honest limits: new/removed conflicts after a preview are covered by the array
+and identity comparisons but have no separately named fixture; Graph Studio
+drafts and active gestures remain outside the merge subject (the preview refuses
+an active gesture or preview context), so no draft-stale decision exists to
+exercise. Spatial grouping, Top View heatmap, region-scoped decisions, composed
+layer previews, the integrated merge dock and material/object/path/environment
+merge remain unimplemented. The 2048² dense-conflict case and median latency are
+not measured; 100,000 conflicts on the 1024² Brave fixture remains the largest
+local witness.
