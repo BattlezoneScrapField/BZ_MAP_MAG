@@ -845,3 +845,16 @@ Subject: working tree on `088cf77`, changed by this pass. Job B / SRC-042 C5.
 | B-C5-FAST | Playtest Assets in the canonical FAST profile | VERIFIED (this stage) | Run `bzmag-accept-7329ec64405a4305bed546a131484288`: `playtest-assets` PASS 143.7 s versus 287.3 s in the 2026-12-03 FAST. |
 | FAST-green | A complete green FAST verdict for the changed tree | NOT GREEN | 15 PASS / 1 FAIL: `semantic-merge` exit 124 at the fixed 180000 ms cap while the host reported 100 % CPU load and every stage was inflated (merge-ui 229.2 s vs 95.2 s). The same oracle run standalone: 137.4 s, `FAILURES: 0` (log SHA-256 `17351fd7…`). No assertion failed; the timeout is not inherited as PASS. No timeout, stage or assertion was relaxed. |
 | Release | Clean artifact and canonical synthetic RELEASE | NOT RUN | No release claim for this tree. |
+
+## T-94 continuation — Top View merge heatmap and viewport region selection (2026-12-04)
+
+Subject: working tree on `c2c7948`, changed by this pass. Job A. These rows
+supersede the earlier A7/A9 DEFERRED and A8 PARTIAL rows.
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| A7 | Editor-only Top View conflict heatmap | VERIFIED (model; pixels not asserted) | The dialog publishes its plan; `top_view.gd` marks every conflicted native 16x16 block, warm for height and cool for colour, coalescing row runs. `merge_ui.gd` asserts the 10,000-conflict plan reaches the Top View and an empty plan clears it. |
+| A8 | Viewport region selection scoped to spatial subdivisions | VERIFIED | A drag through the production `view_input` path selects the intersecting native regions; Keep Local / Take External / Clear Selection act on exactly those conflicts. The 10,000-conflict case selects and decides the whole region, then clears. RMB and plan closure retire the mode. |
+| A9 | Integrated Merge Workspace | PARTIAL | The dialog was already non-modal; it now coordinates a live viewport overlay and region scoping. It is still a dialog, not an integrated dock; no unit/material/object/path/environment merge is claimed. |
+| A7-limit | Real desktop mouse/DPI witness | NOT RUN | The input path is exercised with synthetic events headlessly; no OS-level input, DPI or multi-monitor claim is made. |
+| Release | Clean artifact and canonical synthetic RELEASE | NOT RUN | Production bytes changed; no release claim. |

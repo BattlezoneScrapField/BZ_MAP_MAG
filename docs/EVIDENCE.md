@@ -3569,3 +3569,37 @@ Subject: working tree on HEAD `088cf77`, changed by this pass. No RELEASE claim.
   green.
 - **No weakening.** No timeout was raised, no stage was removed or skipped, and
   no assertion was relaxed for this observation.
+
+### T-94 continuation — Top View merge heatmap and viewport region selection (2026-12-04)
+
+Subject: working tree on `c2c7948`, changed by this pass. Job A (A7/A8/A9).
+No RELEASE claim.
+
+- **Heatmap.** The merge dialog now publishes its non-destructive plan through
+  `plan_changed`; the editor forwards it to the Top View. `top_view.gd` draws
+  every native `16x16` block that holds a height conflict (warm) or a colour
+  conflict (cool), coalescing adjacent blocks into row runs so a full-map
+  conflict costs one draw call per run. An empty or refused plan clears the
+  overlay. The dialog's existing non-modal behavior is unchanged.
+- **Viewport region selection.** "Select Regions in Top View" puts the editor in
+  a one-rectangle selection mode; the drag travels through the same
+  `view_input` path as mask selection (press, motion, release, RMB/Esc cancel
+  hooks). On release the rectangle is mapped to the 16x16 conflict regions it
+  touches, and the dialog exposes selection-scoped Keep Local / Take External /
+  Clear actions. Selection is cleared by refresh, category changes are respected
+  at decision time, and closing the plan retires the mode and rectangle.
+- **Witness.** `merge_ui.gd` on the real editor and dialog: a 10,000-conflict
+  1024² map reaches the Top View (`conflictCount` 10,000), a synthetic press /
+  motion / release through the production input selects the intersecting height
+  region, the selection action decides all 10,000 conflicts, Clear Selection
+  empties them and disables Apply, closing the dialog clears the heatmap plan,
+  and the existing bounded decision loop still completes in 6,585 ms. The oracle
+  ends `FAILURES: 0`, log SHA-256
+  `e6c5e563acbb57e12e785bb3e717e953daafbee68a0e9f2407037da52490e9a3`.
+- **Honest limits.** The heatmap pixels are not asserted (headless): the test
+  proves the plan reaches the Top View and the selection/decision model. No
+  OS-level mouse, DPI or multi-monitor witness is claimed. This is not the full
+  integrated dock: the merge surface is still a non-modal dialog, and
+  material/object/path/environment merge remains unimplemented. Selection is
+  one rectangle at a time and region count is bounded by the map's native
+  blocks.
