@@ -3439,3 +3439,133 @@ the FAST-tested `89c6469` tree.
   claim covers the identical production bytes, and the new case is proven by the
   standalone production-dialog run above. Host timing bounds remain regression
   guards, not performance claims.
+
+### T-94 continuation — interrupted hardlink replacement transaction (2026-12-04)
+
+Subject: working tree on HEAD `088cf77`, changed by this pass. Job D/F3
+(interrupted hardlink replacement). No RELEASE or artifact claim.
+
+- **Defect.** The previous dedupe sequence cleared `ReadOnly` on the duplicate,
+  deleted its directory entry, and only then created the hardlink. A forced
+  process termination between the delete and the link removed a retained release
+  payload with no surviving record of the missing name; the exception handler
+  cannot run after a kill.
+- **Fix.** `tools/Optimize-ReleaseStore.ps1` now stages a verified hardlink to
+  the blob as `<leaf>.bzmag-dedupe-<guid>` in the duplicate's own directory and
+  renames it over the accepted name with
+  `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)`. The accepted name therefore
+  only ever resolves to the original bytes or the completed blob link. A killed
+  run can leave only the staging link; the next `-Apply` hashes it, requires
+  `Identity(staging) == Identity(.blobs/<sha>)`, and removes it with
+  `FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE`, so the blob's shared
+  read-only attribute is never cleared. Group idempotence is keyed on the blob
+  identity, including the sort-first canonical when a pre-existing blob predates
+  it; a repeated run now performs no replacements.
+- **Deterministic interruption witnesses.** Env-gated barriers
+  `BZMAG_DEDUPE_TEST_{STAGED,REPLACED}_{READY,WAIT,TARGET}` stop a child
+  PowerShell at the exact transaction points; the oracle kills that child and
+  inspects the store. At `STAGED` the duplicate name and exact bytes are present
+  and one staging link exists; the next Apply reports
+  `Recovered 1 interrupted dedupe staging link(s)`, removes it, and completes the
+  blob link. At `REPLACED` the name is already the blob link with exact bytes and
+  read-only attributes. A source-level guard also rejects the old
+  delete-before-link sequence if it is reintroduced.
+- **Oracle.** `tools/Test-ReleaseStore.ps1` adds 21 checks (transaction barrier,
+  recovery, idempotence and anti-regression) and ends `FAILURES: 0`, log
+  `V:/_TEMP_/bzmag-release-store-txn/store.log`, SHA-256
+  `813c67e1ace3acc536bc3a58e4262bfb371e2f7b3d77228ed035c04a058ff478`.
+- **Real store.** Dry run: 50 folders, 477 files, 21 duplicate groups,
+  5,141.83 MiB of logical duplicate bytes. `-Apply` reclaimed 1,284.50 MiB
+  across 103 files with `skipped=0`; the idempotence fix then replaced the one
+  remaining pre-existing blob canonical (0.04 MiB) and a third run performed
+  zero replacements. Blob store 221.83 MiB, `du -sh build/releases` 302 MiB for
+  5,706,830,932 logical bytes (50 releases, 477 files; inventory
+  `V:/_TEMP_/bzmag-inventory-after-dedupe.json`).
+- **Honest limits.** The destination's own file object is briefly writable before
+  the atomic rename; a kill exactly there leaves that one duplicate writable but
+  byte-intact, and the next Apply re-links it and restores read-only. The
+  read-only attribute remains a contract enforced by re-verification, not a
+  cryptographic guarantee. Physical accounting still relies on `du`'s hardlink
+  coalescing (302 MiB) because NTFS allocation APIs report per-link sizes; no
+  volume-level dedupe accounting was added. No release artifact was rebuilt and
+  no RELEASE was run for these helper bytes.
+
+### T-94 continuation — isolated validator service for Playtest Assets (2026-12-04)
+
+Subject: working tree on HEAD `088cf77`, changed by this pass. Job B / SRC-042 C5
+(Playtest Assets cold validation). No RELEASE claim.
+
+- **Measured baseline.** The 2026-12-03 FAST run recorded `playtest-assets`
+  287.3 s. A cold single-process validation on this host measured 21.6 s, a
+  cache-key hit 2.7 s, and the stage performs roughly twenty cold validations.
+- **Service.** `app/startup.gd` adds `--validate-playtest-service <dir>`: one
+  headless process answers `req-<id>.json` with `res-<id>.json` (staged then
+  renamed), so no engine start is paid per subject. Each request runs the same
+  authoritative `PlaytestValidation.validate()` against live mission bytes. The
+  service reuses one immutable discovered `ModRegistry` per `(game, vrv)` pair
+  (discovery only reads during detect/evaluate) and holds one outer stamp
+  session for its declared fixed installation. `playtest_validation.gd` accepts
+  the injected `_registry` only when the harness supplies it; production never
+  sets that key and always creates and discovers its own registry.
+- **Launcher.** `tools/Start-Playtest.ps1` adds an explicit, test-only
+  `-ValidatorService <dir>`. It still computes the same subject key, writes the
+  same `bzmag.validator-result-cache/1` entry, and returns the service response;
+  without the switch the canonical single-process route is byte-for-byte the
+  previous behavior. `tools/Test-PlaytestAssets.ps1` starts the service, stops
+  only that PID, keeps the two-process concurrency witness, the
+  `powershell.exe -File` boundary and `-NoValidatorCache`, and compares the full
+  `compatibility` JSON of both a convert and a native subject against canonical
+  single-process validations.
+- **Stamp sessions.** `app/core/asset_index.gd` now nests stamp sessions. A
+  production caller opens exactly one `begin_stamp_session()`/`end_stamp_session()`
+  pair, so stamps are still cleared at both ends; a nested session shares the
+  outermost scope. New `compatibility_truth.gd` assertions prove the outer
+  reuse and the final clear (`FAILURES: 0`, log SHA-256
+  `ab7ed5f368fbbcfab8988b3da61f90a03ed5109b225041027688da1858b9652f`).
+- **Result.** `playtest-assets` 287.3 s -> **131.5 s** on the profiled run
+  (54.2 % reduction), with repeat runs at 147.2 s and 153.9 s (46-54 % under
+  host variance). Service calls fell from ~20 cold process starts to 22-26
+  requests at 4.9-5.1 s for the first (installation scan) and ~0.4-1.9 s warm;
+  real process calls are now the 5 intended witnesses (two canonical
+  comparisons, two concurrency writers, one powershell boundary) totaling
+  44.1-69.5 s. Key hashing is 3.3-3.5 s and cache hits 3.2-3.9 s. Final stage
+  log `V:/_TEMP_/bzmag-playtest-assets-final.log` (the post-refactor run,
+  151.0 s) ends `PASS`, SHA-256
+  `64ec647bb6bc72f91dc6a0444b8bf796d9cda61dea7aef1aa4893fe242aade6f`;
+  timing profile `V:/_TEMP_/bzmag-playtest-assets-timing-131s.tsv`, SHA-256
+  `2641b0c9d9ebd8bd46a52cabef123849c8372e379be9c0bde694d481ece84c81`.
+- **Honest limits.** The service is a test harness that declares the installed
+  game/Workshop fixed for its lifetime; an installation change during a service
+  session would not be re-discovered (production never uses the service and
+  reopens a fresh stamp session per evaluation). The outer stamp session also
+  reuses the small map-folder stamp; mission and TER bytes are still read
+  directly, and no map-folder ODF/INF changes in this stage. Only two subjects
+  have a full single-process equality witness; the remaining subjects rely on
+  the stage's own assertions. FAST has not yet been re-run for this tree.
+
+### T-94 continuation — FAST observation on the validator-service tree (2026-12-04)
+
+Subject: working tree on HEAD `088cf77`, changed by this pass. No RELEASE claim.
+
+- **Run.** `bzmag-accept-7329ec64405a4305bed546a131484288`: 15 PASS, 1 FAIL
+  (`semantic-merge` exit 124 at the fixed 180000 ms stage cap), 0 TIMEOUT
+  reported by the runner (the killed stage is counted as FAIL), 0 BLOCKED,
+  16 out-of-profile SKIPPED, `VERDICT=NOT_READY`, master log SHA-256
+  `6E56936ED56A1CF109E1F670161D04D44D586B60CBB1F9092B17C548DD860091`.
+- **Playtest Assets inside FAST.** `PASS 143.7 s` versus `287.3 s` in the
+  2026-12-03 FAST run (50.0 % faster), consistent with the standalone
+  131.5-153.9 s range.
+- **Load, not a failing assertion.** The host was under external load during
+  the run (`Win32_Processor.LoadPercentage=100`, multiple other ZAICODE,
+  qbittorrent, pythonw and Everything processes). Every stage was inflated:
+  `merge-ui` 229.2 s versus 95.2 s, `t81-open-cancel` 99.3 s versus 62.4 s,
+  `conflict-recovery` 39.5 s versus 27.5 s. The same `semantic_merge.gd`
+  subject run standalone immediately afterwards finished in 137.4 s with
+  `FAILURES: 0` (log SHA-256
+  `17351fd7eaf8ea75168863ddb243e319bf8d0de607ad5b473b36e22ff031e4f8`).
+  No assertion failed and no production semantic-merge byte changed; the stage
+  simply exceeded the existing cap. This is not inherited as a PASS: FAST
+  remains NOT_READY for this tree until a run under the normal stage budget is
+  green.
+- **No weakening.** No timeout was raised, no stage was removed or skipped, and
+  no assertion was relaxed for this observation.

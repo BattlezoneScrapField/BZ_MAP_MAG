@@ -810,3 +810,38 @@ FAST-tested `89c6469` tree.
 | B4-pipeline | An appropriately bounded regression must run in the normal pipeline | VERIFIED | `merge_ui.gd` (a FAST stage) builds 10,000 conflicts, decides all through the real dialog with viewport focus, and caps the loop at 20 s; measured 4,170 ms versus the fault-injected scanning implementation's 31,071 ms. 118 PASS / `FAILURES: 0` (log `44BADF82…`). No new stage or inventory row. |
 | FAST | Re-run the profile for this test-only change | NOT RUN | Production bytes are unchanged and already covered by the FAST run above; the new case was executed standalone through the production editor. |
 | Release | Clean artifact and canonical synthetic RELEASE | NOT RUN | Test-only change; no release claim. |
+
+## T-94 continuation — interrupted hardlink replacement transaction (2026-12-04)
+
+Subject: working tree on `088cf77`, changed by this pass. Job D / Wave F3.
+No RELEASE is claimed.
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| F3 | A forced termination must not leave a retained release payload missing | VERIFIED | The duplicate name is never removed before a verified blob link exists; a staging link is renamed over it with `MoveFileExW(REPLACE_EXISTING)`. Deterministic kill at the `STAGED` barrier leaves the exact bytes present and one staging link; the next Apply reclaims the link and completes the blob link. Kill at `REPLACED` leaves the completed read-only blob link. `Test-ReleaseStore.ps1` ends `FAILURES: 0` (log `V:/_TEMP_/bzmag-release-store-txn/store.log`, SHA-256 `813c67e1…`). |
+| F3-recovery | An interrupted staging link is reclaimable without mutating the blob | VERIFIED | Orphan removal requires the link to hash to a blob and share its file identity, then deletes it with `FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE`; the blob stays read-only and its link count drops by one. The unrecognized-file branch leaves foreign files with a warning. |
+| F3-idempotence | Repeated dedupe must not rewrite already-deduplicated entries | VERIFIED | "Already deduplicated" is keyed on the blob identity, including the sort-first canonical when a pre-existing blob predates it. Real store: second Apply 0.04 MiB across 1 file (canonical), third and dry runs 0 across 0. |
+| F4/accounting | Measured physical result on the real store | VERIFIED (bounded) | Dry run 5,141.83 MiB logical duplicate; Apply reclaimed 1,284.50 MiB across 103 files, `skipped=0`; blob store 221.83 MiB; `du -sh build/releases` 302 MiB for 5,706,830,932 logical bytes. `du` coalesces hardlinks; no NTFS volume-level allocation accounting was added. |
+| Release | Clean artifact and canonical synthetic RELEASE for these bytes | NOT RUN | Only helper scripts changed; the current product artifact was not rebuilt and no RELEASE claim is made. |
+| Residual | Destination attribute window | ACCEPTED LIMIT | The destination's own file object is briefly writable for the atomic rename. A kill exactly there leaves one byte-intact writable duplicate; the next Apply re-links it and restores read-only. The blob and every existing link are never made writable. |
+
+## T-94 continuation — isolated validator service and Playtest Assets cost (2026-12-04)
+
+Subject: working tree on `088cf77`, changed by this pass. Job B / SRC-042 C5.
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| B-C5 | Cold Playtest Assets validator startups must be reduced without weakening validation | VERIFIED | `--validate-playtest-service` answers per-subject requests in one headless process; each request runs the same `validate()` against live bytes. Stage 287.3 s -> 131.5 s profiled (54.2 %); repeats 147.2/151.0/153.9 s (46-54 %). Final PASS log SHA-256 `64ec647b…`; timing profile SHA-256 `2641b0c9…`. |
+| B-C5-equivalence | The service must agree with the canonical single-process route and retain independent process witnesses | VERIFIED | Full `compatibility` JSON equality for a convert subject and a native subject against `-NoValidatorCache` single processes; two-process concurrent reader/writer case, `powershell.exe -File` boundary and the cache-corruption/stale-origin matrix are retained. |
+| B-C5-isolation | Per-subject document state and no inherited mutable compatibility state | VERIFIED (bounded) | Each request creates fresh `MapPackage`/`CompatibilityEngine` state; the discovered registry is read-only after discovery and reused only per `(game, vrv)`; the installation is declared fixed for the harness lifetime. Production creates and discovers its own registry per evaluation. |
+| B-C5-sessions | Production stamp-session semantics must not change | VERIFIED | `asset_index.gd` nests sessions; one production begin/end still clears at both ends. `compatibility_truth.gd` proves outer-scope reuse and outermost-end clearing, `FAILURES: 0` (log SHA-256 `ab7ed5f3…`). |
+| B-C5-limit | Harness assumptions must be stated | ACCEPTED LIMIT | The service would not re-discover a game/Workshop change during its lifetime, and the outer stamp session also reuses the map-folder stamp; mission/TER bytes are read directly and no map-folder ODF/INF changes in this stage. Only two subjects have full single-process equality witnesses. |
+| FAST | Re-run the canonical FAST profile | NOT RUN | The production bytes changed; the next FAST/INTEGRATION run must cover this tree. No release claim. |
+
+## T-94 continuation — FAST observation on the validator-service tree (2026-12-04)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| B-C5-FAST | Playtest Assets in the canonical FAST profile | VERIFIED (this stage) | Run `bzmag-accept-7329ec64405a4305bed546a131484288`: `playtest-assets` PASS 143.7 s versus 287.3 s in the 2026-12-03 FAST. |
+| FAST-green | A complete green FAST verdict for the changed tree | NOT GREEN | 15 PASS / 1 FAIL: `semantic-merge` exit 124 at the fixed 180000 ms cap while the host reported 100 % CPU load and every stage was inflated (merge-ui 229.2 s vs 95.2 s). The same oracle run standalone: 137.4 s, `FAILURES: 0` (log SHA-256 `17351fd7…`). No assertion failed; the timeout is not inherited as PASS. No timeout, stage or assertion was relaxed. |
+| Release | Clean artifact and canonical synthetic RELEASE | NOT RUN | No release claim for this tree. |
