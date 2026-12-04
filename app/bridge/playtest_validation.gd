@@ -50,9 +50,16 @@ static func validate(mission: String, options: Dictionary = {}) -> Dictionary:
 		var asset_profile := String(options.get("asset_profile", "")).strip_edges()
 		var extra_roots: Array = options.get("asset_roots", [])
 		var noscript := bool(options.get("noscript", false))
-		var reg := ModRegistry.new()
-		if not game_dir.is_empty():
-			reg.discover_installed(game_dir, vrv_dir)
+		# The test-harness service may pass one immutable, already-discovered
+		# registry for its fixed installation. Production never sets this key,
+		# so the canonical route always creates and discovers its own registry.
+		var reg: ModRegistry = null
+		if options.get("_registry") is ModRegistry:
+			reg = options["_registry"]
+		if reg == null:
+			reg = ModRegistry.new()
+			if not game_dir.is_empty():
+				reg.discover_installed(game_dir, vrv_dir)
 		var detected := ModRegistry.detect_map_profiles(package, reg)
 		if mod_id.is_empty():
 			mod_id = String(detected.get("recommendedMod", "stock"))

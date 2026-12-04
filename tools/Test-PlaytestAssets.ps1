@@ -10,9 +10,42 @@ $repo = Split-Path -Parent $PSScriptRoot
 $launcher = Join-Path $PSScriptRoot 'Start-Playtest.ps1'
 $validatorCache = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-validator-cache-' + [guid]::NewGuid().ToString('N'))
 $null = [IO.Directory]::CreateDirectory($validatorCache)
-$common = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $validatorCache }
+# One isolated headless validator process answers every subject; each request
+# still runs the authoritative validate() against the live bytes and no result
+# is reused across subjects. This removes the repeated engine start cost. The
+# canonical single-process route, -NoValidatorCache and the two-process
+# concurrency witness are compared below and retained.
+$serviceDir = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-validator-service-' + [guid]::NewGuid().ToString('N'))
+$null = [IO.Directory]::CreateDirectory($serviceDir)
+$serviceReady = Join-Path $serviceDir 'ready'
+$serviceStop = Join-Path $serviceDir 'stop'
+$serviceLog = Join-Path $serviceDir 'service.log'
+$app = Join-Path $repo 'app'
+$serviceProject = if ((Split-Path -Leaf $Godot) -ine 'BZ_MAP_MAG.exe') { "--path `"$app`"" } else { '' }
+$serviceArgs = "--headless $serviceProject --log-file `"$serviceLog`" -- --validate-playtest-service `"$serviceDir`""
+$serviceProcess = Microsoft.PowerShell.Management\Start-Process -FilePath $Godot -ArgumentList $serviceArgs -WorkingDirectory $repo -WindowStyle Hidden -PassThru
+try {
+$serviceDeadline = [DateTime]::UtcNow.AddSeconds(90)
+while (-not (Test-Path -LiteralPath $serviceReady -PathType Leaf) -and [DateTime]::UtcNow -lt $serviceDeadline -and -not $serviceProcess.HasExited) {
+    Start-Sleep -Milliseconds 50
+}
+if (-not (Test-Path -LiteralPath $serviceReady -PathType Leaf)) {
+    $detail = if (Test-Path -LiteralPath $serviceLog) { (Get-Content -LiteralPath $serviceLog -Tail 8) -join ' ' } else { '' }
+    throw "The isolated validator service did not become ready. $detail"
+}
+$common = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $validatorCache; ValidatorService = $serviceDir }
 $source = Join-Path $repo 'map_references/Brave Lil Toaster/braveliltoaster.bzn'
 $stock = & $launcher @common -Mission $source -ValidateOnly
+# Canonical route comparison: the service result for this subject must equal a
+# real single-process, uncached validation of the same subject.
+$directStock = & $launcher -Game $Game -Godot $Godot -VrvSource $VrvSource -Mission $source -ValidateOnly -NoValidatorCache
+$stockCompatEqual = (($directStock.Compatibility | ConvertTo-Json -Depth 20 -Compress) -eq ($stock.Compatibility | ConvertTo-Json -Depth 20 -Compress))
+if (-not $stockCompatEqual -or
+    $directStock.LaunchRoute -ne $stock.LaunchRoute -or
+    $directStock.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus -or
+    (Split-Path -Leaf $directStock.MissionDll) -ne (Split-Path -Leaf $stock.MissionDll)) {
+    throw 'The isolated validator service disagreed with the canonical single-process route for the stock/convert subject.'
+}
 if ($stock.ScriptCheck -ne 'resolved' -or (Split-Path -Leaf $stock.MissionDll) -ne 'strategy02.dll') {
     throw 'The stock mission DLL did not resolve.'
 }
@@ -170,12 +203,22 @@ $native = & $launcher @common -Mission $flat -ValidateOnly
 if ($native.LaunchRoute -ne 'native' -or $stock.LaunchRoute -ne 'convert' -or -not $native.ResolvedOdfs.ContainsKey('ivtank_vsr.odf')) {
     throw 'Verified BZN layouts did not select their expected launch routes or resolve ivtank_vsr.odf.'
 }
+# Cross-route isolation: after the service answered the convert subject it must
+# still produce the canonical single-process result for the native subject.
+$directNative = & $launcher -Game $Game -Godot $Godot -VrvSource $VrvSource -Mission $flat -ValidateOnly -NoValidatorCache
+$nativeCompatEqual = (($directNative.Compatibility | ConvertTo-Json -Depth 20 -Compress) -eq ($native.Compatibility | ConvertTo-Json -Depth 20 -Compress))
+if (-not $nativeCompatEqual -or
+    $directNative.LaunchRoute -ne $native.LaunchRoute -or
+    $directNative.Compatibility.validationStatus -ne $native.Compatibility.validationStatus -or
+    -not $directNative.ResolvedOdfs.ContainsKey('ivtank_vsr.odf')) {
+    throw 'The isolated validator service disagreed with the canonical single-process route for the native subject.'
+}
 # Converter vs asset root separation: 1192 native resolves VSR ODFs via -AssetRoots without needing -VrvSource,
 # and refuses cleanly before launch when neither VSR nor -AssetRoots provides ivtank_vsr.odf.
 $vsrDeps = Join-Path $Game 'VRV/deps/3532748119'
 if (Test-Path -LiteralPath $vsrDeps -PathType Container) {
-    Expect-Refusal 'Missing object ODF dependencies: ivtank_vsr.odf' { & $launcher -Game $Game -Godot $Godot -Mission $flat -ValidateOnly }
-    $separated = & $launcher -Game $Game -Godot $Godot -AssetRoots @($native.VrvFolders) -Mission $flat -ValidateOnly
+    Expect-Refusal 'Missing object ODF dependencies: ivtank_vsr.odf' { & $launcher -Game $Game -Godot $Godot -Mission $flat -ValidateOnly -ValidatorService $serviceDir }
+    $separated = & $launcher -Game $Game -Godot $Godot -AssetRoots @($native.VrvFolders) -Mission $flat -ValidateOnly -ValidatorService $serviceDir
     if ($separated.LaunchRoute -ne 'native' -or $separated.ConverterRoot -ne '' -or -not $separated.ResolvedOdfs.ContainsKey('ivtank_vsr.odf')) {
         throw '1192 native launch failed to resolve ODFs through explicit -AssetRoots without -VrvSource.'
     }
@@ -187,12 +230,12 @@ if (Test-Path -LiteralPath $vsrDeps -PathType Container) {
     }
     # Strict Stock isolation: -ModProfile 'stock' must NEVER mount VRV/VSR assets even if -Converter or -VrvSource is provided.
     Expect-Refusal 'Missing object ODF dependencies: ivtank_vsr.odf' {
-        & $launcher -Game $Game -Godot $Godot -ModProfile 'stock' -Converter $VrvSource -VrvSource $VrvSource -Mission $flat -ValidateOnly
+        & $launcher -Game $Game -Godot $Godot -ModProfile 'stock' -Converter $VrvSource -VrvSource $VrvSource -Mission $flat -ValidateOnly -ValidatorService $serviceDir
     }
     # Separate -ModProfile 'vsr' resolves VSR ODFs via Workshop 1325933293 without requiring -VrvSource.
     $vsrWs = [IO.Path]::GetFullPath((Join-Path $Game '../../workshop/content/624970/1325933293'))
     if (Test-Path -LiteralPath $vsrWs -PathType Container) {
-        $vsrPlan = & $launcher -Game $Game -Godot $Godot -ModProfile 'vsr' -Mission $flat -ValidateOnly
+        $vsrPlan = & $launcher -Game $Game -Godot $Godot -ModProfile 'vsr' -Mission $flat -ValidateOnly -ValidatorService $serviceDir
         if ($vsrPlan.LaunchRoute -ne 'native' -or $vsrPlan.ConverterRoot -ne '' -or -not $vsrPlan.ResolvedOdfs.ContainsKey('ivtank_vsr.odf')) {
             throw 'ModProfile vsr failed to resolve VSR ODFs independently of -VrvSource.'
         }
@@ -211,7 +254,7 @@ if (Test-Path -LiteralPath $plgr -PathType Leaf) {
     if (-not (Test-Path -LiteralPath (Join-Path $plgrCopy 'plgr.lua') -PathType Leaf)) {
         [IO.File]::WriteAllText((Join-Path $plgrCopy 'plgr.lua'), "-- Test-only Lua stub; never launched.`r`n")
     }
-    $staleStock = & $launcher -Game $Game -Godot $Godot -ModProfile 'stock' -VrvSource 'Z:/nonexistent_stale_vrv_checkout' -Mission (Join-Path $plgrCopy 'plgr.bzn') -ValidateOnly
+    $staleStock = & $launcher -Game $Game -Godot $Godot -ModProfile 'stock' -VrvSource 'Z:/nonexistent_stale_vrv_checkout' -Mission (Join-Path $plgrCopy 'plgr.bzn') -ValidateOnly -ValidatorService $serviceDir
     if ($staleStock.LaunchRoute -ne 'native' -or $staleStock.ConverterRoot -ne '' -or $staleStock.VrvFolders.Count -ne 0) {
         throw 'Stock 1192 Playtest failed to decouple from stale/invalid -VrvSource.'
     }
@@ -239,7 +282,7 @@ if (Test-Path -LiteralPath $plgr -PathType Leaf) {
         throw "Explicit Stock LuaMission.dll inheritance under VRV must be VERIFIED_EXPLICIT_INHERITANCE, got $($inhVrv.Status)."
     }
     # Start-Playtest -ValidateOnly with mismatched MissionProfile surfaces MISSION_PROFILE_MISMATCH
-    $misPlan = & $launcher -Game $Game -Godot $Godot -ModProfile 'stock' -MissionProfile 'strategy' -Mission (Join-Path $plgrCopy 'plgr.bzn') -ValidateOnly
+    $misPlan = & $launcher -Game $Game -Godot $Godot -ModProfile 'stock' -MissionProfile 'strategy' -Mission (Join-Path $plgrCopy 'plgr.bzn') -ValidateOnly -ValidatorService $serviceDir
     if ($misPlan.DllIdentity.Status -ne 'MISSION_PROFILE_MISMATCH' -or $misPlan.Compatibility.validationStatus -ne 'MISSION_UNVERIFIED') {
         throw "Start-Playtest -ValidateOnly failed to detect MISSION_PROFILE_MISMATCH for plgr LuaMission.dll under strategy profile."
     }
@@ -437,8 +480,8 @@ $flatTer = [IO.Path]::ChangeExtension($flat, 'ter')
 [IO.File]::WriteAllBytes($flatTer, [byte[]]::new(0))
 Expect-Refusal 'TER' { & $launcher @common -Mission $flat -ValidateOnly }
 Copy-Item -LiteralPath $template -Destination $flatTer -Force
-Expect-Refusal 'needs the verified VRV conversion adapter' { & $launcher -Game $Game -Godot $Godot -Mission $source -ValidateOnly }
-Expect-Refusal 'converter is missing' { & $launcher -Game $Game -Godot $Godot -VrvSource $root -Mission $source -ValidateOnly }
+Expect-Refusal 'needs the verified VRV conversion adapter' { & $launcher -Game $Game -Godot $Godot -Mission $source -ValidateOnly -ValidatorService $serviceDir }
+Expect-Refusal 'converter is missing' { & $launcher -Game $Game -Godot $Godot -VrvSource $root -Mission $source -ValidateOnly -ValidatorService $serviceDir }
 Expect-Refusal 'requires a confirmed native' { & $launcher @common -Mission $source -KeepBznLayout -ValidateOnly }
 
 $custom = 'Audit00000.dll'
@@ -549,6 +592,22 @@ try {
 } finally {
     if (Test-Path -LiteralPath $staleUnmarkedRun) {
         Remove-Item -LiteralPath $staleUnmarkedRun -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+} finally {
+    # Stop only the service process this stage started, by PID. A successful
+    # run removes its request directory; a failed run leaves the log for
+    # diagnosis.
+    try { [IO.File]::WriteAllText($serviceStop, 'stop', [Text.Encoding]::UTF8) } catch {}
+    $serviceStopped = $false
+    try { $serviceStopped = $serviceProcess.WaitForExit(60000) } catch { $serviceStopped = $false }
+    if (-not $serviceStopped) {
+        try { Microsoft.PowerShell.Management\Stop-Process -Id $serviceProcess.Id -Force -ErrorAction Stop } catch {}
+        try { $null = $serviceProcess.WaitForExit(10000) } catch {}
+    }
+    try { $serviceProcess.Dispose() } catch {}
+    if (Test-Path -LiteralPath $serviceReady -PathType Leaf) {
+        try { Remove-Item -LiteralPath $serviceDir -Recurse -Force -ErrorAction Stop } catch {}
     }
 }
 "PASS: BZN admission, adapter requirements, linked DLL/Lua, constant BZMAG_Playtest profile, ownership-safe run cleanup, and prepared launch through the process boundary ($root)"

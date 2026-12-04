@@ -227,6 +227,27 @@ func run() -> void:
 	check((idx3["odfs"] as Dictionary).has("unit_b.odf"),
 		"AssetIndex invalidates stale cache immediately when new ODF is added")
 
+	# Nested stamp sessions are the harness contract behind the validator
+	# service: an outer fixed-environment scope keeps stamps across inner
+	# evaluation sessions, while ending the outer scope clears them. A
+	# production caller opens exactly one session, so its freshness is unchanged.
+	var session_dir := scratch.path_join("stamp-session-root")
+	write_text(session_dir.path_join("unit_s.odf"), "[GameObjectClass]\n")
+	AssetIndex.clear_cache()
+	AssetIndex.begin_stamp_session()
+	var session_idx1 := AssetIndex.get_root_index(session_dir, true, false)
+	write_text(session_dir.path_join("unit_t.odf"), "[GameObjectClass]\n")
+	AssetIndex.begin_stamp_session()
+	var session_idx2 := AssetIndex.get_root_index(session_dir, true, false)
+	AssetIndex.end_stamp_session()
+	check((session_idx1["odfs"] as Dictionary).has("unit_s.odf") and not (session_idx2["odfs"] as Dictionary).has("unit_t.odf"),
+		"a nested stamp session reuses the outer fixed-environment stamp")
+	AssetIndex.end_stamp_session()
+	var session_idx3 := AssetIndex.get_root_index(session_dir, true, false)
+	check((session_idx3["odfs"] as Dictionary).has("unit_t.odf"),
+		"ending the outermost stamp session clears cached stamps")
+	AssetIndex.clear_cache()
+
 	# =========================================================================
 	# 3. P1: Deterministic Recursive Dependency Stack (Section 7)
 	# =========================================================================

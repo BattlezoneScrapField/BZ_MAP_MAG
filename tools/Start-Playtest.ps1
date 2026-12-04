@@ -18,6 +18,12 @@ param(
     [switch] $ValidateOnly,
     [string] $ValidatorCache,
     [switch] $NoValidatorCache,
+    # Test-harness only: a directory served by one headless validator process
+    # (--validate-playtest-service). Each call writes one request and waits for
+    # its own response. Production callers never pass this; the canonical
+    # single-process route, -NoValidatorCache and the concurrency witnesses are
+    # retained by the oracle that uses it.
+    [string] $ValidatorService,
     # A cold headless validator start measures about 14 s on the reference host;
     # under concurrent Godot/Steam load the same start has exceeded the old 30 s
     # cap and turned a passing validation into a TIMEOUT. This bound tolerates
@@ -187,7 +193,38 @@ function Get-BzmagValidatorSubjectKey([string] $MissionPath, [string] $Validator
     return (Get-StringSha256 ($parts -join "`n"))
 }
 
+# Opt-in stage profiling. Set BZMAG_VALIDATION_TIMING_LOG to a file path; each
+# validation appends one TSV line (utc, mode, ms, mission leaf, detail). No
+# behavior changes and production never sets it.
+function Write-BzmagValidationTiming([string] $Mode, [string] $Mission, [long] $ElapsedMs, [string] $Detail = '') {
+    $path = [Environment]::GetEnvironmentVariable('BZMAG_VALIDATION_TIMING_LOG')
+    if (-not $path) { return }
+    try {
+        $leaf = if ($Mission) { Split-Path -Leaf $Mission } else { '' }
+        [IO.File]::AppendAllText($path, ("{0}`t{1}`t{2}`t{3}`t{4}`n" -f [DateTime]::UtcNow.ToString('o'), $Mode, $ElapsedMs, $leaf, $Detail), [Text.Encoding]::UTF8)
+    } catch {}
+}
+
+function Write-BzmagValidatorCacheEntry([string] $CacheFile, [string] $SubjectKey, [object] $Response) {
+    if (-not $CacheFile) { return }
+    try {
+        $stage = "$CacheFile.$([guid]::NewGuid().ToString('N')).tmp"
+        $payload = @{ schema = 'bzmag.validator-result-cache/1'; subjectKey = $SubjectKey; response = $Response } | ConvertTo-Json -Depth 8 -Compress
+        [IO.File]::WriteAllText($stage, $payload, [Text.Encoding]::UTF8)
+        # Replace a rejected entry so a corrupt response is repaired. A crash
+        # between delete and rename leaves only a cache miss, never a false
+        # PASS; any surviving old file stays untouched.
+        if (Test-Path -LiteralPath $CacheFile -PathType Leaf) {
+            [IO.File]::Delete($CacheFile)
+        }
+        [IO.File]::Move($stage, $CacheFile)
+    } catch {
+        # A cache write failure never changes the validated result.
+    }
+}
+
 function Get-ValidatedPackage([string] $MissionPath) {
+    $validationWatch = [Diagnostics.Stopwatch]::StartNew()
     $root = Split-Path -Parent $PSScriptRoot
     $app = Join-Path $root 'app'
     $validator = $Godot
@@ -258,7 +295,10 @@ function Get-ValidatedPackage([string] $MissionPath) {
         )
         $cacheFile = ''
         if ($ValidatorCache -and -not $NoValidatorCache) {
+            $keyWatch = [Diagnostics.Stopwatch]::StartNew()
             $subjectKey = Get-BzmagValidatorSubjectKey $MissionPath $validator $validatorIdentity $appDigestForCache $importDigestForCache $subjectArgs
+            $keyWatch.Stop()
+            Write-BzmagValidationTiming 'key' $MissionPath $keyWatch.ElapsedMilliseconds $subjectKey.Substring(0, 8)
             $null = [IO.Directory]::CreateDirectory($ValidatorCache)
             # A crash between staged write and rename leaves a temp file. Reap
             # only old orphans so a concurrent writer's live stage is untouched.
@@ -283,12 +323,44 @@ function Get-ValidatedPackage([string] $MissionPath) {
                         -and [string]$compatValue.schema -eq 'bzmag.compatibility-result/1'
                     if ($cached.schema -eq 'bzmag.validator-result-cache/1' -and [string]$cached.subjectKey -eq $subjectKey `
                         -and $filesValid -and $routeValue -in 'native','convert' -and $compatSchemaValid -and $statusValue -in $validStatuses) {
+                        Write-BzmagValidationTiming 'cache-hit' $MissionPath $validationWatch.ElapsedMilliseconds $subjectKey.Substring(0, 8)
                         return $responseValue
                     }
                 } catch {
                     # An unreadable cache entry is a miss, never a result.
                 }
             }
+        }
+        if ($ValidatorService) {
+            $serviceDir = (Resolve-Path -LiteralPath $ValidatorService).Path
+            $requestId = [guid]::NewGuid().ToString('N')
+            $requestPath = Join-Path $serviceDir ('req-' + $requestId + '.json')
+            $responsePath = Join-Path $serviceDir ('res-' + $requestId + '.json')
+            $serviceOptions = [ordered]@{}
+            if ($Game) { $serviceOptions['game'] = $Game }
+            if ($convVal) { $serviceOptions['vrv'] = $convVal }
+            if ($ModProfile) { $serviceOptions['mod'] = $ModProfile }
+            if ($MissionProfile) { $serviceOptions['mission'] = $MissionProfile }
+            if ($AssetProfile) { $serviceOptions['asset_profile'] = $AssetProfile }
+            if ($AssetRoots -and $AssetRoots.Count -gt 0) { $serviceOptions['asset_roots'] = @($AssetRoots) }
+            if ($WithoutMissionScript) { $serviceOptions['noscript'] = $true }
+            $requestPayload = @{ mission = $MissionPath; options = $serviceOptions } | ConvertTo-Json -Depth 8 -Compress
+            $requestStage = $requestPath + '.tmp'
+            [IO.File]::WriteAllText($requestStage, $requestPayload, [Text.Encoding]::UTF8)
+            [IO.File]::Move($requestStage, $requestPath)
+            $deadline = [DateTime]::UtcNow.AddMilliseconds([Math]::Max(1000, $ValidatorTimeoutMs))
+            while (-not (Test-Path -LiteralPath $responsePath -PathType Leaf) -and [DateTime]::UtcNow -lt $deadline) {
+                Start-Sleep -Milliseconds 25
+            }
+            if (-not (Test-Path -LiteralPath $responsePath -PathType Leaf)) {
+                Remove-Item -LiteralPath $requestPath -Force -ErrorAction SilentlyContinue
+                throw "Playtest validator service timed out after $ValidatorTimeoutMs ms."
+            }
+            $parsed = Get-Content -LiteralPath $responsePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            Remove-Item -LiteralPath $requestPath,$responsePath -Force -ErrorAction SilentlyContinue
+            Write-BzmagValidatorCacheEntry $cacheFile $subjectKey $parsed
+            Write-BzmagValidationTiming 'service' $MissionPath $validationWatch.ElapsedMilliseconds ('service ' + $responsePath)
+            return $parsed
         }
         $argsLine = "--headless $project --log-file `"$log`" -- --validate-playtest `"$MissionPath`" `"$response`"$extraJoined"
         $process = Start-Process -FilePath $validator -ArgumentList $argsLine -WorkingDirectory $root -WindowStyle Hidden -PassThru
@@ -302,22 +374,8 @@ function Get-ValidatedPackage([string] $MissionPath) {
             throw "Playtest package validator failed. $detail"
         }
         $parsed = Get-Content -LiteralPath $response -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($cacheFile) {
-            try {
-                $stage = "$cacheFile.$([guid]::NewGuid().ToString('N')).tmp"
-                $payload = @{ schema = 'bzmag.validator-result-cache/1'; subjectKey = $subjectKey; response = $parsed } | ConvertTo-Json -Depth 8 -Compress
-                [IO.File]::WriteAllText($stage, $payload, [Text.Encoding]::UTF8)
-                # Replace a rejected entry so a corrupt response is repaired.
-                # A crash between delete and rename leaves only a cache miss,
-                # never a false PASS; any surviving old file stays untouched.
-                if (Test-Path -LiteralPath $cacheFile -PathType Leaf) {
-                    [IO.File]::Delete($cacheFile)
-                }
-                [IO.File]::Move($stage, $cacheFile)
-            } catch {
-                # A cache write failure never changes the validated result.
-            }
-        }
+        Write-BzmagValidatorCacheEntry $cacheFile $subjectKey $parsed
+        Write-BzmagValidationTiming 'process' $MissionPath $validationWatch.ElapsedMilliseconds
         return $parsed
     } finally {
         Remove-Item -LiteralPath $response,$log -Force -ErrorAction SilentlyContinue

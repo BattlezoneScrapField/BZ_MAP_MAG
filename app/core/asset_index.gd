@@ -118,20 +118,29 @@ static var _loc_inf_cache: Dictionary = {}
 ## semantics.
 static var _stamp_cache: Dictionary = {}
 static var _stamp_session: bool = false
+static var _stamp_session_depth: int = 0
 static var _cache_hits: int = 0
 static var _cache_misses: int = 0
 
 
 ## Opens a bounded evaluation scope. Stamps are reused only until the matching
 ## end_stamp_session(); a new session never sees the previous session's stamps.
+## Nested sessions share the outermost scope: an evaluation inside a longer
+## fixed-environment scope reuses its stamps instead of clearing them, and the
+## outermost end still clears everything. Production opens one session per
+## evaluation, so its semantics are unchanged.
 static func begin_stamp_session() -> void:
-	_stamp_cache.clear()
+	_stamp_session_depth += 1
+	if _stamp_session_depth == 1:
+		_stamp_cache.clear()
 	_stamp_session = true
 
 
 static func end_stamp_session() -> void:
-	_stamp_session = false
-	_stamp_cache.clear()
+	_stamp_session_depth = maxi(0, _stamp_session_depth - 1)
+	if _stamp_session_depth == 0:
+		_stamp_session = false
+		_stamp_cache.clear()
 
 
 static func clear_cache() -> void:
@@ -140,6 +149,7 @@ static func clear_cache() -> void:
 	_loc_inf_cache.clear()
 	_stamp_cache.clear()
 	_stamp_session = false
+	_stamp_session_depth = 0
 	_cache_hits = 0
 	_cache_misses = 0
 
