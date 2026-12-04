@@ -2,10 +2,14 @@
 #
 # The store is immutable in normal operation (Build-Desktop never rewrites an
 # existing release directory). Byte-identical files are replaced by hardlinks
-# to one read-only blob under build/releases/.blobs/<sha256>. The replacement
-# is atomic ([IO.File]::Replace with a freshly created hardlink), so an
-# interrupted migration never leaves a missing file, and every link is
-# re-hashed after the swap. Dry run by default.
+# to one read-only blob under build/releases/.blobs/<sha256>. The transaction
+# never removes the accepted name before a replacement exists: a verified
+# staging hardlink is renamed over the duplicate with MoveFileExW
+# (MOVEFILE_REPLACE_EXISTING), so a forced process termination leaves either
+# the original bytes or the completed blob link, never an absent payload. An
+# interrupted staging link is reclaimed on the next Apply run without touching
+# the blob's shared read-only attribute. Every link is re-hashed after the
+# swap. Dry run by default.
 [CmdletBinding()]
 param(
     [string] $RepoRoot = '',
@@ -45,12 +49,31 @@ public static class BzFileIdentity {
         IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool GetFileInformationByHandle(SafeFileHandle hFile, out BY_HANDLE_FILE_INFORMATION lpFileInformation);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool MoveFileExW(string existingFileName, string newFileName, uint flags);
+    [StructLayout(LayoutKind.Sequential)]
+    struct FILE_DISPOSITION_INFO_EX { public uint Flags; }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle hFile, int fileInformationClass,
+        ref FILE_DISPOSITION_INFO_EX lpFileInformation, uint dwBufferSize);
+    // A hardlink shares its attributes with the blob, so clearing ReadOnly to
+    // delete an orphan staging link would make the blob and every artifact
+    // linked to it writable. FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE
+    // deletes the link itself without mutating the shared file object.
+    public static bool DeleteReadonlyLink(string path) {
+        using (var h = CreateFileW(path, 0x00010000, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+            if (h.IsInvalid) return false;
+            var info = new FILE_DISPOSITION_INFO_EX();
+            info.Flags = 0x1 | 0x10;
+            return SetFileInformationByHandle(h, 21, ref info, (uint)Marshal.SizeOf(info));
+        }
+    }
     public static string Identity(string path) {
         using (var h = CreateFileW(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
             if (h.IsInvalid) return null;
             BY_HANDLE_FILE_INFORMATION info;
             if (!GetFileInformationByHandle(h, out info)) return null;
-            return info.VolumeSerialNumber.ToString("x8") + ":" + info.FileIndexHigh.ToString("x8") + info.FileIndexLow.ToString("x8");
+            return info.VolumeSerialNumber.ToString("x8") + ":" + info.FileIndexHigh.ToString("x8") + ":" + info.FileIndexLow.ToString("x8");
         }
     }
     public static uint LinkCount(string path) {
@@ -67,7 +90,66 @@ public static class BzFileIdentity {
 
 $lock = $null
 if ($Apply) { $lock = Enter-BzmagCleanupOwnership $RepoRoot }
+
+# Deterministic interruption barriers for the oracle. Nothing happens unless the
+# test explicitly names a READY file; production never sets these variables.
+function Wait-BzmagDedupeBarrier([string] $Name, [string] $Subject) {
+    $ready = [Environment]::GetEnvironmentVariable("BZMAG_DEDUPE_TEST_${Name}_READY")
+    if (-not $ready) { return }
+    $target = [Environment]::GetEnvironmentVariable("BZMAG_DEDUPE_TEST_${Name}_TARGET")
+    if ($target -and $Subject -notlike "*$target*") { return }
+    [IO.File]::WriteAllText($ready, $Name, [Text.Encoding]::UTF8)
+    $wait = [Environment]::GetEnvironmentVariable("BZMAG_DEDUPE_TEST_${Name}_WAIT")
+    if (-not $wait) { return }
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    while (-not (Test-Path -LiteralPath $wait) -and [DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 50
+    }
+}
+
+$script:StagingPattern = '^(?<base>.+)\.bzmag-dedupe-(?<id>[0-9a-f]{32})$'
+
+# A killed run can leave its verified staging hardlink behind. It is safe to
+# remove only when the file still hashes to a blob in this store and is that
+# blob's own file object; anything else is foreign material and is left in
+# place with a warning. The name carries no hash so a deep release path does
+# not approach MAX_PATH.
+function Remove-BzmagOrphanStaging([string] $ReleasesRoot, [string] $BlobRoot) {
+    $removed = 0
+    $folders = @(Get-ChildItem -LiteralPath $ReleasesRoot -Directory -Force |
+        Where-Object { $_.Name -notlike '.*' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
+    foreach ($folder in $folders) {
+        foreach ($file in Get-ChildItem -LiteralPath $folder.FullName -Recurse -File -Force) {
+            if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if (-not [regex]::IsMatch($file.Name, $script:StagingPattern)) { continue }
+            $verified = $false
+            try {
+                $sha = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                $blob = Join-Path $BlobRoot $sha
+                $verified = (Test-Path -LiteralPath $blob -PathType Leaf) -and
+                    ([BzFileIdentity]::Identity($file.FullName) -eq [BzFileIdentity]::Identity($blob))
+            } catch {
+                $verified = $false
+            }
+            if (-not $verified) {
+                Write-Warning ("Leaving unrecognized staging file (not a verified blob link): {0}" -f $file.FullName)
+                continue
+            }
+            if ([BzFileIdentity]::DeleteReadonlyLink($file.FullName)) {
+                $removed++
+            } else {
+                Write-Warning ("Could not remove interrupted dedupe staging link: {0}" -f $file.FullName)
+            }
+        }
+    }
+    return $removed
+}
+
 try {
+if ($Apply) {
+    $orphans = Remove-BzmagOrphanStaging $releasesFull $blobRoot
+    if ($orphans -gt 0) { Write-Output ("Recovered {0} interrupted dedupe staging link(s)." -f $orphans) }
+}
 $folders = @(Get-ChildItem -LiteralPath $releasesFull -Directory -Force |
     Where-Object { $_.Name -notlike '.*' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
     Sort-Object Name)
@@ -122,43 +204,59 @@ foreach ($group in $groups) {
     $blobPath = Join-Path $blobRoot $sha
     $blobReady = Test-Path -LiteralPath $blobPath -PathType Leaf
     Write-Output ("  {0}  {1:N2} MiB x{2}  {3}" -f $sha.Substring(0, 16), ($canonical.Bytes / 1MB), $ordered.Count, (Split-Path -Leaf $canonical.Release))
-    foreach ($dup in @($ordered | Select-Object -Skip 1)) {
-        $sameId = [BzFileIdentity]::Identity($dup.Path) -eq [BzFileIdentity]::Identity($canonical.Path)
-        if ($sameId) { continue }
+    if ($Apply -and -not $blobReady) {
+        $null = New-Item -ItemType HardLink -Path $blobPath -Target $canonical.Path -Force
+        $blobHash = (Get-FileHash -LiteralPath $blobPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($blobHash -ne $sha) { throw "blob hash $blobHash != $sha" }
+        (Get-Item -LiteralPath $blobPath).IsReadOnly = $true
+        $blobReady = $true
+    }
+    # The blob is the single physical copy. On a real Apply every group member
+    # that is not already that file object is replaced, including the sort-first
+    # canonical when a blob from an earlier run predates it. A dry run models the
+    # same outcome: with no blob yet the canonical would become it.
+    $sourceIdentity = if ($blobReady) { [BzFileIdentity]::Identity($blobPath) } else { [BzFileIdentity]::Identity($canonical.Path) }
+    foreach ($dup in $ordered) {
+        if ([BzFileIdentity]::Identity($dup.Path) -eq $sourceIdentity) { continue }
         if (-not $Apply) {
             $reclaimed += $dup.Bytes
             $linked++
             continue
         }
         try {
-            if (-not $blobReady) {
-                $null = New-Item -ItemType HardLink -Path $blobPath -Target $canonical.Path -Force
-                $blobHash = (Get-FileHash -LiteralPath $blobPath -Algorithm SHA256).Hash.ToLowerInvariant()
-                if ($blobHash -ne $sha) { throw "blob hash $blobHash != $sha" }
-                (Get-Item -LiteralPath $blobPath).IsReadOnly = $true
-                $blobReady = $true
+            # The accepted name is never removed before its replacement exists.
+            # A verified hardlink to the blob is created under a staging name in
+            # the same directory, then renamed over the duplicate with
+            # MoveFileExW(REPLACE_EXISTING). A forced termination therefore
+            # leaves either the original bytes or the completed blob link at the
+            # accepted name, never an absent payload.
+            $stagePath = Join-Path (Split-Path -Parent $dup.Path) ((Split-Path -Leaf $dup.Path) + '.bzmag-dedupe-' + [guid]::NewGuid().ToString('N'))
+            $null = New-Item -ItemType HardLink -Path $stagePath -Target $blobPath -Force
+            $stageHash = (Get-FileHash -LiteralPath $stagePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($stageHash -ne $sha -or [BzFileIdentity]::Identity($stagePath) -ne [BzFileIdentity]::Identity($blobPath)) {
+                $null = [BzFileIdentity]::DeleteReadonlyLink($stagePath)
+                throw "staging link verification failed (hash $stageHash)"
             }
-            # Already this same file object as the blob: nothing to move, and
-            # touching its attributes would touch the blob's and every other
-            # link's. Only confirm the immutability contract.
-            if ([BzFileIdentity]::Identity($dup.Path) -eq [BzFileIdentity]::Identity($blobPath)) {
-                $linkedItem = Get-Item -LiteralPath $dup.Path -Force
-                if (-not $linkedItem.IsReadOnly) { $linkedItem.IsReadOnly = $true }
-                $linked++
-                continue
-            }
-            # A hardlink and its target are ONE file object, so its attributes
-            # are shared: clearing ReadOnly on a staging link (which is how
-            # File.Replace is made to accept a read-only source) would make the
-            # blob and every already-linked artifact writable for the length of
-            # the swap, and permanently if the swap then failed. Delete the
-            # duplicate's own entry first, then link the final name straight to
-            # the blob. No staging link exists, so no cleanup path can touch the
-            # shared attribute either.
+            Wait-BzmagDedupeBarrier 'STAGED' $dup.Path
+            # Only the duplicate's own file object becomes writable for the
+            # rename; the staging link stays untouched so a failed swap cannot
+            # change the blob's shared attributes.
             $targetItem = Get-Item -LiteralPath $dup.Path -Force
-            if ($targetItem.IsReadOnly) { $targetItem.IsReadOnly = $false }
-            [IO.File]::Delete($dup.Path)
-            $null = New-Item -ItemType HardLink -Path $dup.Path -Target $blobPath -Force
+            $restoreReadOnly = [bool]$targetItem.IsReadOnly
+            if ($restoreReadOnly) { $targetItem.IsReadOnly = $false }
+            if (-not [BzFileIdentity]::MoveFileExW($stagePath, $dup.Path, 0x1 -bor 0x8)) {
+                $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+                if ($restoreReadOnly -and (Test-Path -LiteralPath $dup.Path -PathType Leaf)) {
+                    $failed = Get-Item -LiteralPath $dup.Path -Force
+                    if (-not $failed.IsReadOnly) { $failed.IsReadOnly = $true }
+                }
+                $null = [BzFileIdentity]::DeleteReadonlyLink($stagePath)
+                throw "atomic replacement failed (Win32 error $code)"
+            }
+            Wait-BzmagDedupeBarrier 'REPLACED' $dup.Path
+            if ([BzFileIdentity]::Identity($dup.Path) -ne [BzFileIdentity]::Identity($blobPath)) {
+                throw 'the replaced name is not a link to the blob'
+            }
             $after = (Get-FileHash -LiteralPath $dup.Path -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($after -ne $sha) { throw "post-link hash $after != $sha" }
             $linkedItem = Get-Item -LiteralPath $dup.Path -Force
@@ -167,10 +265,15 @@ foreach ($group in $groups) {
             $linked++
         } catch {
             Write-Warning ("Could not dedupe {0}: {1}" -f $dup.Path, $_.Exception.Message)
-            # The entry may be gone because the delete succeeded and the link did
-            # not. The blob holds the identical bytes, so restore them and prove
-            # the hash. The blob itself is never modified.
+            # The staging link (if one was created) is a verified blob link and
+            # can be removed without touching the blob's attributes. The accepted
+            # name is only absent if an external actor removed it; the blob holds
+            # the identical bytes, so restore them and prove the hash. The blob
+            # itself is never modified.
             try {
+                if ($stagePath -and (Test-Path -LiteralPath $stagePath -PathType Leaf)) {
+                    $null = [BzFileIdentity]::DeleteReadonlyLink($stagePath)
+                }
                 if (-not (Test-Path -LiteralPath $dup.Path -PathType Leaf) -and (Test-Path -LiteralPath $blobPath -PathType Leaf)) {
                     Copy-Item -LiteralPath $blobPath -Destination $dup.Path -Force
                     if ((Get-FileHash -LiteralPath $dup.Path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha) {
