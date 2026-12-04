@@ -252,6 +252,10 @@ var toolbar_buttons: Array[Button] = []
 var confirmation := ConfirmationDialog.new()
 var merge_dialog := MergeDialog.new()
 var merge_button: Button
+var merge_region_select_tool := false
+var merge_region_selecting := false
+var merge_region_anchor := Vector2(-1, -1)
+var merge_region_end := Vector2(-1, -1)
 var draft_save_dialog := ConfirmationDialog.new()
 var keys_dialog := AcceptDialog.new()
 var game_path := LineEdit.new()
@@ -1491,6 +1495,8 @@ func _build_allowed_dialogs() -> void:
 
 	merge_dialog.applied.connect(_on_merge_applied)
 	merge_dialog.focus_sample.connect(focus_merge_sample)
+	merge_dialog.plan_changed.connect(_on_merge_plan_changed)
+	merge_dialog.region_select_requested.connect(_on_merge_region_select_requested)
 	add_child(merge_dialog)
 
 	confirmation.title = "Open another map"
@@ -4311,6 +4317,55 @@ func open_merge_dialog() -> void:
 	merge_dialog.begin(document)
 
 
+## Publishes the dialog's non-destructive merge plan to the Top View, which
+## draws the conflict heatmap. An empty or refused plan retires both the overlay
+## and any in-flight viewport selection.
+func _on_merge_plan_changed(merge_plan: Dictionary) -> void:
+	if top != null:
+		top.merge_plan = merge_plan if not merge_plan.is_empty() and bool(merge_plan.get("ok", false)) else {}
+		if top.merge_plan.is_empty():
+			merge_region_select_tool = false
+			merge_region_selecting = false
+			top.merge_region_rect = Rect2i()
+		top.queue_redraw()
+
+
+## The dialog asks for one viewport rectangle; the drag is handled by the same
+## production view input path as mask selection, so a real mouse works.
+func _on_merge_region_select_requested() -> void:
+	if document == null or merge_dialog.plan.is_empty():
+		return
+	merge_region_select_tool = true
+	merge_region_selecting = false
+	merge_region_anchor = Vector2(-1, -1)
+	merge_region_end = Vector2(-1, -1)
+	top.merge_region_rect = Rect2i()
+	top.queue_redraw()
+	report("Drag a rectangle in the Top View to select merge conflict regions.")
+	sync_actions()
+
+
+func _merge_region_current_rect() -> Rect2i:
+	if document == null or merge_region_anchor.x < 0 or merge_region_end.x < 0:
+		return Rect2i()
+	var low := Vector2i(merge_region_anchor).min(Vector2i(merge_region_end))
+	var high := Vector2i(merge_region_anchor).max(Vector2i(merge_region_end))
+	var dimensions: Vector2i = document.package.terrain.dimensions
+	low = low.clamp(Vector2i.ZERO, dimensions - Vector2i.ONE)
+	high = high.clamp(Vector2i.ZERO, dimensions - Vector2i.ONE)
+	return Rect2i(low, high - low + Vector2i.ONE)
+
+
+func cancel_merge_region_selection() -> void:
+	if not merge_region_select_tool and not merge_region_selecting:
+		return
+	merge_region_select_tool = false
+	merge_region_selecting = false
+	top.merge_region_rect = Rect2i()
+	top.queue_redraw()
+	report("Merge region selection cancelled.")
+
+
 ## The accepted merge adopted the external package identity. The watcher must
 ## document that identity, otherwise the resolution itself looks like a conflict.
 func _on_merge_applied(result: Dictionary) -> void:
@@ -5794,6 +5849,10 @@ func view_input(event: InputEvent, panel: Control) -> void:
 			top.mask_selection = rect
 			scene_view.set_mask_selection(rect)
 			top.queue_redraw()
+		if merge_region_selecting and point.x >= 0:
+			merge_region_end = point
+			top.merge_region_rect = _merge_region_current_rect()
+			top.queue_redraw()
 		set_cursor(point)
 		# The placement ghost follows the hovered terrain sample; an out-of-map
 		# pointer hides it instead of showing a false landable target.
@@ -5824,6 +5883,9 @@ func view_input(event: InputEvent, panel: Control) -> void:
 		if event.pressed and event.button_index == MOUSE_BUTTON_RIGHT and object_tool.rotate_mode:
 			finish_object_drag(false)
 			return
+		if event.pressed and event.button_index == MOUSE_BUTTON_RIGHT and merge_region_select_tool:
+			cancel_merge_region_selection()
+			return
 		if event.button_index == MOUSE_BUTTON_RIGHT:
 			if not event.pressed and paint_view != null and paint_button == MOUSE_BUTTON_RIGHT:
 				finish_stroke()
@@ -5837,6 +5899,27 @@ func view_input(event: InputEvent, panel: Control) -> void:
 		if panel == scene_view and event.pressed and event.button_index == MOUSE_BUTTON_MIDDLE:
 			push_view_history()
 		if event.button_index == MOUSE_BUTTON_LEFT:
+			if merge_region_select_tool:
+				if event.pressed and not merge_region_selecting:
+					if panel == top:
+						var merge_start: Vector2 = panel.sample_at(event.position)
+						if merge_start.x >= 0:
+							merge_region_selecting = true
+							merge_region_anchor = merge_start
+							merge_region_end = merge_start
+							top.merge_region_rect = _merge_region_current_rect()
+							top.queue_redraw()
+				elif not event.pressed and merge_region_selecting:
+					var merge_rect := _merge_region_current_rect()
+					merge_region_selecting = false
+					merge_region_select_tool = false
+					top.merge_region_rect = Rect2i()
+					top.queue_redraw()
+					var summary := merge_dialog.select_regions_in_rect(merge_rect, merge_dialog.category_filter)
+					report("Merge selection: %d conflict(s) in %d height and %d colour region(s) for the active category. Use the selection actions in the Merge dialog." % [
+						int(summary.get("conflicts", 0)), int(summary.get("heightRegions", 0)), int(summary.get("colourRegions", 0))])
+					sync_actions()
+				return
 			if not event.pressed and paint_view != null and document.water_stroke_active:
 				finish_water_stroke()
 				return

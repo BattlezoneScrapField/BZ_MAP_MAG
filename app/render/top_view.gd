@@ -70,6 +70,11 @@ var object_preview := Vector3.INF
 var preview_layer := Terrain.Layer.HEIGHT
 var preview_tile_lane := 0
 var mask_selection := Rect2i()
+## Merge preview overlay: the dialog publishes its plan here and the draw pass
+## marks every native 16x16 block that holds a height or colour conflict. The
+## editor also uses the same rect for viewport-scoped region selection.
+var merge_plan: Dictionary = {}
+var merge_region_rect := Rect2i()
 
 
 func _ready() -> void:
@@ -288,6 +293,12 @@ func _draw() -> void:
 		var sel_origin := rect.position + Vector2(mask_selection.position) * pixel_scale
 		var sel_size := Vector2(mask_selection.size) * pixel_scale
 		draw_rect(Rect2(sel_origin, sel_size), palette["borderHighlight"], false, 2.0)
+	if not merge_plan.is_empty():
+		_draw_merge_heatmap(rect, pixel_scale)
+	if merge_region_rect.has_area():
+		var merge_origin := rect.position + Vector2(merge_region_rect.position) * pixel_scale
+		var merge_size := Vector2(merge_region_rect.size) * pixel_scale
+		draw_rect(Rect2(merge_origin, merge_size), palette["accentTeal"], false, 2.0)
 	if water_visible and document.package.water:
 		var water := document.package.water
 		var tile_size := rect.size / Vector2(water.width, water.depth)
@@ -351,3 +362,47 @@ func _draw() -> void:
 			draw_polyline(points, palette["borderHighlight"], 1.0)
 	# The brush footprint lives in the cursor overlay (see top_cursor.gd) so pointer
 	# motion never repaints the tiles or the object markers.
+
+
+## Height conflicts are warm and colour conflicts cool; overlapping kinds blend.
+## Blocks are contiguous sorted indices, so each row run is one draw call.
+func _draw_merge_heatmap(rect: Rect2, pixel_scale: Vector2) -> void:
+	var dimensions: Vector2i = merge_plan.get("terrainDimensions", Vector2i.ZERO)
+	if dimensions.x <= 0 or dimensions.y <= 0:
+		return
+	var block: int = maxi(Terrain.BLOCK, 1)
+	var columns: int = maxi(dimensions.x / block, 1)
+	var height_color := Color(palette["borderHighlight"])
+	height_color.a = 0.30
+	var colour_color := Color(palette["accentTeal"])
+	colour_color.a = 0.30
+	_draw_merge_regions(merge_plan.get("heightRegions", []), columns, block, rect, pixel_scale, height_color)
+	_draw_merge_regions(merge_plan.get("colourRegions", []), columns, block, rect, pixel_scale, colour_color)
+
+
+func _draw_merge_regions(regions: Array, columns: int, block: int, rect: Rect2, pixel_scale: Vector2, color: Color) -> void:
+	for region_v in regions:
+		var region: Dictionary = region_v
+		var run_start := -1
+		var run_end := -1
+		for block_v in region.get("blocks", []):
+			var index := int(block_v)
+			var column := index % columns
+			if run_start >= 0 and index == run_end + 1 and column != 0:
+				run_end = index
+				continue
+			if run_start >= 0:
+				_draw_merge_run(run_start, run_end, columns, block, rect, pixel_scale, color)
+			run_start = index
+			run_end = index
+		if run_start >= 0:
+			_draw_merge_run(run_start, run_end, columns, block, rect, pixel_scale, color)
+
+
+func _draw_merge_run(run_start: int, run_end: int, columns: int, block: int, rect: Rect2, pixel_scale: Vector2, color: Color) -> void:
+	var first_column := run_start % columns
+	var row := run_start / columns
+	var count := run_end - run_start + 1
+	var origin := rect.position + Vector2(first_column * block, row * block) * pixel_scale
+	var extent := Vector2(count * block, block) * pixel_scale
+	draw_rect(Rect2(origin, extent), color)

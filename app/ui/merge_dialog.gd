@@ -14,9 +14,12 @@ extends ConfirmationDialog
 ## dialog closes so an obsolete document cannot be retained.
 
 const SemanticMerge := preload("res://core/semantic_merge.gd")
+const Terrain := preload("res://formats/terrain_v5.gd")
 
 signal applied(result: Dictionary)
 signal focus_sample(index: int)
+signal plan_changed(plan: Dictionary)
+signal region_select_requested
 
 var document: Object
 var plan: Dictionary = {}
@@ -65,6 +68,13 @@ var region_label := Label.new()
 var region_local_button := Button.new()
 var region_external_button := Button.new()
 var region_reset_button := Button.new()
+var selection_height_regions := {}
+var selection_colour_regions := {}
+var select_region_button := Button.new()
+var selection_local_button := Button.new()
+var selection_external_button := Button.new()
+var selection_reset_button := Button.new()
+var selection_label := Label.new()
 
 
 func _ready() -> void:
@@ -152,6 +162,28 @@ func _ready() -> void:
 	region_reset_button.pressed.connect(func(): _region_reset())
 	region_actions.add_child(region_reset_button)
 	root.add_child(region_actions)
+	var selection := HBoxContainer.new()
+	selection.add_theme_constant_override("separation", 4)
+	select_region_button.text = "Select Regions in Top View"
+	select_region_button.tooltip_text = "Drag a rectangle in the Top View; every conflicted native region it touches becomes the selection"
+	select_region_button.pressed.connect(func(): region_select_requested.emit())
+	selection.add_child(select_region_button)
+	selection_local_button.text = "Keep Local in Selection"
+	selection_local_button.tooltip_text = "Decide every selected conflict of the active category as local"
+	selection_local_button.pressed.connect(func(): _selection_decide("local", false))
+	selection.add_child(selection_local_button)
+	selection_external_button.text = "Take External in Selection"
+	selection_external_button.tooltip_text = "Decide every selected conflict of the active category as external"
+	selection_external_button.pressed.connect(func(): _selection_decide("external", false))
+	selection.add_child(selection_external_button)
+	selection_reset_button.text = "Clear Selection"
+	selection_reset_button.tooltip_text = "Clear only the decisions of the selected conflicts"
+	selection_reset_button.pressed.connect(func(): _selection_reset())
+	selection.add_child(selection_reset_button)
+	selection_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	selection_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	selection.add_child(selection_label)
+	root.add_child(selection)
 	var remaining := HBoxContainer.new()
 	remaining.add_theme_constant_override("separation", 4)
 	remaining_local_button.text = "Resolve Remaining Local"
@@ -235,6 +267,8 @@ func refresh() -> void:
 	active_undecided = 0
 	height_decided_counts = PackedInt32Array()
 	colour_decided_counts = PackedInt32Array()
+	selection_height_regions.clear()
+	selection_colour_regions.clear()
 	category_filter = 0
 	if _built and category_option.item_count > 0:
 		category_option.select(0)
@@ -247,6 +281,7 @@ func refresh() -> void:
 		counts.text = ""
 		detail.text = ""
 		_update_controls()
+		plan_changed.emit({})
 		return
 	if not bool(plan.get("ok", false)):
 		summary.text = "[color=#ff8a8a]%s[/color]" % String(plan.get("error", "The merge subject cannot be read."))
@@ -254,6 +289,7 @@ func refresh() -> void:
 		detail.text = ""
 		decision_label.text = ""
 		_update_controls()
+		plan_changed.emit({})
 		return
 	conflicts = plan.get("conflicts", [])
 	colour_conflicts = plan.get("colourConflicts", [])
@@ -286,6 +322,7 @@ func refresh() -> void:
 	_sync_region_cursor()
 	_update_detail()
 	_update_controls()
+	plan_changed.emit(plan)
 
 
 func _on_confirmed() -> void:
@@ -333,10 +370,13 @@ func _release_plan() -> void:
 	height_decided_counts = PackedInt32Array()
 	colour_decided_counts = PackedInt32Array()
 	decisions.clear()
+	selection_height_regions.clear()
+	selection_colour_regions.clear()
 	cursor = -1
 	region_cursor = -1
 	region_label.text = ""
 	document = null
+	plan_changed.emit({})
 
 
 ## Editor hook: a document switch retires the preview before the old document
@@ -684,6 +724,96 @@ func _region_summary() -> String:
 		int(entry["id"]) + 1, total_regions, keys.size(), _region_unresolved(region_cursor)]
 
 
+## Maps a viewport sample rectangle to the native conflict regions it touches.
+## A region is selected when any of its 16x16 blocks falls inside the rectangle,
+## so a large conflict area can be handled in viewport-sized groups.
+func select_regions_in_rect(sample_rect: Rect2i, category: int = -1) -> Dictionary:
+	selection_height_regions.clear()
+	selection_colour_regions.clear()
+	var dims: Vector2i = plan.get("terrainDimensions", Vector2i.ZERO)
+	if plan.is_empty() or not bool(plan.get("ok", false)) or dims.x <= 0 or dims.y <= 0:
+		_update_controls()
+		return {"heightRegions": 0, "colourRegions": 0, "conflicts": 0}
+	var low := Vector2i(sample_rect.position).clamp(Vector2i.ZERO, dims - Vector2i.ONE)
+	var high := Vector2i(sample_rect.end - Vector2i.ONE).clamp(Vector2i.ZERO, dims - Vector2i.ONE)
+	if high.x < low.x or high.y < low.y:
+		_update_controls()
+		return {"heightRegions": 0, "colourRegions": 0, "conflicts": 0}
+	var block: int = maxi(Terrain.BLOCK, 1)
+	var bx0 := low.x / block
+	var bx1 := high.x / block
+	var bz0 := low.y / block
+	var bz1 := high.y / block
+	var columns: int = maxi(dims.x / block, 1)
+	_select_region_blocks(plan.get("heightRegions", []), columns, bx0, bx1, bz0, bz1, selection_height_regions)
+	_select_region_blocks(plan.get("colourRegions", []), columns, bx0, bx1, bz0, bz1, selection_colour_regions)
+	_update_controls()
+	return {
+		"heightRegions": selection_height_regions.size(),
+		"colourRegions": selection_colour_regions.size(),
+		"conflicts": _selection_keys().size(),
+	}
+
+
+func _select_region_blocks(regions: Array, columns: int, bx0: int, bx1: int, bz0: int, bz1: int, target: Dictionary) -> void:
+	for region_v in regions:
+		var region: Dictionary = region_v
+		for block_v in region.get("blocks", []):
+			var b := int(block_v)
+			var bx := b % columns
+			var bz := b / columns
+			if bx >= bx0 and bx <= bx1 and bz >= bz0 and bz <= bz1:
+				target[int(region.get("id", 0))] = true
+				break
+
+
+func _selection_keys() -> Array:
+	var keys: Array = []
+	if category_filter != 2:
+		for region_id_v in selection_height_regions:
+			var height_id := int(region_id_v)
+			if height_id >= 0 and height_id < height_keys_by_region.size():
+				keys.append_array(height_keys_by_region[height_id])
+	if category_filter != 1:
+		for region_id_v in selection_colour_regions:
+			var colour_id := int(region_id_v)
+			if colour_id >= 0 and colour_id < colour_keys_by_region.size():
+				keys.append_array(colour_keys_by_region[colour_id])
+	return keys
+
+
+func _selection_decide(side: String, remaining_only: bool) -> void:
+	if side != "local" and side != "external":
+		return
+	for key: Variant in _selection_keys():
+		var existed := decisions.has(key)
+		if not remaining_only or not existed:
+			decisions[key] = side
+			if not existed:
+				_mark_decided(key, true)
+	_update_detail()
+	_update_controls()
+
+
+func _selection_reset() -> void:
+	for key: Variant in _selection_keys():
+		if decisions.has(key):
+			decisions.erase(key)
+			_mark_decided(key, false)
+	_update_detail()
+	_update_controls()
+
+
+func _update_selection_label() -> void:
+	var height_count := selection_height_regions.size()
+	var colour_count := selection_colour_regions.size()
+	if height_count == 0 and colour_count == 0:
+		selection_label.text = "No viewport selection. Select Regions in Top View to scope bulk decisions."
+		return
+	selection_label.text = "%d height + %d colour region(s) selected · %d conflict(s) in the active category" % [
+		height_count, colour_count, _selection_keys().size()]
+
+
 func _update_controls() -> void:
 	var state := String(plan.get("state", "")) if not plan.is_empty() else ""
 	var ready := not plan.is_empty() and bool(plan.get("ok", false)) \
@@ -715,3 +845,10 @@ func _update_controls() -> void:
 	region_reset_button.disabled = not region_decided
 	region_remaining_local_button.disabled = region_undecided == 0
 	region_remaining_external_button.disabled = region_undecided == 0
+	var selection_keys := _selection_keys()
+	var has_selection := not selection_height_regions.is_empty() or not selection_colour_regions.is_empty()
+	select_region_button.disabled = not ready or not has_conflicts
+	selection_local_button.disabled = selection_keys.is_empty()
+	selection_external_button.disabled = selection_keys.is_empty()
+	selection_reset_button.disabled = not has_selection
+	_update_selection_label()

@@ -499,6 +499,39 @@ func run() -> void:
 	editor.open_merge_dialog()
 	await _settle(2)
 	check(int(dialog.plan.get("conflictCount", 0)) == count9, "bounded-scale: the dialog previews %d conflicts" % count9)
+	check(editor.top.merge_plan.get("ok", false) and int(editor.top.merge_plan.get("conflictCount", 0)) == count9,
+		"bounded-scale: the Top View received the conflict heatmap plan")
+	editor._on_merge_region_select_requested()
+	check(editor.merge_region_select_tool, "selection: the dialog enters Top View region-selection mode")
+	var top_view = editor.top
+	var view_rect: Rect2 = top_view.view_rect()
+	var dims9: Vector2i = doc.package.terrain.dimensions
+	var scale9: Vector2 = view_rect.size / Vector2(dims9)
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = view_rect.position + Vector2(0.5, 0.5) * scale9
+	editor.view_input(press, top_view)
+	var motion := InputEventMouseMotion.new()
+	motion.position = view_rect.position + Vector2(63.5, 63.5) * scale9
+	editor.view_input(motion, top_view)
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.position = motion.position
+	editor.view_input(release, top_view)
+	check(not editor.merge_region_select_tool and not top_view.merge_region_rect.has_area(),
+		"selection: releasing the drag retires the viewport rectangle")
+	check(dialog.selection_height_regions.size() >= 1,
+		"selection: the dragged rectangle selected the intersecting height region(s)")
+	check(String(dialog.selection_label.text).contains("selected"),
+		"selection: the dialog reports the viewport selection")
+	dialog._selection_decide("local", false)
+	check(dialog.decisions.size() == count9,
+		"selection: Keep Local in Selection decides every selected conflict")
+	dialog._selection_reset()
+	check(dialog.decisions.is_empty() and dialog.get_ok_button().disabled,
+		"selection: Clear Selection clears the selected decisions")
 	var decisions_started := Time.get_ticks_msec()
 	for step9 in count9:
 		dialog._decide("local")
@@ -510,6 +543,7 @@ func run() -> void:
 	dialog.canceled.emit()
 	dialog.hide()
 	await _settle(1)
+	check(editor.top.merge_plan.is_empty(), "selection: closing the dialog retires the Top View heatmap")
 
 	# --- A document switch retires a pending merge preview -------------------
 	var map5 := stage_case("ui-switch-a")
