@@ -256,6 +256,7 @@ var merge_region_select_tool := false
 var merge_region_selecting := false
 var merge_region_anchor := Vector2(-1, -1)
 var merge_region_end := Vector2(-1, -1)
+var merge_region_view: Control = null
 var draft_save_dialog := ConfirmationDialog.new()
 var keys_dialog := AcceptDialog.new()
 var game_path := LineEdit.new()
@@ -1497,6 +1498,10 @@ func _build_allowed_dialogs() -> void:
 	merge_dialog.focus_sample.connect(focus_merge_sample)
 	merge_dialog.plan_changed.connect(_on_merge_plan_changed)
 	merge_dialog.region_select_requested.connect(_on_merge_region_select_requested)
+	merge_dialog.overlay_reset.connect(_on_merge_overlay_reset)
+	merge_dialog.overlay_delta.connect(_on_merge_overlay_delta)
+	merge_dialog.overlay_selection.connect(_on_merge_overlay_selection)
+	merge_dialog.overlay_settings.connect(_on_merge_overlay_settings)
 	add_child(merge_dialog)
 
 	confirmation.title = "Open another map"
@@ -3069,6 +3074,10 @@ func _shortcut_input(event: InputEvent) -> void:
 		workspace_state.exit_fullscreen()
 		get_viewport().set_input_as_handled()
 		return
+	if event.keycode == KEY_ESCAPE and merge_region_select_tool:
+		cancel_merge_region_selection()
+		get_viewport().set_input_as_handled()
+		return
 	if event.keycode == KEY_F1:
 		Wintage.popup_fit(keys_dialog, 420)
 		get_viewport().set_input_as_handled()
@@ -4326,8 +4335,32 @@ func _on_merge_plan_changed(merge_plan: Dictionary) -> void:
 		if top.merge_plan.is_empty():
 			merge_region_select_tool = false
 			merge_region_selecting = false
+			merge_region_view = null
+			merge_region_anchor = Vector2(-1, -1)
+			merge_region_end = Vector2(-1, -1)
 			top.merge_region_rect = Rect2i()
+			top.apply_merge_overlay({})
 		top.queue_redraw()
+
+
+func _on_merge_overlay_reset(status: Dictionary) -> void:
+	if top != null:
+		top.apply_merge_overlay(status)
+
+
+func _on_merge_overlay_delta(delta: Dictionary) -> void:
+	if top != null:
+		top.apply_merge_overlay_delta(delta)
+
+
+func _on_merge_overlay_selection(selection: Dictionary) -> void:
+	if top != null:
+		top.apply_merge_selection(selection)
+
+
+func _on_merge_overlay_settings(settings: Dictionary) -> void:
+	if top != null:
+		top.apply_merge_settings(settings)
 
 
 ## The dialog asks for one viewport rectangle; the drag is handled by the same
@@ -4337,11 +4370,12 @@ func _on_merge_region_select_requested() -> void:
 		return
 	merge_region_select_tool = true
 	merge_region_selecting = false
+	merge_region_view = null
 	merge_region_anchor = Vector2(-1, -1)
 	merge_region_end = Vector2(-1, -1)
 	top.merge_region_rect = Rect2i()
 	top.queue_redraw()
-	report("Drag a rectangle in the Top View to select merge conflict regions.")
+	report("Drag a rectangle in the Top View to select merge conflicts (%s mode); Escape or right-click cancels." % merge_dialog.selection_mode)
 	sync_actions()
 
 
@@ -4361,6 +4395,9 @@ func cancel_merge_region_selection() -> void:
 		return
 	merge_region_select_tool = false
 	merge_region_selecting = false
+	merge_region_view = null
+	merge_region_anchor = Vector2(-1, -1)
+	merge_region_end = Vector2(-1, -1)
 	top.merge_region_rect = Rect2i()
 	top.queue_redraw()
 	report("Merge region selection cancelled.")
@@ -5252,6 +5289,8 @@ func _apply_focus_loss_cancel(serial: int = -1) -> void:
 		finish_object_drag(false)
 	if path_drag_view != null:
 		finish_point_drag(false)
+	if merge_region_select_tool or merge_region_selecting:
+		cancel_merge_region_selection()
 	cancel_active_paint_gesture(true)
 
 
@@ -5333,6 +5372,11 @@ func _process(time: float) -> void:
 		finish_point_drag(false)
 	if object_tool.drag_view != null and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		finish_object_drag(false)
+	# A merge rectangle whose release never reached its originating viewport
+	# (outside the window, focus loss, view or layout switch) is cancelled, never
+	# committed from a stale anchor.
+	if merge_region_selecting and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		cancel_merge_region_selection()
 
 
 func step_hold_paint(delta: float, fly_moved: bool = false) -> bool:
@@ -5849,7 +5893,7 @@ func view_input(event: InputEvent, panel: Control) -> void:
 			top.mask_selection = rect
 			scene_view.set_mask_selection(rect)
 			top.queue_redraw()
-		if merge_region_selecting and point.x >= 0:
+		if merge_region_selecting and panel == merge_region_view and point.x >= 0:
 			merge_region_end = point
 			top.merge_region_rect = _merge_region_current_rect()
 			top.queue_redraw()
@@ -5905,19 +5949,34 @@ func view_input(event: InputEvent, panel: Control) -> void:
 						var merge_start: Vector2 = panel.sample_at(event.position)
 						if merge_start.x >= 0:
 							merge_region_selecting = true
+							merge_region_view = panel
 							merge_region_anchor = merge_start
 							merge_region_end = merge_start
 							top.merge_region_rect = _merge_region_current_rect()
 							top.queue_redraw()
 				elif not event.pressed and merge_region_selecting:
+					if panel != merge_region_view:
+						# The release did not reach the viewport that owns the drag.
+						# Never commit a rectangle the user did not finish there.
+						cancel_merge_region_selection()
+						return
 					var merge_rect := _merge_region_current_rect()
 					merge_region_selecting = false
 					merge_region_select_tool = false
+					merge_region_view = null
 					top.merge_region_rect = Rect2i()
 					top.queue_redraw()
-					var summary := merge_dialog.select_regions_in_rect(merge_rect, merge_dialog.category_filter)
-					report("Merge selection: %d conflict(s) in %d height and %d colour region(s) for the active category. Use the selection actions in the Merge dialog." % [
-						int(summary.get("conflicts", 0)), int(summary.get("heightRegions", 0)), int(summary.get("colourRegions", 0))])
+					var summary := merge_dialog.select_regions_in_rect(merge_rect, merge_dialog.category_filter, merge_dialog.selection_mode)
+					var mode := String(summary.get("mode", "regions"))
+					var scope := ""
+					if mode == "blocks":
+						scope = "%d height + %d colour block(s)" % [int(summary.get("heightBlocks", 0)), int(summary.get("colourBlocks", 0))]
+					elif mode == "samples":
+						scope = "a %d x %d sample rectangle" % [merge_rect.size.x, merge_rect.size.y]
+					else:
+						scope = "%d height + %d colour region(s)" % [int(summary.get("heightRegions", 0)), int(summary.get("colourRegions", 0))]
+					report("Merge selection: %d conflict(s) selected in %s. Use the selection actions in the Merge dialog." % [
+						int(summary.get("conflicts", 0)), scope])
 					sync_actions()
 				return
 			if not event.pressed and paint_view != null and document.water_stroke_active:

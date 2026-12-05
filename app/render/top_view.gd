@@ -75,6 +75,15 @@ var mask_selection := Rect2i()
 ## editor also uses the same rect for viewport-scoped region selection.
 var merge_plan: Dictionary = {}
 var merge_region_rect := Rect2i()
+## Resolution-state overlay: block totals and the incremental local/external
+## counts published by the merge dialog. Selection scope is drawn separately.
+var merge_overlay := {}
+var merge_overlay_local := {}
+var merge_overlay_external := {}
+var merge_selection := {}
+var merge_heatmap_visible := true
+var merge_heatmap_opacity := 0.45
+var merge_heatmap_category := 0
 
 
 func _ready() -> void:
@@ -82,6 +91,67 @@ func _ready() -> void:
 		_cursor_overlay = TopCursor.new()
 		add_child(_cursor_overlay)
 		_cursor_overlay.host = self
+
+
+func apply_merge_overlay(status: Dictionary) -> void:
+	if status.is_empty():
+		merge_overlay = {}
+		merge_overlay_local = {}
+		merge_overlay_external = {}
+		merge_selection = {}
+	else:
+		merge_overlay = {
+			"height": status.get("height", {}),
+			"colour": status.get("colour", {}),
+		}
+		var local: Dictionary = status.get("local", {})
+		var external: Dictionary = status.get("external", {})
+		merge_overlay_local = {
+			"height": local.get("height", {}),
+			"colour": local.get("colour", {}),
+		}
+		merge_overlay_external = {
+			"height": external.get("height", {}),
+			"colour": external.get("colour", {}),
+		}
+		merge_selection = status.get("selection", {})
+		merge_heatmap_visible = bool(status.get("visible", true))
+		merge_heatmap_opacity = clampf(float(status.get("opacity", 0.45)), 0.05, 1.0)
+		merge_heatmap_category = int(status.get("category", 0))
+	queue_redraw()
+
+
+## One decision action publishes one compact delta; nothing here scans the full
+## conflict or selection set.
+func apply_merge_overlay_delta(delta: Dictionary) -> void:
+	for kind in ["height", "colour"]:
+		var entries: Dictionary = delta.get(kind, {})
+		if entries.is_empty():
+			continue
+		var local_map: Dictionary = merge_overlay_local.get(kind, {})
+		var external_map: Dictionary = merge_overlay_external.get(kind, {})
+		for block_v in entries:
+			var block := int(block_v)
+			var pair: Array = entries[block_v]
+			local_map[block] = maxi(int(local_map.get(block, 0)) + int(pair[0]), 0)
+			external_map[block] = maxi(int(external_map.get(block, 0)) + int(pair[1]), 0)
+		merge_overlay_local[kind] = local_map
+		merge_overlay_external[kind] = external_map
+	queue_redraw()
+
+
+func apply_merge_selection(selection: Dictionary) -> void:
+	merge_selection = selection
+	queue_redraw()
+
+
+func apply_merge_settings(settings: Dictionary) -> void:
+	if settings.is_empty():
+		return
+	merge_heatmap_visible = bool(settings.get("visible", merge_heatmap_visible))
+	merge_heatmap_opacity = clampf(float(settings.get("opacity", merge_heatmap_opacity)), 0.05, 1.0)
+	merge_heatmap_category = int(settings.get("category", merge_heatmap_category))
+	queue_redraw()
 
 
 func _on_object_moved(_view: int) -> void:
@@ -295,6 +365,7 @@ func _draw() -> void:
 		draw_rect(Rect2(sel_origin, sel_size), palette["borderHighlight"], false, 2.0)
 	if not merge_plan.is_empty():
 		_draw_merge_heatmap(rect, pixel_scale)
+		_draw_merge_selection(rect, pixel_scale)
 	if merge_region_rect.has_area():
 		var merge_origin := rect.position + Vector2(merge_region_rect.position) * pixel_scale
 		var merge_size := Vector2(merge_region_rect.size) * pixel_scale
@@ -364,45 +435,168 @@ func _draw() -> void:
 	# motion never repaints the tiles or the object markers.
 
 
-## Height conflicts are warm and colour conflicts cool; overlapping kinds blend.
-## Blocks are contiguous sorted indices, so each row run is one draw call.
+## The heatmap is editor-only: it draws the native conflict blocks from the
+## published plan, colored by the current resolution state. Warm = unresolved
+## height, cool = unresolved colour, green = local, dark teal = external.
+## Partially resolved blocks keep the unresolved colour but fainter. Adjacent
+## blocks in the same state coalesce into one row-run draw call.
 func _draw_merge_heatmap(rect: Rect2, pixel_scale: Vector2) -> void:
+	if not merge_heatmap_visible or merge_overlay.is_empty():
+		return
 	var dimensions: Vector2i = merge_plan.get("terrainDimensions", Vector2i.ZERO)
 	if dimensions.x <= 0 or dimensions.y <= 0:
 		return
 	var block: int = maxi(Terrain.BLOCK, 1)
 	var columns: int = maxi(dimensions.x / block, 1)
-	var height_color := Color(palette["borderHighlight"])
-	height_color.a = 0.30
-	var colour_color := Color(palette["accentTeal"])
-	colour_color.a = 0.30
-	_draw_merge_regions(merge_plan.get("heightRegions", []), columns, block, rect, pixel_scale, height_color)
-	_draw_merge_regions(merge_plan.get("colourRegions", []), columns, block, rect, pixel_scale, colour_color)
+	var height_totals: Dictionary = merge_overlay.get("height", {})
+	var colour_totals: Dictionary = merge_overlay.get("colour", {})
+	var height_local: Dictionary = merge_overlay_local.get("height", {})
+	var height_external: Dictionary = merge_overlay_external.get("height", {})
+	var colour_local: Dictionary = merge_overlay_local.get("colour", {})
+	var colour_external: Dictionary = merge_overlay_external.get("colour", {})
+	var blocks := {}
+	if merge_heatmap_category != 2:
+		for block_v in height_totals:
+			blocks[int(block_v)] = true
+	if merge_heatmap_category != 1:
+		for block_v in colour_totals:
+			blocks[int(block_v)] = true
+	var cells := {}
+	for block_v in blocks:
+		var b := int(block_v)
+		var h_total: int = int(height_totals.get(b, 0)) if merge_heatmap_category != 2 else 0
+		var c_total: int = int(colour_totals.get(b, 0)) if merge_heatmap_category != 1 else 0
+		if h_total <= 0 and c_total <= 0:
+			continue
+		var h_local: int = int(height_local.get(b, 0)) if h_total > 0 else 0
+		var h_external: int = int(height_external.get(b, 0)) if h_total > 0 else 0
+		var c_local: int = int(colour_local.get(b, 0)) if c_total > 0 else 0
+		var c_external: int = int(colour_external.get(b, 0)) if c_total > 0 else 0
+		cells[b] = _merge_block_color(h_total, h_local, h_external, c_total, c_local, c_external)
+	_draw_merge_cells(cells, columns, block, rect, pixel_scale)
 
 
-func _draw_merge_regions(regions: Array, columns: int, block: int, rect: Rect2, pixel_scale: Vector2, color: Color) -> void:
-	for region_v in regions:
-		var region: Dictionary = region_v
-		var run_start := -1
-		var run_end := -1
-		for block_v in region.get("blocks", []):
-			var index := int(block_v)
-			var column := index % columns
-			if run_start >= 0 and index == run_end + 1 and column != 0:
-				run_end = index
-				continue
-			if run_start >= 0:
-				_draw_merge_run(run_start, run_end, columns, block, rect, pixel_scale, color)
-			run_start = index
+func _merge_block_color(h_total: int, h_local: int, h_external: int, c_total: int, c_local: int, c_external: int) -> Color:
+	var h_unresolved := maxi(h_total - h_local - h_external, 0)
+	var c_unresolved := maxi(c_total - c_local - c_external, 0)
+	var unresolved := h_unresolved + c_unresolved
+	var total := h_total + c_total
+	if total <= 0:
+		return Color(0, 0, 0, 0)
+	if unresolved > 0:
+		var warm := Color(palette.get("borderHighlight", Color("#F0D060")))
+		var cool := Color(palette.get("accentTeal", Color("#008080")))
+		var base := warm
+		if h_unresolved > 0 and c_unresolved > 0:
+			base = warm.lerp(cool, float(c_unresolved) / float(h_unresolved + c_unresolved))
+		elif c_unresolved > 0:
+			base = cool
+		base.a = merge_heatmap_opacity * (0.45 + 0.55 * float(unresolved) / float(total))
+		return base
+	var local_color := Color(palette.get("success", Color("#4A7A20")))
+	local_color.a = merge_heatmap_opacity
+	var external_color := Color(palette.get("accentTealDeep", Color("#004C4C")))
+	external_color.a = merge_heatmap_opacity
+	var local_total := h_local + c_local
+	var external_total := h_external + c_external
+	if local_total == 0:
+		return external_color
+	if external_total == 0:
+		return local_color
+	return local_color.lerp(external_color, float(external_total) / float(local_total + external_total))
+
+
+func _draw_merge_cells(cells: Dictionary, columns: int, block: int, rect: Rect2, pixel_scale: Vector2) -> void:
+	if cells.is_empty():
+		return
+	var keys: Array = cells.keys()
+	keys.sort()
+	var run_start := -1
+	var run_end := -1
+	var run_color := Color(0, 0, 0, 0)
+	for block_v in keys:
+		var index := int(block_v)
+		var color: Color = cells[block_v]
+		var column := index % columns
+		if run_start >= 0 and index == run_end + 1 and column != 0 and color == run_color:
 			run_end = index
+			continue
 		if run_start >= 0:
-			_draw_merge_run(run_start, run_end, columns, block, rect, pixel_scale, color)
+			_draw_merge_run(run_start, run_end, columns, block, rect, pixel_scale, run_color, false)
+		run_start = index
+		run_end = index
+		run_color = color
+	if run_start >= 0:
+		_draw_merge_run(run_start, run_end, columns, block, rect, pixel_scale, run_color, false)
 
 
-func _draw_merge_run(run_start: int, run_end: int, columns: int, block: int, rect: Rect2, pixel_scale: Vector2, color: Color) -> void:
+func _draw_merge_selection(rect: Rect2, pixel_scale: Vector2) -> void:
+	if merge_selection.is_empty() or merge_plan.is_empty():
+		return
+	var dimensions: Vector2i = merge_plan.get("terrainDimensions", Vector2i.ZERO)
+	if dimensions.x <= 0 or dimensions.y <= 0:
+		return
+	var block: int = maxi(Terrain.BLOCK, 1)
+	var columns: int = maxi(dimensions.x / block, 1)
+	var outline := Color(palette.get("textPrimary", Color.WHITE))
+	outline.a = 0.85
+	var height_regions := {}
+	for region_v in merge_selection.get("heightRegions", []):
+		height_regions[int(region_v)] = true
+	var colour_regions := {}
+	for region_v in merge_selection.get("colourRegions", []):
+		colour_regions[int(region_v)] = true
+	if not height_regions.is_empty():
+		for region_v in merge_plan.get("heightRegions", []):
+			var height_region_entry: Dictionary = region_v
+			if height_regions.has(int(height_region_entry.get("id", -1))):
+				_draw_merge_block_runs(height_region_entry.get("blocks", []), columns, block, rect, pixel_scale, outline)
+	if not colour_regions.is_empty():
+		for region_v in merge_plan.get("colourRegions", []):
+			var colour_region_entry: Dictionary = region_v
+			if colour_regions.has(int(colour_region_entry.get("id", -1))):
+				_draw_merge_block_runs(colour_region_entry.get("blocks", []), columns, block, rect, pixel_scale, outline)
+	var height_blocks: Array = merge_selection.get("heightBlocks", [])
+	if not height_blocks.is_empty():
+		_draw_merge_block_runs(height_blocks, columns, block, rect, pixel_scale, outline)
+	var colour_blocks: Array = merge_selection.get("colourBlocks", [])
+	if not colour_blocks.is_empty():
+		_draw_merge_block_runs(colour_blocks, columns, block, rect, pixel_scale, outline)
+	var sample_rect: Rect2i = merge_selection.get("rect", Rect2i())
+	if String(merge_selection.get("mode", "")) == "samples" and sample_rect.has_area():
+		var origin := rect.position + Vector2(sample_rect.position) * pixel_scale
+		var extent := Vector2(sample_rect.size) * pixel_scale
+		draw_rect(Rect2(origin, extent), outline, false, 2.0)
+
+
+func _draw_merge_block_runs(block_list: Array, columns: int, block: int, rect: Rect2, pixel_scale: Vector2, color: Color) -> void:
+	if block_list.is_empty():
+		return
+	var sorted: Array = block_list.duplicate()
+	sorted.sort()
+	var run_start := -1
+	var run_end := -1
+	for block_v in sorted:
+		var index := int(block_v)
+		var column := index % columns
+		if run_start >= 0 and index == run_end + 1 and column != 0:
+			run_end = index
+			continue
+		if run_start >= 0:
+			_draw_merge_run(run_start, run_end, columns, block, rect, pixel_scale, color, true)
+		run_start = index
+		run_end = index
+	if run_start >= 0:
+		_draw_merge_run(run_start, run_end, columns, block, rect, pixel_scale, color, true)
+
+
+func _draw_merge_run(run_start: int, run_end: int, columns: int, block: int, rect: Rect2, pixel_scale: Vector2, color: Color, outline: bool) -> void:
 	var first_column := run_start % columns
 	var row := run_start / columns
 	var count := run_end - run_start + 1
 	var origin := rect.position + Vector2(first_column * block, row * block) * pixel_scale
 	var extent := Vector2(count * block, block) * pixel_scale
-	draw_rect(Rect2(origin, extent), color)
+	if outline:
+		draw_rect(Rect2(origin, extent), color, false, 1.5)
+	else:
+		draw_rect(Rect2(origin, extent), color)

@@ -63,13 +63,13 @@ func stage_case(scratch: String, tag: String, brave: String) -> Dictionary:
 	return {"document": document, "map": map_path, "stem": stem}
 
 
-func patch_ter(map_path: String, changes: Dictionary) -> bool:
+func patch_ter(map_path: String, changes: Dictionary, colours: Dictionary = {}) -> bool:
 	var path := map_path.get_basename() + ".ter"
 	var terrain := Terrain.new()
 	if not terrain.decode(FileAccess.get_file_as_bytes(path)):
 		printerr("Could not decode staged TER: " + terrain.error)
 		return false
-	var encoded := terrain.encode(changes)
+	var encoded := terrain.encode(changes, colours if not colours.is_empty() else null)
 	if encoded.is_empty():
 		return false
 	var output := FileAccess.open(path, FileAccess.WRITE)
@@ -102,9 +102,21 @@ func run_scale(scratch: String, brave: String, count: int) -> Dictionary:
 	for index in count:
 		document.set_height(index, baseline[index] + 5.0)
 		external[index] = baseline[index] + 7.0
-	if not patch_ter(map_path, external):
+	# Every scale carries height and colour conflicts so the selection cache has
+	# to cover both key kinds, not just the integer height keys.
+	var colour_count: int = maxi(count / 10, 10)
+	var colour_external := {}
+	var colour_local := {}
+	for step in colour_count:
+		var colour_index: int = count + step
+		var word: int = document.package.terrain.source_material_value(Terrain.Layer.COLOR, colour_index)
+		colour_external[colour_index] = (word ^ 0x020000) & 0xffffff
+		colour_local[colour_index] = (word ^ 0x010000) & 0xffffff
+	document.apply_materials(Terrain.Layer.COLOR, colour_local)
+	if not patch_ter(map_path, external, colour_external):
 		printerr("Could not build the %d-conflict external package" % count)
 		return {}
+	var total: int = count + colour_count
 	var dialog := make_dialog()
 	var started := microseconds()
 	# The standalone SceneTree has no real window manager; drive the dialog state
@@ -113,30 +125,61 @@ func run_scale(scratch: String, brave: String, count: int) -> Dictionary:
 	dialog.document = document
 	dialog.refresh()
 	var preview_us := microseconds() - started
-	check(int(dialog.plan.get("conflictCount", 0)) == count, "scale %d: the dialog previews every conflict" % count)
-	check(dialog.conflicts.size() == count, "scale %d: the dialog conflict list is complete" % count)
+	check(int(dialog.plan.get("conflictCount", 0)) == count and int(dialog.plan.get("colourConflictCount", 0)) == colour_count,
+		"scale %d: the dialog previews every height and colour conflict" % count)
+	check(dialog.conflicts.size() == count, "scale %d: the dialog height conflict list is complete" % count)
+	check(dialog.colour_conflicts.size() == colour_count, "scale %d: the dialog colour conflict list is complete" % count)
+	check(dialog.conflict_keys.size() == total, "scale %d: the combined dialog conflict list is complete" % count)
+	var dims: Vector2i = document.package.terrain.dimensions
+	var whole := Rect2i(Vector2i.ZERO, dims)
 	started = microseconds()
-	for step in count:
+	var region_summary: Dictionary = dialog.select_regions_in_rect(whole, 0, "regions")
+	var select_us := microseconds() - started
+	check(int(region_summary.get("conflicts", 0)) == total, "scale %d: a whole-map region selection covers every conflict" % count)
+	var block_summary: Dictionary = dialog.select_regions_in_rect(Rect2i(Vector2i.ZERO, Vector2i(64, 16)), 0, "blocks")
+	var block_selected := int(block_summary.get("conflicts", 0))
+	check(block_selected > 0 and block_selected < total, "scale %d: a small block rectangle selects a strict subset (%d of %d)" % [count, block_selected, total])
+	dialog._selection_decide("external", true)
+	check(dialog.decisions.size() == block_selected, "scale %d: remaining decisions stay inside the block selection" % count)
+	dialog._selection_reset()
+	check(dialog.decisions.is_empty(), "scale %d: reset clears only the selected decisions" % count)
+	var sample_summary: Dictionary = dialog.select_regions_in_rect(Rect2i(Vector2i.ZERO, Vector2i(64, 5)), 0, "samples")
+	var sample_selected := int(sample_summary.get("conflicts", 0))
+	check(sample_selected > 0 and sample_selected <= block_selected, "scale %d: exact-sample selection respects the rectangle (%d)" % [count, sample_selected])
+	dialog._selection_deselect()
+	dialog.select_regions_in_rect(whole, 0, "regions")
+	check(dialog.selection_total == total, "scale %d: the restored region selection is complete" % count)
+	var rebuild_mark: int = dialog.selection_rebuilds
+	var scan_mark: int = dialog.selection_key_scans
+	started = microseconds()
+	for step in total:
 		dialog._decide("local")
 	var individual_us := microseconds() - started
-	check(dialog.decisions.size() == count and dialog.get_ok_button().disabled == false, "scale %d: %d individual decisions complete and enable Apply" % [count, count])
+	check(dialog.decisions.size() == total and dialog.get_ok_button().disabled == false, "scale %d: %d individual decisions complete and enable Apply" % [count, total])
+	check(dialog.selection_rebuilds == rebuild_mark and dialog.selection_key_scans == scan_mark, "scale %d: individual decisions never rebuild or rescan the selection cache" % count)
 	started = microseconds()
 	dialog._reset_all_decisions()
 	var reset_us := microseconds() - started
 	check(dialog.decisions.is_empty() and dialog.get_ok_button().disabled, "scale %d: reset retires every decision" % count)
 	started = microseconds()
+	dialog._selection_decide("external", true)
+	var selection_us := microseconds() - started
+	check(dialog.decisions.size() == total, "scale %d: one selection action decides every selected conflict" % count)
+	dialog._reset_all_decisions()
+	started = microseconds()
 	dialog._decide_all("local")
 	var bulk_us := microseconds() - started
-	check(dialog.decisions.size() == count and dialog.get_ok_button().disabled == false, "scale %d: the bulk decision completes" % count)
+	check(dialog.decisions.size() == total and dialog.get_ok_button().disabled == false, "scale %d: the bulk decision completes" % count)
 	started = microseconds()
 	var commit := SemanticMerge.commit(document, dialog.plan, dialog.decisions)
 	var commit_us := microseconds() - started
 	check(bool(commit.get("ok", false)), "scale %d: the bulk decisions commit: %s" % [count, String(commit.get("error", ""))])
-	check(document.package.terrain.heights[0] == baseline[0] + 5.0, "scale %d: the local choice is applied" % count)
-	print("MEASURE merge-scale conflicts=%d preview=%d ms individual=%d ms reset=%d ms bulk=%d ms commit=%d ms" % [
-		count, preview_us / 1000, individual_us / 1000, reset_us / 1000, bulk_us / 1000, commit_us / 1000])
+	check(document.package.terrain.heights[0] == baseline[0] + 5.0, "scale %d: the local height choice is applied" % count)
+	check(document.package.terrain.material_value(Terrain.Layer.COLOR, count) == colour_local[count], "scale %d: the local colour choice is applied" % count)
+	print("MEASURE merge-scale conflicts=%d colour=%d preview=%d ms select=%d ms individual=%d ms selection=%d ms reset=%d ms bulk=%d ms commit=%d ms" % [
+		count, colour_count, preview_us / 1000, select_us / 1000, individual_us / 1000, selection_us / 1000, reset_us / 1000, bulk_us / 1000, commit_us / 1000])
 	dialog.reset()
-	return {"individual_us": individual_us, "bulk_us": bulk_us, "preview_us": preview_us, "commit_us": commit_us}
+	return {"individual_us": individual_us, "bulk_us": bulk_us, "preview_us": preview_us, "commit_us": commit_us, "selection_us": selection_us}
 
 
 func _initialize() -> void:
@@ -164,6 +207,9 @@ func _initialize() -> void:
 	var large_us := float(results[SCALES[3]]["individual_us"]) / float(SCALES[3])
 	check(large_us <= small_us * 3.0 + 5.0, "scaling: per-decision cost stays near-linear (%.3f us -> %.3f us)" % [small_us, large_us])
 	check(float(results[SCALES[3]]["bulk_us"]) <= float(results[SCALES[3]]["individual_us"]) + 1.0, "scaling: the bulk decision is not slower than %d individual decisions" % SCALES[3])
+	var small_sel_us := float(results[SCALES[2]]["selection_us"]) / float(SCALES[2])
+	var large_sel_us := float(results[SCALES[3]]["selection_us"]) / float(SCALES[3])
+	check(large_sel_us <= small_sel_us * 3.0 + 5.0, "scaling: one selected bulk action stays near-linear (%.3f us -> %.3f us)" % [small_sel_us, large_sel_us])
 	for dialog in dialogs:
 		root.remove_child(dialog)
 		dialog.free()

@@ -46,6 +46,13 @@ func f32(value: float) -> float:
 	return one[0]
 
 
+func dict_sum(source: Dictionary) -> int:
+	var total := 0
+	for key: Variant in source:
+		total += int(source[key])
+	return total
+
+
 func copy_file(from_path: String, to_path: String) -> bool:
 	var input := FileAccess.open(from_path, FileAccess.READ)
 	if input == null:
@@ -74,13 +81,13 @@ func stage_case(tag: String) -> String:
 	return folder.path_join(stem + ".bzn")
 
 
-func patch_ter(map_path: String, changes: Dictionary) -> bool:
+func patch_ter(map_path: String, changes: Dictionary, colours: Dictionary = {}) -> bool:
 	var path := map_path.get_basename() + ".ter"
 	var terrain := Terrain.new()
 	if not terrain.decode(FileAccess.get_file_as_bytes(path)):
 		printerr("Could not decode staged TER: " + terrain.error)
 		return false
-	var encoded := terrain.encode(changes)
+	var encoded := terrain.encode(changes, colours if not colours.is_empty() else null)
 	if encoded.is_empty():
 		return false
 	var output := FileAccess.open(path, FileAccess.WRITE)
@@ -379,6 +386,96 @@ func run() -> void:
 	check(doc.package.terrain.heights[region_b2c] == f32(field2c[region_b2c] + 5.0), "regions: the second region local choice is applied")
 	check(doc.package.terrain.material_value(Terrain.Layer.COLOR, region_colour2c) == local_colour2c, "regions: the colour region local choice is applied")
 
+	# --- Spatial selection modes, category scope and preserved decisions ------
+	var map2d := stage_case("ui-selection-scope")
+	check(editor.open_map(map2d), "setup: the selection-scope map opens")
+	await _settle(3)
+	doc = editor.document
+	var dims2d: Vector2i = doc.package.terrain.dimensions
+	var field2d: PackedFloat32Array = doc.package.terrain.heights.duplicate()
+	var sel_h1 := 1 + 1 * dims2d.x
+	var sel_h2 := 40 + 40 * dims2d.x
+	var sel_c1 := 3 + 3 * dims2d.x
+	doc.set_height(sel_h1, field2d[sel_h1] + 5.0)
+	doc.set_height(sel_h2, field2d[sel_h2] + 5.0)
+	var base_sel_colour: int = doc.package.terrain.source_material_value(Terrain.Layer.COLOR, sel_c1)
+	var local_sel_colour: int = (base_sel_colour ^ 0x010000) & 0xffffff
+	doc.apply_materials(Terrain.Layer.COLOR, {sel_c1: local_sel_colour})
+	check(patch_ter(map2d, {sel_h1: field2d[sel_h1] + 7.0, sel_h2: field2d[sel_h2] + 7.0}, {sel_c1: (base_sel_colour ^ 0x020000) & 0xffffff}),
+		"setup: two height conflicts and one colour conflict exist")
+	editor.open_merge_dialog()
+	await _settle(2)
+	check(int(dialog.plan.get("conflictCount", 0)) == 2 and int(dialog.plan.get("colourConflictCount", 0)) == 1,
+		"selection-scope: the plan exposes the mixed conflict set")
+	var block_rect2d := Rect2i(0, 0, 16, 16)
+	var both_summary: Dictionary = dialog.select_regions_in_rect(block_rect2d, 0, "regions")
+	check(int(both_summary.get("conflicts", 0)) == 2 and dialog.selection_total == 2,
+		"selection-scope: one block selects the local height and colour conflicts, not the far region")
+	check(String(dialog.selection_label.text).contains("2 conflict"),
+		"selection-scope: the label reports affected conflicts separately from regions")
+	var selected_height_key: Variant = sel_h1
+	var selected_colour_key: Variant = "c:%d" % sel_c1
+	dialog._set_decision(selected_height_key, "local")
+	dialog._selection_decide("external", true)
+	check(String(dialog.decisions.get(selected_height_key, "")) == "local",
+		"selection-scope: Remaining in Selection preserves an earlier manual choice")
+	check(String(dialog.decisions.get(selected_colour_key, "")) == "external",
+		"selection-scope: Remaining in Selection decides the undecided selected conflict")
+	check(dict_sum(editor.top.merge_overlay_external.get("colour", {})) == 1,
+		"selection-scope: the colour external decision reaches the heatmap")
+	check(not dialog.decisions.has(sel_h2),
+		"selection-scope: conflicts outside the selection stay undecided")
+	dialog._selection_decide("local", false)
+	check(String(dialog.decisions.get(selected_colour_key, "")) == "local",
+		"selection-scope: Replace Selected explicitly overwrites the selected decision")
+	check(dict_sum(editor.top.merge_overlay_local.get("colour", {})) == 1 and dict_sum(editor.top.merge_overlay_external.get("colour", {})) == 0,
+		"selection-scope: replacing the decision moves the heatmap side")
+	check(not dialog.decisions.has(sel_h2),
+		"selection-scope: Replace Selected never touches conflicts outside the scope")
+	dialog._selection_reset()
+	check(dialog.decisions.is_empty() and dialog._has_selection(),
+		"selection-scope: Reset Selected clears decisions but keeps the selection")
+	check(dict_sum(editor.top.merge_overlay_local.get("colour", {})) == 0,
+		"selection-scope: reset removes the heatmap resolution")
+	dialog._selection_deselect()
+	check(not dialog._has_selection(), "selection-scope: Deselect clears only the scope")
+	var height_only: Dictionary = dialog.select_regions_in_rect(block_rect2d, 1, "regions")
+	check(int(height_only.get("conflicts", 0)) == 1 and dialog.selection_colour_regions.is_empty(),
+		"selection-scope: height-only capture selects no colour region")
+	var colour_only: Dictionary = dialog.select_regions_in_rect(block_rect2d, 2, "regions")
+	check(int(colour_only.get("conflicts", 0)) == 1 and dialog.selection_height_regions.is_empty(),
+		"selection-scope: colour-only capture selects no height region")
+	dialog.select_regions_in_rect(block_rect2d, 0, "regions")
+	dialog._on_category_filter(1)
+	check(dialog.selection_total == 1,
+		"selection-scope: the height filter narrows the selection count without losing membership")
+	dialog._on_category_filter(2)
+	check(dialog.selection_total == 1,
+		"selection-scope: the colour filter counts only selected colour conflicts")
+	dialog._on_category_filter(0)
+	check(dialog.selection_total == 2,
+		"selection-scope: restoring the both-category filter restores the full selection")
+	var empty_summary: Dictionary = dialog.select_regions_in_rect(Rect2i(0, 0, 0, 0), 0, "regions")
+	check(int(empty_summary.get("conflicts", 0)) == 0 and not dialog._has_selection(),
+		"selection-scope: an empty rectangle clears the selection")
+	var off_summary: Dictionary = dialog.select_regions_in_rect(Rect2i(dims2d.x + 10, 0, 8, 8), 0, "regions")
+	check(int(off_summary.get("conflicts", 0)) == 0 and not dialog._has_selection(),
+		"selection-scope: a fully off-map rectangle selects nothing instead of clamping")
+	dialog.select_regions_in_rect(Rect2i(0, 0, 4, 4), 0, "samples")
+	check(dialog.selection_total == 2,
+		"selection-scope: exact-sample mode includes only conflicts inside the rectangle")
+	dialog._on_selection_mode_changed(1)
+	check(dialog.selection_total == 2 and dialog.selection_height_blocks.size() == 1,
+		"selection-scope: switching to native blocks re-scopes the last rectangle")
+	dialog._on_selection_mode_changed(0)
+	check(dialog.selection_total == 2 and dialog.selection_height_regions.size() == 1,
+		"selection-scope: switching back to connected regions re-scopes the last rectangle")
+	dialog.canceled.emit()
+	dialog.hide()
+	await _settle(1)
+	check(not dialog._has_selection() and dialog.selection_total == 0,
+		"selection-scope: closing the dialog releases the selection cache")
+
 	# --- Cancel leaves everything untouched ----------------------------------
 	var map3 := stage_case("ui-cancel")
 	check(editor.open_map(map3), "setup: the cancel map opens")
@@ -501,12 +598,50 @@ func run() -> void:
 	check(int(dialog.plan.get("conflictCount", 0)) == count9, "bounded-scale: the dialog previews %d conflicts" % count9)
 	check(editor.top.merge_plan.get("ok", false) and int(editor.top.merge_plan.get("conflictCount", 0)) == count9,
 		"bounded-scale: the Top View received the conflict heatmap plan")
+	check(not editor.top.merge_overlay.is_empty() and dict_sum(editor.top.merge_overlay.get("height", {})) == count9,
+		"heatmap: the Top View receives the complete block conflict totals")
+	check(dict_sum(editor.top.merge_overlay_local.get("height", {})) == 0,
+		"heatmap: no conflict starts resolved")
+	var heatmap_field: PackedFloat32Array = doc.package.terrain.heights.duplicate()
+	dialog._decide("local")
+	check(dict_sum(editor.top.merge_overlay_local.get("height", {})) == 1,
+		"heatmap: one individual decision reaches the Top View as a delta")
+	check(doc.package.terrain.heights == heatmap_field,
+		"heatmap: the overlay never mutates the document")
+	dialog._reset_all_decisions()
+	check(dict_sum(editor.top.merge_overlay_local.get("height", {})) == 0,
+		"heatmap: reset retires the resolved state")
 	editor._on_merge_region_select_requested()
-	check(editor.merge_region_select_tool, "selection: the dialog enters Top View region-selection mode")
+	var escape := InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	escape.pressed = true
+	editor._shortcut_input(escape)
+	check(not editor.merge_region_select_tool, "selection: Escape cancels the viewport selection tool")
+	editor._on_merge_region_select_requested()
+	check(editor.merge_region_select_tool, "selection: the dialog re-enters Top View region-selection mode")
 	var top_view = editor.top
 	var view_rect: Rect2 = top_view.view_rect()
 	var dims9: Vector2i = doc.package.terrain.dimensions
 	var scale9: Vector2 = view_rect.size / Vector2(dims9)
+	var probe_press := InputEventMouseButton.new()
+	probe_press.button_index = MOUSE_BUTTON_LEFT
+	probe_press.pressed = true
+	probe_press.position = view_rect.position + Vector2(0.5, 0.5) * scale9
+	editor.view_input(probe_press, top_view)
+	check(editor.merge_region_selecting, "selection: the press binds the drag to the Top View")
+	var anchor9: Vector2 = editor.merge_region_anchor
+	var foreign_motion := InputEventMouseMotion.new()
+	foreign_motion.position = view_rect.position + Vector2(20.0, 20.0) * scale9
+	editor.view_input(foreign_motion, editor.scene_view)
+	check(editor.merge_region_end == anchor9, "selection: motion in the 3D viewport cannot change the Top View rectangle")
+	var foreign_release := InputEventMouseButton.new()
+	foreign_release.button_index = MOUSE_BUTTON_LEFT
+	foreign_release.pressed = false
+	foreign_release.position = foreign_motion.position
+	editor.view_input(foreign_release, editor.scene_view)
+	check(not editor.merge_region_select_tool and not editor.merge_region_selecting,
+		"selection: a release outside the owning viewport cancels instead of committing")
+	editor._on_merge_region_select_requested()
 	var press := InputEventMouseButton.new()
 	press.button_index = MOUSE_BUTTON_LEFT
 	press.pressed = true
@@ -526,16 +661,72 @@ func run() -> void:
 		"selection: the dragged rectangle selected the intersecting height region(s)")
 	check(String(dialog.selection_label.text).contains("selected"),
 		"selection: the dialog reports the viewport selection")
+	check(dialog.selection_total == count9,
+		"selection: region mode reports the precise affected conflict count")
+	check(int(editor.top.merge_selection.get("total", 0)) == count9,
+		"selection: the Top View receives the selected conflict scope")
+	var rebuilds_before: int = dialog.selection_rebuilds
+	var scans_before: int = dialog.selection_key_scans
+	for _probe in 500:
+		dialog._update_controls()
+	check(dialog.selection_rebuilds == rebuilds_before and dialog.selection_key_scans == scans_before,
+		"selection: control refreshes never rebuild or rescan the selection")
 	dialog._selection_decide("local", false)
 	check(dialog.decisions.size() == count9,
-		"selection: Keep Local in Selection decides every selected conflict")
+		"selection: Replace Selected with Local decides every selected conflict")
+	check(dict_sum(editor.top.merge_overlay_local.get("height", {})) == count9,
+		"heatmap: a selection-wide local decision updates every block state")
 	dialog._selection_reset()
 	check(dialog.decisions.is_empty() and dialog.get_ok_button().disabled,
-		"selection: Clear Selection clears the selected decisions")
+		"selection: Reset Selected Decisions clears the selected decisions")
+	check(dict_sum(editor.top.merge_overlay_local.get("height", {})) == 0,
+		"heatmap: Reset Selected restores the unresolved block state")
+	var block_rect9 := Rect2i(Vector2i.ZERO, Vector2i(64, 16))
+	var block_summary: Dictionary = dialog.select_regions_in_rect(block_rect9, 0, "blocks")
+	var block_expected := 0
+	for probe_b in count9:
+		if block_rect9.has_point(Vector2i(probe_b % dims9.x, probe_b / dims9.x)):
+			block_expected += 1
+	check(int(block_summary.get("conflicts", 0)) == block_expected and block_expected < count9,
+		"selection: block mode selects only conflicts inside the intersected native blocks (%d of %d)" % [block_expected, count9])
+	dialog._selection_decide("external", true)
+	check(dialog.decisions.size() == block_expected,
+		"selection: block-scoped remaining decisions touch only the selection")
+	check(dialog.decisions.size() < count9,
+		"selection: conflicts outside the small block rectangle stay undecided")
+	dialog._selection_reset()
+	dialog._selection_deselect()
+	check(dialog.decisions.is_empty() and not dialog._has_selection(),
+		"selection: Deselect clears the scope without touching decisions")
+	var sample_rect9 := Rect2i(Vector2i.ZERO, Vector2i(64, 5))
+	var sample_summary: Dictionary = dialog.select_regions_in_rect(sample_rect9, 0, "samples")
+	var sample_expected := 0
+	for probe_s in count9:
+		if sample_rect9.has_point(Vector2i(probe_s % dims9.x, probe_s / dims9.x)):
+			sample_expected += 1
+	check(int(sample_summary.get("conflicts", 0)) == sample_expected and sample_expected < count9,
+		"selection: exact-sample mode honours the rectangle (%d)" % sample_expected)
+	dialog._selection_deselect()
+	dialog.select_regions_in_rect(Rect2i(Vector2i.ZERO, dims9), 0, "regions")
+	check(dialog.selection_total == count9,
+		"selection: a whole-map region rectangle selects every conflict again")
+	dialog._on_overlay_visibility(false)
+	check(not editor.top.merge_heatmap_visible, "heatmap: the visibility toggle reaches the Top View")
+	dialog._on_overlay_visibility(true)
+	dialog._on_overlay_opacity(0.7)
+	check(absf(editor.top.merge_heatmap_opacity - 0.7) < 0.001, "heatmap: the opacity control reaches the Top View")
+	dialog._on_category_filter(1)
+	check(editor.top.merge_heatmap_category == 1 and dialog.selection_total == count9,
+		"heatmap: the category filter reaches the overlay without losing the height selection")
+	dialog._on_category_filter(0)
+	var rebuilds_final: int = dialog.selection_rebuilds
+	var scans_final: int = dialog.selection_key_scans
 	var decisions_started := Time.get_ticks_msec()
 	for step9 in count9:
 		dialog._decide("local")
 	var decisions_ms := Time.get_ticks_msec() - decisions_started
+	check(dialog.selection_rebuilds == rebuilds_final and dialog.selection_key_scans == scans_final,
+		"bounded-scale: individual decisions with an active selection never rebuild it")
 	check(dialog.decisions.size() == count9 and not dialog.get_ok_button().disabled, "bounded-scale: every decision completes and enables Apply")
 	check(decisions_ms < 20000, "bounded-scale: %d decisions stay bounded (%d ms)" % [count9, decisions_ms])
 	dialog._reset_all_decisions()
@@ -544,6 +735,8 @@ func run() -> void:
 	dialog.hide()
 	await _settle(1)
 	check(editor.top.merge_plan.is_empty(), "selection: closing the dialog retires the Top View heatmap")
+	check(editor.top.merge_overlay.is_empty() and editor.top.merge_selection.is_empty(),
+		"heatmap: closing the dialog retires the overlay and selection state")
 
 	# --- A document switch retires a pending merge preview -------------------
 	var map5 := stage_case("ui-switch-a")

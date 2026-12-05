@@ -11,7 +11,10 @@ extends ConfirmationDialog
 ## path revalidates the previewed identities before committing. Conflict
 ## bookkeeping is indexed: membership, decided counts and region membership do
 ## not rescan the whole conflict array, and the plan is released as soon as the
-## dialog closes so an obsolete document cannot be retained.
+## dialog closes so an obsolete document cannot be retained. The Top View
+## selection is materialized once per selection, category filter or plan change;
+## later per-conflict decisions update a counter, so a selected bulk action never
+## turns individual decisions into repeated full-selection reconstruction.
 
 const SemanticMerge := preload("res://core/semantic_merge.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
@@ -20,6 +23,10 @@ signal applied(result: Dictionary)
 signal focus_sample(index: int)
 signal plan_changed(plan: Dictionary)
 signal region_select_requested
+signal overlay_reset(status: Dictionary)
+signal overlay_delta(delta: Dictionary)
+signal overlay_selection(selection: Dictionary)
+signal overlay_settings(settings: Dictionary)
 
 var document: Object
 var plan: Dictionary = {}
@@ -71,10 +78,46 @@ var region_reset_button := Button.new()
 var selection_height_regions := {}
 var selection_colour_regions := {}
 var select_region_button := Button.new()
-var selection_local_button := Button.new()
-var selection_external_button := Button.new()
+var selection_mode_option := OptionButton.new()
+var selection_remaining_local_button := Button.new()
+var selection_remaining_external_button := Button.new()
+var selection_replace_local_button := Button.new()
+var selection_replace_external_button := Button.new()
 var selection_reset_button := Button.new()
+var selection_deselect_button := Button.new()
 var selection_label := Label.new()
+# Selection scope. Membership is materialized once per selection, category
+# filter or plan change; per-decision control updates never rebuild it.
+var selection_mode := "regions"
+var selection_height_blocks := {}
+var selection_colour_blocks := {}
+var selection_rect := Rect2i()
+var last_selection_rect := Rect2i()
+var last_selection_category := -1
+var selection_keys: Array = []
+var selection_key_set: Dictionary = {}
+var selection_total := 0
+var selection_decided := 0
+var selection_rebuilds := 0
+var selection_key_scans := 0
+# Per-region and per-native-block resolution state for the editor-only heatmap.
+# Totals are built with the plan; local/external counts move incrementally so an
+# individual decision never rebuilds the complete overlay.
+var height_local_counts := PackedInt32Array()
+var height_external_counts := PackedInt32Array()
+var colour_local_counts := PackedInt32Array()
+var colour_external_counts := PackedInt32Array()
+var height_block_totals := {}
+var colour_block_totals := {}
+var height_block_local := {}
+var height_block_external := {}
+var colour_block_local := {}
+var colour_block_external := {}
+var overlay_pending := {}
+var merge_overlay_visible := true
+var merge_overlay_opacity := 0.45
+var merge_overlay_toggle := CheckBox.new()
+var merge_overlay_opacity_slider := HSlider.new()
 
 
 func _ready() -> void:
@@ -164,26 +207,52 @@ func _ready() -> void:
 	root.add_child(region_actions)
 	var selection := HBoxContainer.new()
 	selection.add_theme_constant_override("separation", 4)
-	select_region_button.text = "Select Regions in Top View"
-	select_region_button.tooltip_text = "Drag a rectangle in the Top View; every conflicted native region it touches becomes the selection"
+	select_region_button.text = "Select in Top View"
+	select_region_button.tooltip_text = "Drag a rectangle in the Top View; the selection mode decides whether whole connected conflict regions, the native 16x16 blocks the rectangle touches, or only conflicts whose sample lies inside it are selected"
 	select_region_button.pressed.connect(func(): region_select_requested.emit())
 	selection.add_child(select_region_button)
-	selection_local_button.text = "Keep Local in Selection"
-	selection_local_button.tooltip_text = "Decide every selected conflict of the active category as local"
-	selection_local_button.pressed.connect(func(): _selection_decide("local", false))
-	selection.add_child(selection_local_button)
-	selection_external_button.text = "Take External in Selection"
-	selection_external_button.tooltip_text = "Decide every selected conflict of the active category as external"
-	selection_external_button.pressed.connect(func(): _selection_decide("external", false))
-	selection.add_child(selection_external_button)
-	selection_reset_button.text = "Clear Selection"
-	selection_reset_button.tooltip_text = "Clear only the decisions of the selected conflicts"
-	selection_reset_button.pressed.connect(func(): _selection_reset())
-	selection.add_child(selection_reset_button)
+	selection_mode_option.add_item("Connected regions", 0)
+	selection_mode_option.add_item("Native blocks", 1)
+	selection_mode_option.add_item("Exact samples", 2)
+	selection_mode_option.tooltip_text = "Selection granularity: whole connected conflict regions, intersected native blocks, or exact conflict samples inside the rectangle"
+	selection_mode_option.item_selected.connect(_on_selection_mode_changed)
+	selection.add_child(selection_mode_option)
+	selection_deselect_button.text = "Deselect"
+	selection_deselect_button.tooltip_text = "Clear the viewport selection only; every conflict decision is preserved"
+	selection_deselect_button.pressed.connect(func(): _selection_deselect())
+	selection.add_child(selection_deselect_button)
+	merge_overlay_toggle.text = "Heatmap"
+	merge_overlay_toggle.tooltip_text = "Show the editor-only conflict overlay in the Top View; native terrain, colour and export bytes are never modified"
+	merge_overlay_toggle.button_pressed = true
+	merge_overlay_toggle.toggled.connect(_on_overlay_visibility)
+	selection.add_child(merge_overlay_toggle)
 	selection_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	selection_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	selection.add_child(selection_label)
 	root.add_child(selection)
+	var selection_actions := HBoxContainer.new()
+	selection_actions.add_theme_constant_override("separation", 4)
+	selection_remaining_local_button.text = "Remaining Local in Selection"
+	selection_remaining_local_button.tooltip_text = "Decide only the undecided conflicts in the selection as local; every earlier choice is preserved"
+	selection_remaining_local_button.pressed.connect(func(): _selection_decide("local", true))
+	selection_actions.add_child(selection_remaining_local_button)
+	selection_remaining_external_button.text = "Remaining External in Selection"
+	selection_remaining_external_button.tooltip_text = "Decide only the undecided conflicts in the selection as external; every earlier choice is preserved"
+	selection_remaining_external_button.pressed.connect(func(): _selection_decide("external", true))
+	selection_actions.add_child(selection_remaining_external_button)
+	selection_replace_local_button.text = "Replace Selected with Local"
+	selection_replace_local_button.tooltip_text = "Overwrite every decision in the selection, including manual choices; conflicts outside the selection are untouched"
+	selection_replace_local_button.pressed.connect(func(): _selection_decide("local", false))
+	selection_actions.add_child(selection_replace_local_button)
+	selection_replace_external_button.text = "Replace Selected with External"
+	selection_replace_external_button.tooltip_text = "Overwrite every decision in the selection, including manual choices; conflicts outside the selection are untouched"
+	selection_replace_external_button.pressed.connect(func(): _selection_decide("external", false))
+	selection_actions.add_child(selection_replace_external_button)
+	selection_reset_button.text = "Reset Selected Decisions"
+	selection_reset_button.tooltip_text = "Clear only the decisions of the selected conflicts; the selection and every other decision stay intact"
+	selection_reset_button.pressed.connect(func(): _selection_reset())
+	selection_actions.add_child(selection_reset_button)
+	root.add_child(selection_actions)
 	var remaining := HBoxContainer.new()
 	remaining.add_theme_constant_override("separation", 4)
 	remaining_local_button.text = "Resolve Remaining Local"
@@ -224,6 +293,17 @@ func _ready() -> void:
 	recheck_button.tooltip_text = "Re-analyze the current document and disk version; conflict decisions are cleared"
 	recheck_button.pressed.connect(func(): refresh())
 	bottom.add_child(recheck_button)
+	var opacity_label := Label.new()
+	opacity_label.text = "Heatmap opacity"
+	bottom.add_child(opacity_label)
+	merge_overlay_opacity_slider.min_value = 0.1
+	merge_overlay_opacity_slider.max_value = 0.9
+	merge_overlay_opacity_slider.step = 0.05
+	merge_overlay_opacity_slider.value = merge_overlay_opacity
+	merge_overlay_opacity_slider.custom_minimum_size = Vector2(110, 0)
+	merge_overlay_opacity_slider.tooltip_text = "Conflict overlay opacity; unresolved blocks are warm (height) or cool (colour), resolved blocks turn green for local and dark teal for external"
+	merge_overlay_opacity_slider.value_changed.connect(_on_overlay_opacity)
+	bottom.add_child(merge_overlay_opacity_slider)
 	var hint := Label.new()
 	hint.text = "Unchanged samples take the external value; local-only samples stay local. Every conflict needs an explicit side. Resolve Remaining keeps earlier choices; Replace All overwrites them."
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -267,8 +347,21 @@ func refresh() -> void:
 	active_undecided = 0
 	height_decided_counts = PackedInt32Array()
 	colour_decided_counts = PackedInt32Array()
-	selection_height_regions.clear()
-	selection_colour_regions.clear()
+	height_local_counts = PackedInt32Array()
+	height_external_counts = PackedInt32Array()
+	colour_local_counts = PackedInt32Array()
+	colour_external_counts = PackedInt32Array()
+	height_block_totals.clear()
+	colour_block_totals.clear()
+	height_block_local.clear()
+	height_block_external.clear()
+	colour_block_local.clear()
+	colour_block_external.clear()
+	overlay_pending.clear()
+	decisions.clear()
+	_clear_selection()
+	last_selection_rect = Rect2i()
+	last_selection_category = -1
 	category_filter = 0
 	if _built and category_option.item_count > 0:
 		category_option.select(0)
@@ -282,6 +375,7 @@ func refresh() -> void:
 		detail.text = ""
 		_update_controls()
 		plan_changed.emit({})
+		_emit_overlay_reset()
 		return
 	if not bool(plan.get("ok", false)):
 		summary.text = "[color=#ff8a8a]%s[/color]" % String(plan.get("error", "The merge subject cannot be read."))
@@ -290,6 +384,7 @@ func refresh() -> void:
 		decision_label.text = ""
 		_update_controls()
 		plan_changed.emit({})
+		_emit_overlay_reset()
 		return
 	conflicts = plan.get("conflicts", [])
 	colour_conflicts = plan.get("colourConflicts", [])
@@ -323,6 +418,7 @@ func refresh() -> void:
 	_update_detail()
 	_update_controls()
 	plan_changed.emit(plan)
+	_emit_overlay_reset()
 
 
 func _on_confirmed() -> void:
@@ -369,14 +465,31 @@ func _release_plan() -> void:
 	active_undecided = 0
 	height_decided_counts = PackedInt32Array()
 	colour_decided_counts = PackedInt32Array()
+	height_local_counts = PackedInt32Array()
+	height_external_counts = PackedInt32Array()
+	colour_local_counts = PackedInt32Array()
+	colour_external_counts = PackedInt32Array()
+	height_block_totals.clear()
+	colour_block_totals.clear()
+	height_block_local.clear()
+	height_block_external.clear()
+	colour_block_local.clear()
+	colour_block_external.clear()
+	overlay_pending.clear()
 	decisions.clear()
-	selection_height_regions.clear()
-	selection_colour_regions.clear()
+	_clear_selection()
+	last_selection_rect = Rect2i()
+	last_selection_category = -1
+	selection_mode = "regions"
+	if _built and selection_mode_option.item_count > 0:
+		selection_mode_option.select(0)
 	cursor = -1
 	region_cursor = -1
 	region_label.text = ""
 	document = null
 	plan_changed.emit({})
+	overlay_reset.emit({})
+	overlay_selection.emit({})
 
 
 ## Editor hook: a document switch retires the preview before the old document
@@ -436,15 +549,7 @@ func _decide(side: String) -> void:
 
 
 func _set_decision(key: Variant, side: String) -> bool:
-	if side != "local" and side != "external":
-		return false
-	if not conflict_set.has(key):
-		return false
-	var existed := decisions.has(key)
-	decisions[key] = side
-	if not existed:
-		_mark_decided(key, true)
-	return true
+	return _apply_decision(key, side)
 
 
 ## Keeps the active-filter and per-region undecided counts incremental so a
@@ -453,6 +558,8 @@ func _set_decision(key: Variant, side: String) -> bool:
 func _mark_decided(key: Variant, added: bool) -> void:
 	if active_position.has(key):
 		active_undecided += (-1 if added else 1)
+	if selection_key_set.has(key):
+		selection_decided = maxi(selection_decided + (1 if added else -1), 0)
 	var kind := "colour" if key is String else "height"
 	var sample := _key_sample_index(key)
 	var region_id := int((colour_region_of if kind == "colour" else height_region_of).get(sample, -1))
@@ -463,6 +570,97 @@ func _mark_decided(key: Variant, added: bool) -> void:
 			colour_decided_counts[region_id] += (1 if added else -1)
 	elif region_id < height_decided_counts.size():
 		height_decided_counts[region_id] += (1 if added else -1)
+
+
+## A region may contain a mixture of local and external choices; the heatmap
+## needs the split, not only the total, to distinguish resolved sides.
+func _adjust_region_side(key: Variant, side: String, delta: int) -> void:
+	var kind := "colour" if key is String else "height"
+	var sample := _key_sample_index(key)
+	var region_id := int((colour_region_of if kind == "colour" else height_region_of).get(sample, -1))
+	if region_id < 0:
+		return
+	if kind == "colour":
+		if region_id < colour_local_counts.size():
+			if side == "local":
+				colour_local_counts[region_id] = maxi(colour_local_counts[region_id] + delta, 0)
+			else:
+				colour_external_counts[region_id] = maxi(colour_external_counts[region_id] + delta, 0)
+	elif region_id < height_local_counts.size():
+		if side == "local":
+			height_local_counts[region_id] = maxi(height_local_counts[region_id] + delta, 0)
+		else:
+			height_external_counts[region_id] = maxi(height_external_counts[region_id] + delta, 0)
+
+
+## Block-level status is what the Top View draws. The delta is queued and sent
+## once per user action, so one selection-wide decision still emits one update.
+func _adjust_block_side(key: Variant, side: String, delta: int) -> void:
+	var kind := "colour" if key is String else "height"
+	var block := _sample_block(_key_sample_index(key))
+	if block < 0:
+		return
+	var local_map: Dictionary = colour_block_local if kind == "colour" else height_block_local
+	var external_map: Dictionary = colour_block_external if kind == "colour" else height_block_external
+	if side == "local":
+		local_map[block] = maxi(int(local_map.get(block, 0)) + delta, 0)
+	else:
+		external_map[block] = maxi(int(external_map.get(block, 0)) + delta, 0)
+	var pending_key := "%s:%d" % [("c" if kind == "colour" else "h"), block]
+	var pair: Array = overlay_pending.get(pending_key, [0, 0])
+	if side == "local":
+		pair[0] = int(pair[0]) + delta
+	else:
+		pair[1] = int(pair[1]) + delta
+	overlay_pending[pending_key] = pair
+
+
+## Single decision entry point: keeps the region counters, block counters,
+## active-filter count and selection count consistent for new choices, changed
+## sides and removals.
+func _apply_decision(key: Variant, side: String) -> bool:
+	if not conflict_set.has(key) or (side != "local" and side != "external"):
+		return false
+	var old := String(decisions.get(key, ""))
+	if old == side:
+		return true
+	if old.is_empty():
+		decisions[key] = side
+		_mark_decided(key, true)
+		_adjust_region_side(key, side, 1)
+		_adjust_block_side(key, side, 1)
+	else:
+		decisions[key] = side
+		_adjust_region_side(key, old, -1)
+		_adjust_region_side(key, side, 1)
+		_adjust_block_side(key, old, -1)
+		_adjust_block_side(key, side, 1)
+	return true
+
+
+func _erase_decision(key: Variant) -> bool:
+	var old := String(decisions.get(key, ""))
+	if old.is_empty():
+		return false
+	decisions.erase(key)
+	_adjust_region_side(key, old, -1)
+	_adjust_block_side(key, old, -1)
+	_mark_decided(key, false)
+	return true
+
+
+func _flush_overlay_deltas() -> void:
+	if overlay_pending.is_empty():
+		return
+	var height := {}
+	var colour := {}
+	for pending_key in overlay_pending:
+		var key := String(pending_key)
+		var pair: Array = overlay_pending[pending_key]
+		var target := colour if key.begins_with("c:") else height
+		target[int(key.substr(2))] = pair
+	overlay_pending.clear()
+	overlay_delta.emit({"height": height, "colour": colour})
 
 
 func _region_decided_count(kind: String, region_id: int) -> int:
@@ -487,6 +685,8 @@ func _rebuild_region_index() -> void:
 	colour_keys_by_region.clear()
 	height_region_of.clear()
 	colour_region_of.clear()
+	height_block_totals.clear()
+	colour_block_totals.clear()
 	var height_regions: PackedInt32Array = plan.get("heightConflictRegion", PackedInt32Array())
 	for offset in conflicts.size():
 		var sample := int(conflicts[offset])
@@ -495,6 +695,8 @@ func _rebuild_region_index() -> void:
 			height_keys_by_region.append([])
 		(height_keys_by_region[region_id] as Array).append(sample)
 		height_region_of[sample] = region_id
+		var height_block := _sample_block(sample)
+		height_block_totals[height_block] = int(height_block_totals.get(height_block, 0)) + 1
 	var colour_regions: PackedInt32Array = plan.get("colourConflictRegion", PackedInt32Array())
 	for offset in colour_conflicts.size():
 		var sample := int(colour_conflicts[offset])
@@ -503,8 +705,14 @@ func _rebuild_region_index() -> void:
 			colour_keys_by_region.append([])
 		(colour_keys_by_region[region_id] as Array).append("c:%d" % sample)
 		colour_region_of[sample] = region_id
+		var colour_block := _sample_block(sample)
+		colour_block_totals[colour_block] = int(colour_block_totals.get(colour_block, 0)) + 1
 	height_decided_counts.resize(height_keys_by_region.size())
 	colour_decided_counts.resize(colour_keys_by_region.size())
+	height_local_counts.resize(height_keys_by_region.size())
+	height_external_counts.resize(height_keys_by_region.size())
+	colour_local_counts.resize(colour_keys_by_region.size())
+	colour_external_counts.resize(colour_keys_by_region.size())
 	_rebuild_active()
 
 
@@ -540,6 +748,7 @@ func _rebuild_active() -> void:
 	for key: Variant in active_keys:
 		if decisions.has(key):
 			active_undecided -= 1
+	_rebuild_selection_membership()
 
 
 func _on_category_filter(index: int) -> void:
@@ -550,6 +759,8 @@ func _on_category_filter(index: int) -> void:
 	_sync_region_cursor()
 	_update_detail()
 	_update_controls()
+	_emit_overlay_selection()
+	_emit_overlay_settings()
 
 
 func _region_keys(at: int) -> Array:
@@ -622,11 +833,9 @@ func _region_decide(side: String, remaining_only: bool) -> void:
 	if keys.is_empty():
 		return
 	for key: Variant in keys:
-		var existed := decisions.has(key)
-		if not remaining_only or not existed:
-			decisions[key] = side
-			if not existed:
-				_mark_decided(key, true)
+		if remaining_only and decisions.has(key):
+			continue
+		_apply_decision(key, side)
 	_update_detail()
 	_update_controls()
 
@@ -636,9 +845,7 @@ func _region_reset() -> void:
 	if keys.is_empty():
 		return
 	for key: Variant in keys:
-		if decisions.has(key):
-			decisions.erase(key)
-			_mark_decided(key, false)
+		_erase_decision(key)
 	_update_detail()
 	_update_controls()
 
@@ -650,8 +857,7 @@ func _decide_remaining(side: String) -> void:
 		return
 	for key: Variant in conflict_keys:
 		if not decisions.has(key):
-			decisions[key] = side
-			_mark_decided(key, true)
+			_apply_decision(key, side)
 	_update_detail()
 	_update_controls()
 
@@ -663,17 +869,14 @@ func _decide_all(side: String) -> void:
 	if conflict_keys.is_empty() or (side != "local" and side != "external"):
 		return
 	for key: Variant in conflict_keys:
-		if not decisions.has(key):
-			_mark_decided(key, true)
-		decisions[key] = side
+		_apply_decision(key, side)
 	_update_detail()
 	_update_controls()
 
 
 func _reset_all_decisions() -> void:
 	for key: Variant in decisions.keys():
-		_mark_decided(key, false)
-	decisions.clear()
+		_erase_decision(key)
 	cursor = 0 if not active_keys.is_empty() else -1
 	_sync_region_cursor()
 	_update_detail()
@@ -724,34 +927,70 @@ func _region_summary() -> String:
 		int(entry["id"]) + 1, total_regions, keys.size(), _region_unresolved(region_cursor)]
 
 
-## Maps a viewport sample rectangle to the native conflict regions it touches.
-## A region is selected when any of its 16x16 blocks falls inside the rectangle,
-## so a large conflict area can be handled in viewport-sized groups.
-func select_regions_in_rect(sample_rect: Rect2i, category: int = -1) -> Dictionary:
-	selection_height_regions.clear()
-	selection_colour_regions.clear()
+## Maps a viewport sample rectangle to the merge selection. `category` uses the
+## dialog filter numbering (0 both, 1 height, 2 colour; -1 is also both) and is
+## captured with the selection; a later category change only narrows the active
+## scope, never the stored membership. `mode` is "regions" (whole connected
+## conflict region touched by the rectangle), "blocks" (only the native 16x16
+## blocks the rectangle intersects) or "samples" (only conflicts whose sample
+## lies inside the rectangle). The rectangle is intersected with the map first:
+## an empty or fully off-map rectangle clears the selection instead of clamping
+## onto an arbitrary map edge.
+func select_regions_in_rect(sample_rect: Rect2i, category: int = -1, mode: String = "regions") -> Dictionary:
+	_clear_selection()
+	selection_mode = mode if mode in ["regions", "blocks", "samples"] else "regions"
+	last_selection_rect = Rect2i()
+	last_selection_category = -1
+	var empty := {"heightRegions": 0, "colourRegions": 0, "heightBlocks": 0, "colourBlocks": 0, "conflicts": 0, "mode": selection_mode}
 	var dims: Vector2i = plan.get("terrainDimensions", Vector2i.ZERO)
 	if plan.is_empty() or not bool(plan.get("ok", false)) or dims.x <= 0 or dims.y <= 0:
 		_update_controls()
-		return {"heightRegions": 0, "colourRegions": 0, "conflicts": 0}
-	var low := Vector2i(sample_rect.position).clamp(Vector2i.ZERO, dims - Vector2i.ONE)
-	var high := Vector2i(sample_rect.end - Vector2i.ONE).clamp(Vector2i.ZERO, dims - Vector2i.ONE)
+		return empty
+	if sample_rect.size.x <= 0 or sample_rect.size.y <= 0:
+		_update_controls()
+		return empty
+	var far := sample_rect.position + sample_rect.size
+	if far.x <= 0 or far.y <= 0 or sample_rect.position.x >= dims.x or sample_rect.position.y >= dims.y:
+		_update_controls()
+		return empty
+	var low := sample_rect.position.clamp(Vector2i.ZERO, dims - Vector2i.ONE)
+	var high := (far - Vector2i.ONE).clamp(Vector2i.ZERO, dims - Vector2i.ONE)
 	if high.x < low.x or high.y < low.y:
 		_update_controls()
-		return {"heightRegions": 0, "colourRegions": 0, "conflicts": 0}
+		return empty
+	last_selection_rect = Rect2i(low, high - low + Vector2i.ONE)
+	last_selection_category = category if category in [-1, 0, 1, 2] else -1
+	selection_rect = last_selection_rect
 	var block: int = maxi(Terrain.BLOCK, 1)
 	var bx0 := low.x / block
 	var bx1 := high.x / block
 	var bz0 := low.y / block
 	var bz1 := high.y / block
 	var columns: int = maxi(dims.x / block, 1)
-	_select_region_blocks(plan.get("heightRegions", []), columns, bx0, bx1, bz0, bz1, selection_height_regions)
-	_select_region_blocks(plan.get("colourRegions", []), columns, bx0, bx1, bz0, bz1, selection_colour_regions)
+	if selection_mode == "blocks":
+		for bz in range(bz0, bz1 + 1):
+			for bx in range(bx0, bx1 + 1):
+				var block_id := bz * columns + bx
+				if last_selection_category != 2:
+					selection_height_blocks[block_id] = true
+				if last_selection_category != 1:
+					selection_colour_blocks[block_id] = true
+	elif selection_mode == "regions":
+		if last_selection_category != 2:
+			_select_region_blocks(plan.get("heightRegions", []), columns, bx0, bx1, bz0, bz1, selection_height_regions)
+		if last_selection_category != 1:
+			_select_region_blocks(plan.get("colourRegions", []), columns, bx0, bx1, bz0, bz1, selection_colour_regions)
+	# "samples" membership comes from selection_rect during the indexed rebuild.
+	_rebuild_selection_membership()
 	_update_controls()
+	_emit_overlay_selection()
 	return {
 		"heightRegions": selection_height_regions.size(),
 		"colourRegions": selection_colour_regions.size(),
-		"conflicts": _selection_keys().size(),
+		"heightBlocks": selection_height_blocks.size(),
+		"colourBlocks": selection_colour_blocks.size(),
+		"conflicts": selection_total,
+		"mode": selection_mode,
 	}
 
 
@@ -767,54 +1006,247 @@ func _select_region_blocks(regions: Array, columns: int, bx0: int, bx1: int, bz0
 				break
 
 
-func _selection_keys() -> Array:
-	var keys: Array = []
-	if category_filter != 2:
-		for region_id_v in selection_height_regions:
-			var height_id := int(region_id_v)
-			if height_id >= 0 and height_id < height_keys_by_region.size():
-				keys.append_array(height_keys_by_region[height_id])
-	if category_filter != 1:
-		for region_id_v in selection_colour_regions:
-			var colour_id := int(region_id_v)
-			if colour_id >= 0 and colour_id < colour_keys_by_region.size():
-				keys.append_array(colour_keys_by_region[colour_id])
-	return keys
+func _selection_includes_height() -> bool:
+	return last_selection_category != 2 and category_filter != 2
 
 
+func _selection_includes_colour() -> bool:
+	return last_selection_category != 1 and category_filter != 1
+
+
+func _has_selection() -> bool:
+	if not selection_height_regions.is_empty() or not selection_colour_regions.is_empty():
+		return true
+	if not selection_height_blocks.is_empty() or not selection_colour_blocks.is_empty():
+		return true
+	return selection_mode == "samples" and selection_rect.has_area()
+
+
+func _clear_selection() -> void:
+	selection_height_regions.clear()
+	selection_colour_regions.clear()
+	selection_height_blocks.clear()
+	selection_colour_blocks.clear()
+	selection_rect = Rect2i()
+	selection_keys.clear()
+	selection_key_set.clear()
+	selection_total = 0
+	selection_decided = 0
+
+
+## Materializes the current selection once. Individual decisions update only the
+## O(1) selection_decided counter, so resolving N selected conflicts is O(N)
+## total instead of O(N * selection) through repeated control refreshes.
+func _rebuild_selection_membership() -> void:
+	selection_keys.clear()
+	selection_key_set.clear()
+	selection_total = 0
+	selection_decided = 0
+	selection_rebuilds += 1
+	if plan.is_empty() or not bool(plan.get("ok", false)) or not _has_selection():
+		return
+	match selection_mode:
+		"blocks":
+			if _selection_includes_height():
+				for index in conflicts:
+					selection_key_scans += 1
+					if selection_height_blocks.has(_sample_block(int(index))):
+						_add_selection_key(int(index))
+			if _selection_includes_colour():
+				for index in colour_conflicts:
+					selection_key_scans += 1
+					if selection_colour_blocks.has(_sample_block(int(index))):
+						_add_selection_key("c:%d" % int(index))
+		"samples":
+			if _selection_includes_height():
+				for index in conflicts:
+					selection_key_scans += 1
+					if _sample_in_selection(int(index)):
+						_add_selection_key(int(index))
+			if _selection_includes_colour():
+				for index in colour_conflicts:
+					selection_key_scans += 1
+					if _sample_in_selection(int(index)):
+						_add_selection_key("c:%d" % int(index))
+		_:
+			if _selection_includes_height():
+				for height_region_v in selection_height_regions:
+					var height_id := int(height_region_v)
+					if height_id >= 0 and height_id < height_keys_by_region.size():
+						var height_bucket: Array = height_keys_by_region[height_id]
+						selection_key_scans += height_bucket.size()
+						for key: Variant in height_bucket:
+							_add_selection_key(key)
+			if _selection_includes_colour():
+				for colour_region_v in selection_colour_regions:
+					var colour_id := int(colour_region_v)
+					if colour_id >= 0 and colour_id < colour_keys_by_region.size():
+						var colour_bucket: Array = colour_keys_by_region[colour_id]
+						selection_key_scans += colour_bucket.size()
+						for key: Variant in colour_bucket:
+							_add_selection_key(key)
+	selection_total = selection_keys.size()
+	for key: Variant in selection_keys:
+		if decisions.has(key):
+			selection_decided += 1
+
+
+func _add_selection_key(key: Variant) -> void:
+	if selection_key_set.has(key):
+		return
+	selection_key_set[key] = true
+	selection_keys.append(key)
+
+
+func _sample_block(index: int) -> int:
+	var dims: Vector2i = plan.get("terrainDimensions", Vector2i.ZERO)
+	if dims.x <= 0:
+		return -1
+	var block: int = maxi(Terrain.BLOCK, 1)
+	var columns: int = maxi(dims.x / block, 1)
+	var point := Vector2i(index % dims.x, index / dims.x)
+	return (point.y / block) * columns + point.x / block
+
+
+func _sample_in_selection(index: int) -> bool:
+	var dims: Vector2i = plan.get("terrainDimensions", Vector2i.ZERO)
+	if dims.x <= 0:
+		return false
+	return selection_rect.has_point(Vector2i(index % dims.x, index / dims.x))
+
+
+func _on_selection_mode_changed(index: int) -> void:
+	var modes := ["regions", "blocks", "samples"]
+	if index < 0 or index >= modes.size() or String(modes[index]) == selection_mode:
+		return
+	selection_mode = String(modes[index])
+	var rect := last_selection_rect
+	var category := last_selection_category
+	if rect.has_area():
+		select_regions_in_rect(rect, category, selection_mode)
+	else:
+		_rebuild_selection_membership()
+		_update_controls()
+		_emit_overlay_selection()
+
+
+## Resolving the selection may iterate the affected keys once; it never rebuilds
+## the selection array. `remaining_only` keeps every existing choice.
 func _selection_decide(side: String, remaining_only: bool) -> void:
 	if side != "local" and side != "external":
 		return
-	for key: Variant in _selection_keys():
-		var existed := decisions.has(key)
-		if not remaining_only or not existed:
-			decisions[key] = side
-			if not existed:
-				_mark_decided(key, true)
+	if selection_keys.is_empty():
+		return
+	for key: Variant in selection_keys:
+		if remaining_only and decisions.has(key):
+			continue
+		_apply_decision(key, side)
 	_update_detail()
 	_update_controls()
 
 
 func _selection_reset() -> void:
-	for key: Variant in _selection_keys():
-		if decisions.has(key):
-			decisions.erase(key)
-			_mark_decided(key, false)
+	if selection_keys.is_empty():
+		return
+	for key: Variant in selection_keys:
+		_erase_decision(key)
 	_update_detail()
 	_update_controls()
 
 
+## Clears only the viewport scope. Decisions already made stay intact.
+func _selection_deselect() -> void:
+	_clear_selection()
+	last_selection_rect = Rect2i()
+	last_selection_category = -1
+	_update_controls()
+	_emit_overlay_selection()
+
+
 func _update_selection_label() -> void:
-	var height_count := selection_height_regions.size()
-	var colour_count := selection_colour_regions.size()
-	if height_count == 0 and colour_count == 0:
-		selection_label.text = "No viewport selection. Select Regions in Top View to scope bulk decisions."
+	if not _has_selection():
+		selection_label.text = "No viewport selection. Select in Top View to scope decisions."
 		return
-	selection_label.text = "%d height + %d colour region(s) selected · %d conflict(s) in the active category" % [
-		height_count, colour_count, _selection_keys().size()]
+	var scope := ""
+	if selection_mode == "blocks":
+		scope = "%d height + %d colour native block(s)" % [selection_height_blocks.size(), selection_colour_blocks.size()]
+	elif selection_mode == "samples":
+		scope = "exact rectangle %d x %d sample(s)" % [selection_rect.size.x, selection_rect.size.y]
+	else:
+		scope = "%d height + %d colour region(s)" % [selection_height_regions.size(), selection_colour_regions.size()]
+	var remaining := maxi(selection_total - selection_decided, 0)
+	selection_label.text = "%s selected · %d conflict(s) in the active category · %d decided · %d undecided" % [
+		scope, selection_total, selection_decided, remaining]
+
+
+func _selection_status() -> Dictionary:
+	var height_regions: Array = []
+	for region_id_v in selection_height_regions:
+		height_regions.append(int(region_id_v))
+	var colour_regions: Array = []
+	for region_id_v in selection_colour_regions:
+		colour_regions.append(int(region_id_v))
+	var height_blocks: Array = []
+	for block_v in selection_height_blocks:
+		height_blocks.append(int(block_v))
+	var colour_blocks: Array = []
+	for block_v in selection_colour_blocks:
+		colour_blocks.append(int(block_v))
+	return {
+		"mode": selection_mode,
+		"heightRegions": height_regions,
+		"colourRegions": colour_regions,
+		"heightBlocks": height_blocks,
+		"colourBlocks": colour_blocks,
+		"rect": selection_rect,
+		"total": selection_total,
+		"decided": selection_decided,
+	}
+
+
+func _emit_overlay_selection() -> void:
+	overlay_selection.emit(_selection_status())
+
+
+func _emit_overlay_settings() -> void:
+	overlay_settings.emit({
+		"visible": merge_overlay_visible,
+		"opacity": merge_overlay_opacity,
+		"category": category_filter,
+	})
+
+
+## One status snapshot per plan. Individual decisions travel as deltas, so the
+## editor never rebuilds this dictionary while the user is resolving conflicts.
+func _emit_overlay_reset() -> void:
+	overlay_pending.clear()
+	var status := {}
+	if not plan.is_empty() and bool(plan.get("ok", false)):
+		status = {
+			"height": height_block_totals.duplicate(),
+			"colour": colour_block_totals.duplicate(),
+			"local": {"height": height_block_local.duplicate(), "colour": colour_block_local.duplicate()},
+			"external": {"height": height_block_external.duplicate(), "colour": colour_block_external.duplicate()},
+			"selection": _selection_status(),
+			"visible": merge_overlay_visible,
+			"opacity": merge_overlay_opacity,
+			"category": category_filter,
+		}
+	overlay_reset.emit(status)
+
+
+func _on_overlay_visibility(on: bool) -> void:
+	merge_overlay_visible = on
+	_emit_overlay_settings()
+
+
+func _on_overlay_opacity(value: float) -> void:
+	merge_overlay_opacity = clampf(value, 0.05, 1.0)
+	_emit_overlay_settings()
 
 
 func _update_controls() -> void:
+	_flush_overlay_deltas()
 	var state := String(plan.get("state", "")) if not plan.is_empty() else ""
 	var ready := not plan.is_empty() and bool(plan.get("ok", false)) \
 		and state != SemanticMerge.STATE_UP_TO_DATE
@@ -845,10 +1277,13 @@ func _update_controls() -> void:
 	region_reset_button.disabled = not region_decided
 	region_remaining_local_button.disabled = region_undecided == 0
 	region_remaining_external_button.disabled = region_undecided == 0
-	var selection_keys := _selection_keys()
-	var has_selection := not selection_height_regions.is_empty() or not selection_colour_regions.is_empty()
+	var selection_remaining := maxi(selection_total - selection_decided, 0)
 	select_region_button.disabled = not ready or not has_conflicts
-	selection_local_button.disabled = selection_keys.is_empty()
-	selection_external_button.disabled = selection_keys.is_empty()
-	selection_reset_button.disabled = not has_selection
+	selection_mode_option.disabled = not has_conflicts
+	selection_remaining_local_button.disabled = selection_remaining == 0
+	selection_remaining_external_button.disabled = selection_remaining == 0
+	selection_replace_local_button.disabled = selection_total == 0
+	selection_replace_external_button.disabled = selection_total == 0
+	selection_reset_button.disabled = selection_decided == 0
+	selection_deselect_button.disabled = not _has_selection()
 	_update_selection_label()
