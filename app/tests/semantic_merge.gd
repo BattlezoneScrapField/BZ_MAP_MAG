@@ -665,14 +665,13 @@ func _initialize() -> void:
 	check(not bool(plan11.get("ok", false)), "case11: a missing source refuses the merge")
 	check(String(plan11.get("error", "")).to_lower().contains("missing"), "case11: the refusal names the missing source")
 
-	# --- Case 12: every protected material channel is part of the contract ----
-	# The old contract compared only colour and tile ids; layers 2-5 and 7 were
-	# adopted silently whenever an external height change made the plan eligible.
-	# Layer 1 (colour) is now the second supported merge channel and is covered
-	# by cases 21-25 instead of being refused.
+	# --- Case 12: the opaque native material channels stay part of the contract
+	# Height, colour, the four texture-index lanes and the three coverage lanes
+	# now have their own semantic merges. Layer 5 (point flags) and layer 7 (the
+	# block drawn-layer word) remain opaque, so a change there must refuse.
 	var material_index := sample_index(100, 100, dims)
-	for layer in [2, 3, 4, 5, 6, 7]:
-		var case12 := open_case(scratch, "merge-channel-%d" % layer, brave)
+	for layer in [5, 7]:
+		var case12 := open_case(scratch, "merge-protected-%d" % layer, brave)
 		if case12.is_empty():
 			quit(1)
 			return
@@ -693,11 +692,11 @@ func _initialize() -> void:
 			var before_word := ter_block_word(ter12, layer, material_block)
 			check(before_word >= 0, "case12.%d: the block-wide layer word is readable" % layer)
 			wrote12 = mutate_ter(ter12, {b: field12[b] + 2.0}, [], {}, {"%d:%d" % [material_block, layer]: (before_word + 1) & 0xffff})
-		check(wrote12, "case12.%d: the external TER changes height plus layer %d" % [layer, layer])
+		check(wrote12, "case12.%d: the external TER changes height plus opaque layer %d" % [layer, layer])
 		var plan12 := SemanticMerge.preview(d12)
 		var error12 := String(plan12.get("error", ""))
-		check(not bool(plan12.get("ok", false)), "case12.%d: a changed protected channel refuses the merge" % layer)
-		check(error12.contains("material") or error12.contains("colour") or error12.contains("tile") or error12.contains("drawn") or error12.contains("blending") or error12.contains("reserved"), "case12.%d: the refusal names the changed channel: %s" % [layer, error12])
+		check(not bool(plan12.get("ok", false)), "case12.%d: a changed opaque channel refuses the merge" % layer)
+		check(error12.contains("material") or error12.contains("tile") or error12.contains("drawn") or error12.contains("point") or error12.contains("flag"), "case12.%d: the refusal names the changed channel: %s" % [layer, error12])
 		check(d12.edit_revision == revision12, "case12.%d: the refusal creates no history" % layer)
 		check(d12.package.files == files12, "case12.%d: the refusal keeps the documented identity" % layer)
 		check(d12.package.terrain.heights[b] == field12[b], "case12.%d: the refusal keeps the local height field" % layer)
@@ -745,7 +744,7 @@ func _initialize() -> void:
 	check(d13.package.terrain.heights[b] == f32(field13[b] + 3.0), "case13: redo restores the merged field")
 	check(images_equal(before_slots, redo_maps["slots"]) and images_equal(before_colors, redo_maps["colors"]) and images_equal(before_weights, redo_maps["weights"]), "case13: redo material images stay semantically identical")
 
-	# --- Case 14: a material-only change is refused, not called up to date ----
+	# --- Case 14: a coverage-only external change merges semantically ---------
 	var case14 := open_case(scratch, "merge-material-only", brave)
 	if case14.is_empty():
 		quit(1)
@@ -753,16 +752,26 @@ func _initialize() -> void:
 	var d14: Object = case14["document"]
 	var map14: String = case14["map"]
 	var revision14: int = int(d14.edit_revision)
-	var files14: Dictionary = d14.package.files.duplicate()
 	var before14 := ter_layer_byte(terrain_path(map14), 3, material_index)
-	check(mutate_ter(terrain_path(map14), {}, [{"layer": 3, "index": material_index, "value": (before14 + 1) & 255}]), "case14: the external TER changes a blending weight only")
+	var external_weight14 := (before14 + 1) & 255
+	check(mutate_ter(terrain_path(map14), {}, [{"layer": 3, "index": material_index, "value": external_weight14}]), "case14: the external TER changes a blending weight only")
 	var plan14 := SemanticMerge.preview(d14)
-	check(not bool(plan14.get("ok", false)), "case14: a material-only external change is refused")
-	check(String(plan14.get("state", "")) != SemanticMerge.STATE_UP_TO_DATE, "case14: a changed package is not reported as up to date")
-	check(String(plan14.get("error", "")).contains("blending"), "case14: the refusal names the blending lane: " + String(plan14.get("error", "")))
-	check(d14.edit_revision == revision14 and d14.package.files == files14, "case14: the refusal changes no document state")
+	check(bool(plan14.get("ok", false)), "case14: a coverage-only external change is mergeable: " + String(plan14.get("error", "")))
+	check(String(plan14.get("state", "")) == SemanticMerge.STATE_READY, "case14: the plan is READY, not refused")
+	check(int(plan14.get("weightExternalOnly", 0)) == 1, "case14: exactly one external coverage sample")
+	check(int(plan14.get("weightConflictCount", 0)) == 0, "case14: the coverage change is not a conflict")
+	var commit14 := SemanticMerge.commit(d14, plan14)
+	check(bool(commit14.get("ok", false)), "case14: the coverage-only merge commits: " + String(commit14.get("error", "")))
+	check(d14.package.terrain.material_value(3, material_index) == external_weight14, "case14: the external coverage value is adopted")
+	check(not d14.package.terrain.weight_edits[3].has(material_index), "case14: the accepted external value is not duplicated into local edits")
+	check(d14.package.terrain.color_edits.is_empty() and d14.package.terrain.tile_edits.is_empty(), "case14: the other material channels stay untouched")
+	check(int(d14.edit_revision) > revision14, "case14: the merge is one committed edit")
+	d14.undo()
+	check(int(d14.package.terrain.committed_material_value(3, material_index)) == before14, "case14: undo restores the pre-merge coverage")
+	d14.redo()
+	check(d14.package.terrain.material_value(3, material_index) == external_weight14, "case14: redo restores the accepted coverage")
 
-	# --- Case 15: a local material edit does not license an external one ------
+	# --- Case 15: local colour and external coverage merge independently ------
 	var case15 := open_case(scratch, "merge-local-material", brave)
 	if case15.is_empty():
 		quit(1)
@@ -773,10 +782,17 @@ func _initialize() -> void:
 	d15.apply_materials(Terrain.Layer.COLOR, {material_index: local_color})
 	check(d15.package.terrain.material_value(Terrain.Layer.COLOR, material_index) == local_color, "case15: a local colour edit is committed")
 	var before15 := ter_layer_byte(terrain_path(map15), 4, material_index)
-	check(mutate_ter(terrain_path(map15), {}, [{"layer": 4, "index": material_index, "value": (before15 + 1) & 255}]), "case15: the external TER changes another material lane")
+	var external_weight15 := (before15 + 1) & 255
+	check(mutate_ter(terrain_path(map15), {}, [{"layer": 4, "index": material_index, "value": external_weight15}]), "case15: the external TER changes another coverage lane")
 	var plan15 := SemanticMerge.preview(d15)
-	check(not bool(plan15.get("ok", false)), "case15: a mixed local/material external change is refused")
-	check(d15.package.terrain.material_value(Terrain.Layer.COLOR, material_index) == local_color, "case15: the local colour edit survives the refusal")
+	check(bool(plan15.get("ok", false)), "case15: the mixed local/external material plan is mergeable: " + String(plan15.get("error", "")))
+	check(int(plan15.get("colourLocalOnly", 0)) == 1, "case15: the local colour is an independent change")
+	check(int(plan15.get("weightExternalOnly", 0)) == 1, "case15: the external coverage is an independent change")
+	check(int(plan15.get("conflictCount", 0)) == 0 and int(plan15.get("colourConflictCount", 0)) == 0 and int(plan15.get("weightConflictCount", 0)) == 0, "case15: different channels do not conflict")
+	var commit15 := SemanticMerge.commit(d15, plan15)
+	check(bool(commit15.get("ok", false)), "case15: the mixed material merge commits: " + String(commit15.get("error", "")))
+	check(d15.package.terrain.material_value(Terrain.Layer.COLOR, material_index) == local_color, "case15: the local colour edit survives the merge")
+	check(d15.package.terrain.material_value(4, material_index) == external_weight15, "case15: the external coverage lane is adopted")
 
 	# --- Case 16: the merged heights respect the native authoring range -------
 	var case16 := open_case(scratch, "merge-bounds", brave)
@@ -1217,6 +1233,199 @@ func _initialize() -> void:
 		and (height_regions28b[0] as Dictionary).get("blocks", []) == [block_a1, block_a2] \
 		and (height_regions28b[1] as Dictionary).get("blocks", []) == [block_b] \
 		and plan28b.get("heightConflictRegion") == plan28.get("heightConflictRegion"), "case28: a repeated preview produces the same deterministic regions and mapping")
+
+	# --- Case 29: independent texture-index lanes merge as native units -------
+	# A block stores four four-bit texture ids. Local edits lane 0, the external
+	# editor edits lane 1 of the same block: both survive because each nibble is a
+	# separate native authoring unit, while the opaque drawn word is untouched.
+	var case29 := open_case(scratch, "merge-tile-lanes", brave)
+	if case29.is_empty():
+		quit(1)
+		return
+	var d29: Object = case29["document"]
+	var map29: String = case29["map"]
+	var ter29 := terrain_path(map29)
+	var columns29 := int(d29.package.terrain.dimensions.x) / 16
+	var block29 := (5 / 16) * columns29 + 5 / 16
+	var base_word29: int = d29.package.terrain.tile_word(block29)
+	var drawn_before29: int = d29.package.terrain.drawn_word(block29)
+	var local_word29 := (base_word29 & ~15) | (((base_word29 & 15) + 1) & 15)
+	d29.apply_materials(Terrain.Layer.TILES, {block29: local_word29})
+	check(d29.package.terrain.tile_word(block29) == local_word29, "case29: the local lane-0 tile edit is committed")
+	var external_word29 := (base_word29 & ~0xf0) | ((((base_word29 >> 4) & 15) + 2) & 15) << 4
+	check(mutate_ter(ter29, {}, [], {}, {"%d:6" % block29: external_word29}), "case29: the external TER changes lane 1 of the same block")
+	var plan29 := SemanticMerge.preview(d29)
+	check(bool(plan29.get("ok", false)), "case29: independent tile lanes merge: " + String(plan29.get("error", "")))
+	check(String(plan29.get("state", "")) == SemanticMerge.STATE_READY, "case29: the tile-lane plan is READY")
+	check(int(plan29.get("tileLocalOnly", 0)) == 1 and int(plan29.get("tileExternalOnly", 0)) == 1, "case29: one local and one external tile lane")
+	check(int(plan29.get("tileConflictCount", 0)) == 0, "case29: separate lanes of one block are not a conflict")
+	var commit29 := SemanticMerge.commit(d29, plan29)
+	check(bool(commit29.get("ok", false)), "case29: the tile-lane merge commits: " + String(commit29.get("error", "")))
+	var merged_word29: int = d29.package.terrain.material_value(Terrain.Layer.TILES, block29)
+	check((merged_word29 & 15) == (local_word29 & 15), "case29: the local lane-0 id survives")
+	check(((merged_word29 >> 4) & 15) == ((external_word29 >> 4) & 15), "case29: the external lane-1 id is adopted")
+	check(d29.package.terrain.drawn_word(block29) == drawn_before29, "case29: the opaque drawn word is preserved exactly")
+	d29.undo()
+	check(d29.package.terrain.tile_word(block29) == local_word29, "case29: undo restores the local lane and the old baseline")
+	d29.redo()
+	check(d29.package.terrain.material_value(Terrain.Layer.TILES, block29) == merged_word29, "case29: redo restores the merged tile word")
+	var export29 := scratch.path_join("merge-tile-lanes-export")
+	var writer29 := Snapshots.new()
+	check(writer29.export_native(d29, export29), "case29: the merged tile word exports natively: " + writer29.error)
+	var reimport29 := Document.new()
+	check(reimport29.open(export29.path_join(String(case29["stem"]) + ".bzn")), "case29: the native export re-imports: " + reimport29.error)
+	check(reimport29.package.terrain.material_value(Terrain.Layer.TILES, block29) == merged_word29, "case29: the exported re-import keeps both merged tile lanes")
+	check(reimport29.package.terrain.drawn_word(block29) == drawn_before29, "case29: the exported re-import keeps the drawn word")
+
+	# --- Case 30: a conflicting tile lane needs an explicit decision ----------
+	var case30 := open_case(scratch, "merge-tile-conflict", brave)
+	if case30.is_empty():
+		quit(1)
+		return
+	var d30: Object = case30["document"]
+	var map30: String = case30["map"]
+	var ter30 := terrain_path(map30)
+	var columns30 := int(d30.package.terrain.dimensions.x) / 16
+	var block30 := (33 / 16) * columns30 + 33 / 16
+	var base_word30: int = d30.package.terrain.tile_word(block30)
+	var local_word30 := (base_word30 & ~(15 << 8)) | ((((base_word30 >> 8) & 15) + 1) & 15) << 8
+	d30.apply_materials(Terrain.Layer.TILES, {block30: local_word30})
+	var external_word30 := (base_word30 & ~(15 << 8)) | ((((base_word30 >> 8) & 15) + 2) & 15) << 8
+	check(mutate_ter(ter30, {}, [], {}, {"%d:6" % block30: external_word30}), "case30: the external TER changes the same lane differently")
+	var plan30 := SemanticMerge.preview(d30)
+	check(bool(plan30.get("ok", false)), "case30: the tile conflict preview succeeds: " + String(plan30.get("error", "")))
+	check(int(plan30.get("tileConflictCount", 0)) == 1, "case30: one tile-lane conflict")
+	var tile_key30 := "t2:%d" % block30
+	check((plan30.get("tileConflicts", []) as Array).has(tile_key30), "case30: the conflict key is the exact lane and block identity")
+	var missing30 := SemanticMerge.commit(d30, plan30)
+	check(not bool(missing30.get("ok", false)), "case30: a tile conflict without a decision does not commit")
+	check(String(missing30.get("error", "")).contains(tile_key30), "case30: the refusal names the undecided tile conflict")
+	var wrong30 := SemanticMerge.commit(d30, plan30, {"t0:%d" % block30: "local"})
+	check(not bool(wrong30.get("ok", false)), "case30: a decision for a non-conflicting lane is refused")
+	var decided30 := SemanticMerge.commit(d30, plan30, {tile_key30: "external"})
+	check(bool(decided30.get("ok", false)), "case30: an explicit external tile decision commits: " + String(decided30.get("error", "")))
+	check(((d30.package.terrain.material_value(Terrain.Layer.TILES, block30) >> 8) & 15) == ((external_word30 >> 8) & 15), "case30: the external tile id is adopted")
+
+	# --- Case 31: coverage authoring, conflict decision and native round-trip -
+	var case31 := open_case(scratch, "merge-coverage", brave)
+	if case31.is_empty():
+		quit(1)
+		return
+	var d31: Object = case31["document"]
+	var map31: String = case31["map"]
+	var ter31 := terrain_path(map31)
+	var i31a := sample_index(4, 4, dims)
+	var i31b := sample_index(5, 4, dims)
+	var base31a := ter_layer_byte(ter31, 2, i31a)
+	var base31b := ter_layer_byte(ter31, 2, i31b)
+	var local31 := (base31a + 10) & 255
+	d31.apply_materials(2, {i31a: local31})
+	check(d31.package.terrain.material_value(2, i31a) == local31, "case31: the local coverage edit is committed")
+	var external31a := (base31a + 20) & 255
+	var external31b := (base31b + 30) & 255
+	check(mutate_ter(ter31, {}, [{"layer": 2, "index": i31a, "value": external31a}, {"layer": 2, "index": i31b, "value": external31b}]), "case31: the external TER changes two coverage samples")
+	var plan31 := SemanticMerge.preview(d31)
+	check(bool(plan31.get("ok", false)), "case31: the coverage conflict preview succeeds: " + String(plan31.get("error", "")))
+	check(int(plan31.get("weightConflictCount", 0)) == 1, "case31: one coverage conflict")
+	check(int(plan31.get("weightExternalOnly", 0)) == 1, "case31: one independent external coverage sample")
+	var coverage_key31 := "a1:%d" % i31a
+	check((plan31.get("weightConflicts", []) as Array).has(coverage_key31), "case31: the coverage key is the exact lane and sample identity")
+	var missing31 := SemanticMerge.commit(d31, plan31)
+	check(not bool(missing31.get("ok", false)), "case31: a coverage conflict without a decision does not commit")
+	var commit31 := SemanticMerge.commit(d31, plan31, {coverage_key31: "local"})
+	check(bool(commit31.get("ok", false)), "case31: the mixed coverage merge commits: " + String(commit31.get("error", "")))
+	check(d31.package.terrain.material_value(2, i31a) == local31, "case31: the local coverage choice survives")
+	check(d31.package.terrain.material_value(2, i31b) == external31b, "case31: the independent external coverage is adopted")
+	var maps31: Dictionary = d31.package.terrain.material_maps()
+	var weights31: Image = maps31["weights"]
+	check(int(round(weights31.get_pixel(i31a % dims.x, i31a / dims.x).r * 255.0)) == local31, "case31: the composed weight image carries the local coverage")
+	check(int(round(weights31.get_pixel(i31b % dims.x, i31b / dims.x).r * 255.0)) == external31b, "case31: the composed weight image carries the external coverage")
+	d31.undo()
+	check(d31.package.terrain.material_value(2, i31a) == local31, "case31: undo keeps the local coverage edit")
+	check(int(d31.package.terrain.committed_material_value(2, i31b)) == base31b, "case31: undo restores the original coverage baseline")
+	d31.redo()
+	check(d31.package.terrain.material_value(2, i31b) == external31b, "case31: redo restores the accepted external coverage")
+	var project31 := scratch.path_join("merge-coverage.bzmag")
+	check(writer29.save_project(d31, project31), "case31: the merged coverage state saves as a project: " + writer29.error)
+	var reopened31 := Document.new()
+	check(reopened31.open(project31), "case31: the project reopens: " + reopened31.error)
+	check(reopened31.package.terrain.material_value(2, i31a) == local31, "case31: the local coverage survives save/reopen")
+	check(reopened31.package.terrain.material_value(2, i31b) == external31b, "case31: the accepted external coverage survives save/reopen")
+	var export31 := scratch.path_join("merge-coverage-export")
+	check(writer29.export_native(d31, export31), "case31: the merged coverage exports natively: " + writer29.error)
+	var reimport31 := Document.new()
+	check(reimport31.open(export31.path_join(String(case31["stem"]) + ".bzn")), "case31: the coverage export re-imports: " + reimport31.error)
+	check(reimport31.package.terrain.material_value(2, i31a) == local31, "case31: the exported re-import keeps the local coverage")
+	check(reimport31.package.terrain.material_value(2, i31b) == external31b, "case31: the exported re-import keeps the external coverage")
+
+	# --- Case 32: a uniform coverage block stays uniform-compressed -----------
+	var case32 := open_case(scratch, "merge-coverage-uniform", brave)
+	if case32.is_empty():
+		quit(1)
+		return
+	var d32: Object = case32["document"]
+	var map32: String = case32["map"]
+	var terrain32: Object = d32.package.terrain
+	var block32 := (7 / 16) * int(terrain32.dimensions.x / 16) + 7 / 16
+	var origin32: Vector2i = terrain32.block_origin(block32)
+	var uniform32 := {}
+	for z in 16:
+		for x in 16:
+			uniform32[(origin32.y + z) * terrain32.dimensions.x + origin32.x + x] = 87
+	d32.apply_materials(3, uniform32)
+	var encoded32: PackedByteArray = terrain32.encode({})
+	check(not encoded32.is_empty(), "case32: the uniform coverage edit encodes")
+	var decoded32 := Terrain.new()
+	check(decoded32.decode(encoded32), "case32: the encoded coverage TER decodes: " + decoded32.error)
+	var uniform_ok := true
+	for z in 16:
+		for x in 16:
+			var sample := (origin32.y + z) * decoded32.dimensions.x + origin32.x + x
+			if decoded32.committed_material_value(3, sample) != 87:
+				uniform_ok = false
+	check(uniform_ok, "case32: every sample of the uniform coverage block decodes to the authored value")
+	check((int(decoded32.original[decoded32.block_offsets[block32]]) & (1 << 3)) == 0, "case32: the uniform block clears the coverage layer flag")
+
+	# --- Case 33: the production coverage stroke owns history and invalidation -
+	var case33 := open_case(scratch, "merge-weight-stroke", brave)
+	if case33.is_empty():
+		quit(1)
+		return
+	var d33: Object = case33["document"]
+	var stroke_index33 := sample_index(10, 10, dims)
+	var before33: int = d33.package.terrain.material_value(2, stroke_index33)
+	var seen33 := {"layers": []}
+	d33.materials_changed.connect(func(_region: Rect2i, layer: int) -> void: (seen33["layers"] as Array).append(layer))
+	check(d33.begin_stroke(2), "case33: a coverage stroke starts")
+	d33.dab_material(Vector2(float(stroke_index33 % dims.x), float(stroke_index33 / dims.x)), 8.0, 200, Document.BrushShape.CIRCLE, 1.0, 1, false)
+	d33.end_stroke()
+	check(d33.package.terrain.material_value(2, stroke_index33) == 200, "case33: the center sample reaches the requested coverage")
+	check(d33.package.terrain.weight_edits[2].has(stroke_index33), "case33: the stroke commits a native coverage edit")
+	check((seen33["layers"] as Array).has(2), "case33: materials_changed names the edited coverage layer")
+	d33.undo()
+	check(d33.package.terrain.material_value(2, stroke_index33) == before33, "case33: undo restores the pre-stroke coverage")
+	d33.redo()
+	check(d33.package.terrain.material_value(2, stroke_index33) == 200, "case33: redo restores the coverage stroke")
+
+	# --- Case 34: recovery captures committed coverage edits -------------------
+	var case34 := open_case(scratch, "merge-weight-recovery", brave)
+	if case34.is_empty():
+		quit(1)
+		return
+	var d34: Object = case34["document"]
+	var recovery_index34 := sample_index(12, 12, dims)
+	var recovery_value34 := 61
+	d34.apply_materials(2, {recovery_index34: recovery_value34})
+	check(d34.package.terrain.material_value(2, recovery_index34) == recovery_value34, "case34: the coverage edit is committed")
+	check(mutate_ter(terrain_path(case34["map"]), {}, [{"layer": 2, "index": sample_index(20, 20, dims), "value": 99}]), "case34: the source folder changes externally")
+	var writer34 := Snapshots.new()
+	var recovery34 := scratch.path_join("recovery-" + writer34.nonce().left(8) + ".bzmag")
+	check(writer34.save_recovery_snapshot(d34, recovery34, current_observed_files(d34.package)), "case34: a recovery snapshot captures the coverage edit: " + writer34.error)
+	for name: String in d34.package.files:
+		DirAccess.remove_absolute(String(d34.package.source_path).get_base_dir().path_join(name))
+	var recovered34 := Document.new()
+	check(recovered34.open(recovery34), "case34: the recovery reopens without its source folder: " + recovered34.error)
+	check(recovered34.package.terrain.material_value(2, recovery_index34) == recovery_value34, "case34: the committed coverage edit survives recovery")
 
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

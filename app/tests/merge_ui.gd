@@ -99,6 +99,27 @@ func patch_ter(map_path: String, changes: Dictionary, colours: Dictionary = {}) 
 	return FileAccess.get_file_as_bytes(path) == encoded
 
 
+## Rewrites one native coverage sample exactly as another editor would. The
+## production encoder rebuilds that lane's block and preserves every other layer.
+func patch_weight_byte(map_path: String, layer: int, index: int, value: int) -> bool:
+	var path := map_path.get_basename() + ".ter"
+	var terrain := Terrain.new()
+	if not terrain.decode(FileAccess.get_file_as_bytes(path)):
+		printerr("Could not decode staged TER: " + terrain.error)
+		return false
+	var override := {2: {}, 3: {}, 4: {}}
+	override[layer] = {index: value}
+	var encoded := terrain.encode({}, null, null, override)
+	if encoded.is_empty():
+		return false
+	var output := FileAccess.open(path, FileAccess.WRITE)
+	if output == null:
+		return false
+	output.store_buffer(encoded)
+	output.close()
+	return FileAccess.get_file_as_bytes(path) == encoded
+
+
 ## Rewrites one native RGB sample exactly as another editor would, expanding only
 ## the containing block's colour layer.
 func patch_colour_word(map_path: String, index: int, word: int) -> bool:
@@ -456,12 +477,30 @@ func run() -> void:
 	dialog._on_category_filter(0)
 	check(dialog.selection_total == 2,
 		"selection-scope: restoring the both-category filter restores the full selection")
+	# A valid selection has already reached the Top View; an empty rectangle must
+	# publish the cleared state so no stale outline survives, without discarding
+	# the conflict decision the user already made.
+	var preserved_key2d: Variant = dialog.conflict_keys[0]
+	dialog._apply_decision(preserved_key2d, "local")
+	check(int(editor.top.merge_selection.get("total", 0)) == 2,
+		"selection-scope: the active rectangle is published to the Top View")
 	var empty_summary: Dictionary = dialog.select_regions_in_rect(Rect2i(0, 0, 0, 0), 0, "regions")
 	check(int(empty_summary.get("conflicts", 0)) == 0 and not dialog._has_selection(),
 		"selection-scope: an empty rectangle clears the selection")
+	check(dialog.selection_keys.is_empty() and dialog.selection_key_set.is_empty(),
+		"selection-scope: an empty rectangle clears every active selection key")
+	check(int(editor.top.merge_selection.get("total", -1)) == 0,
+		"selection-scope: an empty rectangle publishes an empty overlay selection, not a stale outline")
+	check(String(dialog.decisions.get(preserved_key2d, "")) == "local",
+		"selection-scope: clearing the selection keeps the earlier conflict decision")
+	dialog.select_regions_in_rect(block_rect2d, 0, "regions")
+	check(int(editor.top.merge_selection.get("total", 0)) == 2,
+		"selection-scope: a new valid rectangle republishes the selection")
 	var off_summary: Dictionary = dialog.select_regions_in_rect(Rect2i(dims2d.x + 10, 0, 8, 8), 0, "regions")
 	check(int(off_summary.get("conflicts", 0)) == 0 and not dialog._has_selection(),
 		"selection-scope: a fully off-map rectangle selects nothing instead of clamping")
+	check(int(editor.top.merge_selection.get("total", -1)) == 0,
+		"selection-scope: an off-map rectangle publishes an empty overlay selection")
 	dialog.select_regions_in_rect(Rect2i(0, 0, 4, 4), 0, "samples")
 	check(dialog.selection_total == 2,
 		"selection-scope: exact-sample mode includes only conflicts inside the rectangle")
@@ -787,6 +826,38 @@ func run() -> void:
 	check(editor.top.merge_plan.is_empty(), "selection: closing the dialog retires the Top View heatmap")
 	check(editor.top.merge_overlay.is_empty() and editor.top.merge_selection.is_empty(),
 		"heatmap: closing the dialog retires the overlay and selection state")
+
+	# --- Material conflicts reach the production category and decision UI -----
+	var map4m := stage_case("ui-material")
+	check(editor.open_map(map4m), "setup: the material map opens")
+	await _settle(3)
+	doc = editor.document
+	var dims4m: Vector2i = doc.package.terrain.dimensions
+	var m4a := 6 + 6 * dims4m.x
+	var m4b := 7 + 6 * dims4m.x
+	var base4m: int = doc.package.terrain.source_material_value(2, m4a)
+	var local4m := (base4m + 11) & 255
+	doc.apply_materials(2, {m4a: local4m})
+	check(patch_weight_byte(map4m, 2, m4a, (base4m + 33) & 255), "setup: the external TER conflicts on the coverage sample")
+	check(patch_weight_byte(map4m, 2, m4b, 222), "setup: the external TER changes an independent coverage sample")
+	editor.open_merge_dialog()
+	await _settle(2)
+	check(bool(dialog.plan.get("ok", false)) and int(dialog.plan.get("weightConflictCount", 0)) == 1, "material: the dialog preview reports one coverage conflict")
+	check(dialog.category_option.item_count == 4, "material: the category control exposes the material category")
+	check(dialog.conflict_keys.has("a1:%d" % m4a), "material: the conflict key is the exact coverage identity")
+	dialog._on_category_filter(3)
+	check(dialog.active_keys.size() == 1 and dialog.active_keys[0] == "a1:%d" % m4a, "material: the material category exposes only the coverage conflict")
+	check(dialog.active_regions.is_empty(), "material: material conflicts use flat navigation without synthetic regions")
+	dialog.cursor = 0
+	dialog._update_detail()
+	check(String(dialog.detail.text).contains("Coverage conflict"), "material: the detail names the coverage conflict")
+	check(dialog.get_ok_button().disabled, "material: Apply waits for the coverage decision")
+	dialog._decide("local")
+	check(String(dialog.decisions.get("a1:%d" % m4a, "")) == "local" and not dialog.get_ok_button().disabled, "material: a local coverage decision enables Apply")
+	dialog.confirmed.emit()
+	await _settle(2)
+	check(doc.package.terrain.material_value(2, m4a) == local4m, "material: the local coverage choice is applied")
+	check(doc.package.terrain.material_value(2, m4b) == 222, "material: the independent external coverage is applied")
 
 	# --- A document switch retires a pending merge preview -------------------
 	var map5 := stage_case("ui-switch-a")

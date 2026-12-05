@@ -13,6 +13,10 @@ var block_offsets := PackedInt32Array()
 var original: PackedByteArray
 var color_edits := {}
 var tile_edits := {}
+## Per-sample texture blending coverage, one sparse map per native alpha lane
+## (terrain layers 2-4, texture layers 1-3). Layer 5 (point flags) and layer 7
+## (the block's drawn-layer word) stay read-only native data.
+var weight_edits := {2: {}, 3: {}, 4: {}}
 var material_previews := {}
 var grayscale_overlay := PackedByteArray()
 var grayscale_active := false
@@ -25,6 +29,8 @@ var error := ""
 func decode(bytes: PackedByteArray) -> bool:
 	color_edits.clear()
 	tile_edits.clear()
+	for layer: int in weight_edits:
+		weight_edits[layer].clear()
 	material_previews.clear()
 	clear_grayscale_overlay()
 
@@ -76,14 +82,16 @@ func decode(bytes: PackedByteArray) -> bool:
 	return true
 
 
-## `color_override` and `tile_override` are export-only sparse channels. `null` keeps
-## the committed edits; a supplied Dictionary replaces them wholesale. An explicitly
-## empty Dictionary therefore exports the composed/native channel even when committed
-## edits still exist.
-func encode(dirty: Dictionary, color_override: Variant = null, tile_override: Variant = null) -> PackedByteArray:
+## `color_override`, `tile_override` and `weight_override` are export-only sparse
+## channels. `null` keeps the committed edits; a supplied Dictionary replaces them
+## wholesale (for weights the dictionary maps terrain layer 2-4 to its sparse
+## sample map). An explicitly empty override therefore exports the composed/native
+## channel even when committed edits still exist.
+func encode(dirty: Dictionary, color_override: Variant = null, tile_override: Variant = null, weight_override: Variant = null) -> PackedByteArray:
 	var colors: Dictionary = color_edits if color_override == null else color_override
 	var tiles: Dictionary = tile_edits if tile_override == null else tile_override
-	if dirty.is_empty() and colors.is_empty() and tiles.is_empty():
+	var weights: Dictionary = weight_edits if weight_override == null else weight_override
+	if dirty.is_empty() and colors.is_empty() and tiles.is_empty() and _weight_maps_empty(weights):
 		return original
 	var changed_blocks := {}
 	for index: int in dirty:
@@ -94,6 +102,13 @@ func encode(dirty: Dictionary, color_override: Variant = null, tile_override: Va
 		changed_blocks[block] = changed_blocks.get(block, 0) | (1 << Layer.COLOR)
 	for block: int in tiles:
 		changed_blocks[block] = changed_blocks.get(block, 0) | (1 << Layer.TILES)
+	for raw_layer in weights:
+		var layer := int(raw_layer)
+		if layer < 2 or layer > 4:
+			continue
+		for index: int in weights[raw_layer]:
+			var block := block_at(sample_at(index))
+			changed_blocks[block] = changed_blocks.get(block, 0) | (1 << layer)
 	var bytes := original.slice(0, 16)
 	for block in block_offsets.size() - 1:
 		var start := block_offsets[block]
@@ -114,6 +129,13 @@ func encode(dirty: Dictionary, color_override: Variant = null, tile_override: Va
 				var word := PackedByteArray([0, 0])
 				word.encode_u16(0, int(tiles[block]))
 				encoded.append_array(word)
+			elif layer >= 2 and layer <= 4:
+				var pixels := encoded_weight_samples(block, layer, weights.get(layer, {}))
+				if pixels.size() == 1:
+					encoded[0] &= ~bit
+				else:
+					encoded[0] |= bit
+				encoded.append_array(pixels)
 			else:
 				var pixels := encoded_samples(block, layer, dirty, colors)
 				if pixels.size() == SIZES[layer]:
@@ -124,6 +146,31 @@ func encode(dirty: Dictionary, color_override: Variant = null, tile_override: Va
 			offset += length
 		bytes.append_array(encoded)
 	return bytes
+
+
+static func _weight_maps_empty(weights: Dictionary) -> bool:
+	for raw_layer in weights:
+		var layer := int(raw_layer)
+		if layer >= 2 and layer <= 4 and not (weights[raw_layer] as Dictionary).is_empty():
+			return false
+	return true
+
+
+## One block's coverage lane, uniform-compressed exactly like the native writer:
+## a block whose 256 samples agree stores one value and clears the layer flag.
+func encoded_weight_samples(block: int, layer: int, edits: Dictionary) -> PackedByteArray:
+	var start := block_origin(block)
+	var bytes := PackedByteArray()
+	bytes.resize(256)
+	for z in BLOCK:
+		var row := (start.y + z) * dimensions.x + start.x
+		for x in BLOCK:
+			bytes[z * BLOCK + x] = int(edits.get(row + x, source_material_value(layer, row + x))) & 255
+	var first := bytes.slice(0, 1)
+	for dst in range(1, bytes.size()):
+		if bytes[dst] != first[0]:
+			return bytes
+	return first
 
 
 func encoded_samples(block: int, layer: int, dirty: Dictionary = {}, color_override: Variant = null) -> PackedByteArray:
@@ -178,6 +225,11 @@ func source_material_value(layer: int, index: int) -> int:
 		return original.decode_u16(layer_start(index, Layer.TILES))
 	var sample := sample_at(index)
 	var block := block_at(sample)
+	if layer >= 2 and layer <= 4:
+		var weight_offset := layer_start(block, layer)
+		if original[block_offsets[block]] & (1 << layer):
+			weight_offset += (sample.y % BLOCK) * BLOCK + sample.x % BLOCK
+		return original[weight_offset]
 	var offset := layer_start(block, Layer.COLOR)
 	if original[block_offsets[block]] & (1 << Layer.COLOR):
 		offset += ((sample.y % BLOCK) * BLOCK + sample.x % BLOCK) * 3
@@ -185,7 +237,11 @@ func source_material_value(layer: int, index: int) -> int:
 
 
 func material_changes(layer: int) -> Dictionary:
-	return tile_edits if layer == Layer.TILES else color_edits
+	if layer == Layer.TILES:
+		return tile_edits
+	if layer >= 2 and layer <= 4:
+		return weight_edits[layer]
+	return color_edits
 
 
 func set_grayscale_overlay(values: PackedByteArray) -> void:
@@ -228,6 +284,9 @@ func displayed_material_changes(layer: int) -> Dictionary:
 
 func set_material(layer: int, index: int, value: int) -> void:
 	var edits := material_changes(layer)
+	var maximum := 0xffff if layer == Layer.TILES else (255 if layer >= 2 and layer <= 4 else 0xffffff)
+	if value < 0 or value > maximum:
+		return
 	if value == source_material_value(layer, index):
 		edits.erase(index)
 	else:
@@ -235,7 +294,20 @@ func set_material(layer: int, index: int, value: int) -> void:
 
 
 func has_material_edits() -> bool:
-	return not color_edits.is_empty() or not tile_edits.is_empty()
+	return not color_edits.is_empty() or not tile_edits.is_empty() or not weight_edits[2].is_empty() \
+		or not weight_edits[3].is_empty() or not weight_edits[4].is_empty()
+
+
+## The block's packed four texture ids, one nibble per native texture layer
+## (lowest nibble is the base). Block-wide native identity.
+func tile_word(block: int) -> int:
+	return committed_material_value(Layer.TILES, block) & 0xffff
+
+
+## The block's drawn-layer word (native layer 7). Its exact bit semantics are not
+## fully understood, so it is exposed read-only and never authored or merged.
+func drawn_word(block: int) -> int:
+	return original.decode_u16(layer_start(block, 7))
 
 
 static func rgb_word(color: Color) -> int:
@@ -297,6 +369,13 @@ func material_maps(include_edits := true) -> Dictionary:
 			colors[index * 3] = (rgb >> 16) & 255
 			colors[index * 3 + 1] = (rgb >> 8) & 255
 			colors[index * 3 + 2] = rgb & 255
+		for raw_layer in [2, 3, 4]:
+			var layer := int(raw_layer)
+			var visible_weights := displayed_material_changes(layer)
+			for index: int in visible_weights:
+				if index < 0 or index >= heights.size():
+					continue
+				weights[index * 3 + layer - 2] = int(visible_weights[index]) & 255
 	return {"slots": Image.create_from_data(columns, rows, false, Image.FORMAT_RGBA8, slots),
 		"colors": Image.create_from_data(dimensions.x, dimensions.y, false, Image.FORMAT_RGB8, colors),
 		"weights": Image.create_from_data(dimensions.x, dimensions.y, false, Image.FORMAT_RGB8, weights)}

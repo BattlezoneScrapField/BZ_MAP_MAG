@@ -159,6 +159,13 @@ static func state_record(document: Object, studio_draft: Dictionary = {}) -> Dic
 		record["colorEdits"] = indexed_record(terrain.color_edits)
 	if not terrain.tile_edits.is_empty():
 		record["tileEdits"] = indexed_record(terrain.tile_edits)
+	var weight_record := {}
+	for layer: int in [2, 3, 4]:
+		var lane_edits: Dictionary = terrain.weight_edits[layer]
+		if not lane_edits.is_empty():
+			weight_record[str(layer)] = indexed_record(lane_edits)
+	if not weight_record.is_empty():
+		record["weightEdits"] = weight_record
 	if not studio_draft.is_empty():
 		record["studioDraft"] = studio_draft.duplicate(true)
 	return record

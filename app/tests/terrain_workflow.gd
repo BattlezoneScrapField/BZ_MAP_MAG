@@ -2451,8 +2451,8 @@ func test_hold_ui_font_playtest(editor: Control, brave_source: String, blank_sou
 		check(not ff.disable_embedded_bitmaps and ff.antialiasing == TextServer.FONT_ANTIALIASING_NONE
 			and ff.subpixel_positioning == TextServer.SUBPIXEL_POSITIONING_DISABLED,
 			"Verdana_m1 FontFile enables embedded 1-bit bitmap strikes with AA and subpixel positioning off")
-	check(not (brush.surface is OptionButton) and brush.surface.item_count == 3, "Terrain Brush surface uses buttons instead of combobox")
-	check(not (brush.target is SpinBox) and not (brush.texture_slot is SpinBox) and not (brush.texture_lane is SpinBox), "Brush panel uses sliders instead of SpinBox arrows")
+	check(not (brush.surface is OptionButton) and brush.surface.item_count == 4, "Terrain Brush surface uses buttons instead of combobox")
+	check(not (brush.target is SpinBox) and not (brush.texture_slot is SpinBox) and not (brush.texture_lane is SpinBox) and not (brush.alpha_lane is SpinBox) and not (brush.alpha_value is SpinBox), "Brush panel uses sliders instead of SpinBox arrows")
 	check(not (editor.terrain_tools.operation is OptionButton) and not (editor.terrain_tools.height is SpinBox), "Shape Terrain uses buttons and sliders")
 
 	# Dynamic BrushPanel layer visibility
@@ -2468,6 +2468,13 @@ func test_hold_ui_font_playtest(editor: Control, brave_source: String, blank_sou
 	brush.update_buttons()
 	check(not brush._height_box.visible and not brush._color_box.visible and brush._tile_box.visible,
 		"BrushPanel shows only slot/lane controls in Tile mode")
+	brush.surface.select(3)
+	brush.update_buttons()
+	check(not brush._height_box.visible and not brush._color_box.visible and not brush._tile_box.visible and brush._alpha_box.visible,
+		"BrushPanel shows only coverage controls in Blend mode")
+	brush.alpha_lane.value = 2
+	check(brush.paint_layer() == 3, "Blend mode maps coverage lane 2 to native terrain layer 3")
+	brush.alpha_lane.value = 1
 	brush.surface.select(0)
 	brush.update_buttons()
 

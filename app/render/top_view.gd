@@ -315,6 +315,10 @@ func update_tile(start: Vector2i) -> void:
 				var slot := (terrain.material_value(Terrain.Layer.TILES, block) >> (preview_tile_lane * 4)) & 15
 				image.set_pixel(i, j, surf_col.lerp(hi_col, slot / 15.0))
 				continue
+			if preview_layer >= 2 and preview_layer <= 4:
+				var coverage := terrain.material_value(preview_layer, z0 + x) / 255.0
+				image.set_pixel(i, j, bg_col.lerp(hi_col, coverage))
+				continue
 			var sum := heights[z0 + x] + heights[z0 + x + 1] + heights[z1 + x] + heights[z1 + x + 1]
 			var t := clampf(0.10 + (sum * inv_amp_4 - min_h / amplitude) * 0.83, 0.0, 1.0)
 			image.set_pixel(i, j, Color(bg_r + d_bg_r * t, bg_g + d_bg_g * t, bg_b + d_bg_b * t))
@@ -442,6 +446,11 @@ func _draw() -> void:
 ## blocks in the same state coalesce into one row-run draw call.
 func _draw_merge_heatmap(rect: Rect2, pixel_scale: Vector2) -> void:
 	if not merge_heatmap_visible or merge_overlay.is_empty():
+		return
+	# Material conflicts (category 3) are listed in the dialog but have no
+	# block-level heatmap encoding yet; drawing height/colour blocks then would
+	# misrepresent the active category.
+	if merge_heatmap_category == 3:
 		return
 	var dimensions: Vector2i = merge_plan.get("terrainDimensions", Vector2i.ZERO)
 	if dimensions.x <= 0 or dimensions.y <= 0:

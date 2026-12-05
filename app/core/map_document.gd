@@ -632,6 +632,8 @@ func open(path: String) -> bool:
 			set_height(index, value)
 		if not read_material_edits(saved.get("colorEdits", {}), Terrain.Layer.COLOR) or not read_material_edits(saved.get("tileEdits", {}), Terrain.Layer.TILES):
 			return false
+		if not read_weight_edits(saved.get("weightEdits", {})):
+			return false
 		if not read_path_edits(saved.get("pathEdits", {})):
 			return false
 		if not read_object_edits(saved.get("objectEdits", {})):
@@ -3926,10 +3928,11 @@ func _color_dist_sq(a: Color, b: Color) -> float:
 
 
 func dab_material(point: Vector2, radius_m: float, value: int, shape: int, pressure: float, lane := 0, accumulate := false) -> void:
-	if not stroke_active or stroke_layer not in [Terrain.Layer.COLOR, Terrain.Layer.TILES] or not is_finite(pressure):
+	var weights := stroke_layer >= 2 and stroke_layer <= 4
+	if not stroke_active or (stroke_layer not in [Terrain.Layer.COLOR, Terrain.Layer.TILES] and not weights) or not is_finite(pressure):
 		return
 	var tiles := stroke_layer == Terrain.Layer.TILES
-	if value < 0 or value > (15 if tiles else 0xffffff) or lane not in [0, 1, 2, 3]:
+	if value < 0 or value > (15 if tiles else (255 if weights else 0xffffff)) or lane not in [0, 1, 2, 3]:
 		return
 	var region := brush_region(point, radius_m)
 	if not region.has_area():
@@ -3955,6 +3958,23 @@ func dab_material(point: Vector2, radius_m: float, value: int, shape: int, press
 			if tiles:
 				var shift := lane * 4
 				paint = (start & ~(15 << shift)) | (value << shift)
+			elif weights:
+				# Coverage lanes are per-sample alpha bytes. A dab moves the
+				# sample toward the requested coverage by the brush weight, and an
+				# accumulating stroke re-reads its own exact progress so repeated
+				# dabs never compound from the stale committed value.
+				var current_weight := float(stroke_exact.get(index, current))
+				var base_weight := current_weight if accumulate else float(start)
+				var next_weight := lerpf(base_weight, float(value), weight * p)
+				if not accumulate:
+					if stroke_exact.has(index) and absf(next_weight - float(value)) >= absf(current_weight - float(value)):
+						continue
+					stroke_exact[index] = next_weight
+				else:
+					if absf(next_weight - float(value)) < 0.5:
+						next_weight = float(value)
+					stroke_exact[index] = next_weight
+				paint = clampi(roundi(next_weight), 0, 255)
 			else:
 				var current_col: Color = stroke_exact.get(index, Terrain.word_color(current))
 				var next_col: Color
@@ -4000,7 +4020,7 @@ func refresh_materials(layer: int, values: Dictionary) -> void:
 func read_material_edits(saved: Variant, layer: int) -> bool:
 	var terrain := package.terrain
 	var limit := terrain.block_offsets.size() - 1 if layer == Terrain.Layer.TILES else terrain.heights.size()
-	var max_value := 0xffff if layer == Terrain.Layer.TILES else 0xffffff
+	var max_value := 0xffff if layer == Terrain.Layer.TILES else (255 if layer >= 2 and layer <= 4 else 0xffffff)
 	if not saved is Dictionary or saved.size() > limit:
 		return fail("Invalid project material edits.")
 	for key: String in saved:
@@ -4009,6 +4029,18 @@ func read_material_edits(saved: Variant, layer: int) -> bool:
 		if str(index) != key or index < 0 or index >= limit or not valid_native_integer(value) or value > max_value:
 			return fail("Invalid project terrain material value.")
 		terrain.set_material(layer, index, int(value))
+	return true
+
+
+func read_weight_edits(saved: Variant) -> bool:
+	if not saved is Dictionary:
+		return fail("Invalid project blending-weight edits.")
+	for raw_layer in saved:
+		var layer := String(raw_layer).to_int()
+		if String(raw_layer) != str(layer) or layer < 2 or layer > 4:
+			return fail("Invalid project blending-weight layer.")
+		if not read_material_edits(saved[raw_layer], layer):
+			return false
 	return true
 
 
@@ -4726,6 +4758,32 @@ func apply_merge_state(state: Dictionary, direction: String) -> void:
 			if colour_index < 0 or colour_index >= heights.size():
 				continue
 			package.terrain.color_edits[colour_index] = int(restored_colours[raw_index]) & 0xffffff
+	var tile_key := "tile_edits_" + suffix
+	var tile_state := state.has(tile_key)
+	if tile_state:
+		var restored_tiles: Dictionary = state[tile_key]
+		package.terrain.tile_edits.clear()
+		var block_count: int = maxi(package.terrain.block_offsets.size() - 1, 0)
+		for raw_index in restored_tiles:
+			var tile_block := int(raw_index)
+			if tile_block < 0 or tile_block >= block_count:
+				continue
+			package.terrain.tile_edits[tile_block] = int(restored_tiles[raw_index]) & 0xffff
+	var weight_key := "weight_edits_" + suffix
+	var weight_state := state.has(weight_key)
+	if weight_state:
+		var restored_weights: Dictionary = state[weight_key]
+		for raw_layer in [2, 3, 4]:
+			var weight_layer := int(raw_layer)
+			package.terrain.weight_edits[weight_layer].clear()
+			var lane_edits: Variant = restored_weights.get(str(weight_layer), restored_weights.get(weight_layer, {}))
+			if not lane_edits is Dictionary:
+				continue
+			for raw_index in lane_edits:
+				var weight_index := int(raw_index)
+				if weight_index < 0 or weight_index >= heights.size():
+					continue
+				package.terrain.weight_edits[weight_layer][weight_index] = int(lane_edits[raw_index]) & 255
 	package.files = (state["files_" + suffix] as Dictionary).duplicate()
 	package.original_members = (state["captured_" + suffix] as Dictionary).duplicate()
 	var low := INF
@@ -4738,6 +4796,11 @@ func apply_merge_state(state: Dictionary, direction: String) -> void:
 	terrain_changed.emit(Rect2i(Vector2i.ZERO, package.terrain.dimensions))
 	if colour_state:
 		materials_changed.emit(Rect2i(Vector2i.ZERO, package.terrain.dimensions), Terrain.Layer.COLOR)
+	if tile_state:
+		materials_changed.emit(Rect2i(Vector2i.ZERO, package.terrain.dimensions), Terrain.Layer.TILES)
+	if weight_state:
+		for raw_layer in [2, 3, 4]:
+			materials_changed.emit(Rect2i(Vector2i.ZERO, package.terrain.dimensions), int(raw_layer))
 	merge_state_changed.emit()
 
 

@@ -1323,6 +1323,17 @@ func refresh_material(region: Rect2i, layer: int) -> void:
 				slots.set_pixel(x, y, terrain.slot_color(y * slots.get_width() + x))
 		var texture: ImageTexture = tile_material.get_shader_parameter("tile_slots")
 		texture.update(slots)
+	elif layer >= 2 and layer <= 4:
+		var weights: Image = tile_maps["weights"]
+		var channel := layer - 2
+		for y in range(region.position.y, region.end.y):
+			for x in range(region.position.x, region.end.x):
+				var index := y * terrain.dimensions.x + x
+				var pixel := weights.get_pixel(x, y)
+				pixel[channel] = float(terrain.material_value(layer, index)) / 255.0
+				weights.set_pixel(x, y, pixel)
+		var weight_texture: ImageTexture = tile_material.get_shader_parameter("weights")
+		weight_texture.update(weights)
 	else:
 		var colors: Image = tile_maps["colors"]
 		for y in range(region.position.y, region.end.y):

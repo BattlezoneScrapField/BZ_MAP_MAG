@@ -30,7 +30,7 @@ var target_label := Label.new()
 var target := SliderField.new()
 var bg_target_label := Label.new()
 var bg_target := SliderField.new()
-var surface := ChoiceGroup.new(3, true)
+var surface := ChoiceGroup.new(4, true)
 var rgb := LineEdit.new()
 var bg_rgb := LineEdit.new()
 var color_layer_target := CheckBox.new()
@@ -42,11 +42,14 @@ var sculpt_mask_strength := SliderField.new()
 var texture_slot := SliderField.new()
 var bg_texture_slot := SliderField.new()
 var texture_lane := SliderField.new()
+var alpha_lane := SliderField.new()
+var alpha_value := SliderField.new()
 
 var _modes_grid: GridContainer
 var _height_box := VBoxContainer.new()
 var _color_box := VBoxContainer.new()
 var _tile_box := VBoxContainer.new()
+var _alpha_box := VBoxContainer.new()
 
 
 func _ready() -> void:
@@ -61,8 +64,8 @@ func _ready() -> void:
 	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	layout.add_theme_constant_override("separation", 4)
 	margin.add_child(layout)
-	section(layout, "Terrain Brush", "Paint height, native color or tile IDs")
-	for name in ["Height", "Color", "Tile"]:
+	section(layout, "Terrain Brush", "Paint height, native color, tile IDs or blending coverage")
+	for name in ["Height", "Color", "Tile", "Blend"]:
 		surface.add_item(name)
 	layout.add_child(surface)
 	surface.item_selected.connect(func(_index): update_buttons())
@@ -193,6 +196,24 @@ func _ready() -> void:
 	texture_lane.set_readout_width(34.0)
 	texture_lane.value_changed.connect(func(_value): brush_changed.emit())
 	_tile_box.add_child(texture_lane)
+
+	_alpha_box.add_theme_constant_override("separation", 2)
+	layout.add_child(_alpha_box)
+	section(_alpha_box, "Blend lane (1–3)", "Native texture blending lane; lane 1 = texture layer 1 (alpha lane 2)")
+	alpha_lane.min_value = 1
+	alpha_lane.max_value = 3
+	alpha_lane.step = 1
+	alpha_lane.value = 1
+	alpha_lane.set_readout_width(34.0)
+	alpha_lane.value_changed.connect(func(_value): brush_changed.emit())
+	_alpha_box.add_child(alpha_lane)
+	section(_alpha_box, "Coverage (0–255)", "Per-sample texture coverage; 0 hides the lane, 255 draws it at full strength")
+	alpha_value.min_value = 0
+	alpha_value.max_value = 255
+	alpha_value.step = 1
+	alpha_value.value = 255
+	alpha_value.set_readout_width(46.0)
+	_alpha_box.add_child(alpha_value)
 	update_buttons()
 
 
@@ -309,6 +330,7 @@ func update_buttons() -> void:
 	sculpt_mask_strength.visible = mask_active
 	_color_box.visible = (layer == Terrain.Layer.COLOR)
 	_tile_box.visible = (layer == Terrain.Layer.TILES)
+	_alpha_box.visible = layer >= 2 and layer <= 4
 	target.editable = (layer == Terrain.Layer.HEIGHT and not mask_active)
 	bg_target.editable = (layer == Terrain.Layer.HEIGHT and not mask_active)
 	rgb.editable = layer == Terrain.Layer.COLOR
@@ -316,10 +338,14 @@ func update_buttons() -> void:
 	texture_slot.editable = layer == Terrain.Layer.TILES
 	bg_texture_slot.editable = layer == Terrain.Layer.TILES
 	texture_lane.editable = layer == Terrain.Layer.TILES
+	alpha_lane.editable = layer >= 2 and layer <= 4
+	alpha_value.editable = layer >= 2 and layer <= 4
 	brush_changed.emit()
 
 
 func paint_layer() -> int:
+	if surface.selected == 3:
+		return 1 + clampi(int(alpha_lane.value), 1, 3)
 	return [Terrain.Layer.HEIGHT, Terrain.Layer.COLOR, Terrain.Layer.TILES][maxi(0, surface.selected)]
 
 
@@ -388,6 +414,10 @@ func dab_at(document: Document, point: Vector2, hold_scale: float = 1.0, accumul
 		Terrain.Layer.TILES:
 			var slot_val := int(bg_texture_slot.value) if background else int(texture_slot.value)
 			document.dab_material(point, radius_m, slot_val, shape, strength, int(texture_lane.value), accumulate)
+			return
+		2, 3, 4:
+			var coverage := int(alpha_value.value)
+			document.dab_material(point, radius_m, coverage, shape, strength, int(alpha_lane.value), accumulate)
 			return
 	var paint_h := bg_target.value if background else target.value
 	match mode:

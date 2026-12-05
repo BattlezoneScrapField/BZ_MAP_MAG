@@ -33,6 +33,8 @@ var plan: Dictionary = {}
 var decisions: Dictionary = {}
 var conflicts: Array = []
 var colour_conflicts: Array = []
+var tile_conflicts: Array = []
+var weight_conflicts: Array = []
 var conflict_keys: Array = []
 var conflict_set: Dictionary = {}
 var cursor := -1
@@ -172,9 +174,10 @@ func _ready() -> void:
 	root.add_child(nav)
 	var region_nav := HBoxContainer.new()
 	region_nav.add_theme_constant_override("separation", 4)
-	category_option.add_item("Both categories", 0)
+	category_option.add_item("All categories", 0)
 	category_option.add_item("Height conflicts", 1)
 	category_option.add_item("Colour conflicts", 2)
+	category_option.add_item("Material conflicts", 3)
 	category_option.tooltip_text = "Restrict conflict and region navigation to one merge category; decisions already made are kept"
 	category_option.item_selected.connect(_on_category_filter)
 	region_nav.add_child(category_option)
@@ -333,6 +336,8 @@ func refresh() -> void:
 	decisions.clear()
 	conflicts.clear()
 	colour_conflicts.clear()
+	tile_conflicts.clear()
+	weight_conflicts.clear()
 	conflict_keys.clear()
 	conflict_set.clear()
 	height_keys_by_region.clear()
@@ -388,6 +393,8 @@ func refresh() -> void:
 		return
 	conflicts = plan.get("conflicts", [])
 	colour_conflicts = plan.get("colourConflicts", [])
+	tile_conflicts = plan.get("tileConflicts", [])
+	weight_conflicts = plan.get("weightConflicts", [])
 	conflict_keys.clear()
 	for raw_index in conflicts:
 		var height_key := int(raw_index)
@@ -397,20 +404,32 @@ func refresh() -> void:
 		var colour_key := "c:%d" % int(raw_index)
 		conflict_keys.append(colour_key)
 		conflict_set[colour_key] = true
+	for key: String in tile_conflicts:
+		conflict_keys.append(key)
+		conflict_set[key] = true
+	for key: String in weight_conflicts:
+		conflict_keys.append(key)
+		conflict_set[key] = true
 	_rebuild_region_index()
 	var state := String(plan.get("state", ""))
+	var material_conflict_count: int = tile_conflicts.size() + weight_conflicts.size()
 	if state == SemanticMerge.STATE_UP_TO_DATE:
-		summary.text = "[b]Up to date.[/b] The external package has no terrain or colour change to merge."
+		summary.text = "[b]Up to date.[/b] The external package has no terrain or material change to merge."
 	elif state == SemanticMerge.STATE_IDENTITY_ONLY:
-		summary.text = "[b]External file identity only.[/b] The native bytes differ but every supported height, colour and protected material value is equivalent. Apply adopts the exact external file identity and keeps your local edits."
+		summary.text = "[b]External file identity only.[/b] The native bytes differ but every supported height, colour, tile and coverage value is equivalent. Apply adopts the exact external file identity and keeps your local edits."
 	elif state == SemanticMerge.STATE_CONFLICT:
-		summary.text = "[b]%d height, %d colour conflict(s).[/b] Every conflict needs a local or external decision before Apply." % [conflicts.size(), colour_conflicts.size()]
+		if material_conflict_count > 0:
+			summary.text = "[b]%d height, %d colour, %d material conflict(s).[/b] Every conflict needs a local or external decision before Apply." % [conflicts.size(), colour_conflicts.size(), material_conflict_count]
+		else:
+			summary.text = "[b]%d height, %d colour conflict(s).[/b] Every conflict needs a local or external decision before Apply." % [conflicts.size(), colour_conflicts.size()]
 	else:
 		summary.text = "[b]Merge preview ready.[/b] Independent changes are accepted automatically."
-	counts.text = "Heights: %d local-only · %d external-only · %d identical · %d conflicts  |  Colour: %d local-only · %d external-only · %d identical · %d conflicts  |  Regions: %d height · %d colour" % [
+	counts.text = "Heights: %d local-only · %d external-only · %d identical · %d conflicts  |  Colour: %d local-only · %d external-only · %d identical · %d conflicts  |  Tiles: %d external-only · %d conflicts  |  Coverage: %d external-only · %d conflicts  |  Regions: %d height · %d colour" % [
 		int(plan.get("localOnly", 0)), int(plan.get("externalOnly", 0)), int(plan.get("converged", 0)), conflicts.size(),
 		int(plan.get("colourLocalOnly", 0)), int(plan.get("colourExternalOnly", 0)),
 		int(plan.get("colourConverged", 0)), colour_conflicts.size(),
+		int(plan.get("tileExternalOnly", 0)), tile_conflicts.size(),
+		int(plan.get("weightExternalOnly", 0)), weight_conflicts.size(),
 		int(plan.get("heightRegionCount", 0)), int(plan.get("colourRegionCount", 0))]
 	if not conflict_keys.is_empty():
 		cursor = 0
@@ -451,6 +470,8 @@ func _release_plan() -> void:
 	plan = {}
 	conflicts.clear()
 	colour_conflicts.clear()
+	tile_conflicts.clear()
+	weight_conflicts.clear()
 	conflict_keys.clear()
 	conflict_set.clear()
 	height_keys_by_region.clear()
@@ -524,13 +545,39 @@ func _seek(keys: Array, from: int, direction: int, unresolved_only: bool) -> int
 	return -1
 
 
-## A height conflict is keyed by its integer sample index; a colour conflict at
-## the same sample is a separate decision keyed "c:<index>". Both categories
-## keep the same local/external decision identity.
-static func _key_sample_index(key: Variant) -> int:
+## Conflict keys carry their category. A height conflict is a bare integer sample
+## index; colour is "c:<index>", a texture lane is "t<0-3>:<block>" and coverage
+## is "a<1-3>:<sample>". The kind decides which navigation and decision rules
+## apply.
+static func _key_kind(key: Variant) -> String:
+	if key is int:
+		return "height"
 	if key is String:
-		return int(String(key).substr(2))
-	return int(key)
+		var text := String(key)
+		if text.begins_with("c:"):
+			return "colour"
+		if text.begins_with("t"):
+			return "tile"
+		if text.begins_with("a"):
+			return "weight"
+	return "height"
+
+
+func _key_sample_index(key: Variant) -> int:
+	var kind := _key_kind(key)
+	if kind == "height":
+		return int(key)
+	var text := String(key)
+	var raw := text.substr(text.find(":") + 1)
+	if kind == "tile":
+		var block := raw.to_int()
+		var dims: Vector2i = plan.get("terrainDimensions", Vector2i.ZERO)
+		if dims.x <= 0:
+			return 0
+		var columns: int = maxi(dims.x / maxi(Terrain.BLOCK, 1), 1)
+		var point := Vector2i((block % columns) * Terrain.BLOCK, (block / columns) * Terrain.BLOCK)
+		return point.y * dims.x + point.x
+	return raw.to_int()
 
 
 func _decide(side: String) -> void:
@@ -560,7 +607,9 @@ func _mark_decided(key: Variant, added: bool) -> void:
 		active_undecided += (-1 if added else 1)
 	if selection_key_set.has(key):
 		selection_decided = maxi(selection_decided + (1 if added else -1), 0)
-	var kind := "colour" if key is String else "height"
+	var kind := _key_kind(key)
+	if kind != "height" and kind != "colour":
+		return
 	var sample := _key_sample_index(key)
 	var region_id := int((colour_region_of if kind == "colour" else height_region_of).get(sample, -1))
 	if region_id < 0:
@@ -575,7 +624,9 @@ func _mark_decided(key: Variant, added: bool) -> void:
 ## A region may contain a mixture of local and external choices; the heatmap
 ## needs the split, not only the total, to distinguish resolved sides.
 func _adjust_region_side(key: Variant, side: String, delta: int) -> void:
-	var kind := "colour" if key is String else "height"
+	var kind := _key_kind(key)
+	if kind != "height" and kind != "colour":
+		return
 	var sample := _key_sample_index(key)
 	var region_id := int((colour_region_of if kind == "colour" else height_region_of).get(sample, -1))
 	if region_id < 0:
@@ -596,7 +647,9 @@ func _adjust_region_side(key: Variant, side: String, delta: int) -> void:
 ## Block-level status is what the Top View draws. The delta is queued and sent
 ## once per user action, so one selection-wide decision still emits one update.
 func _adjust_block_side(key: Variant, side: String, delta: int) -> void:
-	var kind := "colour" if key is String else "height"
+	var kind := _key_kind(key)
+	if kind != "height" and kind != "colour":
+		return
 	var block := _sample_block(_key_sample_index(key))
 	if block < 0:
 		return
@@ -726,16 +779,23 @@ func _rebuild_active() -> void:
 	active_regions.clear()
 	height_region_at.clear()
 	colour_region_at.clear()
-	if category_filter != 2:
+	if category_filter == 0 or category_filter == 1:
 		for region_id in height_keys_by_region.size():
 			height_region_at[region_id] = active_regions.size()
 			active_regions.append({"kind": "height", "id": region_id})
-	if category_filter != 1:
+	if category_filter == 0 or category_filter == 2:
 		for region_id in colour_keys_by_region.size():
 			colour_region_at[region_id] = active_regions.size()
 			active_regions.append({"kind": "colour", "id": region_id})
 	if category_filter == 0:
 		for key: Variant in conflict_keys:
+			active_position[key] = active_keys.size()
+			active_keys.append(key)
+	elif category_filter == 3:
+		for key: String in tile_conflicts:
+			active_position[key] = active_keys.size()
+			active_keys.append(key)
+		for key: String in weight_conflicts:
 			active_position[key] = active_keys.size()
 			active_keys.append(key)
 	else:
@@ -779,7 +839,9 @@ func _sync_region_cursor() -> void:
 	if cursor < 0 or cursor >= active_keys.size():
 		return
 	var key: Variant = active_keys[cursor]
-	var kind := "colour" if key is String else "height"
+	var kind := _key_kind(key)
+	if kind != "height" and kind != "colour":
+		return
 	var sample := _key_sample_index(key)
 	var region_id := int((colour_region_of if kind == "colour" else height_region_of).get(sample, -1))
 	if region_id < 0:
@@ -890,28 +952,63 @@ func _update_detail() -> void:
 		region_label.text = ""
 		return
 	var key: Variant = active_keys[cursor]
-	var index := _key_sample_index(key)
 	var dimensions: Vector2i = plan.get("terrainDimensions", Vector2i.ZERO)
-	var point := Vector2i(index % maxi(dimensions.x, 1), index / maxi(dimensions.x, 1))
-	if key is int:
-		var original_values: PackedFloat32Array = plan.get("baselineHeights", PackedFloat32Array())
-		var local_values: PackedFloat32Array = plan.get("localHeights", PackedFloat32Array())
-		var external_values: PackedFloat32Array = plan.get("externalHeights", PackedFloat32Array())
-		var original: float = float(original_values[index])
-		var local: float = float(local_values[index])
-		var foreign: float = float(external_values[index])
-		detail.text = "Height conflict %d of %d — sample (%d, %d), index %d\nOriginal %.4f m · Local %.4f m · External %.4f m" % [
-			cursor + 1, active_keys.size(), point.x, point.y, index, original, local, foreign]
-	else:
-		var original_colors: PackedInt32Array = plan.get("baselineColors", PackedInt32Array())
-		var local_colors: PackedInt32Array = plan.get("localColors", PackedInt32Array())
-		var external_colors: PackedInt32Array = plan.get("externalColors", PackedInt32Array())
-		detail.text = "Colour conflict %d of %d — sample (%d, %d), index %d\nOriginal #%06X · Local #%06X · External #%06X" % [
-			cursor + 1, active_keys.size(), point.x, point.y, index,
-			int(original_colors[index]), int(local_colors[index]), int(external_colors[index])]
-	region_label.text = _region_summary()
+	var kind := _key_kind(key)
 	var current := String(decisions.get(key, ""))
 	var current_text := "undecided" if current.is_empty() else ("keep local" if current == "local" else "take external")
+	if kind == "tile":
+		var text := String(key)
+		var colon := text.find(":")
+		var lane := text.substr(1, colon - 1).to_int()
+		var block := text.substr(colon + 1).to_int()
+		var columns: int = maxi(dimensions.x / maxi(Terrain.BLOCK, 1), 1)
+		var block_point := Vector2i((block % columns) * Terrain.BLOCK, (block / columns) * Terrain.BLOCK)
+		var shift := lane * 4
+		var baseline_words: PackedInt32Array = plan.get("tileBaseline", PackedInt32Array())
+		var local_words: PackedInt32Array = plan.get("tileLocal", PackedInt32Array())
+		var external_words: PackedInt32Array = plan.get("tileExternal", PackedInt32Array())
+		var original_nibble := (int(baseline_words[block]) >> shift) & 15 if block < baseline_words.size() else 0
+		var local_nibble := (int(local_words[block]) >> shift) & 15 if block < local_words.size() else 0
+		var external_nibble := (int(external_words[block]) >> shift) & 15 if block < external_words.size() else 0
+		detail.text = "Texture lane conflict %d of %d — native block %d at (%d, %d), lane %d\nOriginal id %d · Local id %d · External id %d" % [
+			cursor + 1, active_keys.size(), block, block_point.x, block_point.y, lane,
+			original_nibble, local_nibble, external_nibble]
+	elif kind == "weight":
+		var text := String(key)
+		var colon := text.find(":")
+		var lane := text.substr(1, colon - 1).to_int()
+		var index := text.substr(colon + 1).to_int()
+		var point := Vector2i(index % maxi(dimensions.x, 1), index / maxi(dimensions.x, 1))
+		var baseline_lanes: Array = plan.get("weightBaseline", [])
+		var local_lanes: Array = plan.get("weightLocal", [])
+		var external_lanes: Array = plan.get("weightExternal", [])
+		var lane_index := lane - 1
+		var original_value := int((baseline_lanes[lane_index] as PackedByteArray)[index]) if lane_index < baseline_lanes.size() and index < (baseline_lanes[lane_index] as PackedByteArray).size() else 0
+		var local_value := int((local_lanes[lane_index] as PackedByteArray)[index]) if lane_index < local_lanes.size() and index < (local_lanes[lane_index] as PackedByteArray).size() else 0
+		var external_value := int((external_lanes[lane_index] as PackedByteArray)[index]) if lane_index < external_lanes.size() and index < (external_lanes[lane_index] as PackedByteArray).size() else 0
+		detail.text = "Coverage conflict %d of %d — sample (%d, %d), index %d, lane %d\nOriginal %d · Local %d · External %d" % [
+			cursor + 1, active_keys.size(), point.x, point.y, index, lane,
+			original_value, local_value, external_value]
+	else:
+		var index := _key_sample_index(key)
+		var point := Vector2i(index % maxi(dimensions.x, 1), index / maxi(dimensions.x, 1))
+		if kind == "height":
+			var original_values: PackedFloat32Array = plan.get("baselineHeights", PackedFloat32Array())
+			var local_values: PackedFloat32Array = plan.get("localHeights", PackedFloat32Array())
+			var external_values: PackedFloat32Array = plan.get("externalHeights", PackedFloat32Array())
+			var original: float = float(original_values[index])
+			var local: float = float(local_values[index])
+			var foreign: float = float(external_values[index])
+			detail.text = "Height conflict %d of %d — sample (%d, %d), index %d\nOriginal %.4f m · Local %.4f m · External %.4f m" % [
+				cursor + 1, active_keys.size(), point.x, point.y, index, original, local, foreign]
+		else:
+			var original_colors: PackedInt32Array = plan.get("baselineColors", PackedInt32Array())
+			var local_colors: PackedInt32Array = plan.get("localColors", PackedInt32Array())
+			var external_colors: PackedInt32Array = plan.get("externalColors", PackedInt32Array())
+			detail.text = "Colour conflict %d of %d — sample (%d, %d), index %d\nOriginal #%06X · Local #%06X · External #%06X" % [
+				cursor + 1, active_keys.size(), point.x, point.y, index,
+				int(original_colors[index]), int(local_colors[index]), int(external_colors[index])]
+	region_label.text = _region_summary()
 	decision_label.text = "Decisions: %d of %d · this conflict: %s" % [decisions.size(), conflict_keys.size(), current_text]
 
 
@@ -925,6 +1022,16 @@ func _region_summary() -> String:
 	return "%s region %d of %d — %d conflicts, %d unresolved" % [
 		"Height" if kind == "height" else "Colour",
 		int(entry["id"]) + 1, total_regions, keys.size(), _region_unresolved(region_cursor)]
+
+
+## Every rectangle that ends with no selection publishes that fact through one
+## path: controls refresh and the Top View receives an explicit empty selection,
+## so an invalid, empty or off-map rectangle can never leave the previous
+## outline behind.
+func _finish_empty_selection(status: Dictionary) -> Dictionary:
+	_update_controls()
+	_emit_overlay_selection()
+	return status
 
 
 ## Maps a viewport sample rectangle to the merge selection. `category` uses the
@@ -944,22 +1051,24 @@ func select_regions_in_rect(sample_rect: Rect2i, category: int = -1, mode: Strin
 	var empty := {"heightRegions": 0, "colourRegions": 0, "heightBlocks": 0, "colourBlocks": 0, "conflicts": 0, "mode": selection_mode}
 	var dims: Vector2i = plan.get("terrainDimensions", Vector2i.ZERO)
 	if plan.is_empty() or not bool(plan.get("ok", false)) or dims.x <= 0 or dims.y <= 0:
-		_update_controls()
-		return empty
+		return _finish_empty_selection(empty)
 	if sample_rect.size.x <= 0 or sample_rect.size.y <= 0:
-		_update_controls()
-		return empty
+		return _finish_empty_selection(empty)
 	var far := sample_rect.position + sample_rect.size
 	if far.x <= 0 or far.y <= 0 or sample_rect.position.x >= dims.x or sample_rect.position.y >= dims.y:
-		_update_controls()
-		return empty
+		return _finish_empty_selection(empty)
 	var low := sample_rect.position.clamp(Vector2i.ZERO, dims - Vector2i.ONE)
 	var high := (far - Vector2i.ONE).clamp(Vector2i.ZERO, dims - Vector2i.ONE)
 	if high.x < low.x or high.y < low.y:
-		_update_controls()
-		return empty
+		return _finish_empty_selection(empty)
 	last_selection_rect = Rect2i(low, high - low + Vector2i.ONE)
-	last_selection_category = category if category in [-1, 0, 1, 2] else -1
+	last_selection_category = category if category in [-1, 0, 1, 2, 3] else -1
+	if last_selection_category == 3:
+		# Material conflicts are navigated flat in this increment; the viewport
+		# selection stays height/colour only. The stored membership is empty, so
+		# no material decision can be changed by a rectangle action.
+		_rebuild_selection_membership()
+		return _finish_empty_selection(empty)
 	selection_rect = last_selection_rect
 	var block: int = maxi(Terrain.BLOCK, 1)
 	var bx0 := low.x / block
@@ -1007,11 +1116,11 @@ func _select_region_blocks(regions: Array, columns: int, bx0: int, bx1: int, bz0
 
 
 func _selection_includes_height() -> bool:
-	return last_selection_category != 2 and category_filter != 2
+	return last_selection_category not in [2, 3] and category_filter not in [2, 3]
 
 
 func _selection_includes_colour() -> bool:
-	return last_selection_category != 1 and category_filter != 1
+	return last_selection_category not in [1, 3] and category_filter not in [1, 3]
 
 
 func _has_selection() -> bool:

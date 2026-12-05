@@ -1,23 +1,26 @@
 extends RefCounted
-## Non-destructive three-way merge of the native terrain height field and the
-## committed RGB colour channel.
+## Non-destructive three-way merge of the native terrain height field, the
+## committed RGB colour channel, the block texture-index lanes and the per-sample
+## texture blending coverage.
 ##
 ## The three inputs are the documented native baseline (the package identity the
 ## document opened with), the committed local state and the external package
-## that is on disk now. Each sample follows the standard rule:
+## that is on disk now. Each semantic unit follows the standard rule:
 ##   local == original    -> take external
 ##   external == original -> keep local
 ##   local == external    -> converge
 ##   otherwise            -> explicit conflict
 ##
-## Scope is deliberately bounded. The committed height field and the committed
-## direct colour edits are merged; the sculpt, shape, shader and procedural
-## colour layers remain local deltas composed after the merge, so nothing is
-## flattened. Every other package member and every remaining TER channel
-## (blending weights, reserved lane, tile index and drawn material metadata)
-## must keep its documented identity, otherwise the merge refuses instead of
-## guessing. A preview never mutates the document or the source package; the
-## commit revalidates the exact subject it previewed.
+## Merge units follow native authoring units, not raw bytes: the four texture
+## index nibbles of a block are independent texture layers (the native
+## SetTile(layer, id) writes one nibble), the coverage lanes are per-sample
+## alpha bytes, and a uniform native block is semantically identical to its
+## expanded form. The block's drawn-layer word (layer 7) and the point flag
+## byte (layer 5) are still opaque native data, so a change there refuses the
+## merge rather than guessing. The sculpt, shape, shader and procedural colour
+## layers remain local deltas composed after the merge, so nothing is flattened.
+## A preview never mutates the document or the source package; the commit
+## revalidates the exact subject it previewed.
 
 const Package := preload("res://formats/map_package.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
@@ -25,9 +28,10 @@ const Document := preload("res://core/map_document.gd")
 
 const STATE_UNSUPPORTED := "UNSUPPORTED"
 const STATE_UP_TO_DATE := "UP_TO_DATE"
-## The decoded height, colour and protected material values are all equivalent
-## but the external native bytes differ (a uniform block expanded into its full
-## representation, for example). Applying is a safe identity-only adoption.
+## The decoded height, colour, tile, coverage and protected material values are
+## all equivalent but the external native bytes differ (a uniform block expanded
+## into its full representation, for example). Applying is a safe identity-only
+## adoption.
 const STATE_IDENTITY_ONLY := "IDENTITY_ONLY"
 const STATE_READY := "READY"
 const STATE_CONFLICT := "CONFLICT"
@@ -57,6 +61,27 @@ static func _fresh_plan() -> Dictionary:
 		"localColors": PackedInt32Array(),
 		"externalColors": PackedInt32Array(),
 		"mergedColors": PackedInt32Array(),
+		"blockCount": 0,
+		"tileUnchanged": 0,
+		"tileLocalOnly": 0,
+		"tileExternalOnly": 0,
+		"tileConverged": 0,
+		"tileConflicts": [],
+		"tileConflictCount": 0,
+		"tileBaseline": PackedInt32Array(),
+		"tileLocal": PackedInt32Array(),
+		"tileExternal": PackedInt32Array(),
+		"tileMerged": PackedInt32Array(),
+		"weightUnchanged": 0,
+		"weightLocalOnly": 0,
+		"weightExternalOnly": 0,
+		"weightConverged": 0,
+		"weightConflicts": [],
+		"weightConflictCount": 0,
+		"weightBaseline": [],
+		"weightLocal": [],
+		"weightExternal": [],
+		"weightMerged": [],
 		"baselineFiles": {},
 		"externalFiles": {},
 		"baselineIdentity": "",
@@ -95,17 +120,17 @@ static func _identity(files: Dictionary) -> String:
 ## concerned. Payload generation and undo state rely on that same array.
 
 
-## Human-readable name of a protected material channel. Only the height layer is
-## merged; layer 1 is the RGB colour, layers 2-4 are material blending weights,
-## layer 5 is reserved native data and layer 7 is the drawn material metadata, so
-## all of them must stay equal.
+## Human-readable name of a protected material channel. Height, colour, the four
+## texture-index nibbles and the three coverage lanes are merged semantically;
+## layer 5 (point flags) and layer 7 (the drawn-layer word) are opaque native
+## data whose exact semantics are not established, so they must stay equal.
 static func _layer_label(layer: int) -> String:
 	if layer == Terrain.Layer.COLOR:
 		return "the colour channel"
 	if layer >= 2 and layer <= 4:
 		return "material blending weight lane %d" % layer
 	if layer == 5:
-		return "the reserved material lane"
+		return "the point flag lane"
 	if layer == Terrain.Layer.TILES:
 		return "the tile index"
 	if layer == 7:
@@ -168,10 +193,11 @@ static func _layer_equal(base_terrain: Object, external_terrain: Object, block: 
 
 
 ## Returns the label of the first protected channel that differs, or "" when the
-## block's non-mergeable data is semantically identical. Layer 1 (colour) has its
-## own three-way merge and is deliberately not part of this refusal check.
+## block's non-mergeable data is semantically identical. Colour, tile indices and
+## coverage have their own three-way merges and are deliberately not part of this
+## refusal check; layer 5 and layer 7 stay opaque.
 static func _changed_material_layer(base_terrain: Object, external_terrain: Object, block: int) -> String:
-	for layer in range(2, Terrain.SIZES.size()):
+	for layer in [5, 7]:
 		if not _layer_equal(base_terrain, external_terrain, block, layer):
 			return _layer_label(layer)
 	return ""
@@ -275,6 +301,46 @@ static func _fill_layer_samples(terrain: Object, layer: int, target: PackedInt32
 					target[dst_row + x] = one
 
 
+## Reads the block-wide texture-index words from the native bytes. One accessor
+## per block, never per sample: the word is stored once per 16x16 block.
+static func _block_words(terrain: Object) -> PackedInt32Array:
+	var block_count: int = maxi(terrain.block_offsets.size() - 1, 0)
+	var words := PackedInt32Array()
+	words.resize(block_count)
+	for block in block_count:
+		words[block] = int(terrain.source_material_value(Terrain.Layer.TILES, block)) & 0xffff
+	return words
+
+
+## Expands one native coverage lane (terrain layer 2-4) to one byte per sample.
+## A uniform native block repeats its single value exactly like the decoder.
+static func _fill_weight_lane(terrain: Object, layer: int) -> PackedByteArray:
+	var count: int = terrain.heights.size()
+	var out := PackedByteArray()
+	out.resize(count)
+	var block_count: int = maxi(terrain.block_offsets.size() - 1, 0)
+	var dimensions: Vector2i = terrain.dimensions
+	var columns: int = maxi(dimensions.x / Terrain.BLOCK, 1)
+	for block in block_count:
+		var span := _layer_span(terrain, block, layer)
+		if span.is_empty():
+			continue
+		var at := int(span["offset"])
+		var full := bool(span["full"])
+		var one := int(terrain.original[at])
+		var row := block / columns
+		var column := block % columns
+		for z in 16:
+			var dst_row: int = (row * 16 + z) * dimensions.x + column * 16
+			if full:
+				for x in 16:
+					out[dst_row + x] = int(terrain.original[at + z * 16 + x])
+			else:
+				for x in 16:
+					out[dst_row + x] = one
+	return out
+
+
 static func _unsupported(plan: Dictionary, message: String) -> Dictionary:
 	plan["ok"] = false
 	plan["state"] = STATE_UNSUPPORTED
@@ -336,7 +402,110 @@ static func preview(document: Object) -> Dictionary:
 	for block in block_count:
 		var changed_layer := _changed_material_layer(base_terrain, external_terrain, block)
 		if not changed_layer.is_empty():
-			return _unsupported(plan, "External terrain changed %s (block %d); only the .TER height and colour layers are inside the supported merge scope." % [changed_layer, block])
+			return _unsupported(plan, "External terrain changed %s (block %d); only the .TER height, colour, tile-index and coverage layers are inside the supported merge scope." % [changed_layer, block])
+
+	# --- Block texture-index lanes -------------------------------------------
+	# The native block stores four four-bit texture ids in one word, and the
+	# production authoring operation writes one lane at a time. Each nibble is
+	# therefore its own semantic unit; the opaque drawn-layer word is checked
+	# above and never rewritten here.
+	var baseline_tiles := _block_words(base_terrain)
+	var local_tiles := baseline_tiles.duplicate()
+	for raw_block in base_terrain.tile_edits:
+		var edit_block := int(raw_block)
+		if edit_block >= 0 and edit_block < block_count:
+			local_tiles[edit_block] = int(base_terrain.tile_edits[raw_block]) & 0xffff
+	var external_tiles := _block_words(external_terrain)
+	var material_tiles: bool = not (base_terrain.tile_edits as Dictionary).is_empty() or external_tiles != baseline_tiles
+	var tile_conflicts: Array = []
+	var tile_unchanged := 0
+	var tile_local_only := 0
+	var tile_external_only := 0
+	var tile_converged := 0
+	var merged_tiles := external_tiles.duplicate()
+	if material_tiles:
+		for block in block_count:
+			var original_word := int(baseline_tiles[block])
+			var local_word := int(local_tiles[block])
+			var external_word := int(external_tiles[block])
+			var merged_word := original_word
+			for lane in 4:
+				var shift := lane * 4
+				var original_nibble := (original_word >> shift) & 15
+				var local_nibble := (local_word >> shift) & 15
+				var external_nibble := (external_word >> shift) & 15
+				var merged_nibble := original_nibble
+				if local_nibble == original_nibble and external_nibble == original_nibble:
+					tile_unchanged += 1
+				elif local_nibble == original_nibble:
+					tile_external_only += 1
+					merged_nibble = external_nibble
+				elif external_nibble == original_nibble:
+					tile_local_only += 1
+					merged_nibble = local_nibble
+				elif local_nibble == external_nibble:
+					tile_converged += 1
+					merged_nibble = local_nibble
+				else:
+					tile_conflicts.append("t%d:%d" % [lane, block])
+					merged_nibble = local_nibble
+				merged_word = (merged_word & ~(15 << shift)) | (merged_nibble << shift)
+			merged_tiles[block] = merged_word & 0xffff
+	else:
+		merged_tiles.clear()
+
+	# --- Per-sample texture blending coverage --------------------------------
+	var weight_baseline: Array = []
+	var weight_local: Array = []
+	var weight_external: Array = []
+	var weight_merged: Array = []
+	var weight_conflicts: Array = []
+	var weight_unchanged := 0
+	var weight_local_only := 0
+	var weight_external_only := 0
+	var weight_converged := 0
+	for lane in 3:
+		var layer := lane + 2
+		var baseline_bytes := _fill_weight_lane(base_terrain, layer)
+		var external_bytes := _fill_weight_lane(external_terrain, layer)
+		var lane_edits: Dictionary = base_terrain.weight_edits[layer]
+		if lane_edits.is_empty() and external_bytes == baseline_bytes:
+			weight_baseline.append(PackedByteArray())
+			weight_local.append(PackedByteArray())
+			weight_external.append(PackedByteArray())
+			weight_merged.append(PackedByteArray())
+			continue
+		var local_bytes := baseline_bytes.duplicate()
+		for raw_index in lane_edits:
+			var edit_index := int(raw_index)
+			if edit_index >= 0 and edit_index < local_bytes.size():
+				local_bytes[edit_index] = int(lane_edits[raw_index]) & 255
+		var merged_bytes := external_bytes.duplicate()
+		for index in baseline_bytes.size():
+			var original_value := int(baseline_bytes[index])
+			var local_value := int(local_bytes[index])
+			var external_value := int(external_bytes[index])
+			var merged_value := original_value
+			if local_value == original_value and external_value == original_value:
+				weight_unchanged += 1
+			elif local_value == original_value:
+				weight_external_only += 1
+				merged_value = external_value
+			elif external_value == original_value:
+				weight_local_only += 1
+				merged_value = local_value
+			elif local_value == external_value:
+				weight_converged += 1
+				merged_value = local_value
+			else:
+				weight_conflicts.append("a%d:%d" % [lane + 1, index])
+				merged_value = local_value
+			merged_bytes[index] = merged_value
+		weight_baseline.append(baseline_bytes)
+		weight_local.append(local_bytes)
+		weight_external.append(external_bytes)
+		weight_merged.append(merged_bytes)
+
 	var baseline_heights: PackedFloat32Array = document.base_heights
 	if baseline_heights.size() != sample_count:
 		return _unsupported(plan, "The documented native baseline and the open terrain disagree on the sample count.")
@@ -441,6 +610,27 @@ static func preview(document: Object) -> Dictionary:
 	plan["localColors"] = local_colors
 	plan["externalColors"] = external_colors
 	plan["mergedColors"] = merged_colors
+	plan["blockCount"] = block_count
+	plan["tileUnchanged"] = tile_unchanged
+	plan["tileLocalOnly"] = tile_local_only
+	plan["tileExternalOnly"] = tile_external_only
+	plan["tileConverged"] = tile_converged
+	plan["tileConflicts"] = tile_conflicts
+	plan["tileConflictCount"] = tile_conflicts.size()
+	plan["tileBaseline"] = baseline_tiles
+	plan["tileLocal"] = local_tiles
+	plan["tileExternal"] = external_tiles
+	plan["tileMerged"] = merged_tiles
+	plan["weightUnchanged"] = weight_unchanged
+	plan["weightLocalOnly"] = weight_local_only
+	plan["weightExternalOnly"] = weight_external_only
+	plan["weightConverged"] = weight_converged
+	plan["weightConflicts"] = weight_conflicts
+	plan["weightConflictCount"] = weight_conflicts.size()
+	plan["weightBaseline"] = weight_baseline
+	plan["weightLocal"] = weight_local
+	plan["weightExternal"] = weight_external
+	plan["weightMerged"] = weight_merged
 	plan["baselineFiles"] = baseline_files
 	plan["externalFiles"] = external_files
 	plan["baselineIdentity"] = _identity(baseline_files)
@@ -455,9 +645,11 @@ static func preview(document: Object) -> Dictionary:
 	plan["merged"] = merged
 	plan["externalBytes"] = external_terrain.original
 	plan["externalOffsets"] = external_terrain.block_offsets
-	if conflicts.size() > 0 or colour_conflicts.size() > 0:
+	if conflicts.size() > 0 or colour_conflicts.size() > 0 or tile_conflicts.size() > 0 or weight_conflicts.size() > 0:
 		plan["state"] = STATE_CONFLICT
-	elif external_only == 0 and converged == 0 and colour_external_only == 0 and colour_converged == 0:
+	elif external_only == 0 and converged == 0 and colour_external_only == 0 and colour_converged == 0 \
+			and tile_external_only == 0 and tile_converged == 0 \
+			and weight_external_only == 0 and weight_converged == 0:
 		# Local-only work is already its own merged result: there is no external
 		# version to accept. The same holds for a completely unchanged package.
 		# A changed file identity with equal decoded values is a distinct,
@@ -480,11 +672,11 @@ static func _failure(result: Dictionary, message: String) -> Dictionary:
 
 
 ## Strict canonical decision identity. A height decision is a non-negative sample
-## index; its canonical decimal string is accepted only as an exact alias. A
-## colour decision must be exactly "c:<index>". Coerced forms ("12abc", "007",
-## "+3", "C:4", floats, booleans, negative or out-of-range values) are refused so
-## an ambiguous key can never authorize a different sample.
-static func _decision_identity(raw: Variant, sample_count: int) -> Dictionary:
+## index; a colour decision is exactly "c:<index>", a texture-lane decision is
+## "t<0-3>:<block>", a coverage decision is "a<1-3>:<index>". Coerced forms
+## ("12abc", "007", "+3", "C:4", floats, booleans, negative or out-of-range
+## values) are refused so an ambiguous key can never authorize a different unit.
+static func _decision_identity(raw: Variant, sample_count: int, block_count: int) -> Dictionary:
 	if raw is int:
 		var value := int(raw)
 		if value < 0 or value >= sample_count:
@@ -497,6 +689,30 @@ static func _decision_identity(raw: Variant, sample_count: int) -> Dictionary:
 			if colour_index < 0:
 				return {"ok": false, "error": "Merge decision colour identity '%s' is not a canonical c:<index> sample." % text}
 			return {"ok": true, "kind": "colour", "index": colour_index, "key": "c:%d" % colour_index}
+		if text.begins_with("t"):
+			var t_colon := text.find(":")
+			if t_colon <= 1:
+				return {"ok": false, "error": "Merge decision tile identity '%s' is not a canonical t<lane>:<block> key." % text}
+			var lane_text := text.substr(1, t_colon - 1)
+			if lane_text.length() != 1 or lane_text.unicode_at(0) < 48 or lane_text.unicode_at(0) > 51:
+				return {"ok": false, "error": "Merge decision tile lane '%s' is outside 0-3." % lane_text}
+			var tile_block := _canonical_sample(text.substr(t_colon + 1), block_count)
+			if tile_block < 0:
+				return {"ok": false, "error": "Merge decision tile identity '%s' does not address an existing native block." % text}
+			var lane := lane_text.to_int()
+			return {"ok": true, "kind": "tile", "lane": lane, "index": tile_block, "key": "t%d:%d" % [lane, tile_block]}
+		if text.begins_with("a"):
+			var a_colon := text.find(":")
+			if a_colon <= 1:
+				return {"ok": false, "error": "Merge decision coverage identity '%s' is not a canonical a<lane>:<index> key." % text}
+			var weight_lane_text := text.substr(1, a_colon - 1)
+			if weight_lane_text.length() != 1 or weight_lane_text.unicode_at(0) < 49 or weight_lane_text.unicode_at(0) > 51:
+				return {"ok": false, "error": "Merge decision coverage lane '%s' is outside 1-3." % weight_lane_text}
+			var weight_index := _canonical_sample(text.substr(a_colon + 1), sample_count)
+			if weight_index < 0:
+				return {"ok": false, "error": "Merge decision coverage identity '%s' does not address an existing terrain sample." % text}
+			var weight_lane := weight_lane_text.to_int()
+			return {"ok": true, "kind": "weight", "lane": weight_lane, "index": weight_index, "key": "a%d:%d" % [weight_lane, weight_index]}
 		var height_index := _canonical_sample(text, sample_count)
 		if height_index < 0:
 			return {"ok": false, "error": "Merge decision key '%s' is not a canonical sample index." % text}
@@ -527,6 +743,21 @@ static func _canonical_text(key: Variant) -> String:
 	return str(int(key))
 
 
+## Coverage plans are three per-lane byte arrays, one entry per native alpha
+## lane. A skipped lane is an empty array on both sides; the comparison is exact
+## so a covered or uncovered lane can never pass a stale revalidation.
+static func _weight_plan_equal(a: Dictionary, b: Dictionary) -> bool:
+	for key in ["weightBaseline", "weightLocal", "weightExternal"]:
+		var left: Array = a.get(key, [])
+		var right: Array = b.get(key, [])
+		if left.size() != right.size():
+			return false
+		for lane in left.size():
+			if (left[lane] as PackedByteArray) != (right[lane] as PackedByteArray):
+				return false
+	return true
+
+
 
 ## Applies a previously previewed merge as one undoable document transaction.
 ## Every conflict must carry an explicit "local" or "external" decision. An
@@ -543,7 +774,7 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 		return _failure(result, String(fresh.get("error", "The external package cannot be merged.")))
 	var fresh_state := String(fresh.get("state", ""))
 	if fresh_state == STATE_UP_TO_DATE:
-		return _failure(result, "The external package has no terrain or colour change to merge.")
+		return _failure(result, "The external package has no terrain or material change to merge.")
 	if fresh_state == STATE_IDENTITY_ONLY and not accept_identity:
 		return _failure(result, "The external package changed only its native file representation; confirm accepting the external identity explicitly.")
 	if int(fresh.get("documentId", -1)) != int(plan.get("documentId", -2)):
@@ -564,6 +795,15 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 		return _failure(result, "The documented baseline colour channel changed after the merge preview; preview the merge again.")
 	if (fresh.get("localColors", PackedInt32Array()) as PackedInt32Array) != (plan.get("localColors", PackedInt32Array()) as PackedInt32Array):
 		return _failure(result, "The committed colour channel changed after the merge preview; preview the merge again.")
+	# Tile-index and coverage edits are sparse committed state too: a direct
+	# material write does not necessarily advance edit_revision, so the exact
+	# decoded lanes are compared rather than trusted through the revision gate.
+	if (fresh.get("tileBaseline", PackedInt32Array()) as PackedInt32Array) != (plan.get("tileBaseline", PackedInt32Array()) as PackedInt32Array) \
+			or (fresh.get("tileLocal", PackedInt32Array()) as PackedInt32Array) != (plan.get("tileLocal", PackedInt32Array()) as PackedInt32Array) \
+			or (fresh.get("tileExternal", PackedInt32Array()) as PackedInt32Array) != (plan.get("tileExternal", PackedInt32Array()) as PackedInt32Array):
+		return _failure(result, "The tile-index channel changed after the merge preview; preview the merge again.")
+	if not _weight_plan_equal(fresh, plan):
+		return _failure(result, "The blending coverage changed after the merge preview; preview the merge again.")
 	var conflicts: Array = fresh.get("conflicts", [])
 	var conflict_set := {}
 	for index: int in conflicts:
@@ -572,10 +812,19 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 	var colour_conflict_set := {}
 	for index: int in colour_conflicts:
 		colour_conflict_set[index] = true
+	var tile_conflicts: Array = fresh.get("tileConflicts", [])
+	var tile_conflict_set := {}
+	for key: String in tile_conflicts:
+		tile_conflict_set[key] = true
+	var weight_conflicts: Array = fresh.get("weightConflicts", [])
+	var weight_conflict_set := {}
+	for key: String in weight_conflicts:
+		weight_conflict_set[key] = true
 	var sample_count := int(fresh.get("samples", 0))
+	var block_count := int(fresh.get("blockCount", 0))
 	var normalized := {}
 	for raw_key in decisions:
-		var identity := _decision_identity(raw_key, sample_count)
+		var identity := _decision_identity(raw_key, sample_count, block_count)
 		if not bool(identity.get("ok", false)):
 			return _failure(result, String(identity.get("error", "Invalid merge decision.")))
 		var canonical: Variant = identity["key"]
@@ -585,11 +834,18 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 		if decision != "local" and decision != "external":
 			return _failure(result, "A merge decision must be local or external.")
 		var decision_index := int(identity["index"])
-		if String(identity["kind"]) == "height":
+		var kind := String(identity["kind"])
+		if kind == "height":
 			if not conflict_set.has(decision_index):
 				return _failure(result, "A decision was supplied for sample %d, which is not a height conflict." % decision_index)
-		elif not colour_conflict_set.has(decision_index):
-			return _failure(result, "A colour decision was supplied for sample %d, which is not in conflict." % decision_index)
+		elif kind == "colour":
+			if not colour_conflict_set.has(decision_index):
+				return _failure(result, "A colour decision was supplied for sample %d, which is not in conflict." % decision_index)
+		elif kind == "tile":
+			if not tile_conflict_set.has(canonical):
+				return _failure(result, "A tile decision was supplied for texture lane %d block %d, which is not in conflict." % [int(identity["lane"]), decision_index])
+		elif not weight_conflict_set.has(canonical):
+			return _failure(result, "A coverage decision was supplied for lane %d sample %d, which is not in conflict." % [int(identity["lane"]), decision_index])
 		normalized[canonical] = decision
 	var merged: PackedFloat32Array = fresh.get("merged", PackedFloat32Array())
 	var local_heights: PackedFloat32Array = fresh.get("localHeights", PackedFloat32Array())
@@ -607,6 +863,33 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 		if colour_decision != "local" and colour_decision != "external":
 			return _failure(result, "Colour sample %d still needs a local or external decision." % index)
 		merged_colors[index] = local_colors[index] if colour_decision == "local" else external_colors[index]
+	var local_tiles: PackedInt32Array = fresh.get("tileLocal", PackedInt32Array())
+	var external_tiles: PackedInt32Array = fresh.get("tileExternal", PackedInt32Array())
+	var merged_tiles: PackedInt32Array = fresh.get("tileMerged", PackedInt32Array())
+	for key: String in tile_conflicts:
+		var tile_decision := String(normalized.get(key, ""))
+		if tile_decision != "local" and tile_decision != "external":
+			return _failure(result, "Texture lane %s still needs a local or external decision." % key)
+		var tile_identity := _decision_identity(key, sample_count, block_count)
+		var tile_lane := int(tile_identity["lane"])
+		var tile_block := int(tile_identity["index"])
+		var shift := tile_lane * 4
+		var source_word := local_tiles[tile_block] if tile_decision == "local" else external_tiles[tile_block]
+		merged_tiles[tile_block] = (merged_tiles[tile_block] & ~(15 << shift)) | (((int(source_word) >> shift) & 15) << shift)
+	var local_weights: Array = fresh.get("weightLocal", [])
+	var external_weights: Array = fresh.get("weightExternal", [])
+	var merged_weights: Array = fresh.get("weightMerged", [])
+	for key: String in weight_conflicts:
+		var weight_decision := String(normalized.get(key, ""))
+		if weight_decision != "local" and weight_decision != "external":
+			return _failure(result, "Coverage sample %s still needs a local or external decision." % key)
+		var weight_identity := _decision_identity(key, sample_count, block_count)
+		var weight_lane := int(weight_identity["lane"]) - 1
+		var weight_index := int(weight_identity["index"])
+		var source_lane: PackedByteArray = local_weights[weight_lane] if weight_decision == "local" else external_weights[weight_lane]
+		var merged_lane: PackedByteArray = merged_weights[weight_lane]
+		merged_lane[weight_index] = source_lane[weight_index]
+		merged_weights[weight_lane] = merged_lane
 	# The merge must not widen the writable height range: the production setters
 	# and the VRV reference editor both bound authored heights by the map's
 	# granularity (32000 steps) and by the editor's absolute safety cap. Only a
@@ -629,6 +912,18 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 		var colour := merged_colors[index]
 		if colour != external_colors[index]:
 			color_edits_after[index] = colour
+	var tile_edits_after := {}
+	for block in merged_tiles.size():
+		var merged_word := int(merged_tiles[block]) & 0xffff
+		if merged_word != int(external_tiles[block]):
+			tile_edits_after[block] = merged_word
+	var weight_edits_after := {2: {}, 3: {}, 4: {}}
+	for lane in 3:
+		var merged_lane: PackedByteArray = merged_weights[lane] if lane < merged_weights.size() else PackedByteArray()
+		var external_lane: PackedByteArray = external_weights[lane] if lane < external_weights.size() else PackedByteArray()
+		for index in merged_lane.size():
+			if merged_lane[index] != external_lane[index]:
+				weight_edits_after[lane + 2][index] = merged_lane[index]
 	var captured_after: Dictionary = package.original_members.duplicate()
 	if captured_after.has(terrain_name):
 		captured_after[terrain_name] = fresh.get("externalBytes", PackedByteArray())
@@ -640,6 +935,10 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 		"edits_after": edits_after,
 		"color_edits_before": package.terrain.color_edits.duplicate(),
 		"color_edits_after": color_edits_after,
+		"tile_edits_before": package.terrain.tile_edits.duplicate(),
+		"tile_edits_after": tile_edits_after,
+		"weight_edits_before": package.terrain.weight_edits.duplicate(true),
+		"weight_edits_after": weight_edits_after,
 		"original_before": package.terrain.original,
 		"original_after": fresh.get("externalBytes", PackedByteArray()),
 		"offsets_before": package.terrain.block_offsets.duplicate(),
@@ -668,5 +967,13 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 		"colourExternalOnly": int(fresh.get("colourExternalOnly", 0)),
 		"colourConverged": int(fresh.get("colourConverged", 0)),
 		"colourConflicts": int(fresh.get("colourConflictCount", 0)),
+		"tileLocalOnly": int(fresh.get("tileLocalOnly", 0)),
+		"tileExternalOnly": int(fresh.get("tileExternalOnly", 0)),
+		"tileConverged": int(fresh.get("tileConverged", 0)),
+		"tileConflicts": int(fresh.get("tileConflictCount", 0)),
+		"weightLocalOnly": int(fresh.get("weightLocalOnly", 0)),
+		"weightExternalOnly": int(fresh.get("weightExternalOnly", 0)),
+		"weightConverged": int(fresh.get("weightConverged", 0)),
+		"weightConflicts": int(fresh.get("weightConflictCount", 0)),
 	}
 	return result
