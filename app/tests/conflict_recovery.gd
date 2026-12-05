@@ -516,5 +516,61 @@ func _initialize() -> void:
 	check(not FileAccess.file_exists(mismatched_dir.path_join("recovery-mismatch.bzmag")), "a mismatched sidecar publishes no artifact")
 	print("sidecar artifact_bytes=", artifact_bytes, " blobs=", blob_names.size(), " baseline_bytes=", baseline_bytes, " save_ms=", elapsed)
 
+	# --- Physical containment for owned recovery tree removal ----------------
+	var contain_root := scratch.path_join("contain-root")
+	var contain_outside := scratch.path_join("contain-outside")
+	DirAccess.make_dir_recursive_absolute(contain_root.path_join("nested"))
+	DirAccess.make_dir_recursive_absolute(contain_outside)
+	write_json(contain_outside.path_join("sentinel.json"), {"keep": true})
+	var containment := Snapshots.new()
+	containment.remove_tree(contain_outside, contain_root)
+	check(DirAccess.dir_exists_absolute(contain_outside) and FileAccess.file_exists(contain_outside.path_join("sentinel.json")),
+		"containment: a path outside the owning root is refused")
+	var junction := contain_root.path_join("outside-link")
+	var junction_rc := OS.execute("cmd.exe", ["/c", "mklink", "/J", junction.replace("/", "\\"), contain_outside.replace("/", "\\")])
+	check(junction_rc == 0 and Snapshots.is_link_path(junction), "containment: a junction fixture exists")
+	if junction_rc == 0 and Snapshots.is_link_path(junction):
+		containment.remove_tree(contain_root, contain_root)
+		check(not DirAccess.dir_exists_absolute(contain_root), "containment: the owned tree and its junction entry are removed")
+		check(DirAccess.dir_exists_absolute(contain_outside) and FileAccess.file_exists(contain_outside.path_join("sentinel.json")),
+			"containment: the junction target survives removal of the link")
+	var lock_parent := scratch.path_join("lock-contain")
+	DirAccess.make_dir_recursive_absolute(lock_parent)
+	var lock_target := lock_parent.path_join("project.bzmag")
+	var lock_path := lock_parent.path_join(".project.bzmag.lock")
+	var lock_rc := OS.execute("cmd.exe", ["/c", "mklink", "/J", lock_path.replace("/", "\\"), contain_outside.replace("/", "\\")])
+	check(lock_rc == 0 and Snapshots.is_link_path(lock_path), "containment: a substituted lock junction exists")
+	if lock_rc == 0 and Snapshots.is_link_path(lock_path):
+		check(containment._acquire_target_lock(lock_target).is_empty(), "containment: a reparse-point lock path refuses acquisition")
+		check(FileAccess.file_exists(contain_outside.path_join("sentinel.json")), "containment: the substituted lock target is untouched")
+		containment.remove_tree(lock_path, lock_parent)
+		check(not DirAccess.dir_exists_absolute(lock_path) and DirAccess.dir_exists_absolute(contain_outside),
+			"containment: the substituted lock is removed as a link only")
+	check(not Snapshots._safe_tree_entry("CON") and not Snapshots._safe_tree_entry("con.txt") and not Snapshots._safe_tree_entry("COM1") \
+		and not Snapshots._safe_tree_entry("trail ") and not Snapshots._safe_tree_entry("trail.") \
+		and not Snapshots._safe_tree_entry("..") and not Snapshots._safe_tree_entry("a/b"),
+		"containment: device-resolving, trailing, traversal and dot names are refused")
+	check(Snapshots._safe_tree_entry("normal.bin") and Snapshots._safe_tree_entry("braveliltoaster.ter"),
+		"containment: ordinary member names remain removable")
+	check(Snapshots._within_tree(contain_root.path_join("a/b"), contain_root) and not Snapshots._within_tree(contain_root + "x", contain_root),
+		"containment: canonical root membership rejects a sibling prefix")
+	var weird_root := scratch.path_join("weird-root")
+	DirAccess.make_dir_recursive_absolute(weird_root)
+	var weird_path := weird_root.path_join("trail. ")
+	var weird_ext := "\\\\?\\" + weird_path.replace("/", "\\")
+	var weird_handle := FileAccess.open(weird_ext, FileAccess.WRITE)
+	if weird_handle != null:
+		weird_handle.store_string("x")
+		weird_handle.close()
+		check(FileAccess.file_exists(weird_ext), "containment: a trailing-dot fixture exists")
+		containment.remove_tree(weird_root, weird_root)
+		check(FileAccess.file_exists(weird_ext), "containment: a trailing-dot entry is refused instead of normalized")
+		DirAccess.remove_absolute(weird_ext)
+		if FileAccess.file_exists(weird_ext):
+			OS.execute("powershell.exe", ["-NoProfile", "-Command", "Remove-Item -LiteralPath '" + weird_ext.replace("'", "''") + "' -Force"])
+		DirAccess.remove_absolute(weird_root)
+	else:
+		print("SKIP containment: the filesystem refused a trailing-dot fixture")
+
 	print("FAILURES: ", failures)
 	quit(1 if failures > 0 else 0)

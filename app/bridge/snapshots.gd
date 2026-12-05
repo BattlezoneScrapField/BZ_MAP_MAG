@@ -372,31 +372,44 @@ func _acquire_target_lock(target: String) -> String:
 	var lock_path := target.get_base_dir().path_join("." + target.get_file() + ".lock")
 	for _attempt in 2:
 		if DirAccess.make_dir_absolute(lock_path) == OK:
+			# Acquisition is reported only after the owner identity is written
+			# and read back. An empty or failed owner file would look like a
+			# fresh ownerless lock to another writer, so it is a failed claim.
 			var owner := FileAccess.open(lock_path.path_join("owner"), FileAccess.WRITE)
-			if owner != null:
-				owner.store_string("%d" % OS.get_process_id())
-				owner.close()
+			if owner == null:
+				DirAccess.remove_absolute(lock_path)
+				return ""
+			owner.store_string("%d" % OS.get_process_id())
+			owner.close()
+			if FileAccess.get_file_as_string(lock_path.path_join("owner")).strip_edges() != str(OS.get_process_id()):
+				remove_tree(lock_path, target.get_base_dir())
+				return ""
 			return lock_path
 		if not exists(lock_path):
 			continue
+		# A lock path that is a reparse point is a substituted object, not the
+		# lock this protocol creates. Reading its owner or removing it through
+		# the target would cross the containment boundary, so refuse the save.
+		if is_link_path(lock_path):
+			return ""
 		var owner_pid := int(FileAccess.get_file_as_string(lock_path.path_join("owner")).strip_edges())
 		if owner_pid > 0:
 			if OS.is_process_running(owner_pid):
 				return ""
-			remove_tree(lock_path)
+			remove_tree(lock_path, target.get_base_dir())
 			continue
 		# The owner file may not have been written yet. Treat a fresh lock as
 		# busy; only an old ownerless lock is stale.
 		var age := Time.get_unix_time_from_system() - FileAccess.get_modified_time(lock_path)
 		if age < 5:
 			return ""
-		remove_tree(lock_path)
+		remove_tree(lock_path, target.get_base_dir())
 	return ""
 
 
 func _release_target_lock(lock_path: String) -> void:
 	if not lock_path.is_empty() and exists(lock_path):
-		remove_tree(lock_path)
+		remove_tree(lock_path, lock_path.get_base_dir())
 
 
 ## Deterministic test hook; production never sets these variables.
@@ -505,7 +518,7 @@ func _save_project_record_body(document: Document, target: String, recovery: boo
 			# Blobs publish before the artifact: an artifact must never reference a
 			# sidecar that is not already complete and verified.
 			if exists(blob_target) or DirAccess.rename_absolute(stage.path_join(blob_dir_name), blob_target) != OK:
-				remove_tree(stage)
+				remove_tree(stage, stage)
 				return fail("Could not publish the recovery blob folder.")
 			_test_barrier("BLOBS")
 		ok = not exists(target) and DirAccess.rename_absolute(temporary, target) == OK
@@ -515,7 +528,7 @@ func _save_project_record_body(document: Document, target: String, recovery: boo
 		# artifact rename. A concurrent or later writer may already have adopted
 		# these exact bytes, so removing them could destroy the only copy another
 		# recovery references. Orphan folders are content-addressed and reusable.
-	remove_tree(stage)
+	remove_tree(stage, stage)
 	if ok and recovery:
 		# A recovery save is only reported successful when the artifact it just
 		# published reopens, reproduces the exact state it recorded, and its own
@@ -888,15 +901,67 @@ func discard(stage: String, names: PackedStringArray) -> void:
 	DirAccess.remove_absolute(stage)
 
 
+## Windows resolves these names to devices even with a directory prefix, and a
+## trailing space or dot is silently normalized by the normal path APIs. A
+## recursive cleanup must never hand such a name to a filesystem call.
+const WINDOWS_RESERVED_NAMES := ["CON", "PRN", "AUX", "NUL",
+	"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+	"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"]
+
+
+static func _safe_tree_entry(name: String) -> bool:
+	if name.is_empty() or name == "." or name == "..":
+		return false
+	if name.contains("/") or name.contains("\\") or name.contains(":"):
+		return false
+	if name != name.strip_edges() or name.ends_with("."):
+		return false
+	var stem := name.get_slice(".", 0).to_upper()
+	return not WINDOWS_RESERVED_NAMES.has(stem)
+
+
+## Reparse-point test for an absolute path. The directory handle is opened on
+## the parent (inside the containment boundary) and the entry itself is queried,
+## so a junction is detected without traversing it.
+static func is_link_path(path: String) -> bool:
+	var parent := path.get_base_dir()
+	var name := path.get_file()
+	if parent.is_empty() or name.is_empty():
+		return false
+	var handle := DirAccess.open(parent)
+	return handle != null and handle.is_link(name)
+
+
+## Canonical containment test. `root` is the highest path this writer may touch;
+## every recursive step is checked against it before any filesystem access.
+static func _within_tree(path: String, root: String) -> bool:
+	if root.is_empty():
+		return true
+	var candidate := path.simplify_path()
+	var boundary := root.simplify_path()
+	return candidate == boundary or candidate.begins_with(boundary + "/")
+
+
 ## Removes a folder tree this writer created itself (a private stage or a
-## just-published sidecar whose artifact rename failed). Never used on a path
-## the writer does not own.
-func remove_tree(path: String) -> void:
+## just-published sidecar whose artifact rename failed). `root` bounds every
+## recursive step, a reparse point is removed as the link entry itself and never
+## traversed, and device-resolving or trailing-space/dot names are refused
+## instead of being resolved. Never used on a path the writer does not own.
+func remove_tree(path: String, root: String = "") -> void:
+	if not _within_tree(path, root):
+		return
+	if is_link_path(path):
+		# The link entry is ours; its target may point anywhere. Remove only the
+		# link, never the content it references.
+		DirAccess.remove_absolute(path)
+		return
 	if DirAccess.dir_exists_absolute(path):
 		for name in DirAccess.get_directories_at(path):
-			remove_tree(path.path_join(name))
+			if _safe_tree_entry(name):
+				remove_tree(path.path_join(name), root if not root.is_empty() else path)
 		for name in DirAccess.get_files_at(path):
-			DirAccess.remove_absolute(path.path_join(name))
+			if _safe_tree_entry(name):
+				DirAccess.remove_absolute(path.path_join(name))
 		DirAccess.remove_absolute(path)
 	elif FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)
