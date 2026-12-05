@@ -4135,3 +4135,58 @@ Subject: clean HEAD `ce9aafa` (`gitDirty=false`), GPU enabled, RELEASE level.
   accepted-history T-90 blocker are unchanged. Concurrent stale-lock takeover
   (C1.2), native object/path merge (A3), additional serializers (A2), material
   region navigation/heatmap (A1.7) and rendered-pixel witnesses remain open.
+
+### T-97 — serialized stale-lock takeover and fail-closed containment (2026-12-05)
+
+Subject: current working tree after the T-96 wave-1 closure (`f73b6a8` plus
+this increment).
+
+- **Ownership liveness is an OS handle, not a PID.** The owner record is opened
+  before it is written and kept open for the whole save. Windows refuses to
+  delete an open file, and the directory holding it, so a reclaimer can replace
+  a lock only when the owner record is actually deletable: a dead process, a
+  recycled PID whose process holds no handle, or an interrupted acquisition. A
+  live owner can never lose its lock between the liveness check and the
+  reclamation, and acquisition reports success only after the record exists.
+- **Generation-bound release.** Every acquisition carries a fresh token. Release
+  closes the handle, re-reads the record and removes nothing when the token
+  changed, so a process never releases a lock from another ownership
+  generation. The foreign record stays byte-exact.
+- **Three independent OS processes.** `recovery_lock_race.gd` pauses three
+  separate Godot processes at the same stale lock behind a test-only barrier,
+  releases them together, and proves exactly one acquires (1 acquired /
+  2 refused), that the winner holds the canonical path, and that release leaves
+  no lock. It also proves a fresh ownerless lock is busy, a 6-second ownerless
+  interrupted acquisition is reclaimed, and a live generation refuses a second
+  owner. **15 PASS / FAILURES: 0**, log SHA-256
+  `3FE11B3A8A8B64D62FFD35A15FB53F5E94BF29D9ED1555B2C9A158B66EC2E33F`
+  (`V:/_TEMP_/bzmag-t97-race/run.log`).
+- **Canonical target aliases.** `target_lock_path()` simplifies and case-folds
+  the target on Windows, so two spellings of one target cannot acquire two
+  different locks. A file or device at the lock name is refused instead of
+  removed as a stale lock.
+- **Fail-closed physical containment.** Entry identity is tri-state (plain /
+  reparse point / uncertain). `_physical_entry_state()` walks every intermediate
+  component through its parent directory; a junction anywhere on the path or an
+  unopenable parent is uncertain and is never traversed. `remove_tree()` refuses
+  uncertain entries, removes a final-entry link as the link entry, and
+  re-validates immediately before the final removal. `conflict_recovery.gd`
+  proves an intermediate ancestor junction, a parent that is a file, a directory
+  substituted after validation, nested unexpected directories with a junction,
+  hardlinked and symlinked blobs, and Windows case aliases. **142 PASS /
+  FAILURES: 0**, log SHA-256
+  `13D1A67DFBF2FBB50CFB5A553477182F86179A0F27B1C611585BC31813F5A60A`
+  (`V:/_TEMP_/bzmag-t97-cr/run.log`).
+- **Workflow regression.** `tools/Test-Terrain.ps1` exit 0 with three chained
+  `FAILURES: 0` verdicts: terrain workflow log SHA-256
+  `642B3F1D7C074F9243503F155FA2D9D60C3EF7DD9E28BE04A29D10B916D3A56D`,
+  BZN layout `A6EE4FDFE9F42D6AF90F8F2DA3BCF9D9006ABA02ABB26FC0DEE2984EC960E19B`,
+  autosave failure injection
+  `78D79A4EF792043FFB1514AE40A9C530106F83981709C5169284A57A9BA5816A`.
+- **Honest limits.** The guarantee rests on Windows delete-sharing semantics of
+  an open `FileAccess` handle; no named mutex or byte-range lock is used, so on
+  a platform whose open handles do not deny deletion the delete probe is only
+  the usual racy check. After the generation check, release's final unlink is
+  still path-based, bounded by the empty-directory guard, and 8.3 short aliases
+  are not canonicalized (case and `.`/`..` aliases are). No Battlezone process
+  was launched.

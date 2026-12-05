@@ -48,9 +48,11 @@ not proof for this tree.
 |---|---|---|---|
 | C2.1 | Recursive recovery cleanup must stay inside the owning root | VERIFIED | `Snapshots.remove_tree(path, root)` checks canonical membership at every recursion, so a path outside the root is refused. `conflict_recovery.gd` (log SHA-256 `A706DF…`) proves an outside tree and its sentinel survive, and an owned tree plus its junction entry are removed. |
 | C2.2 | Reparse points are never traversed or deleted through | VERIFIED | `Snapshots.is_link_path()` opens the parent handle and queries the entry, and `remove_tree` removes only the link entry itself. The fixture creates a real `mklink /J` junction: the target survives, and a substituted junction at the exact lock path refuses acquisition while its target is untouched. |
-| C2.3 | Reserved Windows names, traversal, trailing spaces/dots refuse cleanup | PARTIAL | `_safe_tree_entry()` refuses CON/PRN/AUX/NUL/COM1-9/LPT1-9 (including extension forms), separators, `.`/`..`, trailing spaces and trailing dots; all are unit-witnessed. Creating a real trailing-dot entry through the normal filesystem was refused by the host, so that specific fixture is SKIPPED and no claim of a physical trailing-dot deletion test is made. |
-| C1.1 | Positive owner identity before acquisition success | VERIFIED | `_acquire_target_lock()` fails and removes its lock directory when the owner file cannot be written, and re-reads the PID before returning success. `conflict_recovery.gd` 123 PASS covers ordinary publication through the verified path. |
-| C1.2 | Two concurrent stale-lock reclaimers must not delete a live replacement | DEFERRED | The current protocol still removes a dead owner's canonical lock directory and retries creation; two reclaimers observing the same dead owner can still race. No OS-backed exclusive lock or generation-bound election was implemented in this increment, and no multi-process reclaimer witness is claimed. |
+| C2.3 | Reserved Windows names, traversal, trailing spaces/dots refuse cleanup | PARTIAL | `_safe_tree_entry()` refuses CON/PRN/AUX/NUL/COM1-9/LPT1-9 (including extension forms), separators, `.`/`..`, trailing spaces and trailing dots; all are unit-witnessed. Creating a real trailing-dot entry through the normal filesystem was refused by the host, so that specific fixture is SKIPPED and no claim of a physical trailing-dot deletion test is made. Hardlinked and symlinked blob entries are now witnessed to remove only the entry while the original name and bytes survive. |
+| C1.1 | Positive owner identity before acquisition success | VERIFIED | `_acquire_target_lock()` writes the owner record through a handle it keeps open for the whole ownership and publishes nothing without it; `_lock_owned()` re-reads the record before the artifact rename and fails closed. `conflict_recovery.gd` and `recovery_lock_race.gd` cover ordinary publication through the verified path. |
+| C1.2 | Two concurrent stale-lock reclaimers must not delete a live replacement | VERIFIED | Liveness is the open owner handle, not the PID: Windows refuses to delete a file (and the directory holding it) while the owner process holds it open, so the reclaimer's delete probe is the serialization point. `recovery_lock_race.gd` starts three independent OS processes behind one barrier on the same stale lock: exactly **1 acquires / 2 refuse**, the winner holds the canonical path, release leaves no lock, and no artifact is published. |
+| C1.3 | Release is bound to the exact ownership generation | VERIFIED | Each acquisition carries a fresh token in the owner record. `_release_target_lock()` closes the handle, re-reads the record and removes nothing when the token changed; `recovery_lock_race.gd` overwrites the record with a foreign generation while a lock is held and proves release leaves the directory and the foreign bytes intact. |
+| C2.4 | Physical containment, not lexical membership, for uncertain identity | VERIFIED | `_entry_state()` is tri-state (plain / reparse point / unreadable parent). `_physical_entry_state()` walks every intermediate component through its parent directory and refuses junctions or unopenable parents; `remove_tree()` fails closed on `ENTRY_UNCERTAIN`, removes a final-entry link as the link entry, and re-validates before the final removal. `conflict_recovery.gd` (142 PASS) proves an intermediate ancestor junction, a parent that is a file, a directory substituted after validation, nested unexpected directories with a junction, hardlinked and symlinked blobs, and Windows case aliases. |
 
 ## Wave B3 — heatmap rendering cost
 
@@ -69,8 +71,9 @@ not proof for this tree.
 - `app/tools/brush_panel.gd` — Blend surface, lane/coverage sliders.
 - `app/editor.gd` — Blend brush command.
 - `app/formats/recovery_state.gd` — `weightEdits` in the canonical state record.
-- `app/bridge/snapshots.gd` — root-bounded tree removal, reparse-point refusal, verified lock ownership.
+- `app/bridge/snapshots.gd` — generation-bound target locks with an open-handle liveness probe, tri-state entry identity, physical component containment, fail-closed tree removal.
 - `app/tests/semantic_merge.gd`, `app/tests/merge_ui.gd`, `app/tests/terrain_workflow.gd`, `app/tests/conflict_recovery.gd` — witnesses.
+- `app/tests/recovery_lock_race.gd`, `app/tests/recovery_lock_child.gd` — three-process takeover witness and contender.
 
 ## Independent witnesses
 
@@ -104,7 +107,6 @@ T-95 root PCK; the clean rebuild resolved it.
 
 ## Open follow-ups for the next wave
 
-- C1.2: serialize concurrent stale-lock takeover; add a three-process witness.
 - A3: native object/path three-way merge with stable native identity.
 - A2: one additional evidence-backed native object serializer.
 - A1.7: material conflict regions, viewport selection and heatmap encoding.
@@ -118,6 +120,11 @@ T-95 root PCK; the clean rebuild resolved it.
   coverage sample but has no region navigation or heatmap yet (A1.7 deferred).
 - The drawn-layer word's exact bit meaning (including bit 8) remains
   unestablished; it is preserved and protected, never authored.
+- Target-lock liveness rests on Windows delete-sharing semantics of an open
+  `FileAccess` handle; no named mutex or byte-range lock is used. After the
+  generation check, release's final unlink is still path-based, bounded by the
+  empty-directory guard, and 8.3 short aliases are not canonicalized (only case
+  and `.`/`..` aliases are).
 - No real BZCC run: native runtime appearance and playtest validation of
   coverage edits remain operator opt-in.
 - The historical T-94/T-90 operator blockers and the accepted-history semantics
