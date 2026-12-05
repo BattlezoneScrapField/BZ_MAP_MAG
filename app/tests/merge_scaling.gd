@@ -14,6 +14,7 @@ const Document := preload("res://core/map_document.gd")
 const SemanticMerge := preload("res://core/semantic_merge.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
 const MergeDialog := preload("res://ui/merge_dialog.gd")
+const Snapshots := preload("res://bridge/snapshots.gd")
 
 const SCALES := [100, 1000, 10000, 100000]
 
@@ -182,14 +183,86 @@ func run_scale(scratch: String, brave: String, count: int) -> Dictionary:
 	return {"individual_us": individual_us, "bulk_us": bulk_us, "preview_us": preview_us, "commit_us": commit_us, "selection_us": selection_us}
 
 
+## Dense selection on a genuine 4096 m (2048x2048 sample) native map. The flat
+## map is generated from the Stock PLGR mission through the same production
+## writer the performance battery uses; the merge oracle then builds 100,000
+## height conflicts and drives the full selection/decision/commit path.
+func run_2048_scale(scratch: String, plgr: String) -> Dictionary:
+	var folder := scratch.path_join("scale-2048")
+	var writer := Snapshots.new()
+	if not writer.create_native_flat_map(plgr, folder, 4096, 100.0, "", {
+		"mod_profile": "stock",
+		"mission_profile": "strategy",
+		"configure_mission": true,
+		"sync_mission_dll": true,
+		"sanitize_stock_objects": true,
+	}):
+		printerr("Could not create the 4096 m native map: " + writer.error)
+		return {}
+	var map_path := folder.path_join(plgr.get_file())
+	var document := Document.new()
+	if not document.open(map_path):
+		printerr("Could not open the 4096 m map: " + document.error)
+		return {}
+	var dims: Vector2i = document.package.terrain.dimensions
+	check(dims == Vector2i(2048, 2048), "2048: the generated map is 2048x2048 samples")
+	var count := 100000
+	var baseline: PackedFloat32Array = document.package.terrain.heights.duplicate()
+	var external := {}
+	for index in count:
+		document.set_height(index, baseline[index] + 5.0)
+		external[index] = baseline[index] + 7.0
+	var patch_started := microseconds()
+	if not patch_ter(map_path, external):
+		printerr("Could not build the 2048-conflict external package")
+		return {}
+	var patch_us := microseconds() - patch_started
+	var dialog := make_dialog()
+	var started := microseconds()
+	dialog.document = document
+	dialog.refresh()
+	var preview_us := microseconds() - started
+	check(int(dialog.plan.get("conflictCount", 0)) == count, "2048: the dialog previews %d conflicts" % count)
+	var whole := Rect2i(Vector2i.ZERO, dims)
+	var select_started := microseconds()
+	var summary: Dictionary = dialog.select_regions_in_rect(whole, 0, "regions")
+	var select_us := microseconds() - select_started
+	check(int(summary.get("conflicts", 0)) == count, "2048: a dense whole-map selection covers every conflict")
+	var rebuild_mark: int = dialog.selection_rebuilds
+	var scan_mark: int = dialog.selection_key_scans
+	started = microseconds()
+	for step in count:
+		dialog._decide("local")
+	var individual_us := microseconds() - started
+	check(dialog.selection_rebuilds == rebuild_mark and dialog.selection_key_scans == scan_mark,
+		"2048: individual decisions never rebuild or rescan the dense selection")
+	check(dialog.decisions.size() == count and not dialog.get_ok_button().disabled,
+		"2048: every dense decision completes")
+	dialog._reset_all_decisions()
+	started = microseconds()
+	dialog._selection_decide("external", true)
+	var selection_us := microseconds() - started
+	check(dialog.decisions.size() == count, "2048: one selection action decides the dense set")
+	started = microseconds()
+	var commit := SemanticMerge.commit(document, dialog.plan, dialog.decisions)
+	var commit_us := microseconds() - started
+	check(bool(commit.get("ok", false)), "2048: the dense selection commits: " + String(commit.get("error", "")))
+	check(document.package.terrain.heights[0] == baseline[0] + 7.0, "2048: the external choice is applied")
+	print("MEASURE merge-scale-2048 conflicts=%d preview=%d ms select=%d ms individual=%d ms selection=%d ms patch=%d ms commit=%d ms" % [
+		count, preview_us / 1000, select_us / 1000, individual_us / 1000, selection_us / 1000, patch_us / 1000, commit_us / 1000])
+	dialog.reset()
+	return {"individual_us": individual_us, "preview_us": preview_us, "commit_us": commit_us}
+
+
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 2:
-		printerr("Pass the Brave BZN fixture and an existing scratch directory.")
+	if args.size() < 2:
+		printerr("Pass the Brave BZN fixture, an existing scratch directory and optionally plgr.bzn.")
 		quit(2)
 		return
 	var brave: String = args[0]
 	var scratch: String = args[1].simplify_path()
+	var plgr: String = args[2] if args.size() >= 3 else ""
 	DirAccess.make_dir_recursive_absolute(scratch)
 	var results := {}
 	for count in SCALES:
@@ -210,6 +283,10 @@ func _initialize() -> void:
 	var small_sel_us := float(results[SCALES[2]]["selection_us"]) / float(SCALES[2])
 	var large_sel_us := float(results[SCALES[3]]["selection_us"]) / float(SCALES[3])
 	check(large_sel_us <= small_sel_us * 3.0 + 5.0, "scaling: one selected bulk action stays near-linear (%.3f us -> %.3f us)" % [small_sel_us, large_sel_us])
+	if not plgr.is_empty():
+		if run_2048_scale(scratch, plgr).is_empty():
+			quit(1)
+			return
 	for dialog in dialogs:
 		root.remove_child(dialog)
 		dialog.free()

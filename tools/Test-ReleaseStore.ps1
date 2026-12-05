@@ -261,6 +261,41 @@ $replacedRecovery = (& (Join-Path $PSScriptRoot 'Optimize-ReleaseStore.ps1') -Re
 Check ($replacedRecovery -notlike '*Recovered*staging*') 'a completed transaction leaves no staging link to recover'
 Check ((Get-Sha $replacedDupPath) -eq $replacedSha) 'the repeated run keeps the completed bytes exact'
 
+# 6b. A kill inside the destination writable-attribute window: the duplicate
+# bytes must survive, the staging link must be reclaimable, and the next Apply
+# must complete the read-only blob link.
+$killAttr = Join-Path $releases 'rel-kill-attr'
+$killAttrDup = Join-Path $releases 'rel-kill-attr-dup'
+foreach ($rel in $killAttr, $killAttrDup) {
+    $null = New-Item -ItemType Directory -Path $rel -Force
+    New-FileContent (Join-Path $rel 'payload.bin') 'attr-kill-payload-bytes'
+}
+$attrDupPath = Join-Path $killAttrDup 'payload.bin'
+$attrSha = Get-Sha $attrDupPath
+$attrReady = Join-Path $dir 'attr.ready'
+$attrWait = Join-Path $dir 'attr.wait'
+$attrChild = $null
+try {
+    $attrChild = Start-DedupeBarrierChild 'ATTR' $attrReady $attrWait $killAttrDup
+    Check (Test-Path -LiteralPath $attrReady -PathType Leaf) 'the destination attribute barrier was reached'
+    if (-not $attrChild.HasExited) { $attrChild.Kill() }
+    $attrChild.WaitForExit()
+} finally {
+    if ($attrChild -and -not $attrChild.HasExited) { $attrChild.Kill(); $attrChild.WaitForExit() }
+    if ($attrChild) { $attrChild.Dispose() }
+}
+Check (Test-Path -LiteralPath $attrDupPath -PathType Leaf) 'a kill in the attribute window leaves the duplicate name present'
+Check ((Get-Sha $attrDupPath) -eq $attrSha) 'a kill in the attribute window leaves the duplicate bytes exact'
+$attrOrphans = @(Get-ChildItem -LiteralPath $killAttrDup -File | Where-Object { $_.Name -like '*.bzmag-dedupe-*' })
+Check ($attrOrphans.Count -eq 1) 'the interrupted staging link is on disk at the attribute barrier'
+$attrRecovery = (& (Join-Path $PSScriptRoot 'Optimize-ReleaseStore.ps1') -RepoRoot $repo -Apply 2>&1) -join "`n"
+Check ($attrRecovery -like '*Recovered 1 interrupted dedupe staging link*') 'the next apply reclaims the attribute-window staging link'
+$attrBlob = Join-Path $releases ('.blobs/' + $attrSha)
+Check (Test-Path -LiteralPath $attrBlob -PathType Leaf) 'the attribute-window transaction produced the blob'
+Check ((Get-Sha $attrDupPath) -eq $attrSha) 'recovery leaves the attribute-window duplicate bytes exact'
+Check ([BzFileIdentityTest]::Id($attrDupPath) -eq [BzFileIdentityTest]::Id($attrBlob)) 'recovery completes the attribute-window duplicate as a blob link'
+Check ((Get-Item -LiteralPath $attrDupPath).IsReadOnly) 'recovery restores the read-only contract after the attribute window'
+
 # 7. Cleanup keeps the blob store and only deletes release folders.
 $cleanOutput = ''
 try { $cleanOutput = (& (Join-Path $PSScriptRoot 'Clean-Releases.ps1') -RepoRoot $repo -Keep 0 -Apply 2>&1) -join "`n" } catch { $cleanOutput = 'ERROR: ' + $_.Exception.Message }

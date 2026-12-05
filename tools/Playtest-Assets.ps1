@@ -1,5 +1,81 @@
 $script:PlaytestAssetIndexMemoryCache = @{}
 
+# Cheap physical file identity for validator subject keys. A timestamp-preserving
+# file replacement keeps size and mtime but gets a new file object, so the
+# identity catches it without hashing large PAK files.
+if (-not ('BzmagFileIdentity' -as [type])) {
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class BzmagFileIdentity {
+    [StructLayout(LayoutKind.Sequential)]
+    struct BY_HANDLE_FILE_INFORMATION {
+        public uint FileAttributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastAccessTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastWriteTime;
+        public uint VolumeSerialNumber;
+        public uint FileSizeHigh;
+        public uint FileSizeLow;
+        public uint NumberOfLinks;
+        public uint FileIndexHigh;
+        public uint FileIndexLow;
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileW(string lpFileName, uint dwDesiredAccess, uint dwShareMode,
+        IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle hFile, out BY_HANDLE_FILE_INFORMATION info);
+    public static string Id(string path) {
+        using (var h = CreateFileW(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+            if (h.IsInvalid) return "";
+            BY_HANDLE_FILE_INFORMATION i;
+            if (!GetFileInformationByHandle(h, out i)) return "";
+            return i.VolumeSerialNumber.ToString("x8") + ":" + i.FileIndexHigh.ToString("x8") + ":" + i.FileIndexLow.ToString("x8");
+        }
+    }
+}
+"@
+}
+
+function Get-BzmagFileIdentityOrEmpty([string] $Path) {
+    try { return [BzmagFileIdentity]::Id($Path) } catch { return '' }
+}
+
+# Canonical shallow listing used by the validator subject key. Each file keeps
+# its name, length, mtime and cheap physical identity; ODF content is hashed
+# because inherited ODF edits are small and must invalidate the cache.
+function Add-BzmagShallowListing([System.Collections.Generic.List[string]] $Parts, [string] $Directory, [string] $Tag) {
+    if (-not $Directory -or -not (Test-Path -LiteralPath $Directory -PathType Container)) {
+        $Parts.Add("$Tag=$Directory|missing")
+        return
+    }
+    $Parts.Add("$Tag=$Directory")
+    foreach ($entry in @([IO.Directory]::GetFileSystemEntries($Directory) | Sort-Object)) {
+        $info = [IO.FileInfo]::new($entry)
+        if ($info.Attributes -band [IO.FileAttributes]::Directory) {
+            $Parts.Add("$Tag|d:$($info.Name):$($info.LastWriteTimeUtc.Ticks)")
+        } else {
+            $identity = Get-BzmagFileIdentityOrEmpty $entry
+            if ($identity) {
+                $Parts.Add("$Tag|f:$($info.Name):$($info.Length):$($info.LastWriteTimeUtc.Ticks):$identity")
+            } else {
+                # An unreadable identity must still produce a distinct, bounded
+                # marker instead of silently comparing equal to another failure.
+                $Parts.Add("$Tag|f:$($info.Name):$($info.Length):$($info.LastWriteTimeUtc.Ticks):id-unknown")
+            }
+            $extension = [IO.Path]::GetExtension($info.Name)
+            if ($extension -ieq '.odf' -or $extension -ieq '.pak') {
+                # ODFs and PAKs affect inherited dependencies. PAK payloads are
+                # small enough here to hash, so an in-place edit that preserves
+                # size, mtime and file identity still invalidates the cache.
+                $Parts.Add("$Tag|dep:$($info.Name)=$((Get-FileHash -LiteralPath $info.FullName -Algorithm SHA256).Hash.ToLowerInvariant())")
+            }
+        }
+    }
+}
+
 function Get-BzmagAppSourceDigest([string] $AppDir) {
     if (-not (Test-Path -LiteralPath $AppDir -PathType Container)) { return '' }
     $resolvedApp = (Resolve-Path -LiteralPath $AppDir).Path.TrimEnd('\','/')

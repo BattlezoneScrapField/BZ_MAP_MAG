@@ -138,22 +138,6 @@ function Clear-OwnedRunIfComplete {
 # asset profile, the asset roots, the game install's bounded discovery surface
 # (Missions/mods/Workshop ini and DLL listings) and the converter checkout.
 # Production callers pass nothing and always run a real process.
-function Add-BzmagShallowListing([System.Collections.Generic.List[string]] $Parts, [string] $Directory, [string] $Tag) {
-    if (-not $Directory -or -not (Test-Path -LiteralPath $Directory -PathType Container)) {
-        $Parts.Add("$Tag=$Directory|missing")
-        return
-    }
-    $Parts.Add("$Tag=$Directory")
-    foreach ($entry in @([IO.Directory]::GetFileSystemEntries($Directory) | Sort-Object)) {
-        $info = [IO.FileInfo]::new($entry)
-        if ($info.Attributes -band [IO.FileAttributes]::Directory) {
-            $Parts.Add("$Tag|d:$($info.Name):$($info.LastWriteTimeUtc.Ticks)")
-        } else {
-            $Parts.Add("$Tag|f:$($info.Name):$($info.Length):$($info.LastWriteTimeUtc.Ticks)")
-        }
-    }
-}
-
 function Get-BzmagValidatorSubjectKey([string] $MissionPath, [string] $ValidatorPath, [string] $ValidatorIdentity, [string] $AppDigest, [string] $ImportDigest, [string[]] $Arguments) {
     $parts = [System.Collections.Generic.List[string]]::new()
     $parts.Add("mission=$MissionPath")
@@ -327,11 +311,14 @@ function Get-ValidatedPackage([string] $MissionPath) {
                     $filesValid = $filesValid -and $missionIdentity -match '^[0-9a-fA-F]{64}$'
                     $compatValue = if ($null -ne $responseValue -and $responseValue.PSObject.Properties.Name -contains 'compatibility') { $responseValue.compatibility } else { $null }
                     $statusValue = if ($null -ne $compatValue -and $compatValue.PSObject.Properties.Name -contains 'validationStatus') { [string]$compatValue.validationStatus } else { '' }
+                    $compatOk = if ($null -ne $compatValue -and $compatValue.PSObject.Properties.Name -contains 'ok') { [bool]$compatValue.ok } else { $null }
+                    $compatError = if ($null -ne $compatValue -and $compatValue.PSObject.Properties.Name -contains 'error') { [string]$compatValue.error } else { '' }
+                    $statusConsistent = ($statusValue -eq 'READY' -and $compatOk -eq $true -and $compatError -eq '') -or ($statusValue -ne 'READY' -and $compatOk -eq $false)
                     $validStatuses = 'READY','MISSING_ASSETS','MISSING_DLL','FORMAT_UNSUPPORTED','ENGINE_UNVERIFIED','MISSION_UNVERIFIED','UNKNOWN'
                     $compatSchemaValid = $null -ne $compatValue -and $compatValue.PSObject.Properties.Name -contains 'schema' `
                         -and [string]$compatValue.schema -eq 'bzmag.compatibility-result/1'
                     if ($cached.schema -eq 'bzmag.validator-result-cache/1' -and [string]$cached.subjectKey -eq $subjectKey `
-                        -and $filesValid -and $routeValue -in 'native','convert' -and $compatSchemaValid -and $statusValue -in $validStatuses) {
+                        -and $filesValid -and $routeValue -in 'native','convert' -and $compatSchemaValid -and $statusValue -in $validStatuses -and $statusConsistent) {
                         Write-BzmagValidationTiming 'cache-hit' $MissionPath $validationWatch.ElapsedMilliseconds $subjectKey.Substring(0, 8)
                         return $responseValue
                     }

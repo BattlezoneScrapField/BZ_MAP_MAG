@@ -268,6 +268,7 @@ foreach ($group in $groups) {
             $targetItem = Get-Item -LiteralPath $dup.Path -Force
             $restoreReadOnly = [bool]$targetItem.IsReadOnly
             if ($restoreReadOnly) { $targetItem.IsReadOnly = $false }
+            Wait-BzmagDedupeBarrier 'ATTR' $dup.Path
             if (-not [BzFileIdentity]::MoveFileExW($stagePath, $dup.Path, 0x1 -bor 0x8)) {
                 $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
                 if ($restoreReadOnly -and (Test-Path -LiteralPath $dup.Path -PathType Leaf)) {

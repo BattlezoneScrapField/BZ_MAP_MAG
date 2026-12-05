@@ -365,6 +365,57 @@ func save_project(document: Document, target: String) -> bool:
 	return save_project_record(document, target, false)
 
 
+## Target-scoped writer ownership. The lock is a directory next to the target,
+## so creation is atomic on the local filesystem. A live owner refuses a second
+## writer; a dead owner or an owner file that never appeared is reclaimed.
+func _acquire_target_lock(target: String) -> String:
+	var lock_path := target.get_base_dir().path_join("." + target.get_file() + ".lock")
+	for _attempt in 2:
+		if DirAccess.make_dir_absolute(lock_path) == OK:
+			var owner := FileAccess.open(lock_path.path_join("owner"), FileAccess.WRITE)
+			if owner != null:
+				owner.store_string("%d" % OS.get_process_id())
+				owner.close()
+			return lock_path
+		if not exists(lock_path):
+			continue
+		var owner_pid := int(FileAccess.get_file_as_string(lock_path.path_join("owner")).strip_edges())
+		if owner_pid > 0:
+			if OS.is_process_running(owner_pid):
+				return ""
+			remove_tree(lock_path)
+			continue
+		# The owner file may not have been written yet. Treat a fresh lock as
+		# busy; only an old ownerless lock is stale.
+		var age := Time.get_unix_time_from_system() - FileAccess.get_modified_time(lock_path)
+		if age < 5:
+			return ""
+		remove_tree(lock_path)
+	return ""
+
+
+func _release_target_lock(lock_path: String) -> void:
+	if not lock_path.is_empty() and exists(lock_path):
+		remove_tree(lock_path)
+
+
+## Deterministic test hook; production never sets these variables.
+func _test_barrier(name: String) -> void:
+	var ready := OS.get_environment("BZMAG_RECOVERY_TEST_" + name + "_READY")
+	if ready.is_empty():
+		return
+	var writer := FileAccess.open(ready, FileAccess.WRITE)
+	if writer != null:
+		writer.store_string(name)
+		writer.close()
+	var wait := OS.get_environment("BZMAG_RECOVERY_TEST_" + name + "_WAIT")
+	if wait.is_empty():
+		return
+	var deadline := Time.get_ticks_msec() + 30000
+	while not FileAccess.file_exists(wait) and Time.get_ticks_msec() < deadline:
+		OS.delay_msec(20)
+
+
 ## Conflict-safe recovery snapshot. Captures the full editor state without
 ## requiring unchanged source files; it is NOT an ordinary native export. An
 ## uncommitted Node Graph draft is part of that editor state: without it a
@@ -373,24 +424,38 @@ func save_recovery_snapshot(document: Document, target: String, observed_files: 
 	return save_project_record(document, target, true, observed_files, studio_draft)
 
 
+## Target-scoped publication. One writer owns a target path at a time; a stale
+## owner whose process is gone is reclaimed. The body keeps immutable sidecar
+## blobs on any failed artifact rename, so a concurrent adopter can never lose
+## the bytes another recovery references.
 func save_project_record(document: Document, target: String, recovery: bool, observed_files: Dictionary = {}, studio_draft: Dictionary = {}) -> bool:
 	recovery_classification = ""
 	recovery_reason = ""
 	recovery_dependencies = []
-	var blob_dir_name := ""
-	var blob_target := ""
-	var blob_published := false
-	var blob_reuse := false
-	var sidecar_baseline := false
 	if document.has_active_edit_gesture():
 		return fail("Finish the active edit gesture before saving.")
-	if not target.is_absolute_path() or target.get_extension().to_lower() != "bzmag" or exists(target):
+	if not target.is_absolute_path() or target.get_extension().to_lower() != "bzmag":
 		return fail("Choose a new .bzmag file in an existing folder.")
 	if recovery:
 		if not target.get_file().to_lower().begins_with("recovery-"):
 			return fail("A recovery snapshot must be named recovery-*.bzmag.")
 	elif not document.package.check_sources():
 		return fail(document.package.error)
+	var lock_path := _acquire_target_lock(target)
+	if lock_path.is_empty():
+		return fail("Another recovery or project save owns this target.")
+	var result := _save_project_record_body(document, target, recovery, observed_files, studio_draft)
+	_release_target_lock(lock_path)
+	return result
+
+
+func _save_project_record_body(document: Document, target: String, recovery: bool, observed_files: Dictionary, studio_draft: Dictionary) -> bool:
+	if exists(target):
+		return fail("Choose a new .bzmag file in an existing folder.")
+	var blob_dir_name := ""
+	var blob_target := ""
+	var blob_reuse := false
+	var sidecar_baseline := false
 	var record := {"schema": 2 if recovery else 1, "source": document.package.source_path, "files": document.package.files}
 	record.merge(RecoveryState.state_record(document, studio_draft if recovery else {}))
 	if recovery:
@@ -442,11 +507,14 @@ func save_project_record(document: Document, target: String, recovery: bool, obs
 			if exists(blob_target) or DirAccess.rename_absolute(stage.path_join(blob_dir_name), blob_target) != OK:
 				remove_tree(stage)
 				return fail("Could not publish the recovery blob folder.")
-			blob_published = true
+			_test_barrier("BLOBS")
 		ok = not exists(target) and DirAccess.rename_absolute(temporary, target) == OK
-		if not ok and blob_published and not exists(target):
-			remove_tree(blob_target)
-			blob_published = false
+		if ok:
+			_test_barrier("ARTIFACT")
+		# A published blob folder is immutable and is never deleted by a failed
+		# artifact rename. A concurrent or later writer may already have adopted
+		# these exact bytes, so removing them could destroy the only copy another
+		# recovery references. Orphan folders are content-addressed and reusable.
 	remove_tree(stage)
 	if ok and recovery:
 		# A recovery save is only reported successful when the artifact it just

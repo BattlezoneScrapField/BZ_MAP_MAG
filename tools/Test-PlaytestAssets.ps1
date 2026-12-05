@@ -8,8 +8,45 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $launcher = Join-Path $PSScriptRoot 'Start-Playtest.ps1'
+. (Join-Path $PSScriptRoot 'Playtest-Assets.ps1')
 $validatorCache = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-validator-cache-' + [guid]::NewGuid().ToString('N'))
 $null = [IO.Directory]::CreateDirectory($validatorCache)
+# Subject-key dependency identity: a PAK replaced with identical size and mtime
+# but a new file object, and an ODF edited in place with identical size and
+# mtime, must both change the listing that feeds the validator subject key.
+$keyDir = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-key-listing-' + [guid]::NewGuid().ToString('N'))
+$null = [IO.Directory]::CreateDirectory($keyDir)
+function Get-KeyListing {
+    $parts = [System.Collections.Generic.List[string]]::new()
+    Add-BzmagShallowListing $parts $keyDir 'test'
+    return ($parts -join "`n")
+}
+[IO.File]::WriteAllText((Join-Path $keyDir 'fixture.pak'), 'PAK-CONTENT-A', [Text.Encoding]::UTF8)
+[IO.File]::WriteAllText((Join-Path $keyDir 'fixture.odf'), 'ODF-CONTENT-A', [Text.Encoding]::UTF8)
+$listingBefore = Get-KeyListing
+$pakPath = Join-Path $keyDir 'fixture.pak'
+$pakInfo = Get-Item -LiteralPath $pakPath
+$pakTime = $pakInfo.LastWriteTimeUtc
+$pakStage = Join-Path $keyDir 'fixture.pak.new'
+[IO.File]::WriteAllText($pakStage, 'PAK-CONTENT-B', [Text.Encoding]::UTF8)
+Move-Item -LiteralPath $pakStage -Destination $pakPath -Force
+(Get-Item -LiteralPath $pakPath).LastWriteTimeUtc = $pakTime
+$listingAfterPak = Get-KeyListing
+if ($listingAfterPak -eq $listingBefore) { throw 'A timestamp-preserving PAK replacement did not change the subject-key listing.' }
+$odfPath = Join-Path $keyDir 'fixture.odf'
+$odfInfo = Get-Item -LiteralPath $odfPath
+$odfTime = $odfInfo.LastWriteTimeUtc
+[IO.File]::WriteAllText($odfPath, 'ODF-CONTENT-B', [Text.Encoding]::UTF8)
+(Get-Item -LiteralPath $odfPath).LastWriteTimeUtc = $odfTime
+$listingAfterOdf = Get-KeyListing
+if ($listingAfterOdf -eq $listingAfterPak) { throw 'A timestamp-preserving in-place ODF edit did not change the subject-key listing.' }
+$pakInfo2 = Get-Item -LiteralPath $pakPath
+$pakTime2 = $pakInfo2.LastWriteTimeUtc
+[IO.File]::WriteAllText($pakPath, 'PAK-CONTENT-C', [Text.Encoding]::UTF8)
+(Get-Item -LiteralPath $pakPath).LastWriteTimeUtc = $pakTime2
+$listingAfterPakEdit = Get-KeyListing
+if ($listingAfterPakEdit -eq $listingAfterOdf) { throw 'A timestamp-preserving in-place PAK edit did not change the subject-key listing.' }
+Remove-Item -LiteralPath $keyDir -Recurse -Force -ErrorAction SilentlyContinue
 # One isolated headless validator process answers every subject; each request
 # still runs the authoritative validate() against the live bytes and no result
 # is reused across subjects. This removes the repeated engine start cost. The
@@ -246,6 +283,16 @@ $missingIdentityRecord.response.files = [pscustomobject]@{ 'not-the-mission.bzn'
 $afterMissingIdentity = & $launcher @cacheCommon -Mission $source -ValidateOnly
 if ($afterMissingIdentity.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
     throw 'A files object without the mission identity was reused as a cached validator success.'
+}
+# Contradictory diagnostics are a miss: READY with ok=false and an error text.
+$contradictoryRecord = Get-Content -LiteralPath $firstCacheEntry -Raw -Encoding UTF8 | ConvertFrom-Json
+$contradictoryRecord.response.compatibility.validationStatus = 'READY'
+$contradictoryRecord.response.compatibility.ok = $false
+$contradictoryRecord.response.compatibility.error = 'contradictory diagnostics fixture'
+[IO.File]::WriteAllText($firstCacheEntry, ($contradictoryRecord | ConvertTo-Json -Depth 8 -Compress), [Text.Encoding]::UTF8)
+$afterContradiction = & $launcher @cacheCommon -Mission $source -ValidateOnly
+if ($afterContradiction.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
+    throw 'A contradictory READY/ok=false cache entry was reused as a cached success.'
 }
 $parent = [IO.Directory]::CreateDirectory((Join-Path $repo 'build')).FullName
 $root = [IO.Directory]::CreateDirectory((Join-Path $parent ('asset-test-' + [guid]::NewGuid().ToString('N')))).FullName
