@@ -4233,3 +4233,39 @@ Subject: current tree after T-97 (`88a7970`/`41b7154` plus this increment).
   rendered desktop pixel capture; no GPU stage or Battlezone process was run.
   The material channel reuses the existing warm/cool resolved colours and adds
   a violet unresolved tint; exact theme/DPI rendering is not witnessed.
+
+### T-99 — additional native BZN object serializer (`mograss02`, 2026-12-05)
+
+Subject: current tree after T-100 (`45a1e79`/`fd2a341` plus this increment).
+
+- **Record evidence.** Brave Lil Toaster (BZN 1196) contains ten
+  `mograss02` I76Building prop records, each 279 bytes. The decoded tail gives
+  the exact unit name `Tree`, mass `760052.0` and inertia `105467664.0`; the
+  source records keep pointer ids 18..27. No class name or DLL string was used
+  to invent the layout: every byte is taken from an actual record.
+- **From-scratch byte identity.** `BznObjects.build_native_class_block()`
+  rebuilds all ten records byte-for-byte inside their native record boundary
+  (the probe reports `T99_IDENTITY ok record=279 bytes` for each pointer id).
+  `compatibility_truth.gd` performs the same comparison for the first record and
+  fails on any byte difference.
+- **Version gate.** The registry entry declares `versions: [1196]`; the builder
+  is admitted on 1196 and refused on 1192 both through
+  `supports_native_new_class()` and through a direct builder call, so an
+  unverified layout can never serialize the class.
+- **End-to-end.** `compatibility_truth.gd` places a new `mograss02` from
+  scratch on Brave, exports the package natively, reopens the export, and
+  verifies the new native class is present with its exact position.
+  `compatibility_truth.gd` **FAILURES: 0**, log SHA-256
+  `CE5C2142CE06270897C8657D6241A4251E8A184AF14CF2F8A02DB990D023B125`
+  (`V:/_TEMP_/bzmag-t99-ct2/run.log`). The pre-existing `object_authoring.gd`
+  vertical slice remains green after the registry addition,
+  **FAILURES: 0**, log SHA-256
+  `79AA1A7B9BC649E4DB637A43EE28FF7163B7418752ECED62EE19FEF32F6851AD`
+  (`V:/_TEMP_/bzmag-t99-oa/run.log`).
+- **Capability matrix.** `docs/COMPATIBILITY_MATRIX.md` records the class as a
+  1196-only builder with binary byte identity and native export/re-import, and
+  explicitly leaves engine load/runtime appearance `NOT_RUN`.
+- **Honest limits.** No Battlezone process was launched, so the class has no
+  engine-load, visual-placement or gameplay witness; duplication/undo/redo for
+  this specific class were not separately exercised beyond the shared object
+  pipeline, and only the 1196 layout is evidenced.

@@ -36,6 +36,13 @@ not proof for this tree.
 |---|---|---|---|
 | A5.1 | Distinguish inspect/create/edit/delete/round-trip/merge and protected channels per native class | PARTIAL | `docs/COMPATIBILITY_MATRIX.md` TER row now separates authored RGB/tile/coverage, merged height/RGB/tile/coverage and protected point-flag/drawn channels. A single full per-class matrix covering every object/path class in one table is still outstanding; the existing matrix remains the authoritative inventory and is updated per verified feature. |
 
+## Wave A2 — additional native serializer
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| A2.1 | One additional evidence-backed native object serializer | VERIFIED | `mograss02` (I76Building prop) is registered as a 1196-only builder with the exact `Tree` unit name, mass `760052.0` and inertia `105467664.0` read from the native record. `compatibility_truth.gd` rebuilds every in-map occurrence byte-identically inside its 279-byte record boundary (pointer ids 18+), places a new instance from scratch, exports natively and reopens the export with the class and position preserved. The `versions` gate refuses the class on the unverified 1192 layout and on a direct builder call. |
+| A2.2 | Runtime load and appearance of the new class | NOT RUN | No Battlezone process was launched; `engineLoad` and `gameplayBehavior` stay `NOT_RUN` in the registry for this class. |
+
 ## Wave D1 — stale merge selection outline
 
 | ID | Requirement | Status | Evidence |
@@ -73,7 +80,8 @@ not proof for this tree.
 - `app/editor.gd` — Blend brush command.
 - `app/formats/recovery_state.gd` — `weightEdits` in the canonical state record.
 - `app/bridge/snapshots.gd` — generation-bound target locks with an open-handle liveness probe, tri-state entry identity, physical component containment, fail-closed tree removal.
-- `app/tests/semantic_merge.gd`, `app/tests/merge_ui.gd`, `app/tests/terrain_workflow.gd`, `app/tests/conflict_recovery.gd` — witnesses.
+- `app/formats/bzn_objects.gd` — `mograss02` 1196-only I76Building builder and per-class version gate.
+- `app/tests/semantic_merge.gd`, `app/tests/merge_ui.gd`, `app/tests/terrain_workflow.gd`, `app/tests/conflict_recovery.gd`, `app/tests/compatibility_truth.gd` — witnesses.
 - `app/tests/recovery_lock_race.gd`, `app/tests/recovery_lock_child.gd` — three-process takeover witness and contender.
 
 ## Independent witnesses
@@ -109,7 +117,6 @@ T-95 root PCK; the clean rebuild resolved it.
 ## Open follow-ups for the next wave
 
 - A3: native object/path three-way merge with stable native identity.
-- A2: one additional evidence-backed native object serializer.
 - Rendered-pixel witness for the conflict heatmap and selection outline.
 - The semantic-merge FAST stage now needs 300 s: expanded material-region
   coverage measured 214 s on a fresh scratch tree against the former 180 s cap.
