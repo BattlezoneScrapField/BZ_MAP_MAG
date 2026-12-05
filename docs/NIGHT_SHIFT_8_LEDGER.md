@@ -955,3 +955,11 @@ supersede the A7/A8/A9 rows in the previous section where they overlap.
 | Cache-deps | Inherited ODF and PAK identity | VERIFIED | Subject listing carries physical file identity plus ODF/PAK SHA-256; replacement and in-place edits with preserved size/mtime both change the key; contradictory READY/ok=false is a miss; `Test-PlaytestAssets.ps1` PASS, log `371f9622…`. |
 | Retention | Bounded retention | ACCEPTED LIMIT | Immutable blob folders are never deleted, which protects every complete recovery but leaves orphan storage for a future ownership-aware cleanup. |
 | Release | Current artifact for the changed bytes | STALE | Production files changed; rebuild and rerun required. |
+
+## T-95 closure — final certified artifact and full SRC-043 coverage (2026-12-05)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| RELEASE-final | Synthetic RELEASE for the final product bytes | VERIFIED | Clean HEAD `6a499d8`, artifact `6a499d8-3daa3e42fe35-clean-0179446d5560` (sourceDigest `3daa3e42…`, artifactDigest `0179446d…`, helpers `f964069f…`). Run `bzmag-accept-1f1a67c58f814d798a0941257f93f636`: `READY_FOR_RELEASE`, exit 0, 30 PASS, 0 FAIL, 0 TIMEOUT, 0 BLOCKED, two reason-coded GAME skips; master log SHA-256 `60F49A54…`; artifact `verified=true`. |
+| SRC-043 | Every derived clause terminal with evidence | VERIFIED (126/126) | Coverage `SRC-043`: 126 VERIFIED, 0 BLOCKED, no UNKNOWN. T-95 closed through BUILD/VERIFY/REVIEW/SHIP/DONE; SRC-043 closed. Declared INTEGRATION suite PASS record SHA-256 `b42fd1a6…`. |
+| Native | Real BZCC runtime | BLOCKED (operator) | T-94 R068/R089-R091 remain the only native gates; no game process was run. |

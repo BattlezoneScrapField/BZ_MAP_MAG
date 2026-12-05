@@ -3990,3 +3990,32 @@ remaining SRC-043 evidence gaps.
   cleanup. The recovery test kills at the two publication boundaries, not at
   arbitrary instructions inside validation or filesystem calls. The 2048² case
   uses a generated flat Stock map, not an author-created 4096 m map.
+
+### T-95 closure — final certified artifact and full SRC-043 coverage (2026-12-05)
+
+Subject: clean HEAD `6a499d8`. This is the current product artifact.
+
+- **Artifact.** `6a499d8-3daa3e42fe35-clean-0179446d5560`:
+  sourceDigest `3daa3e42fe354e8e351dfa26f3e4fbf2fd0f463ba75584fb371dc3fa7f02dde7`,
+  artifactDigest `0179446d5560d5f5fe01b187fd168370f230e97ac7cf74a42ebf26e4d4e709fd`,
+  helpersDigest `f964069f1d01246da886218ed36bab0575cbfe0538464acdd7f4750bd0c23b0c`.
+- **Canonical RELEASE.** Run
+  `bzmag-accept-1f1a67c58f814d798a0941257f93f636`:
+  `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=30 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2`,
+  master log SHA-256
+  `60F49A54CC036AAD7EDBB1BB579D94A1E0BCCEEA3682224645402A5A5B992660`;
+  `gitDirty=false`, `strictReleaseReady=true`, artifact `verified=true`; only
+  the two reason-coded opt-in GAME stages are skipped.
+- **Declared suite.** `saipen test suite run T-95` (declared INTEGRATION)
+  recorded `PASS`, receipt
+  `.saipen/evidence/suite/cf60ece0538d32ac-20261205T055804536690Z.json`,
+  SHA-256 `b42fd1a62cdb8436ff8ba37200c14f6c99ed905597d23d095c34f94810d8e82b`,
+  `tree_changed_during_run=false`.
+- **Coverage and lifecycle.** SRC-043 has 126 VERIFIED clauses and 0 BLOCKED.
+  T-95 passed BUILD -> VERIFY -> REVIEW -> SHIP -> DONE; SRC-043 closed.
+  T-94 remains BLOCKED only on the operator-owned R068/R089-R091 native gates;
+  T-90 remains the accepted-history operator blocker.
+- **Honest limits.** No Battlezone process was launched; the two GAME stages
+  stay reason-coded opt-in skips. Rendered heatmap pixels and OS-level
+  mouse/DPI remain unasserted; the merge surface is still a dialog; recovery
+  retention is conservative (immutable orphan blobs are not garbage-collected).
