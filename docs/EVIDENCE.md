@@ -3849,3 +3849,37 @@ them.
   late response, stale service directory, stop-during-request and surprise
   response-schema injection have no dedicated witness. The production change
   invalidates the `3ef1929` artifact; a rebuild and rerun are required.
+
+### T-94/T-95 continuation — final certified artifact and SRC-043 coverage (2026-12-05)
+
+Subject: clean HEAD `d792b3b`. This supersedes `3ef1929` for the current bytes.
+
+- **Artifact.** `d792b3b-aca69e48f163-clean-0c3f2d5144c8`:
+  sourceDigest `aca69e48f163247bde1e4eeef0e0b5946529c4dcbbd9a47516b715d6b737af4e`,
+  artifactDigest `0c3f2d5144c8c91aba10ea9788749546564008049455f18bd677040fac0fe354`.
+- **Canonical RELEASE.** Run
+  `bzmag-accept-af13e3d1372b46818795b32dcb5d7bb9`:
+  `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=30 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2`,
+  master log SHA-256
+  `184D5233FCE219EAC48D4BAF9AFA8812B48B4D1BB90BB1DDFB609D259560553E`.
+  `gitDirty=false`, `strictReleaseReady=true`, `profileComplete=true`, artifact
+  `verified=true`, receipt `PASS`; only the two reason-coded opt-in GAME stages
+  are skipped and native verification is `NOT_REQUESTED`.
+- **Timings.** `draft-safety` 136.6 s, `playtest-assets` 137.9 s,
+  `semantic-merge` 118.9 s, `merge-ui` 110.9 s, `t81-open-cancel` 59.8 s,
+  `run-hygiene` 34.8 s; `terrain-workflow` 102.2 s,
+  `compatibility-truth` 89.4 s, `workspace-dock` 114.1 s,
+  `perf-and-ui-battery` 68.5 s. Single observations, no speed claim.
+- **SRC-043 coverage.** The appended handoff is receipted as SRC-043 and
+  projected into T-95. All 126 derived clauses now carry a disposition:
+  102 VERIFIED and 24 BLOCKED with concrete evidence. The blocked set is the
+  honest remainder: 2048² dense selection, lost-release/layout/paint witnesses,
+  cache authority separation, service termination/late response/stale
+  directory/stop/schema-injection, the destination attribute window, concurrent
+  recovery writers/retention, contradictory cache diagnostics, and
+  inherited-ODF/PAK cache identity. No clause is UNKNOWN.
+- **Scope.** This certifies the merged Job A selection/heatmap and lifecycle
+  code, the release-store identity/read-only hardening, and the validator
+  service publication/cache-identity fixes. No Battlezone session was run;
+  rendered heatmap pixels and OS-level desktop input remain unasserted, and the
+  merge surface is still a dialog.

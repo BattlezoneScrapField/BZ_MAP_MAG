@@ -918,3 +918,11 @@ supersede the A7/A8/A9 rows in the previous section where they overlap.
 | Cache-identity | Empty files and missing mandatory identities must be cache misses | VERIFIED | The cache reader requires a nonempty files object containing the mission leaf with a 64-hex digest; both tamper cases revalidated (`Test-PlaytestAssets.ps1` PASS twice, logs `8f32c6a6…`, `e20baf59…`). |
 | B3-residual | Service termination/late response/stale directory/stop and cache authority separation | BLOCKED | No dedicated witnesses; R053 remains blocked because the service and single-process routes share the cache schema. |
 | Release | Current artifact for the changed bytes | STALE | The `3ef1929` artifact predates startup.gd and Start-Playtest.ps1; rebuild and rerun required. |
+
+## T-94/T-95 continuation — final certified artifact and SRC-043 coverage (2026-12-05)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| RELEASE-final | Synthetic RELEASE for the exact final product bytes | VERIFIED | Clean HEAD `d792b3b`, artifact `d792b3b-aca69e48f163-clean-0c3f2d5144c8` (sourceDigest `aca69e48…`, artifactDigest `0c3f2d51…`). Run `bzmag-accept-af13e3d1372b46818795b32dcb5d7bb9`: `READY_FOR_RELEASE`, exit 0, 30 PASS, 0 FAIL, 0 TIMEOUT, 0 BLOCKED, two reason-coded GAME skips; master log SHA-256 `184D5233…`; artifact `verified=true`, `gitDirty=false`. |
+| SRC-043 | Every appended clause has a terminal disposition or an honest external blocker | PARTIAL (102 VERIFIED / 24 BLOCKED) | Coverage `SRC-043` records 102 VERIFIED and 24 BLOCKED; no UNKNOWN. Blocked: 2048² dense selection, lost-release/layout/paint, cache authority separation, service termination/late/stale/stop/schema injection, destination attribute window, concurrent recovery writers/retention, contradictory cache diagnostics, inherited-ODF/PAK cache identity. |
+| Native | Real BZCC runtime | NOT_REQUESTED / BLOCKED | No game process; the two GAME stages are reason-coded opt-in skips. |
