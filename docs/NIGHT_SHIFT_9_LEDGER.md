@@ -26,8 +26,9 @@ not proof for this tree.
 | A1.4 | Independent material changes merge; conflicts stay explicit | VERIFIED | Case 29: local lane 0 and external lane 1 of the same block merge. Case 14/15: coverage-only and mixed colour/coverage changes merge. Cases 30/31: same-unit conflicts require canonical `t<lane>:<block>` / `a<lane>:<sample>` decisions; undecided, foreign-unit and non-conflict decisions are refused. |
 | A1.5 | Coupled native fields stay coherent; opaque channels stay protected | VERIFIED | Tile nibbles merge as whole authoring units, never through generic byte merging. Point flags (layer 5) and the drawn-layer word (layer 7) refuse any external change; case 12 covers both, case 29 proves the drawn word is byte-identical through merge, undo, redo and native reimport. |
 | A1.6 | Merge dialog exposes the material category without discarding decisions | VERIFIED | `merge_ui.gd` 205 PASS: the "Material conflicts" category lists the exact coverage key, shows the coverage detail, requires a decision, applies it and keeps an independent external change. Stale-selection D1 rows below share the same run. |
-| A1.7 | Material conflicts are spatially navigable, region-scoped and heat-mapped | DEFERRED | Material conflicts use flat navigation in this increment; viewport rectangle selection and the block heatmap remain height/colour only, and the Top View suppresses the heatmap while the material category is active instead of misdrawing. No claim of material region navigation is made. |
+| A1.7 | Material conflicts are spatially navigable, region-scoped and heat-mapped | VERIFIED | Tile and coverage conflicts are grouped into deterministic native-block regions (`tileRegions`/`coverageRegions`, ascending first-block order, canonical `t<lane>:<block>` / `a<lane>:<sample>` keys preserved). The production dialog navigates material regions, rectangle selection covers connected regions, native blocks and exact samples for category 3, and the Top View palette carries a separate material channel (material category, all-categories filter, block deltas). `semantic_merge.gd` case 35 proves deterministic region identity; `merge_ui.gd` 226 PASS proves region navigation, all three selection modes, the material heatmap channel and the decision block delta. |
 | A1.8 | Runtime visual verification of authored coverage | NOT RUN | No Battlezone process was launched. All evidence is offline codec/state/export/reimport plus headless editor UI; runtime appearance remains operator opt-in. |
+| A1.9 | Rendered-pixel witness for the material heatmap and selection outline | NOT RUN | The witness is the production dialog, the plan and the Top View cell state in the headless editor; no desktop screenshot or GPU pixel capture was made. |
 
 ## Wave A1b — native capability matrix
 
@@ -64,9 +65,9 @@ not proof for this tree.
 
 - `app/formats/terrain_v5.gd` — coverage edits, uniform encode, material maps, tile/drawn accessors.
 - `app/core/map_document.gd` — coverage dabs, persistence, merge-state restore, validation.
-- `app/core/semantic_merge.gd` — tile-nibble and coverage three-way merge, decisions, revalidation, history.
-- `app/ui/merge_dialog.gd` — material category, flat navigation/detail, one empty-selection publication path.
-- `app/render/top_view.gd` — coverage preview layer, material-category heatmap guard.
+- `app/core/semantic_merge.gd` — tile-nibble and coverage three-way merge, decisions, revalidation, history, material conflict regions.
+- `app/ui/merge_dialog.gd` — material category, material region navigation, all-category spatial selection, material heatmap deltas, one empty-selection publication path.
+- `app/render/top_view.gd` — coverage preview layer, separate material heatmap channel, material region/block selection outlines.
 - `app/render/terrain_view.gd` — incremental 3D weights refresh.
 - `app/tools/brush_panel.gd` — Blend surface, lane/coverage sliders.
 - `app/editor.gd` — Blend brush command.
@@ -109,10 +110,11 @@ T-95 root PCK; the clean rebuild resolved it.
 
 - A3: native object/path three-way merge with stable native identity.
 - A2: one additional evidence-backed native object serializer.
-- A1.7: material conflict regions, viewport selection and heatmap encoding.
-- Trim the semantic-merge oracle or widen its own cap: it passed at 175.9 s of
-  180 s in the certified run.
 - Rendered-pixel witness for the conflict heatmap and selection outline.
+- The semantic-merge FAST stage now needs 300 s: expanded material-region
+  coverage measured 214 s on a fresh scratch tree against the former 180 s cap.
+  That is a scope-justified cap, not a performance improvement; trimming the
+  per-case fixture copies remains the optimization obligation.
 
 ## Honest limits
 

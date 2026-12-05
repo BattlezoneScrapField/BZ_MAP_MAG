@@ -4190,3 +4190,46 @@ this increment).
   still path-based, bounded by the empty-directory guard, and 8.3 short aliases
   are not canonicalized (case and `.`/`..` aliases are). No Battlezone process
   was launched.
+
+### T-100 — material conflict regions, spatial selection and heatmap (2026-12-05)
+
+Subject: current tree after T-97 (`88a7970`/`41b7154` plus this increment).
+
+- **Deterministic native-block regions.** Tile-ID conflicts map to their own
+  native block and coverage conflicts to their containing block; both use the
+  same ascending-first-block grouping as height/colour and carry the exact
+  canonical keys (`t<lane>:<block>`, `a<lane>:<sample>`). `semantic_merge.gd`
+  case 35 builds three tile conflicts (one isolated block, two adjacent blocks)
+  plus one coverage conflict and proves 2 tile regions, 1 coverage region,
+  sorted membership and identical region identity across two previews.
+- **Spatial selection.** The production dialog's rectangle selection now
+  covers category 3 in all three modes: connected material regions, native
+  blocks and exact samples. `merge_ui.gd` proves an exact-sample rectangle keeps
+  sample precision (no whole region), the connected-region rectangle selects the
+  region, the native-block rectangle selects the containing block, and every
+  selection materializes the canonical coverage key.
+- **Material heatmap.** The Top View palette carries a separate `material`
+  channel with its own unresolved/local/external totals and block deltas; the
+  material category draws only material blocks, the height category does not
+  draw a pure material block, and the all-categories filter combines all three.
+  A 10,000-decision zero-palette-rebuild witness still passes in
+  `merge_ui.gd`.
+- **Category consistency.** The material category no longer suppresses the
+  Top View heatmap and its rectangle selection performs a real material
+  operation; unsupported material controls no longer exist silently.
+- **Oracles.** `semantic_merge.gd` **412 PASS / FAILURES: 0**
+  (`V:/_TEMP_/bzmag-t100-sm2/run.log`); `merge_ui.gd` **226 PASS /
+  FAILURES: 0** (`V:/_TEMP_/bzmag-t100-mu/run.log`).
+- **Canonical FAST.** `tools/Test-Acceptance.ps1 -Level FAST -StageTimeoutMs
+  480000` on head `41b7154` with the T-100 work uncommitted (`gitDirty=true`):
+  `VERDICT=PASS_PARTIAL EXIT=0 PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`,
+  master log SHA-256
+  `56B1DBEDD9217CF699029DAEEEDCC0FFC26E29086CF16646FEEC7C06D31FE363`.
+  `semantic-merge` took **253.6 s** on this run (214 s on a fresh scratch
+  tree), so its FAST stage cap was widened from 180 s to 300 s: the oracle grew
+  with legitimate material-region coverage, and this is a scope-justified cap,
+  not a performance improvement.
+- **Honest limits.** The heatmap witness is headless palette/cell state, not a
+  rendered desktop pixel capture; no GPU stage or Battlezone process was run.
+  The material channel reuses the existing warm/cool resolved colours and adds
+  a violet unresolved tint; exact theme/DPI rendering is not witnessed.
