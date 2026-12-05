@@ -3917,3 +3917,31 @@ Job B cache trust.
   the destination attribute window, contradictory cache diagnostics and
   inherited-ODF/PAK cache identity remain BLOCKED. The production change
   invalidates the `d792b3b` artifact; rebuild and rerun required.
+
+### T-94/T-95 continuation — certified service-lifecycle artifact and final SRC-043 state (2026-12-05)
+
+Subject: clean HEAD `b3e76a6`. This supersedes `d792b3b` for the current bytes.
+
+- **Artifact.** `b3e76a6-efcd71a479c8-clean-629e53543e60`:
+  sourceDigest `efcd71a479c8ff6b377e44d18cf3b264ddaaa9a84ec53c36ac995fec908868ed`,
+  artifactDigest `629e53543e60b28fc6df8ec149de790809ddaf004dae41a14284766e8053c2cc`.
+- **Canonical RELEASE.** Run
+  `bzmag-accept-e0a159c9337d4e619a7a86dc3d5374df`:
+  `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=30 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2`,
+  master log SHA-256
+  `DF8CBA229AE1B80893422D325FA04AA3FBBD4BF7BD66E6CBE07934725F736304`.
+  `gitDirty=false`, `strictReleaseReady=true`, `profileComplete=true`, artifact
+  `verified=true`; only the two reason-coded opt-in GAME stages are skipped and
+  native verification is `NOT_REQUESTED`.
+- **Timings.** `playtest-assets` 200.9 s (the new lifecycle matrix),
+  `draft-safety` 126.0 s, `semantic-merge` 106.2 s, `merge-ui` 87.4 s,
+  `t81-open-cancel` 50.7 s; `compatibility-truth` 142.4 s,
+  `terrain-workflow` 105.2 s, `workspace-dock` 104.6 s,
+  `perf-and-ui-battery` 68.5 s. Single observations.
+- **SRC-043 final state.** 112 VERIFIED / 14 BLOCKED, no UNKNOWN. Remaining
+  blockers: 2048² dense selection; the destination writable attribute window;
+  concurrent recovery writer A/B, each publication boundary, blob ownership and
+  shared retention; contradictory cache diagnostics; inherited-ODF and PAK
+  cache identity (`R024`, `R078`, `R083`-`R089`, `R091`, `R098`, `R101`-`R103`).
+- **Native runtime.** No Battlezone process ran; the two GAME stages stay
+  reason-coded opt-in skips.

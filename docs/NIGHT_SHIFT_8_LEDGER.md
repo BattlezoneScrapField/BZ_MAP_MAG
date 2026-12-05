@@ -936,3 +936,11 @@ supersede the A7/A8/A9 rows in the previous section where they overlap.
 | A7-lifecycle2 | Lost release, layout switch and brush start must cancel the merge rectangle | VERIFIED | `merge_ui.gd` drives the `_process` lost-release fallback, a workspace preset switch and a brush start through production paths; 186 PASS / `FAILURES: 0` (log `f39ea5da…`). |
 | Residual | Recovery concurrency/retention, 2048² dense selection, attribute window, contradictory diagnostics, ODF/PAK cache identity | BLOCKED | No new witness; these remain the named SRC-043 blockers. |
 | Release | Current artifact for the changed bytes | STALE | The `d792b3b` artifact predates this pass; rebuild and rerun required. |
+
+## T-94/T-95 continuation — certified service-lifecycle artifact and final SRC-043 state (2026-12-05)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| RELEASE-service | Synthetic RELEASE for the exact service-lifecycle bytes | VERIFIED | Clean HEAD `b3e76a6`, artifact `b3e76a6-efcd71a479c8-clean-629e53543e60` (sourceDigest `efcd71a4…`, artifactDigest `629e5354…`). Run `bzmag-accept-e0a159c9337d4e619a7a86dc3d5374df`: `READY_FOR_RELEASE`, exit 0, 30 PASS, 0 FAIL, 0 TIMEOUT, 0 BLOCKED, two reason-coded GAME skips; master log SHA-256 `DF8CBA22…`; artifact `verified=true`, `gitDirty=false`. |
+| SRC-043-final | Coverage of the appended mission | PARTIAL (112 VERIFIED / 14 BLOCKED) | Remaining blocked: 2048² dense selection, destination attribute window, concurrent recovery writers/ownership/retention, contradictory cache diagnostics, inherited-ODF/PAK cache identity. No UNKNOWN. |
+| Native | Real BZCC runtime | NOT_REQUESTED / BLOCKED | No game process; T-94 remains blocked on the operator-only R068/R089-R091 clauses. |
