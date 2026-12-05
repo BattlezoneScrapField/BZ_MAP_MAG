@@ -883,13 +883,41 @@ func run() -> void:
 	check(dialog.conflict_keys.has("a1:%d" % m4a), "material: the conflict key is the exact coverage identity")
 	dialog._on_category_filter(3)
 	check(dialog.active_keys.size() == 1 and dialog.active_keys[0] == "a1:%d" % m4a, "material: the material category exposes only the coverage conflict")
-	check(dialog.active_regions.is_empty(), "material: material conflicts use flat navigation without synthetic regions")
+	check(dialog.active_regions.size() == 1 and String((dialog.active_regions[0] as Dictionary).get("kind", "")) == "coverage",
+		"material: the coverage conflict forms one native-block region in the material category")
+	check(dialog._region_keys(0).size() == 1 and dialog._region_keys(0)[0] == "a1:%d" % m4a,
+		"material: the coverage region exposes the exact canonical key")
+	# The material channel must reach the Top View palette without being drawn as
+	# a height or colour conflict, and its decisions travel as block deltas.
+	check(editor.top.merge_overlay.has("material") and (editor.top.merge_overlay.get("material", {}) as Dictionary).has(0),
+		"heatmap: the material conflict reaches the Top View overlay")
+	editor.top.apply_merge_settings({"category": 3, "visible": true, "opacity": 0.45})
+	check(editor.top._merge_cells.has(0), "heatmap: the material category draws the conflict block")
+	var material_cells: int = editor.top._merge_cells.size()
+	editor.top.apply_merge_settings({"category": 1, "visible": true, "opacity": 0.45})
+	check(not editor.top._merge_cells.has(0), "heatmap: the height category does not draw a pure material block")
+	editor.top.apply_merge_settings({"category": 3, "visible": true, "opacity": 0.45})
+	var spatial_samples: Dictionary = dialog.select_regions_in_rect(Rect2i(0, 0, 16, 16), 3, "samples")
+	check(int(spatial_samples.get("conflicts", 0)) == 1 and dialog.selection_key_set.has("a1:%d" % m4a),
+		"material: an exact-sample rectangle selects the coverage conflict")
+	check(dialog.selection_total == 1 and int(spatial_samples.get("materialRegions", 0)) == 0,
+		"material: exact-sample selection keeps sample precision instead of a whole region")
+	var spatial_regions: Dictionary = dialog.select_regions_in_rect(Rect2i(0, 0, 16, 16), 3, "regions")
+	check(int(spatial_regions.get("materialRegions", 0)) == 1 and dialog.selection_total == 1,
+		"material: connected-region selection selects the native-block region")
+	var spatial_blocks: Dictionary = dialog.select_regions_in_rect(Rect2i(0, 0, 16, 16), 3, "blocks")
+	check(int(spatial_blocks.get("materialBlocks", 0)) == 1 and dialog.selection_total == 1,
+		"material: native-block selection selects the containing block")
+	dialog._clear_selection()
+	dialog._rebuild_selection_membership()
 	dialog.cursor = 0
 	dialog._update_detail()
 	check(String(dialog.detail.text).contains("Coverage conflict"), "material: the detail names the coverage conflict")
 	check(dialog.get_ok_button().disabled, "material: Apply waits for the coverage decision")
 	dialog._decide("local")
 	check(String(dialog.decisions.get("a1:%d" % m4a, "")) == "local" and not dialog.get_ok_button().disabled, "material: a local coverage decision enables Apply")
+	check(int(dialog.material_block_local.get(0, 0)) == 1 and int(dialog.material_block_totals.get(0, 0)) == 1,
+		"material: the coverage decision updates the material block delta")
 	dialog.confirmed.emit()
 	await _settle(2)
 	check(doc.package.terrain.material_value(2, m4a) == local4m, "material: the local coverage choice is applied")

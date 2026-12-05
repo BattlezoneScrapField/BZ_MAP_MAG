@@ -98,10 +98,16 @@ static func _fresh_plan() -> Dictionary:
 		"externalOffsets": PackedInt32Array(),
 		"heightRegions": [],
 		"colourRegions": [],
+		"tileRegions": [],
+		"coverageRegions": [],
 		"heightConflictRegion": PackedInt32Array(),
 		"colourConflictRegion": PackedInt32Array(),
+		"tileConflictRegion": PackedInt32Array(),
+		"coverageConflictRegion": PackedInt32Array(),
 		"heightRegionCount": 0,
 		"colourRegionCount": 0,
+		"tileRegionCount": 0,
+		"coverageRegionCount": 0,
 	}
 
 
@@ -267,6 +273,40 @@ static func _region_neighbor(block: int, dirty: Dictionary, seen: Dictionary, qu
 	if dirty.has(block) and not seen.has(block):
 		seen[block] = true
 		queue.append(block)
+
+
+## Tile and coverage conflicts are already keyed by their native unit, so the
+## region grouping converts each key to the sample that anchors its native
+## block. Tile keys are `t<lane>:<block>`; coverage keys are `a<lane>:<index>`.
+static func _tile_conflict_samples(keys: Array, dimensions: Vector2i) -> Array:
+	var columns: int = maxi(dimensions.x / Terrain.BLOCK, 1)
+	var samples: Array = []
+	for raw_key in keys:
+		var text := String(raw_key)
+		var colon := text.find(":")
+		if colon < 0:
+			continue
+		var block_text := text.substr(colon + 1)
+		if not block_text.is_valid_int():
+			continue
+		var block := block_text.to_int()
+		var column := block % columns
+		var row := block / columns
+		samples.append((row * Terrain.BLOCK) * dimensions.x + column * Terrain.BLOCK)
+	return samples
+
+
+static func _coverage_conflict_samples(keys: Array) -> Array:
+	var samples: Array = []
+	for raw_key in keys:
+		var text := String(raw_key)
+		var colon := text.find(":")
+		if colon < 0:
+			continue
+		var index_text := text.substr(colon + 1)
+		if index_text.is_valid_int():
+			samples.append(index_text.to_int())
+	return samples
 
 
 ## Fills the packed samples of one layer from the terrain bytes. One block read
@@ -584,6 +624,11 @@ static func preview(document: Object) -> Dictionary:
 			merged_colors[index] = local_color
 	var height_regions := _conflict_regions(conflicts, base_terrain.dimensions)
 	var colour_regions := _conflict_regions(colour_conflicts, base_terrain.dimensions)
+	# Material conflicts follow the same native-block region model: a tile-ID
+	# conflict belongs to its own block, a coverage conflict to its containing
+	# block, and each lane remains a separate canonical key inside the region.
+	var tile_regions := _conflict_regions(_tile_conflict_samples(tile_conflicts, base_terrain.dimensions), base_terrain.dimensions)
+	var coverage_regions := _conflict_regions(_coverage_conflict_samples(weight_conflicts), base_terrain.dimensions)
 	plan["ok"] = true
 	plan["error"] = ""
 	plan["samples"] = sample_count
@@ -606,6 +651,12 @@ static func preview(document: Object) -> Dictionary:
 	plan["colourRegions"] = colour_regions["regions"]
 	plan["colourConflictRegion"] = colour_regions["assignment"]
 	plan["colourRegionCount"] = int((colour_regions["regions"] as Array).size())
+	plan["tileRegions"] = tile_regions["regions"]
+	plan["tileConflictRegion"] = tile_regions["assignment"]
+	plan["tileRegionCount"] = int((tile_regions["regions"] as Array).size())
+	plan["coverageRegions"] = coverage_regions["regions"]
+	plan["coverageConflictRegion"] = coverage_regions["assignment"]
+	plan["coverageRegionCount"] = int((coverage_regions["regions"] as Array).size())
 	plan["baselineColors"] = baseline_colors
 	plan["localColors"] = local_colors
 	plan["externalColors"] = external_colors

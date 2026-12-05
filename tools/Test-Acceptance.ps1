@@ -358,7 +358,7 @@ if ($runCore) {
         $crScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'conflict-recovery-scratch') -Force).FullName
         Invoke-GodotScriptStage 'conflict-recovery' 'FAST' 'res://tests/conflict_recovery.gd' @($braveBzn, $crScratch) $false 180000
         $smScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'semantic-merge-scratch') -Force).FullName
-        Invoke-GodotScriptStage 'semantic-merge' 'FAST' 'res://tests/semantic_merge.gd' @($braveBzn, $smScratch) $false 180000
+        Invoke-GodotScriptStage 'semantic-merge' 'FAST' 'res://tests/semantic_merge.gd' @($braveBzn, $smScratch) $false 300000
         $muScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'merge-ui-scratch') -Force).FullName
         Invoke-GodotScriptStage 'merge-ui' 'FAST' 'res://tests/merge_ui.gd' @($braveBzn, $muScratch) $false 240000
     }

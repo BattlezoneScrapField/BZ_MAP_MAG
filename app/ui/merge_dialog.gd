@@ -52,6 +52,21 @@ var active_regions: Array = []
 var active_undecided := 0
 var height_decided_counts := PackedInt32Array()
 var colour_decided_counts := PackedInt32Array()
+var tile_keys_by_region: Array = []
+var coverage_keys_by_region: Array = []
+var tile_region_of: Dictionary = {}
+var coverage_region_of: Dictionary = {}
+var tile_region_at: Dictionary = {}
+var coverage_region_at: Dictionary = {}
+var tile_decided_counts := PackedInt32Array()
+var coverage_decided_counts := PackedInt32Array()
+var tile_local_counts := PackedInt32Array()
+var tile_external_counts := PackedInt32Array()
+var coverage_local_counts := PackedInt32Array()
+var coverage_external_counts := PackedInt32Array()
+var material_block_totals := {}
+var material_block_local := {}
+var material_block_external := {}
 var _built := false
 
 var summary := RichTextLabel.new()
@@ -93,6 +108,9 @@ var selection_label := Label.new()
 var selection_mode := "regions"
 var selection_height_blocks := {}
 var selection_colour_blocks := {}
+var selection_material_blocks := {}
+var selection_tile_regions := {}
+var selection_coverage_regions := {}
 var selection_rect := Rect2i()
 var last_selection_rect := Rect2i()
 var last_selection_category := -1
@@ -211,13 +229,13 @@ func _ready() -> void:
 	var selection := HBoxContainer.new()
 	selection.add_theme_constant_override("separation", 4)
 	select_region_button.text = "Select in Top View"
-	select_region_button.tooltip_text = "Drag a rectangle in the Top View; the selection mode decides whether whole connected conflict regions, the native 16x16 blocks the rectangle touches, or only conflicts whose sample lies inside it are selected"
+	select_region_button.tooltip_text = "Drag a rectangle in the Top View; the selection mode decides whether whole connected conflict regions, the native 16x16 blocks the rectangle touches, or only conflicts whose sample lies inside it are selected; the category filter scopes the rectangle to height, colour or material"
 	select_region_button.pressed.connect(func(): region_select_requested.emit())
 	selection.add_child(select_region_button)
 	selection_mode_option.add_item("Connected regions", 0)
 	selection_mode_option.add_item("Native blocks", 1)
 	selection_mode_option.add_item("Exact samples", 2)
-	selection_mode_option.tooltip_text = "Selection granularity: whole connected conflict regions, intersected native blocks, or exact conflict samples inside the rectangle"
+	selection_mode_option.tooltip_text = "Selection granularity: whole connected conflict regions (height, colour, texture lane or coverage), intersected native blocks, or exact conflict samples inside the rectangle"
 	selection_mode_option.item_selected.connect(_on_selection_mode_changed)
 	selection.add_child(selection_mode_option)
 	selection_deselect_button.text = "Deselect"
@@ -342,26 +360,41 @@ func refresh() -> void:
 	conflict_set.clear()
 	height_keys_by_region.clear()
 	colour_keys_by_region.clear()
+	tile_keys_by_region.clear()
+	coverage_keys_by_region.clear()
 	height_region_of.clear()
 	colour_region_of.clear()
+	tile_region_of.clear()
+	coverage_region_of.clear()
 	height_region_at.clear()
 	colour_region_at.clear()
+	tile_region_at.clear()
+	coverage_region_at.clear()
 	active_keys.clear()
 	active_position.clear()
 	active_regions.clear()
 	active_undecided = 0
 	height_decided_counts = PackedInt32Array()
 	colour_decided_counts = PackedInt32Array()
+	tile_decided_counts = PackedInt32Array()
+	coverage_decided_counts = PackedInt32Array()
 	height_local_counts = PackedInt32Array()
 	height_external_counts = PackedInt32Array()
 	colour_local_counts = PackedInt32Array()
 	colour_external_counts = PackedInt32Array()
+	tile_local_counts = PackedInt32Array()
+	tile_external_counts = PackedInt32Array()
+	coverage_local_counts = PackedInt32Array()
+	coverage_external_counts = PackedInt32Array()
 	height_block_totals.clear()
 	colour_block_totals.clear()
 	height_block_local.clear()
 	height_block_external.clear()
 	colour_block_local.clear()
 	colour_block_external.clear()
+	material_block_totals.clear()
+	material_block_local.clear()
+	material_block_external.clear()
 	overlay_pending.clear()
 	decisions.clear()
 	_clear_selection()
@@ -424,13 +457,14 @@ func refresh() -> void:
 			summary.text = "[b]%d height, %d colour conflict(s).[/b] Every conflict needs a local or external decision before Apply." % [conflicts.size(), colour_conflicts.size()]
 	else:
 		summary.text = "[b]Merge preview ready.[/b] Independent changes are accepted automatically."
-	counts.text = "Heights: %d local-only · %d external-only · %d identical · %d conflicts  |  Colour: %d local-only · %d external-only · %d identical · %d conflicts  |  Tiles: %d external-only · %d conflicts  |  Coverage: %d external-only · %d conflicts  |  Regions: %d height · %d colour" % [
+	counts.text = "Heights: %d local-only · %d external-only · %d identical · %d conflicts  |  Colour: %d local-only · %d external-only · %d identical · %d conflicts  |  Tiles: %d external-only · %d conflicts  |  Coverage: %d external-only · %d conflicts  |  Regions: %d height · %d colour · %d texture · %d coverage" % [
 		int(plan.get("localOnly", 0)), int(plan.get("externalOnly", 0)), int(plan.get("converged", 0)), conflicts.size(),
 		int(plan.get("colourLocalOnly", 0)), int(plan.get("colourExternalOnly", 0)),
 		int(plan.get("colourConverged", 0)), colour_conflicts.size(),
 		int(plan.get("tileExternalOnly", 0)), tile_conflicts.size(),
 		int(plan.get("weightExternalOnly", 0)), weight_conflicts.size(),
-		int(plan.get("heightRegionCount", 0)), int(plan.get("colourRegionCount", 0))]
+		int(plan.get("heightRegionCount", 0)), int(plan.get("colourRegionCount", 0)),
+		int(plan.get("tileRegionCount", 0)), int(plan.get("coverageRegionCount", 0))]
 	if not conflict_keys.is_empty():
 		cursor = 0
 	_sync_region_cursor()
@@ -476,26 +510,41 @@ func _release_plan() -> void:
 	conflict_set.clear()
 	height_keys_by_region.clear()
 	colour_keys_by_region.clear()
+	tile_keys_by_region.clear()
+	coverage_keys_by_region.clear()
 	height_region_of.clear()
 	colour_region_of.clear()
+	tile_region_of.clear()
+	coverage_region_of.clear()
 	height_region_at.clear()
 	colour_region_at.clear()
+	tile_region_at.clear()
+	coverage_region_at.clear()
 	active_keys.clear()
 	active_position.clear()
 	active_regions.clear()
 	active_undecided = 0
 	height_decided_counts = PackedInt32Array()
 	colour_decided_counts = PackedInt32Array()
+	tile_decided_counts = PackedInt32Array()
+	coverage_decided_counts = PackedInt32Array()
 	height_local_counts = PackedInt32Array()
 	height_external_counts = PackedInt32Array()
 	colour_local_counts = PackedInt32Array()
 	colour_external_counts = PackedInt32Array()
+	tile_local_counts = PackedInt32Array()
+	tile_external_counts = PackedInt32Array()
+	coverage_local_counts = PackedInt32Array()
+	coverage_external_counts = PackedInt32Array()
 	height_block_totals.clear()
 	colour_block_totals.clear()
 	height_block_local.clear()
 	height_block_external.clear()
 	colour_block_local.clear()
 	colour_block_external.clear()
+	material_block_totals.clear()
+	material_block_local.clear()
+	material_block_external.clear()
 	overlay_pending.clear()
 	decisions.clear()
 	_clear_selection()
@@ -608,23 +657,43 @@ func _mark_decided(key: Variant, added: bool) -> void:
 	if selection_key_set.has(key):
 		selection_decided = maxi(selection_decided + (1 if added else -1), 0)
 	var kind := _key_kind(key)
-	if kind != "height" and kind != "colour":
+	if kind == "height" or kind == "colour":
+		var sample := _key_sample_index(key)
+		var region_id := int((colour_region_of if kind == "colour" else height_region_of).get(sample, -1))
+		if region_id < 0:
+			return
+		if kind == "colour":
+			if region_id < colour_decided_counts.size():
+				colour_decided_counts[region_id] += (1 if added else -1)
+		elif region_id < height_decided_counts.size():
+			height_decided_counts[region_id] += (1 if added else -1)
 		return
-	var sample := _key_sample_index(key)
-	var region_id := int((colour_region_of if kind == "colour" else height_region_of).get(sample, -1))
-	if region_id < 0:
-		return
-	if kind == "colour":
-		if region_id < colour_decided_counts.size():
-			colour_decided_counts[region_id] += (1 if added else -1)
-	elif region_id < height_decided_counts.size():
-		height_decided_counts[region_id] += (1 if added else -1)
+	if kind == "tile" or kind == "weight":
+		var block := _sample_block(_key_sample_index(key))
+		var material_region := int((tile_region_of if kind == "tile" else coverage_region_of).get(block, -1))
+		if material_region < 0:
+			return
+		var counts: PackedInt32Array = tile_decided_counts if kind == "tile" else coverage_decided_counts
+		if material_region < counts.size():
+			counts[material_region] += (1 if added else -1)
 
 
 ## A region may contain a mixture of local and external choices; the heatmap
 ## needs the split, not only the total, to distinguish resolved sides.
 func _adjust_region_side(key: Variant, side: String, delta: int) -> void:
 	var kind := _key_kind(key)
+	if kind == "tile" or kind == "weight":
+		var block := _sample_block(_key_sample_index(key))
+		var material_region := int((tile_region_of if kind == "tile" else coverage_region_of).get(block, -1))
+		if material_region < 0:
+			return
+		var local_counts: PackedInt32Array = tile_local_counts if kind == "tile" else coverage_local_counts
+		var external_counts: PackedInt32Array = tile_external_counts if kind == "tile" else coverage_external_counts
+		if side == "local" and material_region < local_counts.size():
+			local_counts[material_region] = maxi(local_counts[material_region] + delta, 0)
+		elif material_region < external_counts.size():
+			external_counts[material_region] = maxi(external_counts[material_region] + delta, 0)
+		return
 	if kind != "height" and kind != "colour":
 		return
 	var sample := _key_sample_index(key)
@@ -648,18 +717,20 @@ func _adjust_region_side(key: Variant, side: String, delta: int) -> void:
 ## once per user action, so one selection-wide decision still emits one update.
 func _adjust_block_side(key: Variant, side: String, delta: int) -> void:
 	var kind := _key_kind(key)
-	if kind != "height" and kind != "colour":
+	var material := kind == "tile" or kind == "weight"
+	if not material and kind != "height" and kind != "colour":
 		return
 	var block := _sample_block(_key_sample_index(key))
 	if block < 0:
 		return
-	var local_map: Dictionary = colour_block_local if kind == "colour" else height_block_local
-	var external_map: Dictionary = colour_block_external if kind == "colour" else height_block_external
+	var local_map: Dictionary = material_block_local if material else (colour_block_local if kind == "colour" else height_block_local)
+	var external_map: Dictionary = material_block_external if material else (colour_block_external if kind == "colour" else height_block_external)
 	if side == "local":
 		local_map[block] = maxi(int(local_map.get(block, 0)) + delta, 0)
 	else:
 		external_map[block] = maxi(int(external_map.get(block, 0)) + delta, 0)
-	var pending_key := "%s:%d" % [("c" if kind == "colour" else "h"), block]
+	var prefix := "m" if material else ("c" if kind == "colour" else "h")
+	var pending_key := "%s:%d" % [prefix, block]
 	var pair: Array = overlay_pending.get(pending_key, [0, 0])
 	if side == "local":
 		pair[0] = int(pair[0]) + delta
@@ -707,19 +778,33 @@ func _flush_overlay_deltas() -> void:
 		return
 	var height := {}
 	var colour := {}
+	var material := {}
 	for pending_key in overlay_pending:
 		var key := String(pending_key)
 		var pair: Array = overlay_pending[pending_key]
-		var target := colour if key.begins_with("c:") else height
+		var target := height
+		if key.begins_with("c:"):
+			target = colour
+		elif key.begins_with("m:"):
+			target = material
 		target[int(key.substr(2))] = pair
 	overlay_pending.clear()
-	overlay_delta.emit({"height": height, "colour": colour})
+	overlay_delta.emit({"height": height, "colour": colour, "material": material})
 
 
 func _region_decided_count(kind: String, region_id: int) -> int:
 	if region_id < 0:
 		return 0
-	var counts: PackedInt32Array = height_decided_counts if kind == "height" else colour_decided_counts
+	var counts: PackedInt32Array = PackedInt32Array()
+	match kind:
+		"height":
+			counts = height_decided_counts
+		"colour":
+			counts = colour_decided_counts
+		"tile":
+			counts = tile_decided_counts
+		"coverage":
+			counts = coverage_decided_counts
 	return int(counts[region_id]) if region_id < counts.size() else 0
 
 
@@ -760,12 +845,38 @@ func _rebuild_region_index() -> void:
 		colour_region_of[sample] = region_id
 		var colour_block := _sample_block(sample)
 		colour_block_totals[colour_block] = int(colour_block_totals.get(colour_block, 0)) + 1
+	var tile_regions: PackedInt32Array = plan.get("tileConflictRegion", PackedInt32Array())
+	for offset in tile_conflicts.size():
+		var tile_key := String(tile_conflicts[offset])
+		var tile_region := int(tile_regions[offset]) if offset < tile_regions.size() else 0
+		while tile_keys_by_region.size() <= tile_region:
+			tile_keys_by_region.append([])
+		(tile_keys_by_region[tile_region] as Array).append(tile_key)
+		var tile_block := _sample_block(_key_sample_index(tile_key))
+		tile_region_of[tile_block] = tile_region
+		material_block_totals[tile_block] = int(material_block_totals.get(tile_block, 0)) + 1
+	var coverage_regions: PackedInt32Array = plan.get("coverageConflictRegion", PackedInt32Array())
+	for offset in weight_conflicts.size():
+		var coverage_key := String(weight_conflicts[offset])
+		var coverage_region := int(coverage_regions[offset]) if offset < coverage_regions.size() else 0
+		while coverage_keys_by_region.size() <= coverage_region:
+			coverage_keys_by_region.append([])
+		(coverage_keys_by_region[coverage_region] as Array).append(coverage_key)
+		var coverage_block := _sample_block(_key_sample_index(coverage_key))
+		coverage_region_of[coverage_block] = coverage_region
+		material_block_totals[coverage_block] = int(material_block_totals.get(coverage_block, 0)) + 1
 	height_decided_counts.resize(height_keys_by_region.size())
 	colour_decided_counts.resize(colour_keys_by_region.size())
+	tile_decided_counts.resize(tile_keys_by_region.size())
+	coverage_decided_counts.resize(coverage_keys_by_region.size())
 	height_local_counts.resize(height_keys_by_region.size())
 	height_external_counts.resize(height_keys_by_region.size())
 	colour_local_counts.resize(colour_keys_by_region.size())
 	colour_external_counts.resize(colour_keys_by_region.size())
+	tile_local_counts.resize(tile_keys_by_region.size())
+	tile_external_counts.resize(tile_keys_by_region.size())
+	coverage_local_counts.resize(coverage_keys_by_region.size())
+	coverage_external_counts.resize(coverage_keys_by_region.size())
 	_rebuild_active()
 
 
@@ -787,6 +898,13 @@ func _rebuild_active() -> void:
 		for region_id in colour_keys_by_region.size():
 			colour_region_at[region_id] = active_regions.size()
 			active_regions.append({"kind": "colour", "id": region_id})
+	if category_filter == 0 or category_filter == 3:
+		for region_id in tile_keys_by_region.size():
+			tile_region_at[region_id] = active_regions.size()
+			active_regions.append({"kind": "tile", "id": region_id})
+		for region_id in coverage_keys_by_region.size():
+			coverage_region_at[region_id] = active_regions.size()
+			active_regions.append({"kind": "coverage", "id": region_id})
 	if category_filter == 0:
 		for key: Variant in conflict_keys:
 			active_position[key] = active_keys.size()
@@ -828,7 +946,16 @@ func _region_keys(at: int) -> Array:
 		return []
 	var entry: Dictionary = active_regions[at]
 	var region_id := int(entry["id"])
-	var buckets: Array = height_keys_by_region if String(entry["kind"]) == "height" else colour_keys_by_region
+	var buckets: Array = []
+	match String(entry["kind"]):
+		"height":
+			buckets = height_keys_by_region
+		"colour":
+			buckets = colour_keys_by_region
+		"tile":
+			buckets = tile_keys_by_region
+		"coverage":
+			buckets = coverage_keys_by_region
 	if region_id < 0 or region_id >= buckets.size():
 		return []
 	return buckets[region_id]
@@ -840,13 +967,26 @@ func _sync_region_cursor() -> void:
 		return
 	var key: Variant = active_keys[cursor]
 	var kind := _key_kind(key)
-	if kind != "height" and kind != "colour":
-		return
-	var sample := _key_sample_index(key)
-	var region_id := int((colour_region_of if kind == "colour" else height_region_of).get(sample, -1))
+	var region_id := -1
+	var region_at: Dictionary = {}
+	match kind:
+		"height":
+			region_id = int(height_region_of.get(int(key), -1))
+			region_at = height_region_at
+		"colour":
+			region_id = int(colour_region_of.get(_key_sample_index(key), -1))
+			region_at = colour_region_at
+		"tile":
+			region_id = int(tile_region_of.get(_sample_block(_key_sample_index(key)), -1))
+			region_at = tile_region_at
+		"weight":
+			region_id = int(coverage_region_of.get(_sample_block(_key_sample_index(key)), -1))
+			region_at = coverage_region_at
+		_:
+			return
 	if region_id < 0:
 		return
-	region_cursor = int((colour_region_at if kind == "colour" else height_region_at).get(region_id, -1))
+	region_cursor = int(region_at.get(region_id, -1))
 
 
 ## Walks regions in deterministic plan order. It prefers a region that still has
@@ -1018,10 +1158,20 @@ func _region_summary() -> String:
 	var entry: Dictionary = active_regions[region_cursor]
 	var kind := String(entry["kind"])
 	var keys: Array = _region_keys(region_cursor)
-	var total_regions := height_keys_by_region.size() if kind == "height" else colour_keys_by_region.size()
+	var label := "Height"
+	var total_regions := height_keys_by_region.size()
+	match kind:
+		"colour":
+			label = "Colour"
+			total_regions = colour_keys_by_region.size()
+		"tile":
+			label = "Texture lane"
+			total_regions = tile_keys_by_region.size()
+		"coverage":
+			label = "Coverage"
+			total_regions = coverage_keys_by_region.size()
 	return "%s region %d of %d — %d conflicts, %d unresolved" % [
-		"Height" if kind == "height" else "Colour",
-		int(entry["id"]) + 1, total_regions, keys.size(), _region_unresolved(region_cursor)]
+		label, int(entry["id"]) + 1, total_regions, keys.size(), _region_unresolved(region_cursor)]
 
 
 ## Every rectangle that ends with no selection publishes that fact through one
@@ -1048,7 +1198,8 @@ func select_regions_in_rect(sample_rect: Rect2i, category: int = -1, mode: Strin
 	selection_mode = mode if mode in ["regions", "blocks", "samples"] else "regions"
 	last_selection_rect = Rect2i()
 	last_selection_category = -1
-	var empty := {"heightRegions": 0, "colourRegions": 0, "heightBlocks": 0, "colourBlocks": 0, "conflicts": 0, "mode": selection_mode}
+	var empty := {"heightRegions": 0, "colourRegions": 0, "materialRegions": 0,
+		"heightBlocks": 0, "colourBlocks": 0, "materialBlocks": 0, "conflicts": 0, "mode": selection_mode}
 	var dims: Vector2i = plan.get("terrainDimensions", Vector2i.ZERO)
 	if plan.is_empty() or not bool(plan.get("ok", false)) or dims.x <= 0 or dims.y <= 0:
 		return _finish_empty_selection(empty)
@@ -1063,12 +1214,6 @@ func select_regions_in_rect(sample_rect: Rect2i, category: int = -1, mode: Strin
 		return _finish_empty_selection(empty)
 	last_selection_rect = Rect2i(low, high - low + Vector2i.ONE)
 	last_selection_category = category if category in [-1, 0, 1, 2, 3] else -1
-	if last_selection_category == 3:
-		# Material conflicts are navigated flat in this increment; the viewport
-		# selection stays height/colour only. The stored membership is empty, so
-		# no material decision can be changed by a rectangle action.
-		_rebuild_selection_membership()
-		return _finish_empty_selection(empty)
 	selection_rect = last_selection_rect
 	var block: int = maxi(Terrain.BLOCK, 1)
 	var bx0 := low.x / block
@@ -1080,15 +1225,20 @@ func select_regions_in_rect(sample_rect: Rect2i, category: int = -1, mode: Strin
 		for bz in range(bz0, bz1 + 1):
 			for bx in range(bx0, bx1 + 1):
 				var block_id := bz * columns + bx
-				if last_selection_category != 2:
+				if last_selection_category != 2 and last_selection_category != 3:
 					selection_height_blocks[block_id] = true
-				if last_selection_category != 1:
+				if last_selection_category != 1 and last_selection_category != 3:
 					selection_colour_blocks[block_id] = true
+				if last_selection_category != 1 and last_selection_category != 2:
+					selection_material_blocks[block_id] = true
 	elif selection_mode == "regions":
-		if last_selection_category != 2:
+		if last_selection_category != 2 and last_selection_category != 3:
 			_select_region_blocks(plan.get("heightRegions", []), columns, bx0, bx1, bz0, bz1, selection_height_regions)
-		if last_selection_category != 1:
+		if last_selection_category != 1 and last_selection_category != 3:
 			_select_region_blocks(plan.get("colourRegions", []), columns, bx0, bx1, bz0, bz1, selection_colour_regions)
+		if last_selection_category != 1 and last_selection_category != 2:
+			_select_region_blocks(plan.get("tileRegions", []), columns, bx0, bx1, bz0, bz1, selection_tile_regions)
+			_select_region_blocks(plan.get("coverageRegions", []), columns, bx0, bx1, bz0, bz1, selection_coverage_regions)
 	# "samples" membership comes from selection_rect during the indexed rebuild.
 	_rebuild_selection_membership()
 	_update_controls()
@@ -1096,8 +1246,10 @@ func select_regions_in_rect(sample_rect: Rect2i, category: int = -1, mode: Strin
 	return {
 		"heightRegions": selection_height_regions.size(),
 		"colourRegions": selection_colour_regions.size(),
+		"materialRegions": selection_tile_regions.size() + selection_coverage_regions.size(),
 		"heightBlocks": selection_height_blocks.size(),
 		"colourBlocks": selection_colour_blocks.size(),
+		"materialBlocks": selection_material_blocks.size(),
 		"conflicts": selection_total,
 		"mode": selection_mode,
 	}
@@ -1123,10 +1275,18 @@ func _selection_includes_colour() -> bool:
 	return last_selection_category not in [1, 3] and category_filter not in [1, 3]
 
 
+func _selection_includes_material() -> bool:
+	return last_selection_category not in [1, 2] and category_filter not in [1, 2]
+
+
 func _has_selection() -> bool:
 	if not selection_height_regions.is_empty() or not selection_colour_regions.is_empty():
 		return true
+	if not selection_tile_regions.is_empty() or not selection_coverage_regions.is_empty():
+		return true
 	if not selection_height_blocks.is_empty() or not selection_colour_blocks.is_empty():
+		return true
+	if not selection_material_blocks.is_empty():
 		return true
 	return selection_mode == "samples" and selection_rect.has_area()
 
@@ -1134,8 +1294,11 @@ func _has_selection() -> bool:
 func _clear_selection() -> void:
 	selection_height_regions.clear()
 	selection_colour_regions.clear()
+	selection_tile_regions.clear()
+	selection_coverage_regions.clear()
 	selection_height_blocks.clear()
 	selection_colour_blocks.clear()
+	selection_material_blocks.clear()
 	selection_rect = Rect2i()
 	selection_keys.clear()
 	selection_key_set.clear()
@@ -1166,6 +1329,17 @@ func _rebuild_selection_membership() -> void:
 					selection_key_scans += 1
 					if selection_colour_blocks.has(_sample_block(int(index))):
 						_add_selection_key("c:%d" % int(index))
+			if _selection_includes_material():
+				for raw_key in tile_conflicts:
+					var tile_key := String(raw_key)
+					selection_key_scans += 1
+					if selection_material_blocks.has(_sample_block(_key_sample_index(tile_key))):
+						_add_selection_key(tile_key)
+				for raw_key in weight_conflicts:
+					var coverage_key := String(raw_key)
+					selection_key_scans += 1
+					if selection_material_blocks.has(_sample_block(_key_sample_index(coverage_key))):
+						_add_selection_key(coverage_key)
 		"samples":
 			if _selection_includes_height():
 				for index in conflicts:
@@ -1177,6 +1351,17 @@ func _rebuild_selection_membership() -> void:
 					selection_key_scans += 1
 					if _sample_in_selection(int(index)):
 						_add_selection_key("c:%d" % int(index))
+			if _selection_includes_material():
+				for raw_key in tile_conflicts:
+					var tile_key := String(raw_key)
+					selection_key_scans += 1
+					if _sample_in_selection(_key_sample_index(tile_key)):
+						_add_selection_key(tile_key)
+				for raw_key in weight_conflicts:
+					var coverage_key := String(raw_key)
+					selection_key_scans += 1
+					if _sample_in_selection(_key_sample_index(coverage_key)):
+						_add_selection_key(coverage_key)
 		_:
 			if _selection_includes_height():
 				for height_region_v in selection_height_regions:
@@ -1193,6 +1378,21 @@ func _rebuild_selection_membership() -> void:
 						var colour_bucket: Array = colour_keys_by_region[colour_id]
 						selection_key_scans += colour_bucket.size()
 						for key: Variant in colour_bucket:
+							_add_selection_key(key)
+			if _selection_includes_material():
+				for tile_region_v in selection_tile_regions:
+					var tile_id := int(tile_region_v)
+					if tile_id >= 0 and tile_id < tile_keys_by_region.size():
+						var tile_bucket: Array = tile_keys_by_region[tile_id]
+						selection_key_scans += tile_bucket.size()
+						for key: Variant in tile_bucket:
+							_add_selection_key(key)
+				for coverage_region_v in selection_coverage_regions:
+					var coverage_id := int(coverage_region_v)
+					if coverage_id >= 0 and coverage_id < coverage_keys_by_region.size():
+						var coverage_bucket: Array = coverage_keys_by_region[coverage_id]
+						selection_key_scans += coverage_bucket.size()
+						for key: Variant in coverage_bucket:
 							_add_selection_key(key)
 	selection_total = selection_keys.size()
 	for key: Variant in selection_keys:
@@ -1278,11 +1478,11 @@ func _update_selection_label() -> void:
 		return
 	var scope := ""
 	if selection_mode == "blocks":
-		scope = "%d height + %d colour native block(s)" % [selection_height_blocks.size(), selection_colour_blocks.size()]
+		scope = "%d height + %d colour + %d material native block(s)" % [selection_height_blocks.size(), selection_colour_blocks.size(), selection_material_blocks.size()]
 	elif selection_mode == "samples":
 		scope = "exact rectangle %d x %d sample(s)" % [selection_rect.size.x, selection_rect.size.y]
 	else:
-		scope = "%d height + %d colour region(s)" % [selection_height_regions.size(), selection_colour_regions.size()]
+		scope = "%d height + %d colour + %d material region(s)" % [selection_height_regions.size(), selection_colour_regions.size(), selection_tile_regions.size() + selection_coverage_regions.size()]
 	var remaining := maxi(selection_total - selection_decided, 0)
 	selection_label.text = "%s selected · %d conflict(s) in the active category · %d decided · %d undecided" % [
 		scope, selection_total, selection_decided, remaining]
@@ -1295,18 +1495,30 @@ func _selection_status() -> Dictionary:
 	var colour_regions: Array = []
 	for region_id_v in selection_colour_regions:
 		colour_regions.append(int(region_id_v))
+	var tile_regions: Array = []
+	for region_id_v in selection_tile_regions:
+		tile_regions.append(int(region_id_v))
+	var coverage_regions: Array = []
+	for region_id_v in selection_coverage_regions:
+		coverage_regions.append(int(region_id_v))
 	var height_blocks: Array = []
 	for block_v in selection_height_blocks:
 		height_blocks.append(int(block_v))
 	var colour_blocks: Array = []
 	for block_v in selection_colour_blocks:
 		colour_blocks.append(int(block_v))
+	var material_blocks: Array = []
+	for block_v in selection_material_blocks:
+		material_blocks.append(int(block_v))
 	return {
 		"mode": selection_mode,
 		"heightRegions": height_regions,
 		"colourRegions": colour_regions,
+		"tileRegions": tile_regions,
+		"coverageRegions": coverage_regions,
 		"heightBlocks": height_blocks,
 		"colourBlocks": colour_blocks,
+		"materialBlocks": material_blocks,
 		"rect": selection_rect,
 		"total": selection_total,
 		"decided": selection_decided,
@@ -1334,8 +1546,9 @@ func _emit_overlay_reset() -> void:
 		status = {
 			"height": height_block_totals.duplicate(),
 			"colour": colour_block_totals.duplicate(),
-			"local": {"height": height_block_local.duplicate(), "colour": colour_block_local.duplicate()},
-			"external": {"height": height_block_external.duplicate(), "colour": colour_block_external.duplicate()},
+			"material": material_block_totals.duplicate(),
+			"local": {"height": height_block_local.duplicate(), "colour": colour_block_local.duplicate(), "material": material_block_local.duplicate()},
+			"external": {"height": height_block_external.duplicate(), "colour": colour_block_external.duplicate(), "material": material_block_external.duplicate()},
 			"selection": _selection_status(),
 			"visible": merge_overlay_visible,
 			"opacity": merge_overlay_opacity,

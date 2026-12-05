@@ -1432,5 +1432,66 @@ func _initialize() -> void:
 	check(recovered34.open(recovery34), "case34: the recovery reopens without its source folder: " + recovered34.error)
 	check(recovered34.package.terrain.material_value(2, recovery_index34) == recovery_value34, "case34: the committed coverage edit survives recovery")
 
+	# --- Case 35: material conflicts form deterministic native-block regions ---
+	var case35 := open_case(scratch, "merge-material-regions", brave)
+	if case35.is_empty():
+		quit(1)
+		return
+	var d35: Object = case35["document"]
+	var map35: String = case35["map"]
+	var ter35 := terrain_path(map35)
+	var columns35 := int(d35.package.terrain.dimensions.x) / 16
+	var isolated35 := 2 * columns35 + 2
+	var adjacent35a := 5 * columns35 + 5
+	var adjacent35b := adjacent35a + 1
+	var base35_isolated: int = d35.package.terrain.tile_word(isolated35)
+	var base35_a: int = d35.package.terrain.tile_word(adjacent35a)
+	var base35_b: int = d35.package.terrain.tile_word(adjacent35b)
+	d35.apply_materials(Terrain.Layer.TILES, {
+		isolated35: (base35_isolated & ~15) | (((base35_isolated & 15) + 1) & 15),
+		adjacent35a: (base35_a & ~15) | (((base35_a & 15) + 1) & 15),
+		adjacent35b: (base35_b & ~15) | (((base35_b & 15) + 1) & 15),
+	})
+	check(mutate_ter(ter35, {}, [], {}, {
+		"%d:6" % isolated35: (base35_isolated & ~15) | (((base35_isolated & 15) + 2) & 15),
+		"%d:6" % adjacent35a: (base35_a & ~15) | (((base35_a & 15) + 2) & 15),
+		"%d:6" % adjacent35b: (base35_b & ~15) | (((base35_b & 15) + 2) & 15),
+	}), "case35: the external TER conflicts on three tile lanes")
+	var coverage35_block := 9 * columns35 + 9
+	var coverage35_sample := sample_index(9 * 16 + 4, 9 * 16 + 4, dims)
+	var coverage35_local := (int(d35.package.terrain.material_value(2, coverage35_sample)) + 7) & 255
+	d35.apply_materials(2, {coverage35_sample: coverage35_local})
+	check(mutate_ter(ter35, {}, [{"layer": 2, "index": coverage35_sample, "value": (coverage35_local + 9) & 255}]),
+		"case35: the external TER conflicts on one coverage sample")
+	var plan35 := SemanticMerge.preview(d35)
+	check(bool(plan35.get("ok", false)), "case35: the material-region preview succeeds: " + String(plan35.get("error", "")))
+	check(int(plan35.get("tileConflictCount", 0)) == 3 and int(plan35.get("weightConflictCount", 0)) == 1,
+		"case35: three tile-lane and one coverage conflict")
+	check(int(plan35.get("tileRegionCount", 0)) == 2, "case35: adjacent tile conflict blocks form one region and the isolated block another")
+	check(int(plan35.get("coverageRegionCount", 0)) == 1, "case35: the coverage conflict forms one native-block region")
+	var tile_regions35: Array = plan35.get("tileRegions", [])
+	check(tile_regions35.size() == 2 and Array((tile_regions35[1] as Dictionary).get("blocks", [])) == [adjacent35a, adjacent35b],
+		"case35: region membership is the sorted adjacent native blocks")
+	var tile_conflicts35: Array = plan35.get("tileConflicts", [])
+	var tile_assignment35: PackedInt32Array = plan35.get("tileConflictRegion", PackedInt32Array())
+	check(tile_assignment35.size() == tile_conflicts35.size(), "case35: every tile conflict carries a region assignment")
+	var isolated_key35 := "t0:%d" % isolated35
+	var adjacent_key35 := "t0:%d" % adjacent35b
+	var isolated_at35 := tile_conflicts35.find(isolated_key35)
+	var adjacent_at35 := tile_conflicts35.find(adjacent_key35)
+	check(isolated_at35 >= 0 and adjacent_at35 >= 0 and int(tile_assignment35[isolated_at35]) == 0 \
+		and int(tile_assignment35[adjacent_at35]) == 1,
+		"case35: canonical tile keys map to their deterministic region ids")
+	var coverage_assignment35: PackedInt32Array = plan35.get("coverageConflictRegion", PackedInt32Array())
+	check(coverage_assignment35.size() == 1 and int(coverage_assignment35[0]) == 0,
+		"case35: the canonical coverage key maps to its region")
+	var again35 := SemanticMerge.preview(d35)
+	check(again35.get("tileRegions") == plan35.get("tileRegions") \
+		and again35.get("coverageRegions") == plan35.get("coverageRegions") \
+		and again35.get("coverageConflictRegion") == coverage_assignment35,
+		"case35: region identity and membership are deterministic across previews")
+	check(coverage35_block >= 0 and coverage35_sample < int(d35.package.terrain.heights.size()),
+		"case35: the coverage fixture lies inside the map")
+
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

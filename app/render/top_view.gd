@@ -112,16 +112,19 @@ func apply_merge_overlay(status: Dictionary) -> void:
 		merge_overlay = {
 			"height": status.get("height", {}),
 			"colour": status.get("colour", {}),
+			"material": status.get("material", {}),
 		}
 		var local: Dictionary = status.get("local", {})
 		var external: Dictionary = status.get("external", {})
 		merge_overlay_local = {
 			"height": local.get("height", {}),
 			"colour": local.get("colour", {}),
+			"material": local.get("material", {}),
 		}
 		merge_overlay_external = {
 			"height": external.get("height", {}),
 			"colour": external.get("colour", {}),
+			"material": external.get("material", {}),
 		}
 		merge_selection = status.get("selection", {})
 		merge_heatmap_visible = bool(status.get("visible", true))
@@ -141,12 +144,16 @@ func _rebuild_merge_cells() -> void:
 		return
 	var height_totals: Dictionary = merge_overlay.get("height", {})
 	var colour_totals: Dictionary = merge_overlay.get("colour", {})
+	var material_totals: Dictionary = merge_overlay.get("material", {})
 	var blocks := {}
 	if merge_heatmap_category != 2 and merge_heatmap_category != 3:
 		for block_v in height_totals:
 			blocks[int(block_v)] = true
 	if merge_heatmap_category != 1 and merge_heatmap_category != 3:
 		for block_v in colour_totals:
+			blocks[int(block_v)] = true
+	if merge_heatmap_category != 1 and merge_heatmap_category != 2:
+		for block_v in material_totals:
 			blocks[int(block_v)] = true
 	for block_v in blocks:
 		var block := int(block_v)
@@ -161,19 +168,25 @@ func _rebuild_merge_cells() -> void:
 func _merge_cell_color(block: int) -> Color:
 	var height_totals: Dictionary = merge_overlay.get("height", {})
 	var colour_totals: Dictionary = merge_overlay.get("colour", {})
-	var h_total: int = int(height_totals.get(block, 0)) if merge_heatmap_category != 2 and merge_heatmap_category != 3 else 0
-	var c_total: int = int(colour_totals.get(block, 0)) if merge_heatmap_category != 1 and merge_heatmap_category != 3 else 0
-	if h_total <= 0 and c_total <= 0:
+	var material_totals: Dictionary = merge_overlay.get("material", {})
+	var h_total: int = int(height_totals.get(block, 0)) if merge_heatmap_category in [0, 1] else 0
+	var c_total: int = int(colour_totals.get(block, 0)) if merge_heatmap_category in [0, 2] else 0
+	var m_total: int = int(material_totals.get(block, 0)) if merge_heatmap_category in [0, 3] else 0
+	if h_total <= 0 and c_total <= 0 and m_total <= 0:
 		return Color(0, 0, 0, 0)
 	var height_local: Dictionary = merge_overlay_local.get("height", {})
 	var height_external: Dictionary = merge_overlay_external.get("height", {})
 	var colour_local: Dictionary = merge_overlay_local.get("colour", {})
 	var colour_external: Dictionary = merge_overlay_external.get("colour", {})
+	var material_local: Dictionary = merge_overlay_local.get("material", {})
+	var material_external: Dictionary = merge_overlay_external.get("material", {})
 	var h_local: int = int(height_local.get(block, 0)) if h_total > 0 else 0
 	var h_external: int = int(height_external.get(block, 0)) if h_total > 0 else 0
 	var c_local: int = int(colour_local.get(block, 0)) if c_total > 0 else 0
 	var c_external: int = int(colour_external.get(block, 0)) if c_total > 0 else 0
-	return _merge_block_color(h_total, h_local, h_external, c_total, c_local, c_external)
+	var m_local: int = int(material_local.get(block, 0)) if m_total > 0 else 0
+	var m_external: int = int(material_external.get(block, 0)) if m_total > 0 else 0
+	return _merge_block_color(h_total, h_local, h_external, c_total, c_local, c_external, m_total, m_local, m_external)
 
 
 ## One decision action publishes one compact delta; nothing here scans the full
@@ -181,7 +194,7 @@ func _merge_cell_color(block: int) -> Color:
 ## the delta names, so a deep decision history never re-derives every block.
 func apply_merge_overlay_delta(delta: Dictionary) -> void:
 	var affected := {}
-	for kind in ["height", "colour"]:
+	for kind in ["height", "colour", "material"]:
 		var entries: Dictionary = delta.get(kind, {})
 		if entries.is_empty():
 			continue
@@ -539,29 +552,28 @@ func _draw_merge_heatmap(rect: Rect2, pixel_scale: Vector2) -> void:
 	_draw_merge_cells(_merge_cells, _merge_cell_blocks, columns, block, rect, pixel_scale)
 
 
-func _merge_block_color(h_total: int, h_local: int, h_external: int, c_total: int, c_local: int, c_external: int) -> Color:
+func _merge_block_color(h_total: int, h_local: int, h_external: int, c_total: int, c_local: int, c_external: int, m_total: int = 0, m_local: int = 0, m_external: int = 0) -> Color:
 	var h_unresolved := maxi(h_total - h_local - h_external, 0)
 	var c_unresolved := maxi(c_total - c_local - c_external, 0)
-	var unresolved := h_unresolved + c_unresolved
-	var total := h_total + c_total
+	var m_unresolved := maxi(m_total - m_local - m_external, 0)
+	var unresolved := h_unresolved + c_unresolved + m_unresolved
+	var total := h_total + c_total + m_total
 	if total <= 0:
 		return Color(0, 0, 0, 0)
 	if unresolved > 0:
 		var warm := Color(palette.get("borderHighlight", Color("#F0D060")))
 		var cool := Color(palette.get("accentTeal", Color("#008080")))
-		var base := warm
-		if h_unresolved > 0 and c_unresolved > 0:
-			base = warm.lerp(cool, float(c_unresolved) / float(h_unresolved + c_unresolved))
-		elif c_unresolved > 0:
-			base = cool
+		var violet := Color(palette.get("accentViolet", Color("#9B59B6")))
+		var weight := float(unresolved)
+		var base := warm * (float(h_unresolved) / weight) + cool * (float(c_unresolved) / weight) + violet * (float(m_unresolved) / weight)
 		base.a = merge_heatmap_opacity * (0.45 + 0.55 * float(unresolved) / float(total))
 		return base
 	var local_color := Color(palette.get("success", Color("#4A7A20")))
 	local_color.a = merge_heatmap_opacity
 	var external_color := Color(palette.get("accentTealDeep", Color("#004C4C")))
 	external_color.a = merge_heatmap_opacity
-	var local_total := h_local + c_local
-	var external_total := h_external + c_external
+	var local_total := h_local + c_local + m_local
+	var external_total := h_external + c_external + m_external
 	if local_total == 0:
 		return external_color
 	if external_total == 0:
@@ -617,12 +629,31 @@ func _draw_merge_selection(rect: Rect2, pixel_scale: Vector2) -> void:
 			var colour_region_entry: Dictionary = region_v
 			if colour_regions.has(int(colour_region_entry.get("id", -1))):
 				_draw_merge_block_runs(colour_region_entry.get("blocks", []), columns, block, rect, pixel_scale, outline)
+	var tile_regions := {}
+	for region_v in merge_selection.get("tileRegions", []):
+		tile_regions[int(region_v)] = true
+	var coverage_regions := {}
+	for region_v in merge_selection.get("coverageRegions", []):
+		coverage_regions[int(region_v)] = true
+	if not tile_regions.is_empty():
+		for region_v in merge_plan.get("tileRegions", []):
+			var tile_region_entry: Dictionary = region_v
+			if tile_regions.has(int(tile_region_entry.get("id", -1))):
+				_draw_merge_block_runs(tile_region_entry.get("blocks", []), columns, block, rect, pixel_scale, outline)
+	if not coverage_regions.is_empty():
+		for region_v in merge_plan.get("coverageRegions", []):
+			var coverage_region_entry: Dictionary = region_v
+			if coverage_regions.has(int(coverage_region_entry.get("id", -1))):
+				_draw_merge_block_runs(coverage_region_entry.get("blocks", []), columns, block, rect, pixel_scale, outline)
 	var height_blocks: Array = merge_selection.get("heightBlocks", [])
 	if not height_blocks.is_empty():
 		_draw_merge_block_runs(height_blocks, columns, block, rect, pixel_scale, outline)
 	var colour_blocks: Array = merge_selection.get("colourBlocks", [])
 	if not colour_blocks.is_empty():
 		_draw_merge_block_runs(colour_blocks, columns, block, rect, pixel_scale, outline)
+	var material_blocks: Array = merge_selection.get("materialBlocks", [])
+	if not material_blocks.is_empty():
+		_draw_merge_block_runs(material_blocks, columns, block, rect, pixel_scale, outline)
 	var sample_rect: Rect2i = merge_selection.get("rect", Rect2i())
 	if String(merge_selection.get("mode", "")) == "samples" and sample_rect.has_area():
 		var origin := rect.position + Vector2(sample_rect.position) * pixel_scale
