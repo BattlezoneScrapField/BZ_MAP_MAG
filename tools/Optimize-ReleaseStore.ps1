@@ -126,8 +126,12 @@ function Remove-BzmagOrphanStaging([string] $ReleasesRoot, [string] $BlobRoot) {
             try {
                 $sha = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
                 $blob = Join-Path $BlobRoot $sha
+                $fileIdentity = [BzFileIdentity]::Identity($file.FullName)
+                $blobIdentity = [BzFileIdentity]::Identity($blob)
                 $verified = (Test-Path -LiteralPath $blob -PathType Leaf) -and
-                    ([BzFileIdentity]::Identity($file.FullName) -eq [BzFileIdentity]::Identity($blob))
+                    -not [string]::IsNullOrEmpty($fileIdentity) -and
+                    -not [string]::IsNullOrEmpty($blobIdentity) -and
+                    ($fileIdentity -eq $blobIdentity)
             } catch {
                 $verified = $false
             }
@@ -211,18 +215,33 @@ foreach ($group in $groups) {
         (Get-Item -LiteralPath $blobPath).IsReadOnly = $true
         $blobReady = $true
     }
+    if ($Apply -and $blobReady) {
+        # An existing blob can predate the immutability contract or have been
+        # made writable by an interrupted run. Restore the contract; never make
+        # a blob writable to simplify a later step.
+        $blobItem = Get-Item -LiteralPath $blobPath -Force
+        if (-not $blobItem.IsReadOnly) {
+            $blobItem.IsReadOnly = $true
+            Write-Output ("Restored read-only immutability on existing blob {0}" -f $sha.Substring(0, 16))
+        }
+    }
     # The blob is the single physical copy. On a real Apply every group member
     # that is not already that file object is replaced, including the sort-first
     # canonical when a blob from an earlier run predates it. A dry run models the
     # same outcome: with no blob yet the canonical would become it.
     $sourceIdentity = if ($blobReady) { [BzFileIdentity]::Identity($blobPath) } else { [BzFileIdentity]::Identity($canonical.Path) }
+    if ([string]::IsNullOrEmpty($sourceIdentity)) {
+        throw "could not read the dedupe source file identity: $blobPath"
+    }
     foreach ($dup in $ordered) {
-        if ([BzFileIdentity]::Identity($dup.Path) -eq $sourceIdentity) { continue }
+        $dupIdentity = [BzFileIdentity]::Identity($dup.Path)
+        if (-not [string]::IsNullOrEmpty($dupIdentity) -and $dupIdentity -eq $sourceIdentity) { continue }
         if (-not $Apply) {
             $reclaimed += $dup.Bytes
             $linked++
             continue
         }
+        $stagePath = $null
         try {
             # The accepted name is never removed before its replacement exists.
             # A verified hardlink to the blob is created under a staging name in
@@ -233,7 +252,12 @@ foreach ($group in $groups) {
             $stagePath = Join-Path (Split-Path -Parent $dup.Path) ((Split-Path -Leaf $dup.Path) + '.bzmag-dedupe-' + [guid]::NewGuid().ToString('N'))
             $null = New-Item -ItemType HardLink -Path $stagePath -Target $blobPath -Force
             $stageHash = (Get-FileHash -LiteralPath $stagePath -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($stageHash -ne $sha -or [BzFileIdentity]::Identity($stagePath) -ne [BzFileIdentity]::Identity($blobPath)) {
+            $stageIdentity = [BzFileIdentity]::Identity($stagePath)
+            $blobIdentity = [BzFileIdentity]::Identity($blobPath)
+            if ($stageHash -ne $sha -or
+                [string]::IsNullOrEmpty($stageIdentity) -or
+                [string]::IsNullOrEmpty($blobIdentity) -or
+                $stageIdentity -ne $blobIdentity) {
                 $null = [BzFileIdentity]::DeleteReadonlyLink($stagePath)
                 throw "staging link verification failed (hash $stageHash)"
             }
@@ -254,7 +278,11 @@ foreach ($group in $groups) {
                 throw "atomic replacement failed (Win32 error $code)"
             }
             Wait-BzmagDedupeBarrier 'REPLACED' $dup.Path
-            if ([BzFileIdentity]::Identity($dup.Path) -ne [BzFileIdentity]::Identity($blobPath)) {
+            $dupIdentity = [BzFileIdentity]::Identity($dup.Path)
+            $blobIdentity = [BzFileIdentity]::Identity($blobPath)
+            if ([string]::IsNullOrEmpty($dupIdentity) -or
+                [string]::IsNullOrEmpty($blobIdentity) -or
+                $dupIdentity -ne $blobIdentity) {
                 throw 'the replaced name is not a link to the blob'
             }
             $after = (Get-FileHash -LiteralPath $dup.Path -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -284,13 +312,16 @@ foreach ($group in $groups) {
                     $restored = Get-Item -LiteralPath $dup.Path -Force
                     if (-not $restored.IsReadOnly) { $restored.IsReadOnly = $true }
                 }
-            } catch {}
+            } catch {
+                Write-Warning ("Restoration after failed dedupe also failed for {0}: {1}" -f $dup.Path, $_.Exception.Message)
+            }
             $skipped++
         }
     }
 }
 Write-Output ("{0}: {1:N2} MiB across {2} file(s); skipped={3}" -f
     $(if ($Apply) { 'Reclaimed' } else { 'Would reclaim' }), ($reclaimed / 1MB), $linked, $skipped)
+Write-Output ("Accounting: {0:N2} MiB of replaced directory entries; physical reclamation depends on remaining hardlinks (the du measurement is hardlink-coalesced, not NTFS allocation)." -f ($reclaimed / 1MB))
 if ($Apply) {
     $blobBytes = 0L
     if (Test-Path -LiteralPath $blobRoot -PathType Container) {

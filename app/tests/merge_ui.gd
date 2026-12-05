@@ -11,6 +11,7 @@ const Terrain := preload("res://formats/terrain_v5.gd")
 const SemanticMerge := preload("res://core/semantic_merge.gd")
 const Document := preload("res://core/map_document.gd")
 const Snapshots := preload("res://bridge/snapshots.gd")
+const WorkspaceState := preload("res://ui/workspace_state.gd")
 
 var failures := 0
 var editor = null
@@ -618,11 +619,45 @@ func run() -> void:
 	editor._shortcut_input(escape)
 	check(not editor.merge_region_select_tool, "selection: Escape cancels the viewport selection tool")
 	editor._on_merge_region_select_requested()
-	check(editor.merge_region_select_tool, "selection: the dialog re-enters Top View region-selection mode")
+	var rmb := InputEventMouseButton.new()
+	rmb.button_index = MOUSE_BUTTON_RIGHT
+	rmb.pressed = true
+	rmb.position = Vector2.ZERO
+	editor.view_input(rmb, editor.top)
+	check(not editor.merge_region_select_tool, "selection: RMB cancels the viewport selection tool")
 	var top_view = editor.top
 	var view_rect: Rect2 = top_view.view_rect()
 	var dims9: Vector2i = doc.package.terrain.dimensions
 	var scale9: Vector2 = view_rect.size / Vector2(dims9)
+	editor._on_merge_region_select_requested()
+	var recheck_press := InputEventMouseButton.new()
+	recheck_press.button_index = MOUSE_BUTTON_LEFT
+	recheck_press.pressed = true
+	recheck_press.position = view_rect.position + Vector2(0.5, 0.5) * scale9
+	editor.view_input(recheck_press, top_view)
+	var recheck_motion := InputEventMouseMotion.new()
+	recheck_motion.position = view_rect.position + Vector2(20.0, 20.0) * scale9
+	editor.view_input(recheck_motion, top_view)
+	check(editor.merge_region_selecting, "selection: a drag is active before Recheck")
+	dialog.refresh()
+	check(not editor.merge_region_select_tool and not editor.merge_region_selecting and not top_view.merge_region_rect.has_area(),
+		"selection: Recheck retires the in-flight rectangle")
+	editor._on_merge_region_select_requested()
+	editor.set_mask_select_tool(true)
+	check(not editor.merge_region_select_tool, "selection: a competing mask selection cancels the merge tool")
+	editor.set_mask_select_tool(false)
+	editor._on_merge_region_select_requested()
+	editor.set_center_mode(WorkspaceState.CenterMode.VIEW_2D)
+	check(not editor.merge_region_select_tool, "selection: a view mode switch cancels the merge tool")
+	editor.set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
+	await _settle(2)
+	editor._on_merge_region_select_requested()
+	editor.workspace_state.set_tool(WorkspaceState.Tool.OBJECT_MOVE)
+	check(not editor.merge_region_select_tool, "selection: a tool switch cancels the merge tool")
+	editor.workspace_state.set_tool(WorkspaceState.Tool.TERRAIN_BRUSH)
+	await _settle(1)
+	editor._on_merge_region_select_requested()
+	check(editor.merge_region_select_tool, "selection: the dialog re-enters Top View region-selection mode")
 	var probe_press := InputEventMouseButton.new()
 	probe_press.button_index = MOUSE_BUTTON_LEFT
 	probe_press.pressed = true

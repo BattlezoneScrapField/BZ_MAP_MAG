@@ -348,6 +348,8 @@ func _mask_current_rect() -> Rect2i:
 
 
 func set_mask_select_tool(value: bool) -> void:
+	if value and (merge_region_select_tool or merge_region_selecting):
+		cancel_merge_region_selection()
 	mask_select_tool = value
 	if not value:
 		mask_selecting = false
@@ -2058,6 +2060,8 @@ func set_center_mode(mode_id: int) -> void:
 
 
 func _on_center_mode_changed(mode_id: int) -> void:
+	if merge_region_select_tool or merge_region_selecting:
+		cancel_merge_region_selection()
 	var is_vp := mode_id in [WorkspaceState.CenterMode.SPLIT_3D_2D, WorkspaceState.CenterMode.VIEW_3D, WorkspaceState.CenterMode.VIEW_2D]
 	views.visible = is_vp
 	viewport_bar.visible = is_vp
@@ -2226,6 +2230,8 @@ func apply_workspace_preset(preset_id: int) -> void:
 
 
 func _on_state_preset_changed(preset_id: int) -> void:
+	if merge_region_select_tool or merge_region_selecting:
+		cancel_merge_region_selection()
 	_applying_layout = true
 	for i in preset_select.item_count:
 		if int(preset_select.get_item_metadata(i)) == preset_id:
@@ -2235,6 +2241,8 @@ func _on_state_preset_changed(preset_id: int) -> void:
 
 
 func _on_state_tool_changed(tool_id: int) -> void:
+	if merge_region_select_tool or merge_region_selecting:
+		cancel_merge_region_selection()
 	_update_tool_badge()
 	var action_map := {
 		WorkspaceState.Tool.TERRAIN_BRUSH: "terrain_brush",
@@ -4330,6 +4338,10 @@ func open_merge_dialog() -> void:
 ## draws the conflict heatmap. An empty or refused plan retires both the overlay
 ## and any in-flight viewport selection.
 func _on_merge_plan_changed(merge_plan: Dictionary) -> void:
+	if merge_region_select_tool or merge_region_selecting:
+		# Recheck or any plan publication retires an in-flight viewport drag: the
+		# rectangle would otherwise resolve against a preview the user replaced.
+		cancel_merge_region_selection()
 	if top != null:
 		top.merge_plan = merge_plan if not merge_plan.is_empty() and bool(merge_plan.get("ok", false)) else {}
 		if top.merge_plan.is_empty():
@@ -5800,6 +5812,8 @@ func bzcc_rmb_paint_active(panel: Control) -> bool:
 
 
 func _start_brush_stroke(panel: Control, position: Vector2, button_index: int, background: bool) -> void:
+	if merge_region_select_tool or merge_region_selecting:
+		cancel_merge_region_selection()
 	if workspace_state.active_tool == WorkspaceState.Tool.SLOPE and slope_studio.is_preview_active():
 		# Keep Slope Studio preview active while inspecting viewport unless explicitly painting
 		return
