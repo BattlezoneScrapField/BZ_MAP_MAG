@@ -36,6 +36,35 @@ if (-not (Test-Path -LiteralPath $serviceReady -PathType Leaf)) {
 $common = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $validatorCache; ValidatorService = $serviceDir }
 $source = Join-Path $repo 'map_references/Brave Lil Toaster/braveliltoaster.bzn'
 $stock = & $launcher @common -Mission $source -ValidateOnly
+# A malformed service request must receive a published error response; the
+# request record is retired only after that response exists.
+$malformedId = [guid]::NewGuid().ToString('N')
+$malformedRequest = Join-Path $serviceDir ('req-' + $malformedId + '.json')
+$malformedResponse = Join-Path $serviceDir ('res-' + $malformedId + '.json')
+[IO.File]::WriteAllText($malformedRequest, '{"mission":', [Text.Encoding]::UTF8)
+$malformedDeadline = [DateTime]::UtcNow.AddSeconds(30)
+while (-not (Test-Path -LiteralPath $malformedResponse -PathType Leaf) -and [DateTime]::UtcNow -lt $malformedDeadline) { Start-Sleep -Milliseconds 50 }
+if (-not (Test-Path -LiteralPath $malformedResponse -PathType Leaf)) { throw 'The service did not answer a malformed request.' }
+$malformedRecord = Get-Content -LiteralPath $malformedResponse -Raw -Encoding UTF8 | ConvertFrom-Json
+if (-not ($malformedRecord.PSObject.Properties.Name -contains 'error')) { throw 'A malformed request did not produce an explicit error response.' }
+if (Test-Path -LiteralPath $malformedRequest) { throw 'A malformed request record survived its published error response.' }
+# A forced response-publication failure must keep the request record and must
+# not fabricate a response; the service must still answer a later request.
+$failId = [guid]::NewGuid().ToString('N')
+$failRequest = Join-Path $serviceDir ('req-' + $failId + '.json')
+$failResponse = Join-Path $serviceDir ('res-' + $failId + '.json')
+[IO.File]::WriteAllText($failRequest, (@{
+    mission = $source
+    options = @{ _test_fail_response_publish = $true }
+} | ConvertTo-Json -Depth 4 -Compress), [Text.Encoding]::UTF8)
+Start-Sleep -Milliseconds 900
+if (Test-Path -LiteralPath $failResponse -PathType Leaf) { throw 'A forced publication failure still produced a response file.' }
+if (-not (Test-Path -LiteralPath $failRequest -PathType Leaf)) { throw 'A failed response publication removed the only request record.' }
+Remove-Item -LiteralPath $failRequest -Force -ErrorAction SilentlyContinue
+$afterPublishFailure = & $launcher @common -Mission $source -ValidateOnly
+if ($afterPublishFailure.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
+    throw 'The service stopped answering after a forced response-publication failure.'
+}
 # Canonical route comparison: the service result for this subject must equal a
 # real single-process, uncached validation of the same subject.
 $directStock = & $launcher -Game $Game -Godot $Godot -VrvSource $VrvSource -Mission $source -ValidateOnly -NoValidatorCache
@@ -77,6 +106,22 @@ $cacheRecord.response.compatibility.validationStatus = 'UNVERIFIED'
 $afterCorruption = & $launcher @common -Mission $source -ValidateOnly
 if ($afterCorruption.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
     throw 'A tampered cached verdict was reused instead of revalidating the subject.'
+}
+# An empty files object is not proof of a validated subject.
+$emptyFilesRecord = Get-Content -LiteralPath $firstCacheEntry -Raw -Encoding UTF8 | ConvertFrom-Json
+$emptyFilesRecord.response.files = [pscustomobject]@{}
+[IO.File]::WriteAllText($firstCacheEntry, ($emptyFilesRecord | ConvertTo-Json -Depth 8 -Compress), [Text.Encoding]::UTF8)
+$afterEmptyFiles = & $launcher @common -Mission $source -ValidateOnly
+if ($afterEmptyFiles.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
+    throw 'An empty files object was reused as a cached validator success.'
+}
+# A files object without the mission's own identity is also a miss.
+$missingIdentityRecord = Get-Content -LiteralPath $firstCacheEntry -Raw -Encoding UTF8 | ConvertFrom-Json
+$missingIdentityRecord.response.files = [pscustomobject]@{ 'not-the-mission.bzn' = ('0' * 64) }
+[IO.File]::WriteAllText($firstCacheEntry, ($missingIdentityRecord | ConvertTo-Json -Depth 8 -Compress), [Text.Encoding]::UTF8)
+$afterMissingIdentity = & $launcher @common -Mission $source -ValidateOnly
+if ($afterMissingIdentity.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
+    throw 'A files object without the mission identity was reused as a cached validator success.'
 }
 $parent = [IO.Directory]::CreateDirectory((Join-Path $repo 'build')).FullName
 $root = [IO.Directory]::CreateDirectory((Join-Path $parent ('asset-test-' + [guid]::NewGuid().ToString('N')))).FullName

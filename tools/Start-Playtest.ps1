@@ -315,7 +315,13 @@ function Get-ValidatedPackage([string] $MissionPath) {
                     $responseValue = $cached.response
                     $routeValue = if ($null -ne $responseValue -and $responseValue.PSObject.Properties.Name -contains 'route') { [string]$responseValue.route } else { '' }
                     $filesValue = if ($null -ne $responseValue -and $responseValue.PSObject.Properties.Name -contains 'files') { $responseValue.files } else { $null }
-                    $filesValid = $null -ne $filesValue -and $filesValue -is [System.Management.Automation.PSCustomObject]
+                    $filesValid = $null -ne $filesValue -and $filesValue -is [System.Management.Automation.PSCustomObject] -and @($filesValue.PSObject.Properties).Count -gt 0
+                    $missionLeaf = Split-Path -Leaf $MissionPath
+                    $missionIdentity = ''
+                    if ($filesValid -and @($filesValue.PSObject.Properties.Name) -contains $missionLeaf) {
+                        $missionIdentity = [string]$filesValue.PSObject.Properties[$missionLeaf].Value
+                    }
+                    $filesValid = $filesValid -and $missionIdentity -match '^[0-9a-fA-F]{64}$'
                     $compatValue = if ($null -ne $responseValue -and $responseValue.PSObject.Properties.Name -contains 'compatibility') { $responseValue.compatibility } else { $null }
                     $statusValue = if ($null -ne $compatValue -and $compatValue.PSObject.Properties.Name -contains 'validationStatus') { [string]$compatValue.validationStatus } else { '' }
                     $validStatuses = 'READY','MISSING_ASSETS','MISSING_DLL','FORMAT_UNSUPPORTED','ENGINE_UNVERIFIED','MISSION_UNVERIFIED','UNKNOWN'
@@ -353,10 +359,28 @@ function Get-ValidatedPackage([string] $MissionPath) {
                 Start-Sleep -Milliseconds 25
             }
             if (-not (Test-Path -LiteralPath $responsePath -PathType Leaf)) {
-                Remove-Item -LiteralPath $requestPath -Force -ErrorAction SilentlyContinue
-                throw "Playtest validator service timed out after $ValidatorTimeoutMs ms."
+                # Keep the request record: a restarted service can still answer it,
+                # and the retained file is the explicit failure evidence. The next
+                # call uses a fresh id, so a late response cannot be mistaken for it.
+                throw "Playtest validator service timed out after $ValidatorTimeoutMs ms; request kept at $requestPath."
             }
             $parsed = Get-Content -LiteralPath $responsePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $serviceSchemaValid = $null -ne $parsed -and $parsed -is [System.Management.Automation.PSCustomObject] `
+                -and ($parsed.PSObject.Properties.Name -contains 'route') `
+                -and [string]$parsed.route -in 'native','convert' `
+                -and ($parsed.PSObject.Properties.Name -contains 'files') `
+                -and $parsed.files -is [System.Management.Automation.PSCustomObject] `
+                -and @($parsed.files.PSObject.Properties).Count -gt 0 `
+                -and ($parsed.PSObject.Properties.Name -contains 'compatibility') `
+                -and $parsed.compatibility.PSObject.Properties.Name -contains 'schema' `
+                -and [string]$parsed.compatibility.schema -eq 'bzmag.compatibility-result/1'
+            if (-not $serviceSchemaValid) {
+                $schemaKeys = if ($null -ne $parsed) { @($parsed.PSObject.Properties.Name) -join ',' } else { '<null>' }
+                $schemaRoute = if ($null -ne $parsed) { [string]$parsed.route } else { '' }
+                $schemaFiles = if ($null -ne $parsed -and $null -ne $parsed.files) { @($parsed.files.PSObject.Properties).Count } else { -1 }
+                $schemaError = if ($null -ne $parsed -and ($parsed.PSObject.Properties.Name -contains 'error')) { [string]$parsed.error } else { '' }
+                throw ("Unexpected validator service response schema; keys=[{0}] route=[{1}] files={2} error=[{3}] (request {4})." -f $schemaKeys, $schemaRoute, $schemaFiles, $schemaError, $requestPath)
+            }
             Remove-Item -LiteralPath $requestPath,$responsePath -Force -ErrorAction SilentlyContinue
             Write-BzmagValidatorCacheEntry $cacheFile $subjectKey $parsed
             Write-BzmagValidationTiming 'service' $MissionPath $validationWatch.ElapsedMilliseconds ('service ' + $responsePath)

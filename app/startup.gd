@@ -97,11 +97,18 @@ func _run_validation_service(args: PackedStringArray) -> void:
 	# still reads the mission bytes directly, and a production call always opens
 	# its own uncached session.
 	var registries := {}
+	var publish_attempts := {}
 	AssetIndex.clear_cache()
 	AssetIndex.begin_stamp_session()
 	while not FileAccess.file_exists(stop_path):
 		for name in DirAccess.get_files_at(dir):
 			if not name.begins_with("req-") or not name.ends_with(".json"):
+				continue
+			var attempt := int(publish_attempts.get(name, 0))
+			if attempt >= 5:
+				# A response that cannot be published keeps its request record. Do
+				# not spin forever on the same defective request; the client timeout
+				# and the retained request are the explicit failure signal.
 				continue
 			var request := dir.path_join(name)
 			var id := name.substr(4, name.length() - 9)
@@ -131,20 +138,38 @@ func _run_validation_service(args: PackedStringArray) -> void:
 					result = outcome
 				else:
 					result = {"error": "Validator produced no result for this subject."}
-			_write_json_atomic(dir.path_join("res-%s.json" % id), result)
-			DirAccess.remove_absolute(request)
+			var simulate_failure := false
+			if parsed is Dictionary and parsed.get("options") is Dictionary:
+				var parsed_options: Dictionary = parsed.get("options")
+				simulate_failure = bool(parsed_options.get("_test_fail_response_publish", false))
+			var published := false
+			if simulate_failure:
+				printerr("SERVICE_TEST_PUBLISH_FAILURE request=%s" % name)
+			else:
+				published = _write_json_atomic(dir.path_join("res-%s.json" % id), result)
+			if published:
+				publish_attempts.erase(name)
+				DirAccess.remove_absolute(request)
+			else:
+				publish_attempts[name] = attempt + 1
+				printerr("SERVICE_PUBLISH_FAILED request=%s attempt=%d; keeping the request record" % [name, attempt + 1])
 		OS.delay_msec(20)
 	get_tree().quit()
 
 
-func _write_json_atomic(path: String, value: Variant) -> void:
+func _write_json_atomic(path: String, value: Variant) -> bool:
 	var stage := path + ".tmp"
 	var file := FileAccess.open(stage, FileAccess.WRITE)
 	if file == null:
-		return
+		printerr("SERVICE_PUBLISH_OPEN_FAILED path=%s" % stage)
+		return false
 	file.store_string(JSON.stringify(value))
 	file.close()
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)
-	DirAccess.rename_absolute(stage, path)
+	var rename_error := DirAccess.rename_absolute(stage, path)
+	if rename_error != OK:
+		printerr("SERVICE_PUBLISH_RENAME_FAILED path=%s error=%d" % [path, rename_error])
+		return false
+	return FileAccess.file_exists(path)
 
