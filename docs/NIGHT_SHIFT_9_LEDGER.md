@@ -138,3 +138,126 @@ T-95 root PCK; the clean rebuild resolved it.
   coverage edits remain operator opt-in.
 - The historical T-94/T-90 operator blockers and the accepted-history semantics
   are unchanged.
+
+## Wave 2 final report — T-96/T-97/T-99/T-100 delivered, T-98 open
+
+### Actual editor-facing capabilities
+
+- Material conflicts have connected native-block regions in the production merge
+  dialog, spatial rectangle selection in all three modes (connected regions,
+  native blocks, exact samples), a separate material heatmap channel with
+  local/external block deltas, material selection outlines, and an
+  all-categories filter that combines height, colour and material without
+  conflating them.
+- Recovery and project publication locks refuse to steal or release another
+  live ownership generation; a dead owner is reclaimed exactly once.
+- `mograss02` (I76Building prop) is creatable from scratch on 1196, editable,
+  duplicable, deletable, undo/redo, save/reopen and native export/reimport with
+  byte-identical 279-byte records and a per-class layout gate.
+
+### Ticket dispositions
+
+- **T-96 DONE** — wave-1 certified increment (artifact `ce9aafa`).
+- **T-97 DONE** — P1 lock serialization and fail-closed containment; 15-PASS
+  three-process race, 142-PASS conflict-recovery, three chained green
+  Test-Terrain stages.
+- **T-99 DONE** — additional native serializer; compatibility truth and object
+  authoring green; engine load and runtime `NOT_RUN`.
+- **T-100 DONE** — material regions/selection/heatmap; semantic-merge 412 PASS,
+  merge-ui 226 PASS, canonical FAST green.
+- **T-98 OPEN** — native object/path three-way merge was not started.
+
+### T-98 identity baseline for the next session (design memory, not coverage)
+
+- Object identity is the native pointer id (`kind=8` tag) plus the record span
+  from `BznObjects.read`; labels are not unique and array indices are not
+  identity.
+- Path identity is the path-table id; point arrays carry no per-point identity,
+  so a whole path sequence is the semantic unit until evidence establishes
+  otherwise.
+- Duplicate or missing ids must refuse; unknown tail bytes, record boundaries
+  and kind=8 reference counts must be preserved; unsupported classes refuse.
+- The merge must integrate with the existing dialog/category/decision/commit
+  machinery, not add a parallel stack.
+
+### Native object/path merge scope
+
+None shipped this wave. No object/path merge code exists or is claimed.
+
+### Additional native serializer evidence
+
+Ten `mograss02` records in Brave (279 bytes each) rebuild byte-for-byte; the
+class is refused on 1192 by the version gate; the full place/edit/duplicate/
+delete/undo/redo/save/reopen/export/reimport slice passes in
+`compatibility_truth.gd`. No BZCC run, so engine load and gameplay behaviour
+stay `NOT_RUN`.
+
+### Material dependency semantics (handoff §9)
+
+NOT INVESTIGATED this wave. The cross-channel texture-ID/coverage dependency
+policy (E1-E3) is open: the independent-field merge is unchanged, and composed
+preview plus dependency conflicts are not implemented.
+
+### Material heatmap and spatial selection scope
+
+Implemented as described above; the heatmap is editor-only, uses incremental
+block deltas, and never touches native bytes. Rendered-pixel/theme/DPI
+witnesses were not made; only headless cell-state assertions exist.
+
+### Actual rendering witnesses
+
+None. No GPU stage, desktop screenshot or Battlezone process was used.
+
+### Recovery ownership guarantees
+
+Live ownership is the open owner-file handle (Windows delete denial), so a
+recycled PID with no handle is stale and a live owner cannot lose its lock
+between the check and the reclamation. Release is generation-bound. Takeover is
+serialized by the delete probe; three independent OS processes produced exactly
+one acquire and two refusals. Limits: the guarantee rests on Windows
+delete-sharing semantics; release's final unlink is path-based after the
+generation check; 8.3 aliases are not canonicalized.
+
+### Peak memory
+
+Not measured this wave.
+
+### Comparable performance
+
+- `semantic-merge` FAST stage: 235.1 s on the clean final tree (214 s on a
+  fresh scratch tree); its cap was widened 180 s -> 300 s for the expanded
+  material coverage. This is a capacity adjustment, not an optimization.
+- `merge-ui`: 203.4 s of its 240 s cap (15% headroom). Trimming per-case
+  fixture copies remains an open optimization obligation.
+
+### Exact verified current distribution
+
+Head `31a83b5`, clean tree, canonical FAST `PASS_PARTIAL`: 16 PASS, 0 FAIL,
+0 TIMEOUT, 0 BLOCKED, 16 level skips; master log SHA-256
+`7F2A3BA47059A39DF8A210D513CCA5192966C302CF1767788F881303CC009188`.
+No clean RELEASE or distribution was built this wave, so no new artifact
+certificate exists; the last certified artifact remains
+`ce9aafa-cc8c0008ae5e-clean-be5e3c2921af`.
+
+### Synthetic release readiness
+
+FAST is green on the clean head; a canonical synthetic RELEASE on a clean
+build of this head has NOT been run. The `ce9aafa` certificate must not be
+transferred to this tree.
+
+### Separate native-runtime status
+
+No Battlezone process was launched. All runtime and visual claims remain
+operator opt-in.
+
+### Honest remaining full-source obligations
+
+- T-98 native object/path merge — the sole remaining ticket.
+- Handoff §9 cross-channel material dependency policy (E1-E3).
+- Rendered-pixel witnesses for heatmap and selection.
+- Recovery: shared baseline dedup, bounded retention, ownership-aware orphan
+  cleanup, portable bundles, unified classifier/loader/writer/reload guard,
+  competing drafts.
+- Validator cache completeness; integrated Merge Dock; remaining per-class
+  matrix completion (A5.1 partial); memory measurement; merge-ui fixture trim;
+  clean RELEASE.
