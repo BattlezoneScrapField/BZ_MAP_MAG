@@ -4067,3 +4067,39 @@ Subject: working tree over `git HEAD e5b5ece`, clean at start of the increment.
   viewport rectangle selection yet; the Top View suppresses the heatmap while
   the material category is active. No Battlezone process was launched, so
   in-game coverage appearance remains an operator opt-in witness.
+
+### T-96 increment 2 — heatmap cost, recovery containment and lock ownership (2026-12-05)
+
+Subject: focused runs over the working tree that became `02fe48a` (material
+guard) and `1798a1c` (containment); the canonical FAST ran on `06676a5`.
+
+- **Heatmap palette cache.** `TopView` derives block colours and sorted
+  membership once per plan/category change; a decision delta recomputes only
+  the named blocks. `merge_ui.gd` proves **10,000** individual decisions cause
+  zero palette rebuilds and exactly one cached block update each; a 64-block
+  dense palette rebuild measures **290 µs**. Log SHA-256
+  `2842DB2A2BFC0542858D4D608944BDC2FAFE618E692D003C49C34F6853B6DC5A`
+  (`V:/_TEMP_/bzmag-mu-t96h/run.log`).
+- **Material hardening.** The material codec refuses an unsupported layer id
+  before it can alias the colour map, and the point-flag/drawn lanes are
+  readable as their native bytes. `semantic_merge.gd` **400 PASS /
+  FAILURES: 0**, log SHA-256
+  `2EBA233EE7139D50D7216A9FAE3690A838F269A1054FC896244FC9B7522E33D6`.
+- **Recovery containment.** `Snapshots.remove_tree(path, root)` refuses paths
+  outside the owning root, removes a reparse point as the link entry only and
+  refuses device-resolving, traversal and trailing-space/dot names. A
+  substituted junction at the lock path refuses acquisition instead of reading
+  or deleting through it; acquisition now succeeds only after the owner PID is
+  written and read back. `conflict_recovery.gd` **123 PASS / FAILURES: 0** with
+  real `mklink /J` junction, substituted-lock and outside-root fixtures, log
+  SHA-256 `A706DFB2F3541841AD7144585FDFD445F32CB14338D342641A4F54E9BA3074E9`
+  (`V:/_TEMP_/bzmag-cr-t96c/run.log`).
+- **Canonical FAST.** `tools/Test-Acceptance.ps1 -Level FAST -StageTimeoutMs
+  480000` on source revision `06676a5`: `VERDICT=PASS_PARTIAL EXIT=0 PASS=16
+  FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, `gitDirty=false`, master log SHA-256
+  `48ED26838E9D3F0219D2BD048472E73B55F1465F166B0E4DF8C8A92D38DD1AC3`.
+- **Honest limits.** The stale-lock reclaimer race between two independent
+  processes is still not serialized by an OS-backed lock (C1.2 deferred). The
+  trailing-dot fixture could not be created by the host filesystem and is
+  SKIPPED; the name guard itself is unit-witnessed. No rendered-pixel heatmap
+  witness and no Battlezone process.

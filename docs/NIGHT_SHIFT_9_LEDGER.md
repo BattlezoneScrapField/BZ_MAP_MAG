@@ -42,6 +42,22 @@ not proof for this tree.
 | D1.1 | Invalid, empty and off-map rectangles clear the published overlay selection | VERIFIED | `select_regions_in_rect()` routes every no-selection outcome through one publication path. `merge_ui.gd` (log SHA-256 `2DC625…`) proves a published rectangle becomes zero active keys and an empty Top View selection for an empty and a fully off-map rectangle, while an earlier conflict decision survives. |
 | D1.2 | Rendered pixel evidence for the outline | NOT RUN | The witness is the production dialog plus Top View state publication in the headless editor, not a desktop screenshot. |
 
+## Wave C2 — physical containment and positive lock ownership
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| C2.1 | Recursive recovery cleanup must stay inside the owning root | VERIFIED | `Snapshots.remove_tree(path, root)` checks canonical membership at every recursion, so a path outside the root is refused. `conflict_recovery.gd` (log SHA-256 `A706DF…`) proves an outside tree and its sentinel survive, and an owned tree plus its junction entry are removed. |
+| C2.2 | Reparse points are never traversed or deleted through | VERIFIED | `Snapshots.is_link_path()` opens the parent handle and queries the entry, and `remove_tree` removes only the link entry itself. The fixture creates a real `mklink /J` junction: the target survives, and a substituted junction at the exact lock path refuses acquisition while its target is untouched. |
+| C2.3 | Reserved Windows names, traversal, trailing spaces/dots refuse cleanup | PARTIAL | `_safe_tree_entry()` refuses CON/PRN/AUX/NUL/COM1-9/LPT1-9 (including extension forms), separators, `.`/`..`, trailing spaces and trailing dots; all are unit-witnessed. Creating a real trailing-dot entry through the normal filesystem was refused by the host, so that specific fixture is SKIPPED and no claim of a physical trailing-dot deletion test is made. |
+| C1.1 | Positive owner identity before acquisition success | VERIFIED | `_acquire_target_lock()` fails and removes its lock directory when the owner file cannot be written, and re-reads the PID before returning success. `conflict_recovery.gd` 123 PASS covers ordinary publication through the verified path. |
+| C1.2 | Two concurrent stale-lock reclaimers must not delete a live replacement | DEFERRED | The current protocol still removes a dead owner's canonical lock directory and retries creation; two reclaimers observing the same dead owner can still race. No OS-backed exclusive lock or generation-bound election was implemented in this increment, and no multi-process reclaimer witness is claimed. |
+
+## Wave B3 — heatmap rendering cost
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| B3.1 | Derive heatmap block state once, not per draw/decision | VERIFIED | `TopView` caches the derived block colours and sorted membership per plan/category change; a decision delta updates only the named blocks. `merge_ui.gd` proves 10,000 individual decisions trigger zero palette rebuilds and exactly one cached block update each; a 64-block dense palette rebuild measures 290 µs. A rendered-pixel witness remains unclaimed. |
+
 ## Changed production files
 
 - `app/formats/terrain_v5.gd` — coverage edits, uniform encode, material maps, tile/drawn accessors.
@@ -53,17 +69,23 @@ not proof for this tree.
 - `app/tools/brush_panel.gd` — Blend surface, lane/coverage sliders.
 - `app/editor.gd` — Blend brush command.
 - `app/formats/recovery_state.gd` — `weightEdits` in the canonical state record.
-- `app/tests/semantic_merge.gd`, `app/tests/merge_ui.gd`, `app/tests/terrain_workflow.gd` — witnesses.
+- `app/bridge/snapshots.gd` — root-bounded tree removal, reparse-point refusal, verified lock ownership.
+- `app/tests/semantic_merge.gd`, `app/tests/merge_ui.gd`, `app/tests/terrain_workflow.gd`, `app/tests/conflict_recovery.gd` — witnesses.
 
 ## Independent witnesses
 
-- `res://tests/semantic_merge.gd`: **398 PASS / FAILURES: 0**, log SHA-256
-  `CC3D7C5CB6F230FBCFFE7CD438E36FF2A806802CEECA35086E4E3CA46F18C342`.
-- `res://tests/merge_ui.gd`: **205 PASS / FAILURES: 0**, log SHA-256
-  `2DC6252965F358124EB80028C4793E92F006E98FA28FB79399076AFF337E3941`.
+- `res://tests/semantic_merge.gd`: **400 PASS / FAILURES: 0**, log SHA-256
+  `2EBA233EE7139D50D7216A9FAE3690A838F269A1054FC896244FC9B7522E33D6`.
+- `res://tests/merge_ui.gd`: **217 PASS / FAILURES: 0**, log SHA-256
+  `2842DB2A2BFC0542858D4D608944BDC2FAFE618E692D003C49C34F6853B6DC5A`.
+- `res://tests/conflict_recovery.gd`: **123 PASS / FAILURES: 0**, log SHA-256
+  `A706DFB2F3541841AD7144585FDFD445F32CB14338D342641A4F54E9BA3074E9`.
 - `tools/Test-Terrain.ps1`: exit 0, three chained `FAILURES: 0` verdicts;
   log SHA-256
   `AE28B3658B570FDA0FF1F671F13D736A03CAA2A85BF62A2E84880F72278529DE`.
+- Canonical FAST on source revision `06676a5`: `VERDICT=PASS_PARTIAL EXIT=0
+  PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0`, master log SHA-256
+  `48ED26838E9D3F0219D2BD048472E73B55F1465F166B0E4DF8C8A92D38DD1AC3`.
 
 ## Honest limits
 
