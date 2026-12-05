@@ -926,3 +926,13 @@ supersede the A7/A8/A9 rows in the previous section where they overlap.
 | RELEASE-final | Synthetic RELEASE for the exact final product bytes | VERIFIED | Clean HEAD `d792b3b`, artifact `d792b3b-aca69e48f163-clean-0c3f2d5144c8` (sourceDigest `aca69e48…`, artifactDigest `0c3f2d51…`). Run `bzmag-accept-af13e3d1372b46818795b32dcb5d7bb9`: `READY_FOR_RELEASE`, exit 0, 30 PASS, 0 FAIL, 0 TIMEOUT, 0 BLOCKED, two reason-coded GAME skips; master log SHA-256 `184D5233…`; artifact `verified=true`, `gitDirty=false`. |
 | SRC-043 | Every appended clause has a terminal disposition or an honest external blocker | PARTIAL (102 VERIFIED / 24 BLOCKED) | Coverage `SRC-043` records 102 VERIFIED and 24 BLOCKED; no UNKNOWN. Blocked: 2048² dense selection, lost-release/layout/paint, cache authority separation, service termination/late/stale/stop/schema injection, destination attribute window, concurrent recovery writers/retention, contradictory cache diagnostics, inherited-ODF/PAK cache identity. |
 | Native | Real BZCC runtime | NOT_REQUESTED / BLOCKED | No game process; the two GAME stages are reason-coded opt-in skips. |
+
+## T-94/T-95 continuation — service lifecycle matrix and cache authority separation (2026-12-05)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| B1-authority | A fixed-installation service result must not acquire production cache authority | VERIFIED | The service route neither reads nor writes the production cache; a focused assertion requires zero service-written entries, and cache hit/tamper cases now use the canonical single-process route. |
+| B3-matrix | Timeout, late response, termination, stop, stale directory and schema injection | VERIFIED (bounded) | Slow-service timeout keeps the request; the late response is published but a new id is unaffected; termination leaves the request and no partial response; stop-during-request yields a parseable response or the retained request; stale directory times out; `{"bogus":true}` is refused by the schema gate. `Test-PlaytestAssets.ps1` PASS (log `f9af7f17…`). |
+| A7-lifecycle2 | Lost release, layout switch and brush start must cancel the merge rectangle | VERIFIED | `merge_ui.gd` drives the `_process` lost-release fallback, a workspace preset switch and a brush start through production paths; 186 PASS / `FAILURES: 0` (log `f39ea5da…`). |
+| Residual | Recovery concurrency/retention, 2048² dense selection, attribute window, contradictory diagnostics, ODF/PAK cache identity | BLOCKED | No new witness; these remain the named SRC-043 blockers. |
+| Release | Current artifact for the changed bytes | STALE | The `d792b3b` artifact predates this pass; rebuild and rerun required. |

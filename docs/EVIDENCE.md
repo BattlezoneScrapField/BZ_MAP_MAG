@@ -3883,3 +3883,37 @@ Subject: clean HEAD `d792b3b`. This supersedes `3ef1929` for the current bytes.
   service publication/cache-identity fixes. No Battlezone session was run;
   rendered heatmap pixels and OS-level desktop input remain unasserted, and the
   merge surface is still a dialog.
+
+### T-94/T-95 continuation — service lifecycle matrix and cache authority separation (2026-12-05)
+
+Subject: working tree after `b49926f`, changed by this pass. Job B B1/B3 and
+Job B cache trust.
+
+- **Cache authority separation.** The isolated service no longer reads or writes
+  the production validator cache; its fixed-installation results stay inside
+  the harness. The focused test asserts a service call wrote zero cache entries,
+  then seeds the cache through the canonical single-process route for the
+  existing hit/tamper matrix.
+- **Lifecycle matrix.** New deterministic witnesses cover: a slow service and a
+  client timeout that keeps the request record; the late response published
+  afterwards and a new request with a new id unaffected by it; service
+  termination during validation leaving the request and no partial response; a
+  stop request during an active validation that either publishes a parseable
+  response or keeps the request; a stale service directory timing out instead
+  of returning a result; and a fake service publishing `{"bogus":true}` being
+  refused by the client schema gate without caching.
+- **Selection lifecycle.** `merge_ui.gd` now also proves a lost mouse release
+  (the `_process` fallback), a workspace layout-preset switch and a brush start
+  cancel a live merge rectangle through the production paths.
+- **Witnesses.** `app/tests/merge_ui.gd` 186 PASS / `FAILURES: 0`, log SHA-256
+  `f39ea5dab7c5bd66f88a30914c9f85b90de44973ad545d56f8d0169df101a683`
+  (`V:/_TEMP_/bzmag-merge-life3-039e3e7c2dae/godot.log`).
+  `tools/Test-PlaytestAssets.ps1` PASS, log SHA-256
+  `f9af7f17770c316e2615e7cd3edfe696240baf9bd82a7bba6f5c6a37be60296f`
+  (`V:/_TEMP_/bzmag-assets-service-0bba82d1cd/assets-life2.log`).
+- **Honest limits.** Service stop during a request is witnessed only as
+  "parseable response or retained request"; target-scoped recovery ownership,
+  concurrent recovery writers, shared recovery retention, 2048² dense selection,
+  the destination attribute window, contradictory cache diagnostics and
+  inherited-ODF/PAK cache identity remain BLOCKED. The production change
+  invalidates the `d792b3b` artifact; rebuild and rerun required.
