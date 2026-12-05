@@ -3603,3 +3603,83 @@ No RELEASE claim.
   material/object/path/environment merge remains unimplemented. Selection is
   one rectangle at a time and region count is bounded by the map's native
   blocks.
+
+### T-94 continuation — indexed selection, explicit scope actions and resolution heatmap (2026-12-05)
+
+Subject: working tree on HEAD `cb4b319`, changed by this pass (Job A:
+selection complexity, spatial scope, lifecycle, heatmap maturity). No RELEASE
+claim.
+
+- **Selection cache.** The dialog no longer rebuilds a selected-key Array in
+  `_selection_keys()` on every control refresh. Selection membership is
+  materialized once per selection, category filter or plan change
+  (`_rebuild_selection_membership`), kept in `selection_keys` plus an O(1)
+  `selection_key_set`, and `selection_decided` moves incrementally inside
+  `_mark_decided`. Resolving N selected conflicts now costs one pass over N keys
+  per action, and individual decisions cost O(1) beyond their normal bookkeeping.
+  Deterministic counters (`selection_rebuilds`, `selection_key_scans`) expose any
+  future regression: the bounded oracle completes 10,000 individual decisions
+  with an active 10,000-conflict selection while both counters stay unchanged,
+  and 500 forced `_update_controls()` calls rebuild/rescan nothing.
+- **Explicit selection actions.** "Resolve Remaining Local/External in
+  Selection" preserve earlier manual choices; "Replace Selected with Local/
+  External" overwrite deliberately; "Reset Selected Decisions" clears only the
+  selected decisions; "Deselect" clears only the scope. Conflicts outside the
+  selection are never touched, and the label reports selected regions/blocks,
+  affected conflicts in the active category, decided and undecided counts
+  separately.
+- **Spatial modes and category contract.** `select_regions_in_rect(rect,
+  category, mode)` now implements three modes: connected regions (whole region
+  touched by the rectangle), native blocks (only conflicts inside the
+  intersected 16x16 blocks) and exact samples (only conflicts inside the
+  rectangle). `category` (both/height/colour) is captured with the selection and
+  later category changes only narrow the active scope; decisions in the other
+  category survive. Empty and fully off-map rectangles clear the selection
+  instead of clamping to an edge. A block-mode case selects 640 of 10,000
+  conflicts where region mode selects all 10,000; exact-sample mode selects 320
+  for a smaller rectangle.
+- **Gesture lifecycle.** Escape cancels merge-region selection; the drag is bound
+  to the Top View that received the press, so 3D-viewport motion cannot change
+  the rectangle; a release outside the owning viewport, focus loss or a lost
+  mouse release cancels instead of committing a stale anchor; plan closure,
+  document switch and dialog close retire the mode, anchors and rectangle.
+- **Resolution heatmap.** The dialog publishes per-native-block conflict totals
+  once per plan and local/external counts as compact deltas (one delta flush per
+  user action). The Top View draws unresolved height warm, unresolved colour
+  cool, mixed blocks blended, fully local-resolved blocks green and external-
+  resolved blocks dark teal; partially resolved blocks keep the unresolved hue at
+  lower opacity. Selected regions/blocks get an outline; a sample-mode selection
+  draws its rectangle. Visibility, opacity and the active category are published
+  controls and reach the Top View. Row-run coalescing is retained. Nothing is
+  written to TER, colour layers, masks or export content.
+- **Witnesses.** `app/tests/merge_ui.gd` drives the real editor and dialog and
+  ends 177 PASS / `FAILURES: 0`, log SHA-256
+  `af74d925b5a19023627390a23a078b332a29c9e57b51e1cba8e64adf6790fb58`
+  (`V:/_TEMP_/bzmag-merge-heat-d7e8e9750be4/godot.log`). It covers the cache
+  counters, remaining-vs-replace semantics, reset-vs-deselect, region/block/
+  sample scope, category capture and re-filtering, off-map rectangles, Escape
+  and cross-viewport cancellation, heatmap totals/deltas/side moves/selection
+  settings and overlay retirement, plus the existing apply/cancel/identity-only/
+  recovery paths. The bounded 10,000-decision loop measured 4,797 ms against the
+  20,000 ms cap.
+- **Scaling.** `app/tests/merge_scaling.gd` on real 1024² Brave packages with
+  100 / 1,000 / 10,000 / 100,000 height conflicts plus 10 % colour conflicts:
+  75 PASS / `FAILURES: 0`, log SHA-256
+  `4ad2e1d06f6be78652bdf631d4327cb0c1769f0113d1b2fee3586b30e0e4f192`
+  (`V:/_TEMP_/bzmag-merge-scale-c763d23795e7/godot.log`). Whole-map region
+  selection covers every conflict at every scale; individual decisions with that
+  selection active never rebuild or rescan it; one selection action decides the
+  whole set. Measured single runs (preview / one selection action / individual /
+  reset / bulk / commit ms): 885/1/6/1/0/1,530 at 110 conflicts;
+  988/8/85/9/7/1,188 at 1,100; 1,164/96/907/108/90/1,312 at 11,000;
+  1,805/781/5,906/725/799/1,621 at 110,000. The near-linear per-item assertion
+  passed.
+- **Honest limits.** The heatmap draw calls are exercised through the model, not
+  asserted as rendered pixels: this oracle is headless. No OS-level mouse, DPI,
+  multi-monitor or 2048² dense-selection measurement is claimed. The merge
+  surface is still a non-modal dialog, not an integrated dock, and no
+  material/object/path/environment merge is added. The 100,000-conflict
+  individual timing is higher than the historical height-only 1.3 s observation
+  on this host (5.9 s for 110,000 mixed decisions); the deterministic counters
+  and the per-item bound, not an absolute wall-clock target, are the regression
+  proof. No FAST or RELEASE claim is made for this tree yet.

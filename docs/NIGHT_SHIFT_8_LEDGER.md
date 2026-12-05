@@ -858,3 +858,16 @@ supersede the earlier A7/A9 DEFERRED and A8 PARTIAL rows.
 | A9 | Integrated Merge Workspace | PARTIAL | The dialog was already non-modal; it now coordinates a live viewport overlay and region scoping. It is still a dialog, not an integrated dock; no unit/material/object/path/environment merge is claimed. |
 | A7-limit | Real desktop mouse/DPI witness | NOT RUN | The input path is exercised with synthetic events headlessly; no OS-level input, DPI or multi-monitor claim is made. |
 | Release | Clean artifact and canonical synthetic RELEASE | NOT RUN | Production bytes changed; no release claim. |
+
+## T-94 continuation — indexed selection, explicit scope actions and resolution heatmap (2026-12-05)
+
+Subject: working tree on HEAD `cb4b319`, changed by this pass. Job A. These rows
+supersede the A7/A8/A9 rows in the previous section where they overlap.
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| A1/A2 | A selected region must not reintroduce quadratic work through control refreshes | VERIFIED | Membership is cached per selection/filter/plan change; `selection_decided` is incremental; individual decisions never rebuild. 10,000 individual decisions with a 10,000-conflict selection keep `selection_rebuilds` and `selection_key_scans` constant; 500 forced control refreshes change neither. `merge_ui.gd` 177 PASS / `FAILURES: 0` (log SHA-256 `af74d925…`). |
+| A3 | Deterministic scaling with selected and unselected paths, mixed categories, repeated resets and filters | VERIFIED (1024²) | `merge_scaling.gd` 100/1,000/10,000/100,000 height plus 10 % colour conflicts: whole-map region selection, block-mode strict subset, exact-sample subset, remaining/reset/replace and one selection action all pass; individual decisions with the selection active never rescan. 75 PASS / `FAILURES: 0` (log SHA-256 `4ad2e1d0…`). Densities at 2048² are not measured. |
+| A4 | Region selection must be distinguishable from block and exact sample selection | VERIFIED | `select_regions_in_rect(rect, category, mode)` supports connected regions, intersected native blocks and exact samples. Region mode selects all 10,000 conflicts for a small rectangle touching the big region; block mode selects 640; exact-sample mode 320. Empty and fully off-map rectangles clear instead of clamping. |
+| A5 | Selection actions must never silently overwrite earlier decisions | VERIFIED | Separate Remaining Local/External (preserve), Replace Selected Local/External (explicit overwrite), Reset Selected Decisions and Deselect; verified on mixed height/colour selections, including decision preservation outside the scope. |
+| A6 | The declared category argument must have real semantics | VERIFIED | Category is captured at selection time (both/height/colour); later filter changes narrow the active count without losing membership or decisions in the other category; labels separate region/block cou
