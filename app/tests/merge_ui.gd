@@ -766,6 +766,21 @@ func run() -> void:
 	check(decisions_ms < 20000, "bounded-scale: %d decisions stay bounded (%d ms)" % [count9, decisions_ms])
 	dialog._reset_all_decisions()
 	check(dialog.decisions.is_empty() and dialog.get_ok_button().disabled, "bounded-scale: reset retires the bounded decisions")
+	editor._on_merge_region_select_requested()
+	editor.merge_region_selecting = true
+	editor._process(0.0)
+	check(not editor.merge_region_select_tool and not editor.merge_region_selecting,
+		"selection: a lost mouse release cancels the merge tool")
+	editor._on_merge_region_select_requested()
+	var previous_preset: int = editor.workspace_state.active_preset
+	editor.workspace_state.apply_preset(WorkspaceState.LayoutPreset.SCULPTING)
+	check(not editor.merge_region_select_tool, "selection: a workspace layout switch cancels the merge tool")
+	editor.workspace_state.apply_preset(previous_preset)
+	await _settle(2)
+	editor._on_merge_region_select_requested()
+	editor._start_brush_stroke(editor.top, Vector2(-50, -50), MOUSE_BUTTON_LEFT, false)
+	check(not editor.merge_region_select_tool, "selection: a brush start cancels the merge tool")
+	await _settle(1)
 	dialog.canceled.emit()
 	dialog.hide()
 	await _settle(1)

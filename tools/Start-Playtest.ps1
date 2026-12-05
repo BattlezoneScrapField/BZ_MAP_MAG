@@ -294,7 +294,10 @@ function Get-ValidatedPackage([string] $MissionPath) {
             "noscript=$([bool]$WithoutMissionScript)"
         )
         $cacheFile = ''
-        if ($ValidatorCache -and -not $NoValidatorCache) {
+        # The isolated service is a fixed-installation harness: its responses
+        # never read or write the production validator cache, so a result made
+        # under weaker freshness assumptions cannot acquire cache authority.
+        if ($ValidatorCache -and -not $NoValidatorCache -and -not $ValidatorService) {
             $keyWatch = [Diagnostics.Stopwatch]::StartNew()
             $subjectKey = Get-BzmagValidatorSubjectKey $MissionPath $validator $validatorIdentity $appDigestForCache $importDigestForCache $subjectArgs
             $keyWatch.Stop()
@@ -382,7 +385,6 @@ function Get-ValidatedPackage([string] $MissionPath) {
                 throw ("Unexpected validator service response schema; keys=[{0}] route=[{1}] files={2} error=[{3}] (request {4})." -f $schemaKeys, $schemaRoute, $schemaFiles, $schemaError, $requestPath)
             }
             Remove-Item -LiteralPath $requestPath,$responsePath -Force -ErrorAction SilentlyContinue
-            Write-BzmagValidatorCacheEntry $cacheFile $subjectKey $parsed
             Write-BzmagValidationTiming 'service' $MissionPath $validationWatch.ElapsedMilliseconds ('service ' + $responsePath)
             return $parsed
         }

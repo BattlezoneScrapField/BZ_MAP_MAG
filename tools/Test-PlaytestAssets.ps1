@@ -65,6 +65,121 @@ $afterPublishFailure = & $launcher @common -Mission $source -ValidateOnly
 if ($afterPublishFailure.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
     throw 'The service stopped answering after a forced response-publication failure.'
 }
+# Service lifecycle witnesses. A slow service must make the client time out,
+# keep the request record and later publish a response that a new request with a
+# new id cannot consume.
+$lifeCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource }
+$slowDir = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-slow-service-' + [guid]::NewGuid().ToString('N'))
+$null = [IO.Directory]::CreateDirectory($slowDir)
+$env:BZMAG_SERVICE_TEST_HOLD_MS = '3500'
+$slowArgs = "--headless $serviceProject --log-file `"$(Join-Path $slowDir 'service.log')`" -- --validate-playtest-service `"$slowDir`""
+$slowProcess = Microsoft.PowerShell.Management\Start-Process -FilePath $Godot -ArgumentList $slowArgs -WorkingDirectory $repo -WindowStyle Hidden -PassThru
+Remove-Item Env:BZMAG_SERVICE_TEST_HOLD_MS -ErrorAction SilentlyContinue
+$slowReady = Join-Path $slowDir 'ready'
+$slowDeadline = [DateTime]::UtcNow.AddSeconds(90)
+while (-not (Test-Path -LiteralPath $slowReady -PathType Leaf) -and [DateTime]::UtcNow -lt $slowDeadline -and -not $slowProcess.HasExited) { Start-Sleep -Milliseconds 50 }
+if (-not (Test-Path -LiteralPath $slowReady -PathType Leaf)) { throw 'The slow validator service did not become ready.' }
+try {
+    $timeoutThrew = $false
+    try { $null = & $launcher @lifeCommon -Mission $source -ValidateOnly -ValidatorService $slowDir -ValidatorTimeoutMs 1200 } catch { $timeoutThrew = $true }
+    if (-not $timeoutThrew) { throw 'A slow service did not time out the client.' }
+    if (@(Get-ChildItem -LiteralPath $slowDir -File -Filter 'req-*.json').Count -lt 1) { throw 'A client timeout removed the only request record.' }
+    $slowResDeadline = [DateTime]::UtcNow.AddSeconds(20)
+    while (@(Get-ChildItem -LiteralPath $slowDir -File -Filter 'res-*.json').Count -eq 0 -and [DateTime]::UtcNow -lt $slowResDeadline) { Start-Sleep -Milliseconds 100 }
+    if (@(Get-ChildItem -LiteralPath $slowDir -File -Filter 'res-*.json').Count -eq 0) { throw 'The slow service never published the late response.' }
+    $afterLate = & $launcher @lifeCommon -Mission $source -ValidateOnly -ValidatorService $slowDir
+    if ($afterLate.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) { throw 'A late response corrupted the next service request.' }
+} finally {
+    try { $slowProcess.WaitForExit(1000) | Out-Null } catch {}
+    if (-not $slowProcess.HasExited) { Stop-Process -Id $slowProcess.Id -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $slowDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+# Termination during validation leaves the request and publishes no response.
+$termDir = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-term-service-' + [guid]::NewGuid().ToString('N'))
+$null = [IO.Directory]::CreateDirectory($termDir)
+$env:BZMAG_SERVICE_TEST_HOLD_MS = '5000'
+$termArgs = "--headless $serviceProject --log-file `"$(Join-Path $termDir 'service.log')`" -- --validate-playtest-service `"$termDir`""
+$termProcess = Microsoft.PowerShell.Management\Start-Process -FilePath $Godot -ArgumentList $termArgs -WorkingDirectory $repo -WindowStyle Hidden -PassThru
+Remove-Item Env:BZMAG_SERVICE_TEST_HOLD_MS -ErrorAction SilentlyContinue
+$termReady = Join-Path $termDir 'ready'
+$termDeadline = [DateTime]::UtcNow.AddSeconds(90)
+while (-not (Test-Path -LiteralPath $termReady -PathType Leaf) -and [DateTime]::UtcNow -lt $termDeadline -and -not $termProcess.HasExited) { Start-Sleep -Milliseconds 50 }
+if (-not (Test-Path -LiteralPath $termReady -PathType Leaf)) { throw 'The termination-test service did not become ready.' }
+$termId = [guid]::NewGuid().ToString('N')
+$termRequest = Join-Path $termDir ('req-' + $termId + '.json')
+$termResponse = Join-Path $termDir ('res-' + $termId + '.json')
+[IO.File]::WriteAllText($termRequest, (@{
+    mission = $source
+    options = @{ game = $Game; vrv = $VrvSource }
+} | ConvertTo-Json -Depth 4 -Compress), [Text.Encoding]::UTF8)
+Start-Sleep -Milliseconds 500
+Stop-Process -Id $termProcess.Id -Force -ErrorAction SilentlyContinue
+try { $termProcess.WaitForExit(10000) | Out-Null } catch {}
+if (-not (Test-Path -LiteralPath $termRequest -PathType Leaf)) { throw 'Service termination removed the in-flight request record.' }
+if (Test-Path -LiteralPath $termResponse -PathType Leaf) { throw 'Service termination published a partial response.' }
+Remove-Item -LiteralPath $termDir -Recurse -Force -ErrorAction SilentlyContinue
+# Stop during an active request: the in-flight request either completes with a
+# parseable response or remains; no partial response is published.
+$stopDir = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-stop-service-' + [guid]::NewGuid().ToString('N'))
+$null = [IO.Directory]::CreateDirectory($stopDir)
+$env:BZMAG_SERVICE_TEST_HOLD_MS = '3000'
+$stopArgs = "--headless $serviceProject --log-file `"$(Join-Path $stopDir 'service.log')`" -- --validate-playtest-service `"$stopDir`""
+$stopProcess = Microsoft.PowerShell.Management\Start-Process -FilePath $Godot -ArgumentList $stopArgs -WorkingDirectory $repo -WindowStyle Hidden -PassThru
+Remove-Item Env:BZMAG_SERVICE_TEST_HOLD_MS -ErrorAction SilentlyContinue
+$stopReady = Join-Path $stopDir 'ready'
+$stopDeadline = [DateTime]::UtcNow.AddSeconds(90)
+while (-not (Test-Path -LiteralPath $stopReady -PathType Leaf) -and [DateTime]::UtcNow -lt $stopDeadline -and -not $stopProcess.HasExited) { Start-Sleep -Milliseconds 50 }
+if (-not (Test-Path -LiteralPath $stopReady -PathType Leaf)) { throw 'The stop-test service did not become ready.' }
+$stopId = [guid]::NewGuid().ToString('N')
+$stopRequest = Join-Path $stopDir ('req-' + $stopId + '.json')
+$stopResponse = Join-Path $stopDir ('res-' + $stopId + '.json')
+[IO.File]::WriteAllText($stopRequest, (@{
+    mission = $source
+    options = @{ game = $Game; vrv = $VrvSource }
+} | ConvertTo-Json -Depth 4 -Compress), [Text.Encoding]::UTF8)
+Start-Sleep -Milliseconds 300
+[IO.File]::WriteAllText((Join-Path $stopDir 'stop'), 'stop', [Text.Encoding]::UTF8)
+try { $stopProcess.WaitForExit(20000) | Out-Null } catch {}
+if (-not $stopProcess.HasExited) { Stop-Process -Id $stopProcess.Id -Force -ErrorAction SilentlyContinue }
+if (Test-Path -LiteralPath $stopResponse -PathType Leaf) {
+    try { $null = Get-Content -LiteralPath $stopResponse -Raw -Encoding UTF8 | ConvertFrom-Json } catch { throw 'A stopped service published a partial response.' }
+} elseif (-not (Test-Path -LiteralPath $stopRequest -PathType Leaf)) {
+    throw 'A stopped service removed the request without a response.'
+}
+Remove-Item -LiteralPath $stopDir -Recurse -Force -ErrorAction SilentlyContinue
+# A stale service directory must time out, never report a cached or fabricated result.
+$staleDir = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-stale-service-' + [guid]::NewGuid().ToString('N'))
+$null = [IO.Directory]::CreateDirectory($staleDir)
+[IO.File]::WriteAllText((Join-Path $staleDir 'ready'), 'ready', [Text.Encoding]::UTF8)
+$staleThrew = $false
+try { $null = & $launcher @lifeCommon -Mission $source -ValidateOnly -ValidatorService $staleDir -ValidatorTimeoutMs 1200 } catch { $staleThrew = $true }
+if (-not $staleThrew) { throw 'A stale service directory produced a result instead of a timeout.' }
+if (@(Get-ChildItem -LiteralPath $staleDir -File -Filter 'req-*.json').Count -lt 1) { throw 'A stale service timeout removed the request record.' }
+Remove-Item -LiteralPath $staleDir -Recurse -Force -ErrorAction SilentlyContinue
+# An unexpected response schema is refused and never cached.
+$fakeDir = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-fake-service-' + [guid]::NewGuid().ToString('N'))
+$null = [IO.Directory]::CreateDirectory($fakeDir)
+$fakeStop = Join-Path $fakeDir 'stop'
+$fakeJob = Start-Job -ScriptBlock {
+    param($Dir, $Stop)
+    while (-not (Test-Path -LiteralPath $Stop)) {
+        foreach ($req in @(Get-ChildItem -LiteralPath $Dir -File -Filter 'req-*.json' -ErrorAction SilentlyContinue)) {
+            $id = $req.BaseName.Substring(4)
+            [IO.File]::WriteAllText((Join-Path $Dir ('res-' + $id + '.json')), '{"bogus":true}', [Text.Encoding]::UTF8)
+            Remove-Item -LiteralPath $req.FullName -Force -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Milliseconds 50
+    }
+} -ArgumentList $fakeDir, $fakeStop
+try {
+    $schemaThrew = $false
+    try { $null = & $launcher @lifeCommon -Mission $source -ValidateOnly -ValidatorService $fakeDir } catch { $schemaThrew = $_.Exception.Message -like '*Unexpected validator service response schema*' }
+    if (-not $schemaThrew) { throw 'An unexpected service response schema was not refused.' }
+} finally {
+    [IO.File]::WriteAllText($fakeStop, 'stop', [Text.Encoding]::UTF8)
+    try { $fakeJob | Stop-Job -ErrorAction SilentlyContinue; $fakeJob | Remove-Job -Force -ErrorAction SilentlyContinue } catch {}
+    Remove-Item -LiteralPath $fakeDir -Recurse -Force -ErrorAction SilentlyContinue
+}
 # Canonical route comparison: the service result for this subject must equal a
 # real single-process, uncached validation of the same subject.
 $directStock = & $launcher -Game $Game -Godot $Godot -VrvSource $VrvSource -Mission $source -ValidateOnly -NoValidatorCache
@@ -82,11 +197,20 @@ if ($stock.ScriptCheck -ne 'resolved' -or (Split-Path -Leaf $stock.MissionDll) -
 # validator process and record its result; an identical repeat must reuse the
 # recorded result; a cache-disabled call must still work; and a content change
 # to the same mission path must produce a NEW entry rather than a stale hit.
+# The isolated service must never write the production cache: its fixed-install
+# assumptions stay inside the harness.
+$serviceEntries = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json').Count
+if ($serviceEntries -ne 0) { throw 'The isolated validator service wrote a production cache entry.' }
+$cacheCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $validatorCache }
+$cacheSeed = & $launcher @cacheCommon -Mission $source -ValidateOnly
+if ($cacheSeed.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
+    throw 'The single-process cache seed disagreed with the service result.'
+}
 $cacheEntriesAfterFirst = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json').Count
 if ($cacheEntriesAfterFirst -lt 1) { throw 'The first validation did not record a validator result cache entry.' }
 $firstCacheEntry = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json' | Sort-Object Name | Select-Object -First 1).FullName
 $cacheStampBefore = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json' | Sort-Object Name | ForEach-Object { $_.Name + ':' + $_.LastWriteTimeUtc.Ticks })
-$repeat = & $launcher @common -Mission $source -ValidateOnly
+$repeat = & $launcher @cacheCommon -Mission $source -ValidateOnly
 $cacheStampAfter = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json' | Sort-Object Name | ForEach-Object { $_.Name + ':' + $_.LastWriteTimeUtc.Ticks })
 if (($cacheStampBefore -join '|') -ne ($cacheStampAfter -join '|')) {
     throw 'A repeated identical validation rewrote the cache instead of reusing the recorded result.'
@@ -94,7 +218,7 @@ if (($cacheStampBefore -join '|') -ne ($cacheStampAfter -join '|')) {
 if ($repeat.LaunchRoute -ne $stock.LaunchRoute -or $repeat.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
     throw 'A cached validation result did not match the process-produced result for the same subject.'
 }
-$uncached = & $launcher @common -Mission $source -ValidateOnly -NoValidatorCache
+$uncached = & $launcher @cacheCommon -Mission $source -ValidateOnly -NoValidatorCache
 if ($uncached.LaunchRoute -ne $stock.LaunchRoute -or $uncached.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
     throw 'The cache-disabled route disagreed with the cached result for the same subject.'
 }
@@ -103,7 +227,7 @@ if ($uncached.LaunchRoute -ne $stock.LaunchRoute -or $uncached.Compatibility.val
 $cacheRecord = Get-Content -LiteralPath $firstCacheEntry -Raw -Encoding UTF8 | ConvertFrom-Json
 $cacheRecord.response.compatibility.validationStatus = 'UNVERIFIED'
 [IO.File]::WriteAllText($firstCacheEntry, ($cacheRecord | ConvertTo-Json -Depth 8 -Compress), [Text.Encoding]::UTF8)
-$afterCorruption = & $launcher @common -Mission $source -ValidateOnly
+$afterCorruption = & $launcher @cacheCommon -Mission $source -ValidateOnly
 if ($afterCorruption.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
     throw 'A tampered cached verdict was reused instead of revalidating the subject.'
 }
@@ -111,7 +235,7 @@ if ($afterCorruption.Compatibility.validationStatus -ne $stock.Compatibility.val
 $emptyFilesRecord = Get-Content -LiteralPath $firstCacheEntry -Raw -Encoding UTF8 | ConvertFrom-Json
 $emptyFilesRecord.response.files = [pscustomobject]@{}
 [IO.File]::WriteAllText($firstCacheEntry, ($emptyFilesRecord | ConvertTo-Json -Depth 8 -Compress), [Text.Encoding]::UTF8)
-$afterEmptyFiles = & $launcher @common -Mission $source -ValidateOnly
+$afterEmptyFiles = & $launcher @cacheCommon -Mission $source -ValidateOnly
 if ($afterEmptyFiles.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
     throw 'An empty files object was reused as a cached validator success.'
 }
@@ -119,7 +243,7 @@ if ($afterEmptyFiles.Compatibility.validationStatus -ne $stock.Compatibility.val
 $missingIdentityRecord = Get-Content -LiteralPath $firstCacheEntry -Raw -Encoding UTF8 | ConvertFrom-Json
 $missingIdentityRecord.response.files = [pscustomobject]@{ 'not-the-mission.bzn' = ('0' * 64) }
 [IO.File]::WriteAllText($firstCacheEntry, ($missingIdentityRecord | ConvertTo-Json -Depth 8 -Compress), [Text.Encoding]::UTF8)
-$afterMissingIdentity = & $launcher @common -Mission $source -ValidateOnly
+$afterMissingIdentity = & $launcher @cacheCommon -Mission $source -ValidateOnly
 if ($afterMissingIdentity.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
     throw 'A files object without the mission identity was reused as a cached validator success.'
 }
@@ -128,13 +252,13 @@ $root = [IO.Directory]::CreateDirectory((Join-Path $parent ('asset-test-' + [gui
 $cacheSubjectDir = [IO.Directory]::CreateDirectory((Join-Path $root 'cache-subject')).FullName
 foreach ($item in Get-ChildItem -LiteralPath (Split-Path -Parent $source) -File) { Copy-Item -LiteralPath $item.FullName -Destination $cacheSubjectDir }
 $cacheSubjectCopy = Join-Path $cacheSubjectDir 'braveliltoaster.bzn'
-$null = & $launcher @common -Mission $cacheSubjectCopy -ValidateOnly
+$null = & $launcher @cacheCommon -Mission $cacheSubjectCopy -ValidateOnly
 $copyEntries = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json').Count
 $cacheSubjectBytes = [IO.File]::ReadAllBytes($cacheSubjectCopy)
 $cacheSubjectBytes[24] = [byte](($cacheSubjectBytes[24] + 1) % 256)
 [IO.File]::WriteAllBytes($cacheSubjectCopy, $cacheSubjectBytes)
 $mutatedRejected = $false
-try { $null = & $launcher @common -Mission $cacheSubjectCopy -ValidateOnly; $mutatedRejected = $false } catch { $mutatedRejected = $true }
+try { $null = & $launcher @cacheCommon -Mission $cacheSubjectCopy -ValidateOnly; $mutatedRejected = $false } catch { $mutatedRejected = $true }
 $mutatedEntries = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json').Count
 if (-not $mutatedRejected -and $mutatedEntries -le $copyEntries) {
     throw 'A modified mission reused the old validator result instead of validating its new bytes.'
@@ -148,14 +272,14 @@ foreach ($item in Get-ChildItem -LiteralPath (Split-Path -Parent $source) -File)
 $largeMission = Join-Path $largeSubjectDir 'braveliltoaster.bzn'
 $largeSidecar = Join-Path $largeSubjectDir 'payload.bin'
 [IO.File]::WriteAllBytes($largeSidecar, [byte[]]::new(5 * 1024 * 1024))
-$null = & $launcher @common -Mission $largeMission -ValidateOnly
+$null = & $launcher @cacheCommon -Mission $largeMission -ValidateOnly
 $largeEntriesBefore = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json').Count
 $largeStamp = [IO.File]::GetLastWriteTimeUtc($largeSidecar)
 $largeBytes = [IO.File]::ReadAllBytes($largeSidecar)
 $largeBytes[0] = 0x5A
 [IO.File]::WriteAllBytes($largeSidecar, $largeBytes)
 [IO.File]::SetLastWriteTimeUtc($largeSidecar, $largeStamp)
-$null = & $launcher @common -Mission $largeMission -ValidateOnly
+$null = & $launcher @cacheCommon -Mission $largeMission -ValidateOnly
 $largeEntriesAfter = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json').Count
 if ($largeEntriesAfter -le $largeEntriesBefore) {
     throw 'A >4 MiB sidecar changed with preserved size and mtime reused the stale validator cache entry.'
@@ -168,7 +292,7 @@ $stockKey = [IO.Path]::GetFileNameWithoutExtension($firstCacheEntry)
 $freshStage = Join-Path $validatorCache ($stockKey + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
 [IO.File]::WriteAllText($freshStage, '{"schema":"bzmag.validator-result-cache/1","subjectKey":"' + $stockKey + '","response":{"compat', [Text.Encoding]::UTF8)
 [IO.File]::WriteAllText($firstCacheEntry, '{"schema":"bzmag.validator-result-cache/1","subjectKey":"' + $stockKey + '"', [Text.Encoding]::UTF8)
-$repaired = & $launcher @common -Mission $source -ValidateOnly
+$repaired = & $launcher @cacheCommon -Mission $source -ValidateOnly
 if ($repaired.LaunchRoute -ne $stock.LaunchRoute -or $repaired.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
     throw 'A truncated cache entry produced a different validation result instead of a real validation.'
 }
@@ -182,7 +306,7 @@ if ($repairedRecord.schema -ne 'bzmag.validator-result-cache/1' -or [string]$rep
 $staleStage = Join-Path $validatorCache ($stockKey + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
 [IO.File]::WriteAllText($staleStage, '{"partial":true', [Text.Encoding]::UTF8)
 [IO.File]::SetLastWriteTimeUtc($staleStage, [DateTime]::UtcNow.AddHours(-1))
-$null = & $launcher @common -Mission $source -ValidateOnly
+$null = & $launcher @cacheCommon -Mission $source -ValidateOnly
 if (Test-Path -LiteralPath $staleStage) {
     throw 'A stale cache stage older than the orphan cutoff was not reaped.'
 }

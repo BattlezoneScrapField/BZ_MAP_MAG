@@ -142,6 +142,10 @@ func _run_validation_service(args: PackedStringArray) -> void:
 			if parsed is Dictionary and parsed.get("options") is Dictionary:
 				var parsed_options: Dictionary = parsed.get("options")
 				simulate_failure = bool(parsed_options.get("_test_fail_response_publish", false))
+			# Test-only slow-service hook; production never sets this variable.
+			var hold_ms := int(OS.get_environment("BZMAG_SERVICE_TEST_HOLD_MS"))
+			if hold_ms > 0:
+				OS.delay_msec(hold_ms)
 			var published := false
 			if simulate_failure:
 				printerr("SERVICE_TEST_PUBLISH_FAILURE request=%s" % name)
