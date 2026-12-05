@@ -537,7 +537,7 @@ func _initialize() -> void:
 	var lock_parent := scratch.path_join("lock-contain")
 	DirAccess.make_dir_recursive_absolute(lock_parent)
 	var lock_target := lock_parent.path_join("project.bzmag")
-	var lock_path := lock_parent.path_join(".project.bzmag.lock")
+	var lock_path := Snapshots.target_lock_path(lock_target)
 	var lock_rc := OS.execute("cmd.exe", ["/c", "mklink", "/J", lock_path.replace("/", "\\"), contain_outside.replace("/", "\\")])
 	check(lock_rc == 0 and Snapshots.is_link_path(lock_path), "containment: a substituted lock junction exists")
 	if lock_rc == 0 and Snapshots.is_link_path(lock_path):
@@ -546,6 +546,85 @@ func _initialize() -> void:
 		containment.remove_tree(lock_path, lock_parent)
 		check(not DirAccess.dir_exists_absolute(lock_path) and DirAccess.dir_exists_absolute(contain_outside),
 			"containment: the substituted lock is removed as a link only")
+
+	# Physical containment is not lexical membership: a reparse point on an
+	# intermediate component, a parent that cannot be opened, and a directory
+	# substituted after validation are all refused instead of traversed.
+	var phys_root := scratch.path_join("phys-root")
+	var phys_outside := scratch.path_join("phys-outside")
+	DirAccess.make_dir_recursive_absolute(phys_root)
+	DirAccess.make_dir_recursive_absolute(phys_outside)
+	write_json(phys_outside.path_join("sentinel.json"), {"keep": true})
+	var inner_junction := phys_root.path_join("bridge")
+	var inner_rc := OS.execute("cmd.exe", ["/c", "mklink", "/J", inner_junction.replace("/", "\\"), phys_outside.replace("/", "\\")])
+	check(inner_rc == 0 and Snapshots._entry_state(inner_junction) == Snapshots.EntryState.ENTRY_LINK,
+		"physical: an intermediate junction fixture exists")
+	if inner_rc == 0:
+		check(Snapshots._physical_entry_state(inner_junction.path_join("sentinel.json"), phys_root) == Snapshots.EntryState.ENTRY_UNCERTAIN,
+			"physical: a path through an intermediate junction is uncertain")
+		containment.remove_tree(inner_junction.path_join("sentinel.json"), phys_root)
+		check(FileAccess.file_exists(phys_outside.path_join("sentinel.json")),
+			"physical: removal through an intermediate junction is refused")
+		containment.remove_tree(inner_junction, phys_root)
+		check(not DirAccess.dir_exists_absolute(inner_junction) and FileAccess.file_exists(phys_outside.path_join("sentinel.json")),
+			"physical: the intermediate junction is removed as the link entry only")
+	var plain_blocker := phys_root.path_join("plain.txt")
+	var blocker_handle := FileAccess.open(plain_blocker, FileAccess.WRITE)
+	blocker_handle.store_string("x")
+	blocker_handle.close()
+	var blocked_path := plain_blocker.path_join("child")
+	check(Snapshots._physical_entry_state(blocked_path, phys_root) == Snapshots.EntryState.ENTRY_UNCERTAIN,
+		"physical: a path whose parent is a file is uncertain")
+	containment.remove_tree(blocked_path, phys_root)
+	check(FileAccess.file_exists(plain_blocker), "physical: an uncertain parent path is never removed")
+	var swapped := phys_root.path_join("swapped")
+	DirAccess.make_dir_recursive_absolute(swapped)
+	check(Snapshots._entry_state(swapped) == Snapshots.EntryState.ENTRY_PLAIN,
+		"physical: a plain directory is validated as plain")
+	var parked := phys_root.path_join("swapped-old")
+	DirAccess.rename_absolute(swapped, parked)
+	var swap_rc := OS.execute("cmd.exe", ["/c", "mklink", "/J", swapped.replace("/", "\\"), phys_outside.replace("/", "\\")])
+	check(swap_rc == 0 and Snapshots._entry_state(swapped) == Snapshots.EntryState.ENTRY_LINK,
+		"physical: the validated directory is substituted with a junction")
+	if swap_rc == 0:
+		containment.remove_tree(swapped, phys_root)
+		check(FileAccess.file_exists(phys_outside.path_join("sentinel.json")),
+			"physical: a substitution after validation is not traversed")
+		containment.remove_tree(parked, phys_root)
+	var nested_root := scratch.path_join("nested-root")
+	DirAccess.make_dir_recursive_absolute(nested_root.path_join("unexpected/deep"))
+	var nested_rc := OS.execute("cmd.exe", ["/c", "mklink", "/J", nested_root.path_join("unexpected/escape").replace("/", "\\"), phys_outside.replace("/", "\\")])
+	check(nested_rc == 0, "physical: a nested junction fixture exists")
+	if nested_rc == 0:
+		containment.remove_tree(nested_root, nested_root)
+		check(not DirAccess.dir_exists_absolute(nested_root),
+			"physical: nested unexpected directories are removed under the owning root")
+		check(FileAccess.file_exists(phys_outside.path_join("sentinel.json")),
+			"physical: a nested junction never exposes its target")
+	var hard_root := scratch.path_join("hard-root")
+	DirAccess.make_dir_recursive_absolute(hard_root)
+	var hard_rc := OS.execute("cmd.exe", ["/c", "mklink", "/H", hard_root.path_join("blob.bin").replace("/", "\\"), phys_outside.path_join("sentinel.json").replace("/", "\\")])
+	check(hard_rc == 0, "physical: a hardlinked blob fixture exists")
+	if hard_rc == 0:
+		containment.remove_tree(hard_root, hard_root)
+		check(not DirAccess.dir_exists_absolute(hard_root), "physical: the hardlinked blob entry is removed")
+		check(FileAccess.file_exists(phys_outside.path_join("sentinel.json")),
+			"physical: removing a hardlinked blob keeps the original name and bytes")
+	var file_link_root := scratch.path_join("file-link-root")
+	DirAccess.make_dir_recursive_absolute(file_link_root)
+	var file_link_rc := OS.execute("cmd.exe", ["/c", "mklink", file_link_root.path_join("blob.bin").replace("/", "\\"), phys_outside.path_join("sentinel.json").replace("/", "\\")])
+	if file_link_rc == 0:
+		containment.remove_tree(file_link_root, file_link_root)
+		check(not DirAccess.dir_exists_absolute(file_link_root) and not FileAccess.file_exists(file_link_root.path_join("blob.bin")),
+			"physical: a reparse-point blob is removed as the link entry")
+		check(FileAccess.file_exists(phys_outside.path_join("sentinel.json")),
+			"physical: the reparse-point blob target survives")
+	else:
+		print("SKIP physical: the filesystem refused a file symlink fixture")
+	check(Snapshots._within_tree(phys_root.to_upper(), phys_root),
+		"physical: Windows case aliases of one root count as the same tree")
+	check(not Snapshots._within_tree(phys_root + "x", phys_root),
+		"physical: a sibling prefix is outside the owning root")
 	check(not Snapshots._safe_tree_entry("CON") and not Snapshots._safe_tree_entry("con.txt") and not Snapshots._safe_tree_entry("COM1") \
 		and not Snapshots._safe_tree_entry("trail ") and not Snapshots._safe_tree_entry("trail.") \
 		and not Snapshots._safe_tree_entry("..") and not Snapshots._safe_tree_entry("a/b"),

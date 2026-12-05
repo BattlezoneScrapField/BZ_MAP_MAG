@@ -88,7 +88,7 @@ func spawn_child(map_path: String, target: String, barrier: String, ready: Strin
 
 func wait_ready(path: String, pid: int, label: String) -> bool:
 	var deadline := Time.get_ticks_msec() + 90000
-	while not FileAccess.file_exists(path) and Time.get_ticks_msec() < deadline and OS.is_process_running(pid):
+	while not FileAccess.file_exists(path) and Time.get_ticks_msec() < deadline and (pid <= 0 or OS.is_process_running(pid)):
 		OS.delay_msec(25)
 	if not FileAccess.file_exists(path):
 		check(false, label)
@@ -155,7 +155,7 @@ func run() -> void:
 		check(adopted, "writer B reclaims the stale lock and publishes: " + recovered_writer.error)
 		check(DirAccess.dir_exists_absolute(target_blobs + ".blobs"),
 			"the adopted sidecar blob folder survives writer A's failure")
-		check(not DirAccess.dir_exists_absolute(target_blobs.get_base_dir().path_join("." + target_blobs.get_file() + ".lock")),
+		check(not DirAccess.dir_exists_absolute(Snapshots.target_lock_path(target_blobs)),
 			"writer B releases the target lock")
 		var reopened := Document.new()
 		check(reopened.open(target_blobs), "writer B's artifact reopens: " + reopened.error)

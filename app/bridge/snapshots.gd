@@ -19,6 +19,22 @@ var recovery_classification := ""
 var recovery_reason := ""
 var recovery_dependencies: Array = []
 
+## Target-lock ownership held by this writer. The owner file is kept open for
+## the whole lifetime of the lock: Windows refuses to delete a file (or the
+## directory holding it) while that handle is open, so a live lock cannot be
+## stolen even when its PID was recycled. The generation token is what makes
+## release and takeover ownership-bound instead of path-bound.
+const LOCK_RECORD_SCHEMA := 1
+const LOCK_ACQUIRE_ATTEMPTS := 8
+const LOCK_OWNERLESS_GRACE_SECONDS := 5
+## Filesystem entry identity: a reparse point is a substituted object, a plain
+## entry is safe to touch, and an unreadable parent is UNKNOWN. Callers must
+## fail closed on UNKNOWN instead of treating it as a plain entry.
+enum EntryState { ENTRY_UNCERTAIN, ENTRY_PLAIN, ENTRY_LINK }
+var _lock_dir := ""
+var _lock_token := ""
+var _lock_owner_handle: FileAccess = null
+
 
 func create_flat_map(mission: String, template: String, target: String, helper: String) -> bool:
 	if OS.get_name() != "Windows" or not FileAccess.file_exists(helper):
@@ -365,51 +381,128 @@ func save_project(document: Document, target: String) -> bool:
 	return save_project_record(document, target, false)
 
 
+## Canonical lock path for a target. Windows path identity is case-insensitive,
+## so the target is simplified and lower-cased before the lock name is derived;
+## two aliases of the same target can never acquire two different locks.
+static func target_lock_path(target: String) -> String:
+	var key := target.simplify_path().replace("\\", "/")
+	if OS.get_name() == "Windows":
+		key = key.to_lower()
+	return key.get_base_dir().path_join("." + key.get_file() + ".lock")
+
+
+static func _new_lock_token() -> String:
+	return "%d-%s" % [OS.get_process_id(), Crypto.new().generate_random_bytes(12).hex_encode()]
+
+
+## Reads the lock owner record. Legacy locks stored only a PID; they load as a
+## record without a token and can only be replaced through the handle probe.
+static func _read_lock_record(lock_path: String) -> Dictionary:
+	var owner_path := lock_path.path_join("owner")
+	if not FileAccess.file_exists(owner_path):
+		return {}
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(owner_path))
+	if parsed is Dictionary:
+		return parsed
+	if parsed is float or parsed is int:
+		return {"pid": int(parsed)}
+	return {}
+
+
+## True only while this writer still owns the exact lock generation it acquired.
+func _lock_owned() -> bool:
+	if _lock_dir.is_empty() or _lock_token.is_empty() or _lock_owner_handle == null:
+		return false
+	return String(_read_lock_record(_lock_dir).get("token", "")) == _lock_token
+
+
 ## Target-scoped writer ownership. The lock is a directory next to the target,
 ## so creation is atomic on the local filesystem. A live owner refuses a second
 ## writer; a dead owner or an owner file that never appeared is reclaimed.
+##
+## Ownership liveness is the open handle on the owner file, not the PID: the
+## reclaimer must actually delete the owner record, and Windows refuses that
+## deletion while the owning process holds the file open. A recycled PID whose
+## process holds no handle is therefore correctly treated as dead, while a live
+## owner can never lose its lock between the liveness check and the reclamation.
 func _acquire_target_lock(target: String) -> String:
-	var lock_path := target.get_base_dir().path_join("." + target.get_file() + ".lock")
-	for _attempt in 2:
+	var lock_path := target_lock_path(target)
+	var token := _new_lock_token()
+	for _attempt in LOCK_ACQUIRE_ATTEMPTS:
 		if DirAccess.make_dir_absolute(lock_path) == OK:
-			# Acquisition is reported only after the owner identity is written
-			# and read back. An empty or failed owner file would look like a
-			# fresh ownerless lock to another writer, so it is a failed claim.
+			# The owner file is opened before it is written and stays open for the
+			# whole save. If another reclaimer removed this just-created empty
+			# directory, the open fails and the acquisition retries instead of
+			# holding a lock that no longer exists at the canonical path.
 			var owner := FileAccess.open(lock_path.path_join("owner"), FileAccess.WRITE)
 			if owner == null:
-				DirAccess.remove_absolute(lock_path)
-				return ""
-			owner.store_string("%d" % OS.get_process_id())
-			owner.close()
-			if FileAccess.get_file_as_string(lock_path.path_join("owner")).strip_edges() != str(OS.get_process_id()):
-				remove_tree(lock_path, target.get_base_dir())
-				return ""
+				if DirAccess.get_files_at(lock_path).is_empty():
+					DirAccess.remove_absolute(lock_path)
+				continue
+			owner.store_string(JSON.stringify({"schema": LOCK_RECORD_SCHEMA, "pid": OS.get_process_id(), "token": token}))
+			owner.flush()
+			_lock_dir = lock_path
+			_lock_token = token
+			_lock_owner_handle = owner
 			return lock_path
 		if not exists(lock_path):
 			continue
-		# A lock path that is a reparse point is a substituted object, not the
-		# lock this protocol creates. Reading its owner or removing it through
-		# the target would cross the containment boundary, so refuse the save.
-		if is_link_path(lock_path):
+		# A lock path that is a reparse point or sits behind an unreadable parent
+		# is a substituted object, not the lock this protocol creates. Reading its
+		# owner or removing it through the target would cross the containment
+		# boundary, so refuse the save.
+		var state := _physical_entry_state(lock_path, target.get_base_dir())
+		if state != EntryState.ENTRY_PLAIN:
 			return ""
-		var owner_pid := int(FileAccess.get_file_as_string(lock_path.path_join("owner")).strip_edges())
-		if owner_pid > 0:
-			if OS.is_process_running(owner_pid):
+		# Only a directory is a lock this protocol creates. A file or device at the
+		# lock name is foreign data and is never removed as a stale lock.
+		if not DirAccess.dir_exists_absolute(lock_path):
+			return ""
+		var owner_path := lock_path.path_join("owner")
+		if FileAccess.file_exists(owner_path):
+			_test_barrier("LOCK")
+			# The ownership generation is only replaceable when its owner record
+			# can actually be deleted. An open writer handle makes that deletion
+			# fail; anything else (a dead process, a recycled PID, an interrupted
+			# acquisition) leaves the record deletable and therefore stale.
+			if DirAccess.remove_absolute(owner_path) != OK and FileAccess.file_exists(owner_path):
 				return ""
-			remove_tree(lock_path, target.get_base_dir())
+			remove_tree(lock_path, lock_path.get_base_dir())
 			continue
 		# The owner file may not have been written yet. Treat a fresh lock as
 		# busy; only an old ownerless lock is stale.
 		var age := Time.get_unix_time_from_system() - FileAccess.get_modified_time(lock_path)
-		if age < 5:
+		if age < LOCK_OWNERLESS_GRACE_SECONDS:
 			return ""
-		remove_tree(lock_path, target.get_base_dir())
+		remove_tree(lock_path, lock_path.get_base_dir())
 	return ""
 
 
+## Releases only the exact ownership generation this writer holds. The owner
+## record is re-read after the handle closes and a replacement lock is never
+## removed: an ownership change between check and removal leaves the foreign
+## lock byte-identical.
 func _release_target_lock(lock_path: String) -> void:
-	if not lock_path.is_empty() and exists(lock_path):
-		remove_tree(lock_path, lock_path.get_base_dir())
+	if lock_path.is_empty():
+		return
+	var token := _lock_token
+	var owner := _lock_owner_handle
+	_lock_dir = ""
+	_lock_token = ""
+	_lock_owner_handle = null
+	if owner != null:
+		owner.close()
+	if not exists(lock_path) or token.is_empty():
+		return
+	if String(_read_lock_record(lock_path).get("token", "")) != token:
+		return
+	var owner_path := lock_path.path_join("owner")
+	if DirAccess.remove_absolute(owner_path) != OK and FileAccess.file_exists(owner_path):
+		return
+	# Remove only an empty lock directory. A concurrent acquisition that has
+	# already opened its owner file makes the directory non-empty or undeletable.
+	if DirAccess.get_files_at(lock_path).is_empty() and DirAccess.get_directories_at(lock_path).is_empty():
+		DirAccess.remove_absolute(lock_path)
 
 
 ## Deterministic test hook; production never sets these variables.
@@ -521,6 +614,12 @@ func _save_project_record_body(document: Document, target: String, recovery: boo
 				remove_tree(stage, stage)
 				return fail("Could not publish the recovery blob folder.")
 			_test_barrier("BLOBS")
+		# The staged bytes are published only while this writer still holds the
+		# exact ownership generation it acquired. A displaced lock must never
+		# authorize a commit: another writer may already be publishing here.
+		if ok and not _lock_owned():
+			remove_tree(stage, stage)
+			return fail("Target ownership changed while the artifact was staged; nothing was published.")
 		ok = not exists(target) and DirAccess.rename_absolute(temporary, target) == OK
 		if ok:
 			_test_barrier("ARTIFACT")
@@ -920,16 +1019,41 @@ static func _safe_tree_entry(name: String) -> bool:
 	return not WINDOWS_RESERVED_NAMES.has(stem)
 
 
-## Reparse-point test for an absolute path. The directory handle is opened on
-## the parent (inside the containment boundary) and the entry itself is queried,
-## so a junction is detected without traversing it.
-static func is_link_path(path: String) -> bool:
+## Entry identity through the parent directory. An unreadable parent is
+## ENTRY_UNCERTAIN, never a plain entry: a caller that cannot prove what it is
+## about to touch must not touch it (fail closed).
+static func _entry_state(path: String) -> int:
 	var parent := path.get_base_dir()
 	var name := path.get_file()
 	if parent.is_empty() or name.is_empty():
-		return false
+		return EntryState.ENTRY_UNCERTAIN
 	var handle := DirAccess.open(parent)
-	return handle != null and handle.is_link(name)
+	if handle == null:
+		return EntryState.ENTRY_UNCERTAIN
+	if handle.is_link(name):
+		return EntryState.ENTRY_LINK
+	return EntryState.ENTRY_PLAIN
+
+
+## Reparse-point test for an absolute path. The directory handle is opened on
+## the parent (inside the containment boundary) and the entry itself is queried,
+## so a junction is detected without traversing it. Uncertainty reads as false
+## for callers that only need the yes/no question; recursive removal uses
+## `_entry_state` so it can fail closed instead.
+static func is_link_path(path: String) -> bool:
+	return _entry_state(path) == EntryState.ENTRY_LINK
+
+
+## Canonical path identity. Windows is case-insensitive, so comparison is
+## case-folded there; both forms are separator-normalized and stripped of a
+## trailing separator so `V:/x` and `v:\x\` name the same boundary.
+static func _canonical_key(path: String) -> String:
+	var key := path.simplify_path().replace("\\", "/")
+	while key.length() > 1 and key.ends_with("/"):
+		key = key.substr(0, key.length() - 1)
+	if OS.get_name() == "Windows":
+		key = key.to_lower()
+	return key
 
 
 ## Canonical containment test. `root` is the highest path this writer may touch;
@@ -937,20 +1061,50 @@ static func is_link_path(path: String) -> bool:
 static func _within_tree(path: String, root: String) -> bool:
 	if root.is_empty():
 		return true
-	var candidate := path.simplify_path()
-	var boundary := root.simplify_path()
+	var candidate := _canonical_key(path)
+	var boundary := _canonical_key(root)
 	return candidate == boundary or candidate.begins_with(boundary + "/")
+
+
+## Physical containment, not only lexical membership. Every component between
+## `root` and `path` is resolved one parent directory at a time; a reparse point
+## anywhere on that path, or a parent that cannot be opened, is UNCERTAIN. The
+## final component's own state is returned, so a final-entry junction can still
+## be removed as the link entry itself.
+static func _physical_entry_state(path: String, root: String) -> int:
+	if not _within_tree(path, root):
+		return EntryState.ENTRY_UNCERTAIN
+	var boundary := root.simplify_path()
+	if _canonical_key(path) == _canonical_key(boundary):
+		return _entry_state(path)
+	if _entry_state(boundary) != EntryState.ENTRY_PLAIN:
+		return EntryState.ENTRY_UNCERTAIN
+	var relative := _canonical_key(path).substr(_canonical_key(boundary).length())
+	var segments := relative.trim_prefix("/").split("/", false)
+	var current := boundary
+	for index in maxi(0, segments.size() - 1):
+		current = current.path_join(segments[index])
+		if _entry_state(current) != EntryState.ENTRY_PLAIN or not DirAccess.dir_exists_absolute(current):
+			return EntryState.ENTRY_UNCERTAIN
+	return _entry_state(path)
 
 
 ## Removes a folder tree this writer created itself (a private stage or a
 ## just-published sidecar whose artifact rename failed). `root` bounds every
 ## recursive step, a reparse point is removed as the link entry itself and never
-## traversed, and device-resolving or trailing-space/dot names are refused
-## instead of being resolved. Never used on a path the writer does not own.
+## traversed, an uncertain entry is never touched, and device-resolving or
+## trailing-space/dot names are refused instead of being resolved. Never used
+## on a path the writer does not own.
 func remove_tree(path: String, root: String = "") -> void:
-	if not _within_tree(path, root):
+	var boundary := root if not root.is_empty() else path
+	if not _within_tree(path, boundary):
 		return
-	if is_link_path(path):
+	var state := _physical_entry_state(path, boundary)
+	if state == EntryState.ENTRY_UNCERTAIN:
+		# Parent access failed or an intermediate component is a reparse point:
+		# the physical target is unknown, so nothing below it may be traversed.
+		return
+	if state == EntryState.ENTRY_LINK:
 		# The link entry is ours; its target may point anywhere. Remove only the
 		# link, never the content it references.
 		DirAccess.remove_absolute(path)
@@ -958,11 +1112,14 @@ func remove_tree(path: String, root: String = "") -> void:
 	if DirAccess.dir_exists_absolute(path):
 		for name in DirAccess.get_directories_at(path):
 			if _safe_tree_entry(name):
-				remove_tree(path.path_join(name), root if not root.is_empty() else path)
+				remove_tree(path.path_join(name), boundary)
 		for name in DirAccess.get_files_at(path):
 			if _safe_tree_entry(name):
 				DirAccess.remove_absolute(path.path_join(name))
-		DirAccess.remove_absolute(path)
+		# Re-validate immediately before the final removal: a directory swapped
+		# for a link after the first check must not be removed through.
+		if _physical_entry_state(path, boundary) == EntryState.ENTRY_PLAIN:
+			DirAccess.remove_absolute(path)
 	elif FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)
 
