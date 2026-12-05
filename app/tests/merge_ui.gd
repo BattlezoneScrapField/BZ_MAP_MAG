@@ -373,6 +373,31 @@ func run() -> void:
 	check(String(dialog.counts.text).contains("Regions: 2 height · 1 colour"), "regions: the dialog counts regions")
 	check(dialog.active_regions.size() == 3, "regions: both categories expose two height and one colour region")
 	check(dialog.conflict_keys.size() == 3, "regions: both categories expose all three conflicts")
+	# The heatmap keeps a derived block palette. One plan publishes it once; an
+	# individual decision updates only the affected block, and a category change
+	# re-derives membership instead of rebuilding per draw.
+	check(editor.top._merge_cell_blocks.size() == 2, "heatmap cache: the published plan derives the two conflict blocks")
+	var cached_sorted: Array = editor.top._merge_cell_blocks.duplicate()
+	cached_sorted.sort()
+	check(editor.top._merge_cell_blocks == cached_sorted, "heatmap cache: block membership stays deterministically sorted")
+	var cache_rebuilds_before: int = int(editor.top._merge_cell_rebuilds)
+	var cache_updates_before: int = int(editor.top._merge_cell_updates)
+	dialog._apply_decision(region_a2c, "local")
+	dialog._flush_overlay_deltas()
+	check(int(editor.top._merge_cell_rebuilds) == cache_rebuilds_before, "heatmap cache: one decision does not re-derive the whole palette")
+	check(int(editor.top._merge_cell_updates) == cache_updates_before + 1, "heatmap cache: one decision updates exactly its affected block")
+	dialog._erase_decision(region_a2c)
+	dialog._flush_overlay_deltas()
+	check(int(editor.top._merge_cell_rebuilds) == cache_rebuilds_before, "heatmap cache: removing a decision still updates incrementally")
+	dialog._on_category_filter(1)
+	check(int(editor.top._merge_cell_rebuilds) == cache_rebuilds_before + 1, "heatmap cache: a category change re-derives membership once")
+	check(editor.top._merge_cell_blocks.size() == 2, "heatmap cache: the height category keeps both height conflict blocks")
+	dialog._on_category_filter(0)
+	check(editor.top._merge_cell_blocks.size() == 2, "heatmap cache: restoring all categories restores every conflict block")
+	dialog._on_category_filter(2)
+	check(editor.top._merge_cell_blocks.size() == 1, "heatmap cache: the colour category keeps only the colour conflict block")
+	dialog._on_category_filter(0)
+	check(editor.top._merge_cell_blocks.size() == 2, "heatmap cache: all categories restore the union of conflict blocks")
 	dialog._on_category_filter(1)
 	check(dialog.active_keys.size() == 2, "filter: the height category exposes only the two height conflicts")
 	check(String(dialog.region_label.text).contains("Height region 1 of 2"), "regions: the initial current region is labelled deterministically")
@@ -793,6 +818,13 @@ func run() -> void:
 	check(editor.top.merge_heatmap_category == 1 and dialog.selection_total == count9,
 		"heatmap: the category filter reaches the overlay without losing the height selection")
 	dialog._on_category_filter(0)
+	var palette_started := Time.get_ticks_usec()
+	for _palette in 10:
+		editor.top._rebuild_merge_cells()
+	var palette_us := (Time.get_ticks_usec() - palette_started) / 10
+	print("MEASURE heatmap-palette blocks=%d rebuild_us=%d" % [editor.top._merge_cell_blocks.size(), palette_us])
+	var cache_rebuilds9: int = int(editor.top._merge_cell_rebuilds)
+	var cache_updates9: int = int(editor.top._merge_cell_updates)
 	var rebuilds_final: int = dialog.selection_rebuilds
 	var scans_final: int = dialog.selection_key_scans
 	var decisions_started := Time.get_ticks_msec()
@@ -801,6 +833,10 @@ func run() -> void:
 	var decisions_ms := Time.get_ticks_msec() - decisions_started
 	check(dialog.selection_rebuilds == rebuilds_final and dialog.selection_key_scans == scans_final,
 		"bounded-scale: individual decisions with an active selection never rebuild it")
+	check(int(editor.top._merge_cell_rebuilds) == cache_rebuilds9,
+		"bounded-scale: %d individual decisions never re-derive the heatmap palette" % count9)
+	check(int(editor.top._merge_cell_updates) == cache_updates9 + count9,
+		"bounded-scale: each decision updates exactly one cached block state")
 	check(dialog.decisions.size() == count9 and not dialog.get_ok_button().disabled, "bounded-scale: every decision completes and enables Apply")
 	check(decisions_ms < 20000, "bounded-scale: %d decisions stay bounded (%d ms)" % [count9, decisions_ms])
 	dialog._reset_all_decisions()

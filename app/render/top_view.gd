@@ -84,6 +84,13 @@ var merge_selection := {}
 var merge_heatmap_visible := true
 var merge_heatmap_opacity := 0.45
 var merge_heatmap_category := 0
+## Derived block colours for the conflict heatmap. Rebuilt once per plan or
+## category change; a decision delta updates only the blocks it names, so cursor
+## movement, a redraw or an individual decision never re-derives the whole map.
+var _merge_cells := {}
+var _merge_cell_blocks: Array = []
+var _merge_cell_rebuilds := 0
+var _merge_cell_updates := 0
 
 
 func _ready() -> void:
@@ -99,6 +106,8 @@ func apply_merge_overlay(status: Dictionary) -> void:
 		merge_overlay_local = {}
 		merge_overlay_external = {}
 		merge_selection = {}
+		_merge_cells.clear()
+		_merge_cell_blocks.clear()
 	else:
 		merge_overlay = {
 			"height": status.get("height", {}),
@@ -118,12 +127,60 @@ func apply_merge_overlay(status: Dictionary) -> void:
 		merge_heatmap_visible = bool(status.get("visible", true))
 		merge_heatmap_opacity = clampf(float(status.get("opacity", 0.45)), 0.05, 1.0)
 		merge_heatmap_category = int(status.get("category", 0))
+		_rebuild_merge_cells()
 	queue_redraw()
 
 
+## The heatmap's derived block palette. Membership and colours depend only on
+## the published totals, resolution counts, category and opacity, so this runs
+## once per plan/category change rather than once per draw.
+func _rebuild_merge_cells() -> void:
+	_merge_cells.clear()
+	_merge_cell_blocks.clear()
+	if merge_overlay.is_empty():
+		return
+	var height_totals: Dictionary = merge_overlay.get("height", {})
+	var colour_totals: Dictionary = merge_overlay.get("colour", {})
+	var blocks := {}
+	if merge_heatmap_category != 2 and merge_heatmap_category != 3:
+		for block_v in height_totals:
+			blocks[int(block_v)] = true
+	if merge_heatmap_category != 1 and merge_heatmap_category != 3:
+		for block_v in colour_totals:
+			blocks[int(block_v)] = true
+	for block_v in blocks:
+		var block := int(block_v)
+		var color := _merge_cell_color(block)
+		if color.a > 0.0:
+			_merge_cells[block] = color
+	_merge_cell_blocks = _merge_cells.keys()
+	_merge_cell_blocks.sort()
+	_merge_cell_rebuilds += 1
+
+
+func _merge_cell_color(block: int) -> Color:
+	var height_totals: Dictionary = merge_overlay.get("height", {})
+	var colour_totals: Dictionary = merge_overlay.get("colour", {})
+	var h_total: int = int(height_totals.get(block, 0)) if merge_heatmap_category != 2 and merge_heatmap_category != 3 else 0
+	var c_total: int = int(colour_totals.get(block, 0)) if merge_heatmap_category != 1 and merge_heatmap_category != 3 else 0
+	if h_total <= 0 and c_total <= 0:
+		return Color(0, 0, 0, 0)
+	var height_local: Dictionary = merge_overlay_local.get("height", {})
+	var height_external: Dictionary = merge_overlay_external.get("height", {})
+	var colour_local: Dictionary = merge_overlay_local.get("colour", {})
+	var colour_external: Dictionary = merge_overlay_external.get("colour", {})
+	var h_local: int = int(height_local.get(block, 0)) if h_total > 0 else 0
+	var h_external: int = int(height_external.get(block, 0)) if h_total > 0 else 0
+	var c_local: int = int(colour_local.get(block, 0)) if c_total > 0 else 0
+	var c_external: int = int(colour_external.get(block, 0)) if c_total > 0 else 0
+	return _merge_block_color(h_total, h_local, h_external, c_total, c_local, c_external)
+
+
 ## One decision action publishes one compact delta; nothing here scans the full
-## conflict or selection set.
+## conflict or selection set. The derived palette is updated only for the blocks
+## the delta names, so a deep decision history never re-derives every block.
 func apply_merge_overlay_delta(delta: Dictionary) -> void:
+	var affected := {}
 	for kind in ["height", "colour"]:
 		var entries: Dictionary = delta.get(kind, {})
 		if entries.is_empty():
@@ -135,8 +192,23 @@ func apply_merge_overlay_delta(delta: Dictionary) -> void:
 			var pair: Array = entries[block_v]
 			local_map[block] = maxi(int(local_map.get(block, 0)) + int(pair[0]), 0)
 			external_map[block] = maxi(int(external_map.get(block, 0)) + int(pair[1]), 0)
+			affected[block] = true
 		merge_overlay_local[kind] = local_map
 		merge_overlay_external[kind] = external_map
+	var repair := false
+	for block_v in affected:
+		var block := int(block_v)
+		var color := _merge_cell_color(block)
+		if color.a > 0.0:
+			if not _merge_cells.has(block):
+				repair = true
+			_merge_cells[block] = color
+		else:
+			_merge_cells.erase(block)
+		_merge_cell_updates += 1
+	if repair:
+		_merge_cell_blocks = _merge_cells.keys()
+		_merge_cell_blocks.sort()
 	queue_redraw()
 
 
@@ -148,9 +220,13 @@ func apply_merge_selection(selection: Dictionary) -> void:
 func apply_merge_settings(settings: Dictionary) -> void:
 	if settings.is_empty():
 		return
+	var category_changed := int(settings.get("category", merge_heatmap_category)) != merge_heatmap_category
+	var opacity_changed := absf(clampf(float(settings.get("opacity", merge_heatmap_opacity)), 0.05, 1.0) - merge_heatmap_opacity) > 0.0001
 	merge_heatmap_visible = bool(settings.get("visible", merge_heatmap_visible))
 	merge_heatmap_opacity = clampf(float(settings.get("opacity", merge_heatmap_opacity)), 0.05, 1.0)
 	merge_heatmap_category = int(settings.get("category", merge_heatmap_category))
+	if category_changed or opacity_changed:
+		_rebuild_merge_cells()
 	queue_redraw()
 
 
@@ -445,7 +521,7 @@ func _draw() -> void:
 ## Partially resolved blocks keep the unresolved colour but fainter. Adjacent
 ## blocks in the same state coalesce into one row-run draw call.
 func _draw_merge_heatmap(rect: Rect2, pixel_scale: Vector2) -> void:
-	if not merge_heatmap_visible or merge_overlay.is_empty():
+	if not merge_heatmap_visible or merge_overlay.is_empty() or _merge_cells.is_empty():
 		return
 	# Material conflicts (category 3) are listed in the dialog but have no
 	# block-level heatmap encoding yet; drawing height/colour blocks then would
@@ -457,32 +533,7 @@ func _draw_merge_heatmap(rect: Rect2, pixel_scale: Vector2) -> void:
 		return
 	var block: int = maxi(Terrain.BLOCK, 1)
 	var columns: int = maxi(dimensions.x / block, 1)
-	var height_totals: Dictionary = merge_overlay.get("height", {})
-	var colour_totals: Dictionary = merge_overlay.get("colour", {})
-	var height_local: Dictionary = merge_overlay_local.get("height", {})
-	var height_external: Dictionary = merge_overlay_external.get("height", {})
-	var colour_local: Dictionary = merge_overlay_local.get("colour", {})
-	var colour_external: Dictionary = merge_overlay_external.get("colour", {})
-	var blocks := {}
-	if merge_heatmap_category != 2:
-		for block_v in height_totals:
-			blocks[int(block_v)] = true
-	if merge_heatmap_category != 1:
-		for block_v in colour_totals:
-			blocks[int(block_v)] = true
-	var cells := {}
-	for block_v in blocks:
-		var b := int(block_v)
-		var h_total: int = int(height_totals.get(b, 0)) if merge_heatmap_category != 2 else 0
-		var c_total: int = int(colour_totals.get(b, 0)) if merge_heatmap_category != 1 else 0
-		if h_total <= 0 and c_total <= 0:
-			continue
-		var h_local: int = int(height_local.get(b, 0)) if h_total > 0 else 0
-		var h_external: int = int(height_external.get(b, 0)) if h_total > 0 else 0
-		var c_local: int = int(colour_local.get(b, 0)) if c_total > 0 else 0
-		var c_external: int = int(colour_external.get(b, 0)) if c_total > 0 else 0
-		cells[b] = _merge_block_color(h_total, h_local, h_external, c_total, c_local, c_external)
-	_draw_merge_cells(cells, columns, block, rect, pixel_scale)
+	_draw_merge_cells(_merge_cells, _merge_cell_blocks, columns, block, rect, pixel_scale)
 
 
 func _merge_block_color(h_total: int, h_local: int, h_external: int, c_total: int, c_local: int, c_external: int) -> Color:
@@ -515,11 +566,9 @@ func _merge_block_color(h_total: int, h_local: int, h_external: int, c_total: in
 	return local_color.lerp(external_color, float(external_total) / float(local_total + external_total))
 
 
-func _draw_merge_cells(cells: Dictionary, columns: int, block: int, rect: Rect2, pixel_scale: Vector2) -> void:
-	if cells.is_empty():
+func _draw_merge_cells(cells: Dictionary, keys: Array, columns: int, block: int, rect: Rect2, pixel_scale: Vector2) -> void:
+	if keys.is_empty():
 		return
-	var keys: Array = cells.keys()
-	keys.sort()
 	var run_start := -1
 	var run_end := -1
 	var run_color := Color(0, 0, 0, 0)
