@@ -4103,3 +4103,35 @@ guard) and `1798a1c` (containment); the canonical FAST ran on `06676a5`.
   trailing-dot fixture could not be created by the host filesystem and is
   SKIPPED; the name guard itself is unit-witnessed. No rendered-pixel heatmap
   witness and no Battlezone process.
+
+### T-96 canonical RELEASE — certified artifact (2026-12-05)
+
+Subject: clean HEAD `ce9aafa` (`gitDirty=false`), GPU enabled, RELEASE level.
+
+- **Artifact.** `ce9aafa-cc8c0008ae5e-clean-be5e3c2921af`:
+  sourceDigest `cc8c0008ae5e474df70990956e93b8959e03748a9d39f534ce205a47845cb175`,
+  artifactDigest `be5e3c2921afa096cf9a4c9a65af4ef9ac10227d79ebc0f63a842832847e73df`,
+  PCK SHA-256 `f69d62b0e25c86e18652bd23553a3808b2fd7102cc551220583b734dc39e040f`,
+  EXE SHA-256 `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpersDigest `f964069f1d01246da886218ed36bab0575cbfe0538464acdd7f4750bd0c23b0c`.
+  Published with `Build-Desktop.ps1 -Godot <4.7.2> -RequireClean -ToRoot`.
+- **Canonical RELEASE.** Run
+  `bzmag-accept-b2ba46f0100d482a9582519f7cab7c75`:
+  `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=30 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2`,
+  `strictReleaseReady=true`, artifact `verified=true`, `gitDirty=false`; only
+  the two reason-coded opt-in GAME stages are skipped. Master log SHA-256
+  `7531DC10CB814D3B0335A8D37CE98D8F48D68F4087833B9A1ECFA358D79EE07A`.
+- **Stale-package gate.** An earlier RELEASE attempt on the same HEAD correctly
+  returned `NOT_READY` with `build-integrity` failing on the previous T-95 root
+  PCK (`manifest sourceDigest 3daa3e… != live cc8c00…`). The clean root rebuild
+  above resolved it; the failure is recorded as expected gate behaviour, not a
+  product failure.
+- **Near-cap stage.** `semantic-merge` passed at **175.9 s** against its 180 s
+  focused-stage cap. The oracle grew with the tile/coverage cases; trimming its
+  fixture copies or widening its own cap is a recorded follow-up, not a claim
+  of optimization.
+- **Honest limits.** No Battlezone process was launched; the two GAME stages
+  remain reason-coded operator opt-in skips. T-94's R068/R089-R091 and the
+  accepted-history T-90 blocker are unchanged. Concurrent stale-lock takeover
+  (C1.2), native object/path merge (A3), additional serializers (A2), material
+  region navigation/heatmap (A1.7) and rendered-pixel witnesses remain open.

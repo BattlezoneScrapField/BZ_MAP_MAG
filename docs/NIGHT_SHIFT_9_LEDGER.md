@@ -86,6 +86,31 @@ not proof for this tree.
 - Canonical FAST on source revision `06676a5`: `VERDICT=PASS_PARTIAL EXIT=0
   PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0`, master log SHA-256
   `48ED26838E9D3F0219D2BD048472E73B55F1465F166B0E4DF8C8A92D38DD1AC3`.
+- Canonical RELEASE on clean `ce9aafa` with GPU:
+  `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=30 FAIL=0 TIMEOUT=0 BLOCKED=0
+  SKIPPED=2` (only the two reason-coded GAME skips), `strictReleaseReady=true`,
+  artifact `verified=true`, master log SHA-256
+  `7531DC10CB814D3B0335A8D37CE98D8F48D68F4087833B9A1ECFA358D79EE07A`.
+
+## Certified artifact
+
+`ce9aafa-cc8c0008ae5e-clean-be5e3c2921af` (sourceDigest
+`cc8c0008ae5e474df70990956e93b8959e03748a9d39f534ce205a47845cb175`,
+artifactDigest `be5e3c2921afa096cf9a4c9a65af4ef9ac10227d79ebc0f63a842832847e73df`,
+PCK `f69d62b0e25c86e18652bd23553a3808b2fd7102cc551220583b734dc39e040f`,
+EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`).
+An earlier RELEASE attempt correctly failed `build-integrity` on the previous
+T-95 root PCK; the clean rebuild resolved it.
+
+## Open follow-ups for the next wave
+
+- C1.2: serialize concurrent stale-lock takeover; add a three-process witness.
+- A3: native object/path three-way merge with stable native identity.
+- A2: one additional evidence-backed native object serializer.
+- A1.7: material conflict regions, viewport selection and heatmap encoding.
+- Trim the semantic-merge oracle or widen its own cap: it passed at 175.9 s of
+  180 s in the certified run.
+- Rendered-pixel witness for the conflict heatmap and selection outline.
 
 ## Honest limits
 
