@@ -898,3 +898,11 @@ supersede the A7/A8/A9 rows in the previous section where they overlap.
 | D4 | A failed restoration must emit a specific diagnostic and staging must reset per transaction | VERIFIED | The empty catch is replaced by a warning naming the path and error; `$stagePath` is cleared before each transaction. |
 | Residual | Concurrent recovery, physical containment and shared retention | NOT RUN | No new witness this pass; the earlier bounded negative/partial state stands. |
 | Release | Current artifact for the changed bytes | STALE | The verified artifact predates the editor and release-store edits; a rebuild and rerun are required before any release claim. |
+
+## T-94/T-95 continuation — certified artifact for the lifecycle/storage tree (2026-12-05)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| RELEASE-current | A synthetic RELEASE for the exact lifecycle/storage product bytes | VERIFIED | Clean HEAD `3ef1929`, artifact `3ef1929-46c7e016bbcc-clean-c3c2224ae0f9` (sourceDigest `46c7e016…`, PCK `c3914bb4…`, EXE `ae29b51b…`, helpers `9126c553…`). Run `bzmag-accept-3d8078a936ae44fd95857d1072204f50`: `READY_FOR_RELEASE`, exit 0, 30 PASS, 0 FAIL, 0 TIMEOUT, 0 BLOCKED, two reason-coded GAME skips; master log SHA-256 `26D21ECC…`; `strictReleaseReady=true`, artifact `verified=true`, `gitDirty=false`. |
+| SRC-043-coverage | Every appended clause must carry a disposition | PARTIAL (98 VERIFIED / 28 BLOCKED) | `SRC-043` coverage records 98 VERIFIED and 28 BLOCKED. The blocked set is concrete: 2048² dense selection, lost-release/layout/paint witnesses, validator-service lifecycle (publication failure, termination, timeout, late/malformed/stale/schema/stop), concurrent recovery writers/retention, empty-files/missing-identity/contradictory-diagnostics/inherited-ODF/PAK cache cases. No clause is left UNKNOWN. |
+| Native | Real BZCC runtime status | NOT_REQUESTED / BLOCKED | No game process; R089-R091 remain BLOCKED. |

@@ -3781,3 +3781,35 @@ Job D D1/D2/D4/D3. No release claim for these bytes yet.
   retention remain unimplemented or unwitnessed. The certified artifact built
   before these edits no longer represents these production bytes; FAST/RELEASE
   must be rerun for them.
+
+### T-94/T-95 continuation — certified artifact for the lifecycle/storage tree (2026-12-05)
+
+Subject: clean HEAD `3ef1929`. This supersedes the earlier `8d4a041` artifact
+for the current product bytes.
+
+- **Artifact.** `3ef1929-46c7e016bbcc-clean-c3c2224ae0f9`:
+  sourceDigest `46c7e016bbcc9833aec4fb26d74b459120d0071bd2f69a2f6c6fa786481404fd`,
+  artifactDigest `c3c2224ae0f919b69101ae7f385c05a244632e05fd1f8d4d514bbe384ef36def`,
+  PCK `c3914bb42dff97b73d7cb35f31b50723ff6e6444957935c096984c9b0b66aa92`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `9126c5532a6a72f88a93219495e4d665daabb62c35b7770fc48da4db30737d02`.
+- **Canonical RELEASE.** Run
+  `bzmag-accept-3d8078a936ae44fd95857d1072204f50`:
+  `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=30 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2`,
+  master log SHA-256
+  `26D21ECC4582B3E938A3E9C19EDE6FCDFA33F0EE488FA863AC7A6514A3C7880A`
+  (`V:/_TEMP_/bzmag-accept-3d8078a936ae44fd95857d1072204f50/godot.log`).
+  `strictReleaseReady=true`, `profileComplete=true`, `gitDirty=false`, artifact
+  `verified=true`, run receipt `PASS`; only the two reason-coded opt-in GAME
+  stages are skipped and `nativeVerification.status=NOT_REQUESTED`.
+- **Timings.** `draft-safety` 176.6 s, `semantic-merge` 128.5 s,
+  `playtest-assets` 124.1 s, `merge-ui` 117.8 s, `t81-open-cancel` 74.2 s,
+  `conflict-recovery` 32.2 s, `run-hygiene` 21.3 s; `terrain-workflow` 97.8 s,
+  `compatibility-truth` 88.3 s, `workspace-dock` 144.0 s,
+  `perf-and-ui-battery` 69.4 s, `t80-ui-and-ux` 25.6 s. The host was warmer
+  than the earlier FAST run, so these are single observations, not a speed
+  claim.
+- **Scope.** This certifies the changed merge selection/heatmap code, the new
+  gesture-lifecycle cancellation and the release-store identity/read-only
+  hardening. No Battlezone session was run; rendered heatmap pixels and
+  OS-level mouse/DPI remain unasserted; the merge surface is still a dialog.
