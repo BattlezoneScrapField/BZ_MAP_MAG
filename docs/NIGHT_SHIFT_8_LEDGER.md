@@ -906,3 +906,15 @@ supersede the A7/A8/A9 rows in the previous section where they overlap.
 | RELEASE-current | A synthetic RELEASE for the exact lifecycle/storage product bytes | VERIFIED | Clean HEAD `3ef1929`, artifact `3ef1929-46c7e016bbcc-clean-c3c2224ae0f9` (sourceDigest `46c7e016…`, PCK `c3914bb4…`, EXE `ae29b51b…`, helpers `9126c553…`). Run `bzmag-accept-3d8078a936ae44fd95857d1072204f50`: `READY_FOR_RELEASE`, exit 0, 30 PASS, 0 FAIL, 0 TIMEOUT, 0 BLOCKED, two reason-coded GAME skips; master log SHA-256 `26D21ECC…`; `strictReleaseReady=true`, artifact `verified=true`, `gitDirty=false`. |
 | SRC-043-coverage | Every appended clause must carry a disposition | PARTIAL (98 VERIFIED / 28 BLOCKED) | `SRC-043` coverage records 98 VERIFIED and 28 BLOCKED. The blocked set is concrete: 2048² dense selection, lost-release/layout/paint witnesses, validator-service lifecycle (publication failure, termination, timeout, late/malformed/stale/schema/stop), concurrent recovery writers/retention, empty-files/missing-identity/contradictory-diagnostics/inherited-ODF/PAK cache cases. No clause is left UNKNOWN. |
 | Native | Real BZCC runtime status | NOT_REQUESTED / BLOCKED | No game process; R089-R091 remain BLOCKED. |
+
+## T-94/T-95 continuation — validator service publication and cache-identity hardening (2026-12-05)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| B3-publish | A failed service response publication must keep the only request record | VERIFIED | The writer verifies the published file; the request is removed only on success; failures retry at most five times and log `SERVICE_PUBLISH_FAILED`. The forced-failure harness case keeps the request, publishes no response and the service answers a later request. |
+| B3-malformed | A malformed service request must get an explicit error and bounded cleanup | VERIFIED | A direct malformed request produced a published `error` response and its request record was retired only afterward. |
+| B3-timeout | A client timeout must not silently destroy the request record | VERIFIED | The timeout path keeps the request and reports its path; a restarted service can answer it. |
+| B3-schema | An unexpected service response schema must not be cached | VERIFIED (code; no injection witness) | The client requires native/convert route, nonempty files and the compatibility schema; otherwise it throws with observed keys/route/error. No fake-service schema-injection fixture exists. |
+| Cache-identity | Empty files and missing mandatory identities must be cache misses | VERIFIED | The cache reader requires a nonempty files object containing the mission leaf with a 64-hex digest; both tamper cases revalidated (`Test-PlaytestAssets.ps1` PASS twice, logs `8f32c6a6…`, `e20baf59…`). |
+| B3-residual | Service termination/late response/stale directory/stop and cache authority separation | BLOCKED | No dedicated witnesses; R053 remains blocked because the service and single-process routes share the cache schema. |
+| Release | Current artifact for the changed bytes | STALE | The `3ef1929` artifact predates startup.gd and Start-Playtest.ps1; rebuild and rerun required. |

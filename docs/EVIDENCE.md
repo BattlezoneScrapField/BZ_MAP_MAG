@@ -3813,3 +3813,39 @@ for the current product bytes.
   gesture-lifecycle cancellation and the release-store identity/read-only
   hardening. No Battlezone session was run; rendered heatmap pixels and
   OS-level mouse/DPI remain unasserted; the merge surface is still a dialog.
+
+### T-94/T-95 continuation — validator service publication and cache-identity hardening (2026-12-05)
+
+Subject: working tree after `33d1e61`, changed by this pass. Job B B3/B5/cache
+trust. No release claim for these bytes yet; the certified artifact predates
+them.
+
+- **Request publication.** The service's atomic writer now returns and verifies
+  success; the request file is removed only after a response is actually
+  published. A failed publication keeps the request record, retries at most five
+  times and logs `SERVICE_PUBLISH_FAILED` with the attempt number instead of
+  spinning or deleting the only record. A test-only
+  `_test_fail_response_publish` request option forces this path; the focused
+  harness confirms the request survives, no response is fabricated, and the
+  service still answers a later request. A malformed request receives a
+  published `error` response and is retired only after that publication.
+- **Client boundary.** A service timeout now keeps the request record instead of
+  deleting it, so a restarted service can still answer it. A service response
+  is cached only when it is an object with a native/convert route, a nonempty
+  files object and `bzmag.compatibility-result/1`; an unexpected schema throws
+  with the observed keys/route/error instead of caching a result.
+- **Cache identity.** A cache hit now requires a nonempty files object that
+  contains the mission leaf with a 64-hex digest. An empty files object and a
+  files object naming only another member are both misses and force real
+  revalidation.
+- **Witness.** `tools/Test-PlaytestAssets.ps1` passed three times, including
+  two consecutive clean runs (logs SHA-256
+  `8f32c6a6fe8f2cb25077c01b8873477a2bfd74f3e0fa517914ee27e1f8f82641` and
+  `e20baf596e08e92161b2a7531b4ef3b5c6353ff91436a991ed79e3d0d53e016d`;
+  `V:/_TEMP_/bzmag-assets-service-0bba82d1cd/`). The malformed-request,
+  forced-publication-failure, empty-files and missing-identity cases are new.
+- **Honest limits.** The service and single-process routes still share one cache
+  schema, so R053's authority separation remains BLOCKED. Service termination,
+  late response, stale service directory, stop-during-request and surprise
+  response-schema injection have no dedicated witness. The production change
+  invalidates the `3ef1929` artifact; a rebuild and rerun are required.
