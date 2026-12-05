@@ -221,11 +221,11 @@ func layer_start(block: int, layer: int) -> int:
 
 
 func source_material_value(layer: int, index: int) -> int:
-	if layer == Layer.TILES:
-		return original.decode_u16(layer_start(index, Layer.TILES))
+	if layer == Layer.TILES or layer == 7:
+		return original.decode_u16(layer_start(index, layer))
 	var sample := sample_at(index)
 	var block := block_at(sample)
-	if layer >= 2 and layer <= 4:
+	if layer >= 2 and layer <= 5:
 		var weight_offset := layer_start(block, layer)
 		if original[block_offsets[block]] & (1 << layer):
 			weight_offset += (sample.y % BLOCK) * BLOCK + sample.x % BLOCK
@@ -283,6 +283,11 @@ func displayed_material_changes(layer: int) -> Dictionary:
 
 
 func set_material(layer: int, index: int, value: int) -> void:
+	# Layer 5 (point flags) and layer 7 (drawn word) are opaque native data, and
+	# any other layer id is outside the editable model. Refuse before
+	# material_changes() can alias an unsupported id onto the colour map.
+	if layer != Layer.COLOR and layer != Layer.TILES and (layer < 2 or layer > 4):
+		return
 	var edits := material_changes(layer)
 	var maximum := 0xffff if layer == Layer.TILES else (255 if layer >= 2 and layer <= 4 else 0xffffff)
 	if value < 0 or value > maximum:

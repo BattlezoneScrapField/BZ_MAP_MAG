@@ -204,7 +204,10 @@ func apply_merge_overlay_delta(delta: Dictionary) -> void:
 				repair = true
 			_merge_cells[block] = color
 		else:
+			# Totals do not change in a delta, so this is a defensive path; keep
+			# the sorted membership array consistent with the cell map anyway.
 			_merge_cells.erase(block)
+			repair = true
 		_merge_cell_updates += 1
 	if repair:
 		_merge_cell_blocks = _merge_cells.keys()

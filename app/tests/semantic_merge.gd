@@ -1385,6 +1385,11 @@ func _initialize() -> void:
 				uniform_ok = false
 	check(uniform_ok, "case32: every sample of the uniform coverage block decodes to the authored value")
 	check((int(decoded32.original[decoded32.block_offsets[block32]]) & (1 << 3)) == 0, "case32: the uniform block clears the coverage layer flag")
+	var color_count_before := decoded32.color_edits.size()
+	decoded32.set_material(5, 0, 7)
+	decoded32.set_material(7, block32, 0x0101)
+	check(decoded32.color_edits.size() == color_count_before and decoded32.tile_edits.is_empty(), "case32: an unsupported opaque layer write cannot alias the colour or tile map")
+	check(decoded32.source_material_value(5, 0) >= 0, "case32: the point-flag lane is readable through the material accessor")
 
 	# --- Case 33: the production coverage stroke owns history and invalidation -
 	var case33 := open_case(scratch, "merge-weight-stroke", brave)
