@@ -3743,3 +3743,41 @@ same revision before the run; no GAME switch was added.
   a non-modal dialog rather than an integrated dock; native material, object,
   path and environment merge remain unimplemented; dense 2048² selection is not
   measured.
+
+### T-94/T-95 continuation — gesture lifecycle closure and release-store identity hardening (2026-12-05)
+
+Subject: working tree after `2843225`, changed by this pass. Job A lifecycle and
+Job D D1/D2/D4/D3. No release claim for these bytes yet.
+
+- **Selection gesture ownership.** Recheck or any plan publication now retires
+  an in-flight merge rectangle before the new preview can be resolved against
+  it; Escape, RMB, a competing mask selection, a center-mode/view switch, a
+  workspace layout preset change, a workspace tool change, a brush start, focus
+  loss, a release outside the owning viewport and a lost mouse release all
+  cancel the gesture. The evidence test drives Escape, RMB, Recheck mid-drag,
+  mask selection, view-mode switch, tool switch and cross-viewport motion /
+  release through the production input paths. `merge_ui.gd` ends 183 PASS /
+  `FAILURES: 0`, log SHA-256
+  `8530d88cf7f37a95f831b780d6d8dcf32d49f2f3ac460f795d7d36030a2e3be2`
+  (`V:/_TEMP_/bzmag-merge-life-472711d49780/godot.log`); bounded 10,000-decision
+  loop 4,565 ms.
+- **Release-store file identity.** Equality of two failed identity queries is
+  no longer proof of shared physical identity. Orphan staging reclamation,
+  already-linked skipping, staged-link verification and post-replacement
+  verification all require nonempty identities; an unreadable source identity
+  fails loudly. An existing writable blob is restored to the read-only contract
+  (the blob is never made writable). Per-transaction staging state is reset, and
+  a failed restoration now emits a specific warning instead of an empty catch.
+- **Accounting terminology.** The existing `Reclaimed:` line is retained for
+  compatibility, and a second line states that it counts replaced directory
+  entries and that physical reclamation depends on remaining hardlinks; the `du`
+  measurement is hardlink-coalesced, not NTFS allocation accounting.
+- **Witness.** `tools/Test-ReleaseStore.ps1` ends `FAILURES: 0` (including the
+  locked-executable atomic-replacement refusal), log SHA-256
+  `1f3c922b6e39e26ecd9d99e8188706e62f95a527a2a55c707f9a9a0173c51ee3`
+  (`V:/_TEMP_/bzmag-release-store-strict-d714fdcaf0/store.log`).
+- **Honest limits.** A direct inaccessible-file fixture, a reparse-point
+  directory replacement, concurrent recovery writers and shared recovery
+  retention remain unimplemented or unwitnessed. The certified artifact built
+  before these edits no longer represents these production bytes; FAST/RELEASE
+  must be rerun for them.

@@ -886,3 +886,15 @@ supersede the A7/A8/A9 rows in the previous section where they overlap.
 | RELEASE | A current synthetic RELEASE for the exact product bytes | VERIFIED | Clean HEAD `8d4a041`, artifact `8d4a041-d0ee58c13ffe-clean-0d3d913bac0e` (sourceDigest `d0ee58c1…`, PCK `703e9162…`, EXE `ae29b51b…`, helpers `9126c553…`). Run `bzmag-accept-9e134d30809a402cae9fff5b9b68fa32`: `READY_FOR_RELEASE`, exit 0, 30 PASS, 0 FAIL, 0 TIMEOUT, 0 BLOCKED, only the two reason-coded opt-in GAME skips; master log SHA-256 `93FF433B…`; `strictReleaseReady=true`, artifact `verified=true`, `gitDirty=false`. |
 | RELEASE-native | Real BZCC runtime status | NOT_REQUESTED / BLOCKED | No GAME switch was added and no Battlezone process ran. R089-R091 stay BLOCKED; the synthetic certificate is not a native claim. |
 | RELEASE-limit | Rendering and integrated workspace | PARTIAL | Heatmap state is model-tested, not pixel-asserted; no desktop mouse/DPI witness; merge remains a dialog, and material/object/path/environment merge remains unimplemented. |
+
+## T-94/T-95 continuation — gesture lifecycle closure and release-store identity hardening (2026-12-05)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| A7-closure | Recheck, mask/tool/view/layout competition, RMB/Escape, focus loss and lost release must not leave a live merge rectangle | VERIFIED | Plan publication (Recheck), Escape, RMB, competing mask selection, center-mode switch, workspace tool switch, brush start, focus-loss hook and lost-release fallback all cancel; cross-viewport motion/release cannot commit. `merge_ui.gd` 183 PASS / `FAILURES: 0` (log SHA-256 `8530d88c…`). |
+| D1 | A failed file identity query must never count as proof of shared identity | VERIFIED | Nonempty identities are required for orphan reclamation, already-linked skipping, staged-link verification and post-replacement verification; an unreadable source identity throws. `Test-ReleaseStore.ps1` `FAILURES: 0` (log SHA-256 `1f3c922b…`). |
+| D2 | Existing writable blobs and interrupted attribute windows | VERIFIED (bounded) | An existing writable blob is restored read-only; the blob is never made writable. The destination's brief writable window remains the accepted limit from the prior transaction work. |
+| D3 | Accounting must not present replaced directory entries as physical bytes | VERIFIED (bounded) | The `Reclaimed:` line is retained, and a second line states replaced directory entries versus hardlink-dependent physical reclamation and the `du`-coalesced measurement limit. |
+| D4 | A failed restoration must emit a specific diagnostic and staging must reset per transaction | VERIFIED | The empty catch is replaced by a warning naming the path and error; `$stagePath` is cleared before each transaction. |
+| Residual | Concurrent recovery, physical containment and shared retention | NOT RUN | No new witness this pass; the earlier bounded negative/partial state stands. |
+| Release | Current artifact for the changed bytes | STALE | The verified artifact predates the editor and release-store edits; a rebuild and rerun are required before any release claim. |
