@@ -17,6 +17,7 @@ const Document := preload("res://core/map_document.gd")
 const Snapshots := preload("res://bridge/snapshots.gd")
 const BznPaths := preload("res://formats/bzn_paths.gd")
 const BznObjects := preload("res://formats/bzn_objects.gd")
+const Package := preload("res://formats/map_package.gd")
 const PlaytestValidation := preload("res://bridge/playtest_validation.gd")
 
 var failures := 0
@@ -757,6 +758,62 @@ func run() -> void:
 
 	editor.free()
 	print("Compatibility truth, DLL identity, DOCP v2 inspection, cache invalidation & collision checks complete.")
+	# --- T-99: a new from-scratch native class with byte-identity proof ------
+	# mograss02 is an I76Building prop present in Brave 1196 but previously not
+	# constructible from scratch. The registry entry is validated by rebuilding
+	# one real record from its own parsed parameters and comparing the whole
+	# record boundary byte-for-byte. It is 1196-only because that is the only
+	# layout with a verified record.
+	check(BznObjects.supports_native_new_class("mograss02", 1196), "T-99: the new native class is admitted on its verified 1196 layout")
+	check(not BznObjects.supports_native_new_class("mograss02", 1192), "T-99: the new native class is refused on the unverified 1192 layout")
+	var brave_package := Package.new()
+	var brave_opened: bool = brave_package.open(brave_bzn)
+	check(brave_opened, "T-99: the Brave fixture opens: " + brave_package.error)
+	if brave_opened:
+		var brave_bytes := brave_package.member_bytes(brave_package.bzn_name)
+		var brave_paths := BznPaths.new()
+		check(brave_paths.read(brave_bytes, brave_package.bzn_version), "T-99: the Brave path table decodes")
+		var brave_objects := BznObjects.new()
+		check(brave_objects.read(brave_bytes, brave_package.bzn_version, brave_paths.table_start), "T-99: the Brave object table decodes")
+		var grass_entry := {}
+		for entry in brave_objects.objects:
+			if String(entry.get("odf", "")) == "mograss02":
+				grass_entry = entry
+				break
+		check(not grass_entry.is_empty(), "T-99: the fixture contains a mograss02 record")
+		if not grass_entry.is_empty():
+			var rebuilt := BznObjects.build_native_class_block("mograss02", int(grass_entry["sequence"]), String(grass_entry.get("label", "")), grass_entry["transform"], int(grass_entry.get("flag8", 0)), int(grass_entry.get("team", 0)), 1196)
+			var original := brave_bytes.slice(int(grass_entry["start"]), int(grass_entry["end"]))
+			check(not rebuilt.is_empty(), "T-99: the new class builds from scratch")
+			check(rebuilt == original, "T-99: the from-scratch record is byte-identical inside the native record boundary (%d bytes)" % original.size())
+			check(BznObjects.build_native_class_block("mograss02", 0, "", Transform3D.IDENTITY, 77, 0, 1192).is_empty(), "T-99: the builder refuses the unverified layout")
+		# End-to-end: place the new class, export natively, reopen the export.
+		var t99_doc := Document.new()
+		var t99_open: bool = t99_doc.open(brave_bzn)
+		check(t99_open, "T-99: a Brave document opens for placement: " + t99_doc.error)
+		if t99_open:
+			var t99_dims: Vector2i = t99_doc.package.terrain.dimensions
+			var t99_sample := 8 * t99_dims.x + 8
+			var t99_position := Vector3(16.0, float(t99_doc.package.terrain.heights[t99_sample]), 16.0)
+			var t99_view: int = t99_doc.place_native_object("mograss02", t99_position, 0, "")
+			check(t99_view >= 0, "T-99: the new class is placed from scratch: " + t99_doc.error)
+			var t99_out := scratch.path_join("t99-export")
+			var t99_writer := Snapshots.new()
+			check(t99_writer.export_native(t99_doc, t99_out), "T-99: the new class exports natively: " + t99_writer.error)
+			var t99_reopen := Document.new()
+			var t99_reopen_ok: bool = t99_reopen.open(t99_out.path_join(brave_bzn.get_file()))
+			check(t99_reopen_ok, "T-99: the export reopens: " + t99_reopen.error)
+			if t99_reopen_ok:
+				var t99_found := false
+				var t99_matches := false
+				for view in t99_reopen.object_count():
+					if t99_reopen.object_odf(view) == "mograss02":
+						t99_found = true
+						if t99_reopen.object_position(view).distance_to(t99_position) < 0.001:
+							t99_matches = true
+				check(t99_found, "T-99: the exported package contains the new native class")
+				check(t99_matches, "T-99: the exported new object keeps its position")
+
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
 

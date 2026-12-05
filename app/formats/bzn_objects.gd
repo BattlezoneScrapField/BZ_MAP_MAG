@@ -332,6 +332,24 @@ const VERIFIED_NATIVE_CLASSES := {
 		"gameplayBehavior": "VISUAL_PLACEMENT_VERIFIED",
 		"evidence": "Stock st_dunes.bzn + Brave 1196 25-record I76Building tail; BZCC 2.0.185 Playtest & visual verification 2026-11-22",
 	},
+	"mograss02": {
+		"odf": "mograss02",
+		"builder": "i76building",
+		"classLabel": "I76Building",
+		"displayName": "Grass",
+		"category": "Prop",
+		"faction": "Neutral",
+		"defaultTeam": 0,
+		"unitName": "Tree",
+		"mass": 760052.0,
+		"inertia": 105467664.0,
+		"powerFlags": 0,
+		"versions": [1196],
+		"binaryMatch": "BINARY_DIFF_VERIFIED",
+		"engineLoad": "NOT_RUN",
+		"gameplayBehavior": "NOT_RUN",
+		"evidence": "Brave Lil Toaster 1196 279-byte I76Building record; from-scratch rebuild is byte-identical inside the record boundary in compatibility_truth.gd (T-99); engine load and runtime appearance not witnessed",
+	},
 	"ibpgen": {
 		"odf": "ibpgen",
 		"builder": "powerplant_building",
@@ -503,7 +521,11 @@ static func native_class_spec(odf: String) -> Dictionary:
 
 
 static func supports_native_new_class(odf: String, bzn_version: int) -> bool:
-	return bzn_version in [1192, 1196] and not native_class_spec(odf).is_empty()
+	var spec := native_class_spec(odf)
+	if spec.is_empty():
+		return false
+	var versions: Array = spec.get("versions", [1192, 1196])
+	return versions.has(bzn_version)
 
 
 static func _build_common_header(odf: String, sequence: int, label: String, transform: Transform3D, pointer_id: int, team: int) -> PackedByteArray:
