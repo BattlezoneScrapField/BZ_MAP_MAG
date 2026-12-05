@@ -3701,3 +3701,45 @@ two reason-coded opt-in GAME stages. The artifact present at the root belonged
 to `ba12bfa-65a0713d2601-clean-489b40a85d70` and was correctly reported
 `verified=false`; FAST builds nothing, so this is a partial-profile PASS, not a
 release claim. No timeout, stage or assertion was relaxed.
+
+### T-94 continuation — canonical synthetic RELEASE (2026-12-05)
+
+Subject: clean HEAD `8d4a041`. The distribution artifact was rebuilt from the
+same revision before the run; no GAME switch was added.
+
+- **Artifact.** `Build-Desktop.ps1 -ToRoot -RequireClean` produced
+  `8d4a041-d0ee58c13ffe-clean-0d3d913bac0e`:
+  sourceRevision `8d4a041ec8867a2a389991df4d2024f3e91b1380`, sourceDigest
+  `d0ee58c13ffe3d6b951d28502a70cce39859ac45c2f0796b1f540dba30d4a2e9`,
+  PCK `703e916227978313a3e29cfbfaa24077b6b6d2dd9e53778736d5b3f262299da9`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `9126c5532a6a72f88a93219495e4d665daabb62c35b7770fc48da4db30737d02`.
+- **Canonical RELEASE.** Run
+  `bzmag-accept-9e134d30809a402cae9fff5b9b68fa32`:
+  `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=30 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2`,
+  master log SHA-256
+  `93FF433B1710A213F4B61FA55DC8EBDE658AAB9155A1D4DF20C1C022DB7207DD`
+  (`V:/_TEMP_/bzmag-accept-9e134d30809a402cae9fff5b9b68fa32/godot.log`).
+  `gitDirty=false`, `profileComplete=true`, `strictReleaseReady=true`,
+  `missingStages=[]`, `skippedRequiredStages=[]`, artifact `verified=true`,
+  run receipt `PASS`. The only two skips are the reason-coded opt-in GAME rows
+  (`game-playtest`, `tile-texture-playtest`); `nativeVerification` is
+  `NOT_REQUESTED`.
+- **Timings.** FAST block: `draft-safety` 116.3 s, `semantic-merge` 123.9 s,
+  `playtest-assets` 108.1 s, `merge-ui` 104.3 s, `t81-open-cancel` 72.1 s,
+  `conflict-recovery` 27.5 s, `run-hygiene` 18.5 s. Integration/GUI:
+  `terrain-workflow` 90.9 s, `compatibility-truth` 72.9 s, `workspace-dock`
+  102.2 s, `perf-and-ui-battery` 62.4 s, `t80-ui-and-ux` 26.7 s,
+  `t82-view-mode-rebuild` 18.2 s, `object-authoring` 18.7 s,
+  `env-and-mission` 15.4 s, `t80-wire-static-geometry` 14.9 s,
+  `t81-wire-progressive` 12.8 s, `build-integrity` 7.4 s.
+- **Native runtime.** No Battlezone process was launched, monitored or
+  terminated. The two GAME stages stayed reason-coded opt-in and the separate
+  native-runtime status is `NOT_REQUESTED`; R089-R091 remain BLOCKED and are not
+  inferred from this synthetic run.
+- **Honest limits.** This certifies the synthetic profile and the exact artifact
+  above, not a native game session. Rendered heatmap pixels and OS-level
+  mouse/DPI/multi-monitor input are still unasserted. The merge surface remains
+  a non-modal dialog rather than an integrated dock; native material, object,
+  path and environment merge remain unimplemented; dense 2048² selection is not
+  measured.

@@ -878,3 +878,11 @@ supersede the A7/A8/A9 rows in the previous section where they overlap.
 |---|---|---|---|
 | FAST-green | A complete green FAST verdict for this tree | VERIFIED (partial profile) | Clean HEAD `471d8a6`, run `bzmag-accept-e77d01e3dc6b40c281fea0eb06af95a7`: `VERDICT=PASS_PARTIAL EXIT=0 PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, master log SHA-256 `5159775B…`, `Dirty=False`. `semantic-merge` 107.8 s (under its 180 s cap), `merge-ui` 88.8 s, `playtest-assets` 92.0 s, `draft-safety` 107.8 s. The 16 skips are out-of-profile rows; the two GAME rows remain reason-coded opt-in. |
 | Release | Clean artifact and canonical synthetic RELEASE for this tree | NOT RUN (this row) | The root artifact was stale (`ba12bfa…`, `verified=false`); no release claim is made for `471d8a6` yet. |
+
+## T-94 continuation — canonical synthetic RELEASE (2026-12-05)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| RELEASE | A current synthetic RELEASE for the exact product bytes | VERIFIED | Clean HEAD `8d4a041`, artifact `8d4a041-d0ee58c13ffe-clean-0d3d913bac0e` (sourceDigest `d0ee58c1…`, PCK `703e9162…`, EXE `ae29b51b…`, helpers `9126c553…`). Run `bzmag-accept-9e134d30809a402cae9fff5b9b68fa32`: `READY_FOR_RELEASE`, exit 0, 30 PASS, 0 FAIL, 0 TIMEOUT, 0 BLOCKED, only the two reason-coded opt-in GAME skips; master log SHA-256 `93FF433B…`; `strictReleaseReady=true`, artifact `verified=true`, `gitDirty=false`. |
+| RELEASE-native | Real BZCC runtime status | NOT_REQUESTED / BLOCKED | No GAME switch was added and no Battlezone process ran. R089-R091 stay BLOCKED; the synthetic certificate is not a native claim. |
+| RELEASE-limit | Rendering and integrated workspace | PARTIAL | Heatmap state is model-tested, not pixel-asserted; no desktop mouse/DPI witness; merge remains a dialog, and material/object/path/environment merge remains unimplemented. |
