@@ -3683,3 +3683,21 @@ claim.
   on this host (5.9 s for 110,000 mixed decisions); the deterministic counters
   and the per-item bound, not an absolute wall-clock target, are the regression
   proof. No FAST or RELEASE claim is made for this tree yet.
+
+### T-94 continuation — canonical FAST on the indexed-selection tree (2026-12-05)
+
+Subject: clean HEAD `471d8a6`, `gitDirty=false`. Run
+`bzmag-accept-e77d01e3dc6b40c281fea0eb06af95a7`:
+`VERDICT=PASS_PARTIAL EXIT=0 PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`,
+master log SHA-256
+`5159775B6774A010999DDF311E02A08B5F36D8C60BCD667EB0C1F56476B3B470`
+(`V:/_TEMP_/bzmag-accept-e77d01e3dc6b40c281fea0eb06af95a7/godot.log`).
+All 16 in-profile stages passed. Timings: `draft-safety` 107.8 s,
+`playtest-assets` 92.0 s, `semantic-merge` 107.8 s, `merge-ui` 88.8 s,
+`t81-open-cancel` 50.1 s, `conflict-recovery` 23.5 s, `run-hygiene` 16.1 s,
+`t80-close-guard` 14.1 s, `t81-focus-loss` 12.1 s, `autosave-store` 11.4 s,
+`mask-continuity` 11.4 s; the 16 skips are out-of-profile rows, including the
+two reason-coded opt-in GAME stages. The artifact present at the root belonged
+to `ba12bfa-65a0713d2601-clean-489b40a85d70` and was correctly reported
+`verified=false`; FAST builds nothing, so this is a partial-profile PASS, not a
+release claim. No timeout, stage or assertion was relaxed.

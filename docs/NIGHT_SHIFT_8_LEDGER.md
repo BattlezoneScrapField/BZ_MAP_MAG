@@ -871,3 +871,10 @@ supersede the A7/A8/A9 rows in the previous section where they overlap.
 | A4 | Region selection must be distinguishable from block and exact sample selection | VERIFIED | `select_regions_in_rect(rect, category, mode)` supports connected regions, intersected native blocks and exact samples. Region mode selects all 10,000 conflicts for a small rectangle touching the big region; block mode selects 640; exact-sample mode 320. Empty and fully off-map rectangles clear instead of clamping. |
 | A5 | Selection actions must never silently overwrite earlier decisions | VERIFIED | Separate Remaining Local/External (preserve), Replace Selected Local/External (explicit overwrite), Reset Selected Decisions and Deselect; verified on mixed height/colour selections, including decision preservation outside the scope. |
 | A6 | The declared category argument must have real semantics | VERIFIED | Category is captured at selection time (both/height/colour); later filter changes narrow the active count without losing membership or decisions in the other category; labels separate region/block cou
+
+## T-94 continuation — canonical FAST on the indexed-selection tree (2026-12-05)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| FAST-green | A complete green FAST verdict for this tree | VERIFIED (partial profile) | Clean HEAD `471d8a6`, run `bzmag-accept-e77d01e3dc6b40c281fea0eb06af95a7`: `VERDICT=PASS_PARTIAL EXIT=0 PASS=16 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`, master log SHA-256 `5159775B…`, `Dirty=False`. `semantic-merge` 107.8 s (under its 180 s cap), `merge-ui` 88.8 s, `playtest-assets` 92.0 s, `draft-safety` 107.8 s. The 16 skips are out-of-profile rows; the two GAME rows remain reason-coded opt-in. |
+| Release | Clean artifact and canonical synthetic RELEASE for this tree | NOT RUN (this row) | The root artifact was stale (`ba12bfa…`, `verified=false`); no release claim is made for `471d8a6` yet. |
