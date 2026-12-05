@@ -3945,3 +3945,48 @@ Subject: clean HEAD `b3e76a6`. This supersedes `d792b3b` for the current bytes.
   cache identity (`R024`, `R078`, `R083`-`R089`, `R091`, `R098`, `R101`-`R103`).
 - **Native runtime.** No Battlezone process ran; the two GAME stages stay
   reason-coded opt-in skips.
+
+### T-95 continuation — recovery publication ownership, 2048² selection and cache identity (2026-12-05)
+
+Subject: working tree after `c12636e`, changed by this pass. Closes the
+remaining SRC-043 evidence gaps.
+
+- **Recovery publication.** `Snapshots.save_project_record` now acquires a
+  target-scoped lock directory before inspecting or staging a target. A live
+  owner refuses a second writer; a dead owner PID or an ownerless lock older
+  than five seconds is reclaimed. A published sidecar blob folder is immutable
+  and is never deleted when an artifact rename fails, so another recovery that
+  adopted those bytes cannot lose them. The independent-process witness spawns
+  writer A, kills it at the blob barrier, proves writer B is refused while A is
+  live, reclaims the stale lock, adopts the exact blobs, publishes its artifact
+  and reopens it. A second run kills A after the artifact publication and
+  confirms the artifact and blobs remain valid. 17 PASS / `FAILURES: 0`, log
+  SHA-256 `02b5a3756b6696a3ec2fcfb0bd47e85bb4bc65f5512f60a310ae18742b56e94f`
+  (`V:/_TEMP_/bzmag-recovery-conc-cacd7aa34f/godot.log`). Existing
+  `conflict_recovery.gd` stays green (112 PASS, log `bb06c110…`).
+- **2048² dense selection.** `merge_scaling.gd` now creates a genuine 4096 m
+  (2048x2048 sample) Stock map through the production flat-map writer, builds
+  100,000 height conflicts and drives the full selection/decision/commit path:
+  preview 4,182 ms, region selection 79 ms, 100,000 individual decisions
+  6,823 ms, one selection action 938 ms, commit 5,392 ms; `FAILURES: 0`, log
+  SHA-256 `c587e267217026c99b6deac43ef0a9811ea6996e7642d15238ab95e2c684bf8c`.
+- **Validator cache identity.** The subject-key shallow listing now carries a
+  cheap physical file identity for each file and a SHA-256 for ODF and PAK
+  payloads. A timestamp-preserving PAK replacement (new file object) and an
+  in-place ODF or PAK edit (same size/mtime/identity) all change the listing;
+  the focused key test proves all three. A contradictory cache entry
+  (`READY` with `ok=false` and an error text) is a miss and revalidates.
+- **Destination attribute window.** `Optimize-ReleaseStore.ps1` exposes an
+  `ATTR` test barrier after the duplicate's readonly bit is cleared and before
+  the atomic swap. A deterministic kill there leaves the duplicate bytes exact;
+  the next Apply reclaims the staging link, completes the read-only blob link
+  and preserves the contract. `Test-ReleaseStore.ps1` `FAILURES: 0`, log
+  SHA-256 `55f7624f91bcd16f297c706385c6a5d9c97e306c05f895d9df080570451aabed`.
+- **Regression witnesses.** `Test-PlaytestAssets.ps1` PASS with the key,
+  contradiction, lifecycle and cache-authority cases (log `371f9622…`);
+  `merge_ui.gd` 186 PASS / `FAILURES: 0` (log `0fa5cf16…`).
+- **Honest limits.** Retention is conservative: immutable blob folders are not
+  garbage-collected, so orphan storage can grow until a future ownership-aware
+  cleanup. The recovery test kills at the two publication boundaries, not at
+  arbitrary instructions inside validation or filesystem calls. The 2048² case
+  uses a generated flat Stock map, not an author-created 4096 m map.

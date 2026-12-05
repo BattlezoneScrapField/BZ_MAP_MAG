@@ -944,3 +944,14 @@ supersede the A7/A8/A9 rows in the previous section where they overlap.
 | RELEASE-service | Synthetic RELEASE for the exact service-lifecycle bytes | VERIFIED | Clean HEAD `b3e76a6`, artifact `b3e76a6-efcd71a479c8-clean-629e53543e60` (sourceDigest `efcd71a4…`, artifactDigest `629e5354…`). Run `bzmag-accept-e0a159c9337d4e619a7a86dc3d5374df`: `READY_FOR_RELEASE`, exit 0, 30 PASS, 0 FAIL, 0 TIMEOUT, 0 BLOCKED, two reason-coded GAME skips; master log SHA-256 `DF8CBA22…`; artifact `verified=true`, `gitDirty=false`. |
 | SRC-043-final | Coverage of the appended mission | PARTIAL (112 VERIFIED / 14 BLOCKED) | Remaining blocked: 2048² dense selection, destination attribute window, concurrent recovery writers/ownership/retention, contradictory cache diagnostics, inherited-ODF/PAK cache identity. No UNKNOWN. |
 | Native | Real BZCC runtime | NOT_REQUESTED / BLOCKED | No game process; T-94 remains blocked on the operator-only R068/R089-R091 clauses. |
+
+## T-95 continuation — recovery publication ownership, 2048² selection and cache identity (2026-12-05)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| D6 | Concurrent recovery publication must not lose adopted blobs | VERIFIED | Target-scoped lock; live owner refuses, dead owner reclaimed; published blobs never deleted on a failed artifact rename. Independent-process witness: A killed at BLOBS, B adopts and publishes; A killed at ARTIFACT leaves both valid. 17 PASS, log `02b5a375…`. |
+| D1-attr | Destination attribute-window termination | VERIFIED (bounded) | `ATTR` barrier kill leaves exact bytes; next Apply reclaims staging and completes the read-only blob link. `Test-ReleaseStore.ps1` FAILURES 0, log `55f7624f…`. |
+| A3-2048 | Dense selection on a 2048² map | VERIFIED | Generated 4096 m Stock map, 100,000 conflicts: preview 4,182 ms, individual 6,823 ms, selection 938 ms, commit 5,392 ms; no selection rebuild/rescan; log `c587e267…`. |
+| Cache-deps | Inherited ODF and PAK identity | VERIFIED | Subject listing carries physical file identity plus ODF/PAK SHA-256; replacement and in-place edits with preserved size/mtime both change the key; contradictory READY/ok=false is a miss; `Test-PlaytestAssets.ps1` PASS, log `371f9622…`. |
+| Retention | Bounded retention | ACCEPTED LIMIT | Immutable blob folders are never deleted, which protects every complete recovery but leaves orphan storage for a future ownership-aware cleanup. |
+| Release | Current artifact for the changed bytes | STALE | Production files changed; rebuild and rerun required. |
