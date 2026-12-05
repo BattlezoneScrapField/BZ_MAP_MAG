@@ -4252,9 +4252,11 @@ Subject: current tree after T-100 (`45a1e79`/`fd2a341` plus this increment).
   is admitted on 1196 and refused on 1192 both through
   `supports_native_new_class()` and through a direct builder call, so an
   unverified layout can never serialize the class.
-- **End-to-end.** `compatibility_truth.gd` places a new `mograss02` from
-  scratch on Brave, exports the package natively, reopens the export, and
-  verifies the new native class is present with its exact position.
+- **Vertical slice.** `compatibility_truth.gd` places a new `mograss02` from
+  scratch on Brave, edits its position, duplicates it, deletes the duplicate,
+  proves undo restores it and redo deletes it again, saves and reopens the
+  project with the class and edited position, then exports natively and
+  reopens the export with the same class and position.
   `compatibility_truth.gd` **FAILURES: 0**, log SHA-256
   `CE5C2142CE06270897C8657D6241A4251E8A184AF14CF2F8A02DB990D023B125`
   (`V:/_TEMP_/bzmag-t99-ct2/run.log`). The pre-existing `object_authoring.gd`
@@ -4266,6 +4268,5 @@ Subject: current tree after T-100 (`45a1e79`/`fd2a341` plus this increment).
   1196-only builder with binary byte identity and native export/re-import, and
   explicitly leaves engine load/runtime appearance `NOT_RUN`.
 - **Honest limits.** No Battlezone process was launched, so the class has no
-  engine-load, visual-placement or gameplay witness; duplication/undo/redo for
-  this specific class were not separately exercised beyond the shared object
-  pipeline, and only the 1196 layout is evidenced.
+  engine-load, visual-placement or gameplay witness, and only the 1196 layout
+  is evidenced.

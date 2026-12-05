@@ -40,7 +40,7 @@ not proof for this tree.
 
 | ID | Requirement | Status | Evidence |
 |---|---|---|---|
-| A2.1 | One additional evidence-backed native object serializer | VERIFIED | `mograss02` (I76Building prop) is registered as a 1196-only builder with the exact `Tree` unit name, mass `760052.0` and inertia `105467664.0` read from the native record. `compatibility_truth.gd` rebuilds every in-map occurrence byte-identically inside its 279-byte record boundary (pointer ids 18+), places a new instance from scratch, exports natively and reopens the export with the class and position preserved. The `versions` gate refuses the class on the unverified 1192 layout and on a direct builder call. |
+| A2.1 | One additional evidence-backed native object serializer | VERIFIED | `mograss02` (I76Building prop) is registered as a 1196-only builder with the exact `Tree` unit name, mass `760052.0` and inertia `105467664.0` read from the native record. `compatibility_truth.gd` rebuilds every in-map occurrence byte-identically inside its 279-byte record boundary (pointer ids 18+), places a new instance from scratch, edits it, duplicates and deletes it, proves undo/redo, saves/reopens the project and exports natively with the class and edited position preserved. The `versions` gate refuses the class on the unverified 1192 layout and on a direct builder call. |
 | A2.2 | Runtime load and appearance of the new class | NOT RUN | No Battlezone process was launched; `engineLoad` and `gameplayBehavior` stay `NOT_RUN` in the registry for this class. |
 
 ## Wave D1 — stale merge selection outline
