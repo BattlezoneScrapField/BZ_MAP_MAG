@@ -795,8 +795,33 @@ func run() -> void:
 			var t99_dims: Vector2i = t99_doc.package.terrain.dimensions
 			var t99_sample := 8 * t99_dims.x + 8
 			var t99_position := Vector3(16.0, float(t99_doc.package.terrain.heights[t99_sample]), 16.0)
+			var t99_base_count: int = t99_doc.object_count()
 			var t99_view: int = t99_doc.place_native_object("mograss02", t99_position, 0, "")
 			check(t99_view >= 0, "T-99: the new class is placed from scratch: " + t99_doc.error)
+			check(t99_doc.object_count() == t99_base_count + 1, "T-99: placement adds exactly one object")
+			var t99_moved := t99_position + Vector3(2.0, 0.0, 0.0)
+			t99_doc.set_object_transform(t99_view, Transform3D(Basis.IDENTITY, t99_moved))
+			check(t99_doc.object_transform(t99_view).origin.distance_to(t99_moved) < 0.001, "T-99: the new class is editable")
+			var t99_dup: int = t99_doc.duplicate_object(t99_view, t99_position + Vector3(4.0, 0.0, 0.0))
+			check(t99_dup >= 0 and t99_doc.object_odf(t99_dup) == "mograss02", "T-99: the new class is duplicable")
+			check(t99_doc.remove_object(t99_dup), "T-99: the new class is deletable")
+			check(t99_doc.object_count() == t99_base_count + 1, "T-99: deletion removes the duplicate")
+			t99_doc.undo()
+			check(t99_doc.object_count() == t99_base_count + 2, "T-99: undo restores the deleted duplicate")
+			t99_doc.redo()
+			check(t99_doc.object_count() == t99_base_count + 1, "T-99: redo deletes it again")
+			var t99_project := scratch.path_join("t99-project.bzmag")
+			var t99_snapshot := Snapshots.new()
+			check(t99_snapshot.save_project(t99_doc, t99_project), "T-99: the new class saves in a project: " + t99_snapshot.error)
+			var t99_saved := Document.new()
+			var t99_saved_ok: bool = t99_saved.open(t99_project)
+			check(t99_saved_ok, "T-99: the saved project reopens: " + t99_saved.error)
+			if t99_saved_ok:
+				var t99_saved_found := false
+				for view in t99_saved.object_count():
+					if t99_saved.object_odf(view) == "mograss02" and t99_saved.object_position(view).distance_to(t99_moved) < 0.001:
+						t99_saved_found = true
+				check(t99_saved_found, "T-99: the saved project keeps the new class and its edit")
 			var t99_out := scratch.path_join("t99-export")
 			var t99_writer := Snapshots.new()
 			check(t99_writer.export_native(t99_doc, t99_out), "T-99: the new class exports natively: " + t99_writer.error)
@@ -809,10 +834,10 @@ func run() -> void:
 				for view in t99_reopen.object_count():
 					if t99_reopen.object_odf(view) == "mograss02":
 						t99_found = true
-						if t99_reopen.object_position(view).distance_to(t99_position) < 0.001:
+						if t99_reopen.object_position(view).distance_to(t99_moved) < 0.001:
 							t99_matches = true
 				check(t99_found, "T-99: the exported package contains the new native class")
-				check(t99_matches, "T-99: the exported new object keeps its position")
+				check(t99_matches, "T-99: the exported new object keeps its edited position")
 
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
