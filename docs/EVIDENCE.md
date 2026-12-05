@@ -4019,3 +4019,51 @@ Subject: clean HEAD `6a499d8`. This is the current product artifact.
   stay reason-coded opt-in skips. Rendered heatmap pixels and OS-level
   mouse/DPI remain unasserted; the merge surface is still a dialog; recovery
   retention is conservative (immutable orphan blobs are not garbage-collected).
+
+### T-96 increment 1 — native tile and coverage authoring plus semantic merge (2026-12-05)
+
+Subject: working tree over `git HEAD e5b5ece`, clean at start of the increment.
+
+- **Native material units.** VRV `TerrainFile.h`, `EditorBrushHost.cpp` and
+  `EngineEditorBrush.h` establish that the block texture word holds four
+  independent 4-bit texture-layer ids, layers 2–4 are per-sample coverage
+  bytes, layer 5 is a point-flag byte and layer 7 is the opaque block
+  drawn-layer word. The relationship is recorded in `docs/FORMAT_RESEARCH.md`;
+  tile nibbles are authored and merged as whole native units, never as bytes.
+- **Coverage authoring.** The Brush `Blend` page authors coverage lanes 1–3
+  (0–255) through `MapDocument.dab_material()`; `Terrain` stores sparse
+  `weight_edits`, uniform-compresses a block exactly like the native writer,
+  feeds the 3D weights image and the Top View coverage preview, and emits
+  `materials_changed` for the edited lane. Coverage edits persist in the
+  canonical project/recovery record as `weightEdits`.
+- **Semantic merge.** `SemanticMerge` now merges the four tile nibbles per
+  block and the three coverage lanes per sample with the same
+  original/local/external rule as height and RGB. Point flags (layer 5) and the
+  drawn-layer word (layer 7) refuse an external change; the drawn word is
+  byte-identical through merge, undo, redo and native reimport.
+- **Core oracle.** `res://tests/semantic_merge.gd` **398 PASS /**
+  `FAILURES: 0`, log SHA-256
+  `CC3D7C5CB6F230FBCFFE7CD438E36FF2A806802CEECA35086E4E3CA46F18C342`
+  (`V:/_TEMP_/bzmag-sm-t96b/run.log`). New cases: coverage-only and mixed
+  colour/coverage merge (14, 15), independent tile lanes (29), tile conflict
+  decision (30), coverage conflict plus project save/reopen and native
+  export/reimport (31), uniform encode (32), stroke history/invalidation (33),
+  recovery without the source folder (34); case 12 now covers only the two
+  opaque channels.
+- **Merge UI.** `res://tests/merge_ui.gd` **205 PASS / FAILURES: 0**, log
+  SHA-256 `2DC6252965F358124EB80028C4793E92F006E98FA28FB79399076AFF337E3941`
+  (`V:/_TEMP_/bzmag-mu-t96c/run.log`). The "Material conflicts" category
+  exposes the exact `a<lane>:<sample>` key, shows the coverage detail, requires
+  a decision and applies it; an empty or fully off-map rectangle now publishes
+  an empty Top View selection instead of leaving the previous outline, and an
+  earlier conflict decision survives the selection clear.
+- **Terrain suite.** `tools/Test-Terrain.ps1` exit 0 with three chained
+  `FAILURES: 0` verdicts (terrain workflow, BZN layout profiles, autosave
+  failure injection); the brush surface matrix now checks four painting pages
+  and the coverage lane mapping. Log SHA-256
+  `AE28B3658B570FDA0FF1F671F13D736A03CAA2A85BF62A2E84880F72278529DE`
+  (`V:/_TEMP_/bzmag-terrain-t96.log`).
+- **Honest limits.** Material conflicts have flat navigation and no heatmap or
+  viewport rectangle selection yet; the Top View suppresses the heatmap while
+  the material category is active. No Battlezone process was launched, so
+  in-game coverage appearance remains an operator opt-in witness.

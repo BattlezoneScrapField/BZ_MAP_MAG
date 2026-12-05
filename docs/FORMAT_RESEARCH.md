@@ -4,7 +4,18 @@
 
 The wire contract agrees with VRV `src/shared/TerrainFile.h` at e4ed71d and independent fixture decoding. Bytes 0–3 are `TERR`. A little-endian unsigned 32-bit version follows. Offsets 8, 10, 12 and 14 hold signed little-endian 16-bit minimum X/Z and exclusive maximum X/Z, in 2 m units. A sample at index (i, j) represents world X/Z = 2 × (minX + i, minZ + j). Width and depth in samples must be positive multiples of 16. The current decoder caps the grid at 4,194,304 samples.
 
-The body is tightly packed, row-major 16 × 16 blocks with X fastest in the block list and sample payload. Each starts with eight encoding flags. Clear means one value for that block and set means 256 values. Layers are float32 height, RGB8, three independent 8-bit texture alpha lanes, one 8-bit point flag field, a packed uint16 with four texture IDs (lowest four bits are the base tile), and a uint16 draw mask. The last two layers are block-wide in the reviewed profile. The codec checks exact byte consumption and finite heights. Exports rewrite only the height, RGB, or tile fields that changed. Untouched layers and blocks retain their source bytes. **HeightGranularity** is applied to new height edits independently of binary float32 encoding.
+The body is tightly packed, row-major 16 × 16 blocks with X fastest in the block list and sample payload. Each starts with eight encoding flags. Clear means one value for that block and set means 256 values. Layers are float32 height, RGB8, three independent 8-bit texture alpha lanes, one 8-bit point flag field, a packed uint16 with four texture IDs (lowest four bits are the base tile), and a uint16 draw mask. The last two layers are block-wide in the reviewed profile. The codec checks exact byte consumption and finite heights. Exports rewrite only the height, RGB, coverage, or tile fields that changed. Untouched layers and blocks retain their source bytes. **HeightGranularity** is applied to new height edits independently of binary float32 encoding.
+
+### Native material units
+
+The semantic authoring units follow the reference editors (`EditorBrushHost.cpp`, `EngineEditorBrush.h`, `TerrainShape.h`) rather than byte offsets:
+
+- **Texture index word (layer 6, 2 bytes per block).** Four nibbles; lane 0 is the base tile and lanes 1–3 select the texture drawn by the matching alpha lane. The native brush writes one nibble per texture layer (`SetTile(x, z, layer, id)` reads/writes a 4-bit id), so each nibble is an independent unit. The editor's tile paint writes one lane at a time and the semantic merge treats the four nibbles independently; the block word as a whole is never mixed byte-wise.
+- **Coverage lanes (layers 2–4, 1 byte per sample).** One 8-bit alpha per sample and texture layer, uniform-compressed per block by the native writer. Coverage is authored per sample; it is merged per sample and per lane.
+- **Drawn-layer word (layer 7, 2 bytes per block).** The reviewed comment says bits 0–3 select which of the four textures the block draws (`0001` base alone … `000F` all) and that the high byte carries additional native state; observed files use `0x0101`, and VRV's tests mask the word with `0x10F`. The exact meaning of bit 8 and the remaining high bits is not established, so BZ_MAP_MAG preserves this word byte-for-byte, never authors it and refuses an external change to it.
+- **Point flags (layer 5, 1 byte per sample).** Meaning not established; preserved read-only and protected by the merge.
+
+Layers 2–4, 6 and 7 are also block-uniform-capable (`Uniform` encoding) exactly like the other per-sample layers; an expanded and a uniform representation of the same values are semantically identical.
 
 Brave's TER has bounds (-512, -512, 512, 512) and 1024 × 1024 samples. TRN gives 4096 m width and 8 m grid spacing. The 2.0.185 game log agrees with the TER and reports a 2048 m square starting at (-1024, -1024).
 
