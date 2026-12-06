@@ -487,31 +487,18 @@ func _acquire_target_lock(target: String) -> String:
 	return ""
 
 
-## Releases only the exact ownership generation this writer holds. The owner
-## record is re-read after the handle closes and a replacement lock is never
-## removed: an ownership change between check and removal leaves the foreign
-## lock byte-identical.
-func _release_target_lock(lock_path: String) -> void:
-	if lock_path.is_empty():
-		return
-	var token := _lock_token
+## Releases only this writer's in-process ownership. It deliberately removes
+## nothing from disk: after the handle closes, any path-based unlink races a
+## takeover that may already own the canonical path. The next acquisition's
+## delete-probe reclaims the now-stale owner record exactly once, so an old
+## release can never delete, damage or replace a newer ownership generation.
+func _release_target_lock(_lock_path: String) -> void:
 	var owner := _lock_owner_handle
 	_lock_dir = ""
 	_lock_token = ""
 	_lock_owner_handle = null
 	if owner != null:
 		owner.close()
-	if not exists(lock_path) or token.is_empty():
-		return
-	if String(_read_lock_record(lock_path).get("token", "")) != token:
-		return
-	var owner_path := lock_path.path_join("owner")
-	if DirAccess.remove_absolute(owner_path) != OK and FileAccess.file_exists(owner_path):
-		return
-	# Remove only an empty lock directory. A concurrent acquisition that has
-	# already opened its owner file makes the directory non-empty or undeletable.
-	if DirAccess.get_files_at(lock_path).is_empty() and DirAccess.get_directories_at(lock_path).is_empty():
-		DirAccess.remove_absolute(lock_path)
 
 
 ## True only when the published owner record reads back byte-exact. A short,

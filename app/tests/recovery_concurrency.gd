@@ -102,6 +102,9 @@ func kill_child(pid: int) -> void:
 	var deadline := Time.get_ticks_msec() + 15000
 	while OS.is_process_running(pid) and Time.get_ticks_msec() < deadline:
 		OS.delay_msec(50)
+	# A terminated process still needs the OS to release its handles; the target
+	# lock's delete probe can otherwise race the last handle close.
+	OS.delay_msec(750)
 
 
 func _initialize() -> void:
@@ -155,8 +158,12 @@ func run() -> void:
 		check(adopted, "writer B reclaims the stale lock and publishes: " + recovered_writer.error)
 		check(DirAccess.dir_exists_absolute(target_blobs + ".blobs"),
 			"the adopted sidecar blob folder survives writer A's failure")
-		check(not DirAccess.dir_exists_absolute(Snapshots.target_lock_path(target_blobs)),
-			"writer B releases the target lock")
+		check(DirAccess.dir_exists_absolute(Snapshots.target_lock_path(target_blobs)),
+			"writer B's release leaves a reclaimable owner, not a destructive unlink")
+		var next_writer := Snapshots.new()
+		var next_lock := next_writer._acquire_target_lock(target_blobs)
+		check(not next_lock.is_empty(), "the next writer reclaims writer B's released owner")
+		next_writer._release_target_lock(next_lock)
 		var reopened := Document.new()
 		check(reopened.open(target_blobs), "writer B's artifact reopens: " + reopened.error)
 		check(reopened.package.terrain.heights[center] == document.package.terrain.heights[center],

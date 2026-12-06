@@ -4537,3 +4537,33 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   master log
   `0F1EAD0EEB6C7081ECCFC91206C56511501FF723DC01A91572420872638FB52A`
   (`V:/_TEMP_/bzmag-accept-f5fce6f7f602479cb3c73407d0694cb7`).
+
+### T-114 — non-destructive release and alias containment (2026-12-06)
+
+- **Release is non-destructive.** `_release_target_lock` now only drops the
+  in-process handle and generation state; it removes nothing from disk. After
+  the handle closes, any path unlink races a takeover that may already own the
+  canonical path. The next acquisition's delete-probe reclaims the stale owner
+  exactly once, so an old release cannot delete, damage or replace a newer
+  generation. The cost is a reclaimable stale lock until the next save, not a
+  leak: every acquisition reclaims it.
+- **Interleaving witness.** `recovery_lock_race.gd` proves an old generation
+  releases, a new generation reclaims the same path, a second old-release call
+  leaves the new owner record byte-identical and the directory intact, and the
+  reclaimer's own release is likewise non-destructive.
+- **8.3 alias containment.** The host exposed a real short name; the test
+  proves an 8.3 alias of an outside directory is outside the lexical boundary
+  and `remove_tree` through it removes nothing. A host without 8.3 names skips
+  with a printed reason instead of claiming the case.
+- **Witnesses.** `recovery_lock_race.gd` **30 PASS / FAILURES: 0**, log SHA-256
+  `3029A0BF467292CDCB2C2A986EDB3F7C9E4399487A4CA27A0402C70A6CEAB526`;
+  `conflict_recovery.gd` **142 PASS / FAILURES: 0**, log SHA-256
+  `45480F773A7465593BEB347F79D672E88156EF8288648D4ABC51802DFFA4AC46`;
+  `recovery_concurrency.gd` **18 PASS / FAILURES: 0**, log SHA-256
+  `043190398D85E22A1F547E4895193ED3203AC44D2E8808D9B69B78E63AE2F9A6`.
+  The concurrency fixture now waits for the terminated writer's OS handles to
+  drain before the reclaimer's delete probe; that delay is a test witness fix,
+  not a production lock change.
+- **Remaining.** Bounded content-addressed recovery storage, unified
+  classifier/loader/writer/reload validation, independent Graph Studio recovery
+  and coherent multi-member observation remain T-115.

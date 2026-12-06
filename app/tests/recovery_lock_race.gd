@@ -73,6 +73,8 @@ func _initialize() -> void:
 	run_interrupted()
 	run_generation()
 	run_publication()
+	run_interleaving()
+	run_short_alias()
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -132,7 +134,16 @@ func run_race() -> void:
 		var exit_deadline := Time.get_ticks_msec() + 30000
 		while OS.is_process_running(pid) and Time.get_ticks_msec() < exit_deadline:
 			OS.delay_msec(25)
-	check(not DirAccess.dir_exists_absolute(lock), "the winner releases the reclaimed lock")
+	check(DirAccess.dir_exists_absolute(lock), "release leaves the stale owner for the next acquisition")
+	var record_after_release: Variant = JSON.parse_string(FileAccess.get_file_as_string(lock.path_join("owner")))
+	check(record_after_release is Dictionary and not String((record_after_release as Dictionary).get("token", "")).is_empty() \
+		and int((record_after_release as Dictionary).get("pid", 0)) == int(winner.get("pid", -1)),
+		"the released owner record keeps the winner's exact generation")
+	var reclaimer := Snapshots.new()
+	var reclaimed := reclaimer._acquire_target_lock(target)
+	check(not reclaimed.is_empty(), "the next acquisition reclaims the released owner exactly once")
+	reclaimer._release_target_lock(reclaimed)
+	check(DirAccess.dir_exists_absolute(lock), "the reclaimer's release is likewise non-destructive")
 	check(not FileAccess.file_exists(target), "the takeover witness never published an artifact")
 
 
@@ -150,7 +161,11 @@ func run_interrupted() -> void:
 	var acquired := late._acquire_target_lock(target)
 	check(not acquired.is_empty(), "the interrupted ownerless lock is reclaimed after the grace period")
 	late._release_target_lock(acquired)
-	check(not DirAccess.dir_exists_absolute(lock), "the reclaimed ownerless lock is released")
+	check(DirAccess.dir_exists_absolute(lock), "the reclaimed lock's release leaves a reclaimable owner")
+	var again := Snapshots.new()
+	var reacquired := again._acquire_target_lock(target)
+	check(not reacquired.is_empty(), "the next acquisition reclaims the released owner again")
+	again._release_target_lock(reacquired)
 
 
 func run_generation() -> void:
@@ -195,3 +210,55 @@ func run_publication() -> void:
 	check(not writer.owner_record_matches(record_path, payload), "a replaced owner generation is not an acquisition")
 	DirAccess.remove_absolute(record_path)
 	check(not writer.owner_record_matches(record_path, payload), "a missing owner record is not an acquisition")
+
+
+func run_interleaving() -> void:
+	var interleave_dir := scratch.path_join("interleaving")
+	DirAccess.make_dir_recursive_absolute(interleave_dir)
+	var target := interleave_dir.path_join("project.bzmag")
+	var old_owner := Snapshots.new()
+	var old_held := old_owner._acquire_target_lock(target)
+	check(not old_held.is_empty(), "the old generation acquires before the interleaving")
+	old_owner._release_target_lock(old_held)
+	check(DirAccess.dir_exists_absolute(old_held), "the old generation's release leaves a stale owner")
+	var new_owner := Snapshots.new()
+	var new_held := new_owner._acquire_target_lock(target)
+	check(not new_held.is_empty() and new_held == old_held, "the new generation reclaims the same canonical path")
+	var before := FileAccess.get_file_as_string(new_held.path_join("owner"))
+	# The old release is called again after its handle is gone; it must not touch
+	# the new generation's record or directory.
+	old_owner._release_target_lock(old_held)
+	var after := FileAccess.get_file_as_string(new_held.path_join("owner"))
+	check(before == after, "an old release cannot change the new owner record")
+	check(DirAccess.dir_exists_absolute(new_held), "an old release cannot remove the new lock directory")
+	new_owner._release_target_lock(new_held)
+
+
+func run_short_alias() -> void:
+	var alias_root := scratch.path_join("alias-root")
+	var outside := scratch.path_join("outside-long-directory-name")
+	DirAccess.make_dir_recursive_absolute(alias_root)
+	DirAccess.make_dir_recursive_absolute(outside)
+	var sentinel := outside.path_join("sentinel.txt")
+	var handle := FileAccess.open(sentinel, FileAccess.WRITE)
+	handle.store_string("keep")
+	handle.close()
+	var output: Array = []
+	var cmd := "for %I in (\"" + outside.replace("/", "\\") + "\") do @echo %~sI"
+	var status := OS.execute("cmd.exe", ["/c", cmd], output, true)
+	var short_path := ""
+	if status == 0 and not output.is_empty():
+		short_path = String(output[0]).strip_edges()
+	if short_path.is_empty() or short_path.to_lower() == outside.to_lower():
+		print("SKIP the host exposes no 8.3 short name for the containment fixture")
+		DirAccess.remove_absolute(sentinel)
+		DirAccess.remove_absolute(outside)
+		DirAccess.remove_absolute(alias_root)
+		return
+	var writer := Snapshots.new()
+	check(not Snapshots._within_tree(short_path, alias_root), "an 8.3 alias of an outside directory is outside the lexical boundary")
+	writer.remove_tree(short_path, alias_root)
+	check(FileAccess.file_exists(sentinel), "cleanup through an 8.3 alias cannot remove the outside directory")
+	DirAccess.remove_absolute(sentinel)
+	DirAccess.remove_absolute(outside)
+	DirAccess.remove_absolute(alias_root)
