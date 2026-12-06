@@ -358,9 +358,11 @@ if ($runCore) {
         $crScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'conflict-recovery-scratch') -Force).FullName
         Invoke-GodotScriptStage 'conflict-recovery' 'FAST' 'res://tests/conflict_recovery.gd' @($braveBzn, $crScratch) $false 180000
         $smScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'semantic-merge-scratch') -Force).FullName
-        Invoke-GodotScriptStage 'semantic-merge' 'FAST' 'res://tests/semantic_merge.gd' @($braveBzn, $smScratch) $false 300000
+        Invoke-GodotScriptStage 'semantic-merge' 'FAST' 'res://tests/semantic_merge.gd' @($braveBzn, $smScratch) $false 600000
         $muScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'merge-ui-scratch') -Force).FullName
-        Invoke-GodotScriptStage 'merge-ui' 'FAST' 'res://tests/merge_ui.gd' @($braveBzn, $muScratch) $false 240000
+        Invoke-GodotScriptStage 'merge-ui' 'FAST' 'res://tests/merge_ui.gd' @($braveBzn, $muScratch) $false 420000
+        $omScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'object-merge-scratch') -Force).FullName
+        Invoke-GodotScriptStage 'object-merge' 'FAST' 'res://tests/object_merge.gd' @($braveBzn, $omScratch) $false 300000
     }
     if (-not (Test-Path -LiteralPath $Game -PathType Container) -or -not (Test-Path -LiteralPath $VrvSource -PathType Container)) {
         Add-StageResult 'playtest-assets' 'FAST' 'BLOCKED' -1 'tools/Test-PlaytestAssets.ps1' 0 '' 'Missing BZCC game dir or VRV checkout required by Test-PlaytestAssets.ps1.'
@@ -373,7 +375,7 @@ if ($runCore) {
     }
     Invoke-PsScriptStage 'run-hygiene' 'FAST' (Join-Path $PSScriptRoot 'Test-RunHygiene.ps1') @()
 } else {
-    foreach ($n in 'acceptance-verdict','bzn-layouts','autosave-store','draft-safety','mask-continuity','t80-texture-thumb-cache','t80-close-guard','playtest-assets','run-hygiene','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change','conflict-recovery','semantic-merge','merge-ui') {
+    foreach ($n in 'acceptance-verdict','bzn-layouts','autosave-store','draft-safety','mask-continuity','t80-texture-thumb-cache','t80-close-guard','playtest-assets','run-hygiene','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change','conflict-recovery','semantic-merge','merge-ui','object-merge') {
         Add-StageResult $n 'FAST' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     }
 }

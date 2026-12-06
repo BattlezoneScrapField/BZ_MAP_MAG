@@ -11,6 +11,9 @@ const Terrain := preload("res://formats/terrain_v5.gd")
 const SemanticMerge := preload("res://core/semantic_merge.gd")
 const Document := preload("res://core/map_document.gd")
 const Snapshots := preload("res://bridge/snapshots.gd")
+const Package := preload("res://formats/map_package.gd")
+const BznObjects := preload("res://formats/bzn_objects.gd")
+const BznPaths := preload("res://formats/bzn_paths.gd")
 const WorkspaceState := preload("res://ui/workspace_state.gd")
 
 var failures := 0
@@ -66,6 +69,42 @@ func copy_file(from_path: String, to_path: String) -> bool:
 	output.close()
 	input.close()
 	return true
+
+
+func patch_bzn(map_path: String, transforms: Dictionary, removals: Array, path_edits: Dictionary) -> bool:
+	var package := Package.new()
+	if not package.open(map_path):
+		return false
+	var bytes := package.member_bytes(package.bzn_name)
+	var patched := BznObjects.patch_objects(bytes, package.objects, transforms, removals, [], package.object_count_offset, package.object_insert_offset, {}, {})
+	if patched.is_empty():
+		return false
+	bytes = patched["bytes"]
+	var paths := BznPaths.new()
+	if not paths.read(bytes, package.bzn_version):
+		return false
+	if not path_edits.is_empty():
+		bytes = paths.patch(bytes, path_edits)
+		if bytes.is_empty():
+			return false
+	var handle := FileAccess.open(map_path, FileAccess.WRITE)
+	if handle == null:
+		return false
+	handle.store_buffer(bytes)
+	handle.close()
+	return true
+
+
+func _points_equal(left: Array, right: Array) -> bool:
+	if left.size() != right.size():
+		return false
+	for index in left.size():
+		if not (left[index] is Vector2) or not (right[index] is Vector2):
+			return false
+		if left[index] != right[index]:
+			return false
+	return true
+
 
 
 func stage_case(tag: String) -> String:
@@ -879,7 +918,7 @@ func run() -> void:
 	editor.open_merge_dialog()
 	await _settle(2)
 	check(bool(dialog.plan.get("ok", false)) and int(dialog.plan.get("weightConflictCount", 0)) == 1, "material: the dialog preview reports one coverage conflict")
-	check(dialog.category_option.item_count == 4, "material: the category control exposes the material category")
+	check(dialog.category_option.item_count == 5, "material: the category control exposes the material category")
 	check(dialog.conflict_keys.has("a1:%d" % m4a), "material: the conflict key is the exact coverage identity")
 	dialog._on_category_filter(3)
 	check(dialog.active_keys.size() == 1 and dialog.active_keys[0] == "a1:%d" % m4a, "material: the material category exposes only the coverage conflict")
@@ -922,6 +961,53 @@ func run() -> void:
 	await _settle(2)
 	check(doc.package.terrain.material_value(2, m4a) == local4m, "material: the local coverage choice is applied")
 	check(doc.package.terrain.material_value(2, m4b) == 222, "material: the independent external coverage is applied")
+
+
+	# --- Object/path conflicts reach the production category and viewport ------
+	var map4o := stage_case("ui-object-path")
+	check(editor.open_map(map4o), "setup: the object/path map opens")
+	await _settle(3)
+	doc = editor.document
+	check(doc.package.objects.size() >= 2 and doc.package.path_codec.paths.size() >= 1, "setup: the object/path fixture has native records")
+	var pid0 := int(doc.package.objects[0]["flag8"])
+	var base0: Transform3D = doc.package.objects[0]["transform"]
+	var base1: Transform3D = doc.package.objects[1]["transform"]
+	doc.set_object_edit(0, Transform3D(base0.basis, base0.origin + Vector3(2.0, 0.0, 0.0)))
+	doc.set_object_edit(1, Transform3D(base1.basis, base1.origin + Vector3(2.0, 0.0, 0.0)))
+	var path0: Dictionary = doc.package.path_codec.paths[0]
+	var local_path_points: Array = (path0["points"] as Array).duplicate()
+	local_path_points[0] = (local_path_points[0] as Vector2) + Vector2(4.0, 0.0)
+	doc.path_edits[0] = {"id": int(path0["id"]), "name": String(path0["name"]), "points": local_path_points, "type": int(path0["type"])}
+	var external_path_points: Array = (path0["points"] as Array).duplicate()
+	external_path_points[0] = (external_path_points[0] as Vector2) + Vector2(8.0, 0.0)
+	check(patch_bzn(map4o, {
+		0: Transform3D(base0.basis, base0.origin + Vector3(4.0, 0.0, 0.0)),
+	}, [], {
+		0: {"id": int(path0["id"]), "name": String(path0["name"]), "points": external_path_points, "type": int(path0["type"])},
+	}), "setup: the external BZN changes one object and one path")
+	editor.open_merge_dialog()
+	await _settle(2)
+	check(bool(dialog.plan.get("ok", false)), "object merge: the dialog preview succeeds: " + String(dialog.plan.get("error", "")))
+	check(dialog.category_option.item_count == 5, "object merge: the category control exposes the object/path category")
+	check(dialog.conflict_keys.has("o%d" % pid0) and dialog.conflict_keys.has("p%d:points" % int(path0["id"])), "object merge: both canonical conflict keys are listed")
+	dialog._on_category_filter(4)
+	check(dialog.active_keys.size() == 2 and dialog.active_regions.is_empty(), "object merge: the category lists object/path conflicts without synthetic regions")
+	check(dialog.select_region_button.disabled and dialog.selection_mode_option.disabled, "object merge: the spatial rectangle control is unavailable for point identities")
+	dialog.cursor = dialog.active_keys.find("o%d" % pid0)
+	dialog._update_detail()
+	check(String(dialog.detail.text).contains("Object transform conflict"), "object merge: the detail names the object transform conflict")
+	check(dialog.get_ok_button().disabled, "object merge: Apply waits for both decisions")
+	dialog._decide("local")
+	dialog.cursor = dialog.active_keys.find("p%d:points" % int(path0["id"]))
+	dialog._update_detail()
+	check(String(dialog.detail.text).contains("Path "), "object merge: the detail names the path sequence conflict")
+	dialog._decide("external")
+	check(not dialog.get_ok_button().disabled, "object merge: both decisions enable Apply")
+	dialog.confirmed.emit()
+	await _settle(2)
+	var view0: int = doc.view_for_base(0)
+	check(view0 >= 0 and doc.object_transform(view0).origin.distance_to(base0.origin + Vector3(2.0, 0.0, 0.0)) < 0.001, "object merge: the local object decision is applied")
+	check(_points_equal(doc.path_at(0).get("points", []), external_path_points), "object merge: the external path decision is applied")
 
 	# --- A document switch retires a pending merge preview -------------------
 	var map5 := stage_case("ui-switch-a")

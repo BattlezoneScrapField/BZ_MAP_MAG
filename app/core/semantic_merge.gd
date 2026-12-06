@@ -108,6 +108,39 @@ static func _fresh_plan() -> Dictionary:
 		"colourRegionCount": 0,
 		"tileRegionCount": 0,
 		"coverageRegionCount": 0,
+		"objectUnchanged": 0,
+		"objectLocalOnly": 0,
+		"objectExternalOnly": 0,
+		"objectConverged": 0,
+		"objectConflicts": [],
+		"objectConflictCount": 0,
+		"objectBaseline": {},
+		"objectLocal": {},
+		"objectExternal": {},
+		"objectMerged": {},
+		"objectLocalDeleted": {},
+		"objectExternalDeleted": {},
+		"objectMergedDeleted": {},
+		"objectBaseIndex": {},
+		"objectOdf": {},
+		"pathUnchanged": 0,
+		"pathLocalOnly": 0,
+		"pathExternalOnly": 0,
+		"pathConverged": 0,
+		"pathConflicts": [],
+		"pathConflictCount": 0,
+		"pathBaseline": {},
+		"pathLocal": {},
+		"pathExternal": {},
+		"pathMerged": {},
+		"pathBaseIndex": {},
+		"pathNames": {},
+		"objectExternalTable": [],
+		"pathExternalTable": [],
+		"objectExternalIndex": {},
+		"pathExternalIndex": {},
+		"externalBznBytes": PackedByteArray(),
+		"terrainOrigin": Vector2i.ZERO,
 	}
 
 
@@ -309,6 +342,314 @@ static func _coverage_conflict_samples(keys: Array) -> Array:
 	return samples
 
 
+## Stable native object identity is the kind=8 pointer id. A missing or
+## duplicated id is ambiguous and refuses the merge instead of falling back to
+## the mutable array position.
+static func _object_identity(entries: Array) -> Dictionary:
+	var by_pid := {}
+	for index in entries.size():
+		var entry: Dictionary = entries[index]
+		var pid := int(entry.get("flag8", 0))
+		if pid <= 0:
+			return {"ok": false, "error": "Native object %d has no pointer identity." % index}
+		if by_pid.has(pid):
+			return {"ok": false, "error": "Native object pointer id %d is duplicated; object identity is ambiguous." % pid}
+		by_pid[pid] = {"index": index, "entry": entry}
+	return {"ok": true, "byPid": by_pid}
+
+
+static func _path_identity(paths: Array) -> Dictionary:
+	var by_id := {}
+	for index in paths.size():
+		var entry: Dictionary = paths[index]
+		var id := int(entry.get("id", 0))
+		if id <= 0:
+			return {"ok": false, "error": "Native path %d has no table identity." % index}
+		if by_id.has(id):
+			return {"ok": false, "error": "Native path id %d is duplicated; path identity is ambiguous." % id}
+		by_id[id] = {"index": index, "entry": entry}
+	return {"ok": true, "byId": by_id}
+
+
+## The 64-byte placement matrix is the only part of an object record this merge
+## may change. Comparing the record with that matrix zeroed proves every other
+## byte -- class, label, team, pointer references and unknown tail bytes -- is
+## preserved by the external edit.
+static func _object_record_without_matrix(entry: Dictionary, source: PackedByteArray) -> PackedByteArray:
+	var start := int(entry.get("start", -1))
+	var end := int(entry.get("end", -1))
+	var matrix := int(entry.get("matrix_offset", -1))
+	if start < 0 or end <= start or matrix < start or matrix + 64 > end or source.size() < end:
+		return PackedByteArray()
+	var record := source.slice(start, end)
+	var offset := matrix - start
+	for byte in 64:
+		record[offset + byte] = 0
+	return record
+
+
+## Path records carry PackedVector2Array natively; the merge normalizes every
+## side to that type so comparisons and exported entries never mix a plain
+## Array with a packed array.
+static func _packed_points(points: Variant) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	if not points is Array and not points is PackedVector2Array:
+		return out
+	for point in points:
+		if point is Vector2:
+			out.append(point)
+	return out
+
+
+
+static func _points_equal(left: Array, right: Array) -> bool:
+	if left.size() != right.size():
+		return false
+	for index in left.size():
+		if not (left[index] is Vector2) or not (right[index] is Vector2):
+			return false
+		if left[index] != right[index]:
+			return false
+	return true
+
+
+## Narrow object/path three-way scope. Only object position/orientation and
+## whole path point sequences are merged; object insertion, path membership and
+## every other object/path field refuse instead of being silently adopted.
+static func _object_path_merge_scope(document: Object, package: Object, external: Object) -> Dictionary:
+	var result := {"ok": true, "error": ""}
+	if package.bzn_name.is_empty() or String(package.bzn_name) != String(external.bzn_name):
+		return {"ok": false, "error": "The baseline and external packages name different BZN members."}
+	var baseline_bytes: PackedByteArray = (package.original_members as Dictionary).get(String(package.bzn_name), PackedByteArray())
+	if baseline_bytes.is_empty():
+		# A package opened without captured members still has its parsed object
+		# table; the live member is only a fallback when the disk bytes are the
+		# same subject the table was parsed from.
+		baseline_bytes = package.member_bytes(String(package.bzn_name))
+	var external_bytes: PackedByteArray = external.member_bytes(String(external.bzn_name))
+	if baseline_bytes.is_empty() or external_bytes.is_empty():
+		return {"ok": false, "error": "The native BZN member cannot be read for object/path identity."}
+	if baseline_bytes == external_bytes:
+		# No object/path subject: keep terrain-only previews on the terrain cost
+		# path instead of rebuilding identity maps for an unchanged BZN member.
+		return result
+	var baseline_ids := _object_identity(package.objects)
+	if not bool(baseline_ids.get("ok", false)):
+		return baseline_ids
+	var external_ids := _object_identity(external.objects)
+	if not bool(external_ids.get("ok", false)):
+		return external_ids
+	var baseline_paths := _path_identity(package.path_codec.paths)
+	if not bool(baseline_paths.get("ok", false)):
+		return baseline_paths
+	var external_paths := _path_identity(external.path_codec.paths)
+	if not bool(external_paths.get("ok", false)):
+		return external_paths
+	var baseline_by: Dictionary = baseline_ids["byPid"]
+	var external_by: Dictionary = external_ids["byPid"]
+	var path_base_by: Dictionary = baseline_paths["byId"]
+	var path_ext_by: Dictionary = external_paths["byId"]
+	var baseline_order: Array = []
+	for raw_pid in baseline_by:
+		baseline_order.append(int(raw_pid))
+	var external_order: Array = []
+	for raw_pid in external_by:
+		external_order.append(int(raw_pid))
+	if (not document.object_label_edits.is_empty() or not document.object_odf_edits.is_empty() \
+			or not document.object_additions.is_empty()) and external_order != baseline_order:
+		return {"ok": false, "error": "Local label/ODF edits or object additions are bound to the baseline object order; the external package changed that order, so re-binding them would be unsafe."}
+	if path_ext_by.size() != path_base_by.size():
+		return {"ok": false, "error": "The external package changed the native path table membership; path insertion/removal is outside the supported merge scope."}
+	for raw_id in path_ext_by:
+		if not path_base_by.has(raw_id):
+			return {"ok": false, "error": "The external package inserted native path id %d; path insertion is outside the supported merge scope." % int(raw_id)}
+
+	var local_transforms := {}
+	var local_deleted := {}
+	for base in package.objects.size():
+		var base_entry: Dictionary = package.objects[base]
+		var pid := int(base_entry.get("flag8", 0))
+		local_transforms[pid] = base_entry["transform"]
+		if document.object_edits.has(base):
+			var edit: Dictionary = document.object_edits[base]
+			local_transforms[pid] = Transform3D(edit["basis"], edit["position"])
+		if document.object_removals.has(base):
+			local_deleted[pid] = true
+
+	var object_conflicts: Array = []
+	var object_unchanged := 0
+	var object_local_only := 0
+	var object_external_only := 0
+	var object_converged := 0
+	var object_baseline := {}
+	var object_local := {}
+	var object_external := {}
+	var object_merged := {}
+	var object_local_deleted := {}
+	var object_external_deleted := {}
+	var object_merged_deleted := {}
+	var object_base_index := {}
+	var object_odf := {}
+	var pids: Array = baseline_by.keys()
+	pids.sort()
+	for raw_pid in pids:
+		var pid := int(raw_pid)
+		var base_info: Dictionary = baseline_by[pid]
+		var base_entry: Dictionary = base_info["entry"]
+		var base_transform: Transform3D = base_entry["transform"]
+		var base_record := _object_record_without_matrix(base_entry, baseline_bytes)
+		if base_record.is_empty():
+			return {"ok": false, "error": "Native object %d has no readable record boundary." % pid}
+		var local_transform: Transform3D = local_transforms.get(pid, base_transform)
+		var local_removed := local_deleted.has(pid)
+		var has_external := external_by.has(pid)
+		var external_transform := base_transform
+		var external_removed := not has_external
+		object_baseline[pid] = base_transform
+		object_base_index[pid] = int(base_info["index"])
+		object_odf[pid] = String(base_entry.get("odf", ""))
+		if local_removed:
+			object_local_deleted[pid] = true
+		else:
+			object_local[pid] = local_transform
+		if has_external:
+			var external_info: Dictionary = external_by[pid]
+			var external_entry: Dictionary = external_info["entry"]
+			external_transform = external_entry["transform"]
+			object_external[pid] = external_transform
+			if _object_record_without_matrix(external_entry, external_bytes) != base_record:
+				return {"ok": false, "error": "External object %d (%s) changed a field outside position/orientation; that native field is outside the supported merge scope." % [pid, String(base_entry.get("odf", ""))]}
+		else:
+			object_external_deleted[pid] = true
+		if local_removed and external_removed:
+			object_merged_deleted[pid] = true
+			object_converged += 1
+		elif local_removed:
+			if external_transform == base_transform:
+				object_merged_deleted[pid] = true
+				object_local_only += 1
+			else:
+				object_conflicts.append("o%d:delete" % pid)
+				object_merged_deleted[pid] = true
+		elif external_removed:
+			if local_transform == base_transform:
+				object_merged_deleted[pid] = true
+				object_external_only += 1
+			else:
+				return {"ok": false, "error": "The external package deleted native object %d while it was modified locally; keeping that object would re-bind its native pointer identity, so this combination is outside the supported merge scope." % pid}
+		else:
+			var merged := base_transform
+			if local_transform == base_transform and external_transform == base_transform:
+				object_unchanged += 1
+			elif local_transform == base_transform:
+				object_external_only += 1
+				merged = external_transform
+			elif external_transform == base_transform:
+				object_local_only += 1
+				merged = local_transform
+			elif local_transform == external_transform:
+				object_converged += 1
+				merged = local_transform
+			else:
+				object_conflicts.append("o%d" % pid)
+				merged = local_transform
+			object_merged[pid] = merged
+	for raw_pid in external_by:
+		if not baseline_by.has(raw_pid):
+			return {"ok": false, "error": "The external package inserted native object pointer %d; object insertion is outside the supported merge scope." % int(raw_pid)}
+
+	var path_conflicts: Array = []
+	var path_unchanged := 0
+	var path_local_only := 0
+	var path_external_only := 0
+	var path_converged := 0
+	var path_baseline := {}
+	var path_local := {}
+	var path_external := {}
+	var path_merged := {}
+	var path_base_index := {}
+	var path_names := {}
+	var ids: Array = path_base_by.keys()
+	ids.sort()
+	for raw_id in ids:
+		var id := int(raw_id)
+		var base_info: Dictionary = path_base_by[id]
+		var base_entry: Dictionary = base_info["entry"]
+		var base_points: PackedVector2Array = _packed_points(base_entry.get("points", []))
+		var base_name := String(base_entry.get("name", ""))
+		var base_type := int(base_entry.get("type", 0))
+		var external_entry: Dictionary = (path_ext_by[id] as Dictionary)["entry"]
+		var external_points: PackedVector2Array = _packed_points(external_entry.get("points", []))
+		if String(external_entry.get("name", "")) != base_name or int(external_entry.get("type", 0)) != base_type:
+			return {"ok": false, "error": "External path %d (%s) changed its name or type; reference identity is outside the supported merge scope." % [id, base_name]}
+		var index := int(base_info["index"])
+		var local_points := base_points
+		if document.path_edits.has(index):
+			var path_edit: Dictionary = document.path_edits[index]
+			local_points = _packed_points(path_edit.get("points", base_points))
+		path_baseline[id] = base_points
+		path_local[id] = local_points
+		path_external[id] = external_points
+		path_base_index[id] = index
+		path_names[id] = base_name
+		var merged_points: PackedVector2Array = base_points
+		if _points_equal(local_points, base_points) and _points_equal(external_points, base_points):
+			path_unchanged += 1
+		elif _points_equal(local_points, base_points):
+			path_external_only += 1
+			merged_points = external_points
+		elif _points_equal(external_points, base_points):
+			path_local_only += 1
+			merged_points = local_points
+		elif _points_equal(local_points, external_points):
+			path_converged += 1
+			merged_points = local_points
+		else:
+			path_conflicts.append("p%d:points" % id)
+			merged_points = local_points
+		path_merged[id] = merged_points
+
+	result["objectUnchanged"] = object_unchanged
+	result["objectLocalOnly"] = object_local_only
+	result["objectExternalOnly"] = object_external_only
+	result["objectConverged"] = object_converged
+	result["objectConflicts"] = object_conflicts
+	result["objectConflictCount"] = object_conflicts.size()
+	result["objectBaseline"] = object_baseline
+	result["objectLocal"] = object_local
+	result["objectExternal"] = object_external
+	result["objectMerged"] = object_merged
+	result["objectLocalDeleted"] = object_local_deleted
+	result["objectExternalDeleted"] = object_external_deleted
+	result["objectMergedDeleted"] = object_merged_deleted
+	result["objectBaseIndex"] = object_base_index
+	result["objectOdf"] = object_odf
+	result["pathUnchanged"] = path_unchanged
+	result["pathLocalOnly"] = path_local_only
+	result["pathExternalOnly"] = path_external_only
+	result["pathConverged"] = path_converged
+	result["pathConflicts"] = path_conflicts
+	result["pathConflictCount"] = path_conflicts.size()
+	result["pathBaseline"] = path_baseline
+	result["pathLocal"] = path_local
+	result["pathExternal"] = path_external
+	result["pathMerged"] = path_merged
+	result["pathBaseIndex"] = path_base_index
+	result["pathNames"] = path_names
+	var external_object_index := {}
+	for raw_pid in external_by:
+		external_object_index[int(raw_pid)] = int((external_by[raw_pid] as Dictionary)["index"])
+	var external_path_index := {}
+	for raw_id in path_ext_by:
+		external_path_index[int(raw_id)] = int((path_ext_by[raw_id] as Dictionary)["index"])
+	result["objectExternalTable"] = external.objects.duplicate(true)
+	result["pathExternalTable"] = external.path_codec.paths.duplicate(true)
+	result["objectExternalIndex"] = external_object_index
+	result["pathExternalIndex"] = external_path_index
+	result["externalBznBytes"] = external_bytes
+	return result
+
+
 ## Fills the packed samples of one layer from the terrain bytes. One block read
 ## per block instead of one accessor call per sample: the per-sample accessors
 ## are convenient but cost several function calls each on a million samples.
@@ -420,11 +761,15 @@ static func preview(document: Object) -> Dictionary:
 	var terrain_name := String(package.terrain_name)
 	if terrain_name.is_empty() or not baseline_files.has(terrain_name) or not external_files.has(terrain_name):
 		return _unsupported(plan, "The package terrain member is not identified.")
+	var bzn_name := String(package.bzn_name)
 	for name: String in baseline_files:
-		if name == terrain_name:
+		if name == terrain_name or name == bzn_name:
 			continue
 		if String(external_files[name]) != String(baseline_files[name]):
-			return _unsupported(plan, "External change to %s is outside the terrain merge scope. Only the .TER height and colour layers can be merged." % name)
+			return _unsupported(plan, "External change to %s is outside the terrain merge scope. Only the .TER height/colour/tile/coverage layers and the BZN object-transform/path-point fields can be merged." % name)
+	var object_scope := _object_path_merge_scope(document, package, external)
+	if not bool(object_scope.get("ok", false)):
+		return _unsupported(plan, String(object_scope.get("error", "The external object/path change is outside the supported merge scope.")))
 	if external.layout_id != package.layout_id or external.bzn_version != package.bzn_version:
 		return _unsupported(plan, "The external package uses a different native layout (%s on BZN %d)." % [external.layout_id, external.bzn_version])
 	if not is_equal_approx(float(external.granularity), float(package.granularity)):
@@ -696,11 +1041,19 @@ static func preview(document: Object) -> Dictionary:
 	plan["merged"] = merged
 	plan["externalBytes"] = external_terrain.original
 	plan["externalOffsets"] = external_terrain.block_offsets
-	if conflicts.size() > 0 or colour_conflicts.size() > 0 or tile_conflicts.size() > 0 or weight_conflicts.size() > 0:
+	for key in object_scope:
+		if key == "ok" or key == "error":
+			continue
+		plan[key] = object_scope[key]
+	plan["terrainOrigin"] = base_terrain.origin
+	if conflicts.size() > 0 or colour_conflicts.size() > 0 or tile_conflicts.size() > 0 or weight_conflicts.size() > 0 \
+			or int(plan.get("objectConflictCount", 0)) > 0 or int(plan.get("pathConflictCount", 0)) > 0:
 		plan["state"] = STATE_CONFLICT
 	elif external_only == 0 and converged == 0 and colour_external_only == 0 and colour_converged == 0 \
 			and tile_external_only == 0 and tile_converged == 0 \
-			and weight_external_only == 0 and weight_converged == 0:
+			and weight_external_only == 0 and weight_converged == 0 \
+			and int(plan.get("objectExternalOnly", 0)) == 0 and int(plan.get("objectConverged", 0)) == 0 \
+			and int(plan.get("pathExternalOnly", 0)) == 0 and int(plan.get("pathConverged", 0)) == 0:
 		# Local-only work is already its own merged result: there is no external
 		# version to accept. The same holds for a completely unchanged package.
 		# A changed file identity with equal decoded values is a distinct,
@@ -855,6 +1208,15 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 		return _failure(result, "The tile-index channel changed after the merge preview; preview the merge again.")
 	if not _weight_plan_equal(fresh, plan):
 		return _failure(result, "The blending coverage changed after the merge preview; preview the merge again.")
+	for field in ["objectBaseline", "objectLocal", "objectExternal", "objectMerged",
+			"objectLocalDeleted", "objectExternalDeleted", "objectMergedDeleted",
+			"objectBaseIndex", "objectOdf",
+			"pathBaseline", "pathLocal", "pathExternal", "pathMerged", "pathBaseIndex", "pathNames"]:
+		if fresh.get(field) != plan.get(field):
+			return _failure(result, "The object/path merge subject changed after the preview; preview the merge again.")
+	if Array(fresh.get("objectConflicts", [])) != Array(plan.get("objectConflicts", [])) \
+			or Array(fresh.get("pathConflicts", [])) != Array(plan.get("pathConflicts", [])):
+		return _failure(result, "The object/path conflict set changed after the preview; preview the merge again.")
 	var conflicts: Array = fresh.get("conflicts", [])
 	var conflict_set := {}
 	for index: int in conflicts:
@@ -871,10 +1233,34 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 	var weight_conflict_set := {}
 	for key: String in weight_conflicts:
 		weight_conflict_set[key] = true
+	var object_conflict_set := {}
+	for key: String in fresh.get("objectConflicts", []):
+		object_conflict_set[key] = true
+	var path_conflict_set := {}
+	for key: String in fresh.get("pathConflicts", []):
+		path_conflict_set[key] = true
 	var sample_count := int(fresh.get("samples", 0))
 	var block_count := int(fresh.get("blockCount", 0))
 	var normalized := {}
 	for raw_key in decisions:
+		if raw_key is String and (String(raw_key).begins_with("o") or String(raw_key).begins_with("p")):
+			var native_key := String(raw_key)
+			var native_ok := false
+			if native_key.begins_with("o") and object_conflict_set.has(native_key):
+				var pid_text := native_key.substr(1)
+				if pid_text.ends_with(":delete"):
+					native_ok = pid_text.substr(0, pid_text.length() - 7).is_valid_int()
+				else:
+					native_ok = pid_text.is_valid_int()
+			elif native_key.begins_with("p") and path_conflict_set.has(native_key) and native_key.ends_with(":points"):
+				native_ok = native_key.substr(1, native_key.length() - 8).is_valid_int()
+			var native_decision := String(decisions[raw_key])
+			if not native_ok:
+				return _failure(result, "A decision was supplied for '%s', which is not an object/path conflict." % native_key)
+			if native_decision != "local" and native_decision != "external":
+				return _failure(result, "A merge decision must be local or external.")
+			normalized[native_key] = native_decision
+			continue
 		var identity := _decision_identity(raw_key, sample_count, block_count)
 		if not bool(identity.get("ok", false)):
 			return _failure(result, String(identity.get("error", "Invalid merge decision.")))
@@ -941,6 +1327,41 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 		var merged_lane: PackedByteArray = merged_weights[weight_lane]
 		merged_lane[weight_index] = source_lane[weight_index]
 		merged_weights[weight_lane] = merged_lane
+	var object_merged_final: Dictionary = (fresh.get("objectMerged", {}) as Dictionary).duplicate(true)
+	var object_deleted_final: Dictionary = (fresh.get("objectMergedDeleted", {}) as Dictionary).duplicate(true)
+	for raw_key: String in fresh.get("objectConflicts", []):
+		var object_decision := String(normalized.get(raw_key, ""))
+		if object_decision != "local" and object_decision != "external":
+			return _failure(result, "Object conflict %s still needs a local or external decision." % raw_key)
+		var pid_text := raw_key.substr(1)
+		var delete_conflict := pid_text.ends_with(":delete")
+		if delete_conflict:
+			pid_text = pid_text.substr(0, pid_text.length() - 7)
+		var pid := int(pid_text)
+		if delete_conflict:
+			var local_gone: bool = (fresh.get("objectLocalDeleted", {}) as Dictionary).has(pid)
+			var external_gone: bool = (fresh.get("objectExternalDeleted", {}) as Dictionary).has(pid)
+			var chosen_deleted: bool = local_gone if object_decision == "local" else external_gone
+			if chosen_deleted:
+				object_deleted_final[pid] = true
+				object_merged_final.erase(pid)
+			else:
+				object_deleted_final.erase(pid)
+				var survivor_map: Dictionary = fresh.get("objectLocal", {}) if object_decision == "local" else fresh.get("objectExternal", {})
+				var survivor: Transform3D = survivor_map.get(pid, (fresh.get("objectBaseline", {}) as Dictionary).get(pid, Transform3D()))
+				object_merged_final[pid] = survivor
+		else:
+			var picked_map: Dictionary = fresh.get("objectLocal", {}) if object_decision == "local" else fresh.get("objectExternal", {})
+			var picked: Transform3D = picked_map.get(pid, (fresh.get("objectBaseline", {}) as Dictionary).get(pid, Transform3D()))
+			object_merged_final[pid] = picked
+	var path_merged_final: Dictionary = (fresh.get("pathMerged", {}) as Dictionary).duplicate(true)
+	for raw_key: String in fresh.get("pathConflicts", []):
+		var path_decision := String(normalized.get(raw_key, ""))
+		if path_decision != "local" and path_decision != "external":
+			return _failure(result, "Path conflict %s still needs a local or external decision." % raw_key)
+		var path_id := int(raw_key.substr(1, raw_key.length() - 8))
+		var picked_points: Array = (fresh.get("pathLocal", {}) as Dictionary).get(path_id, []) if path_decision == "local" else (fresh.get("pathExternal", {}) as Dictionary).get(path_id, [])
+		path_merged_final[path_id] = picked_points
 	# The merge must not widen the writable height range: the production setters
 	# and the VRV reference editor both bound authored heights by the map's
 	# granularity (32000 steps) and by the editor's absolute safety cap. Only a
@@ -978,6 +1399,60 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 	var captured_after: Dictionary = package.original_members.duplicate()
 	if captured_after.has(terrain_name):
 		captured_after[terrain_name] = fresh.get("externalBytes", PackedByteArray())
+	var native_changed: bool = fresh.has("externalBznBytes") and not (fresh.get("externalBznBytes", PackedByteArray()) as PackedByteArray).is_empty()
+	if native_changed and captured_after.has(String(package.bzn_name)):
+		captured_after[String(package.bzn_name)] = fresh.get("externalBznBytes", PackedByteArray())
+	var object_edits_after := {}
+	var object_removals_after := {}
+	var path_edits_after: Dictionary = document.path_edits.duplicate(true)
+	var object_table_after: Array = package.objects.duplicate(true)
+	var path_table_after: Array = package.path_codec.paths.duplicate(true)
+	if not native_changed:
+		object_edits_after = document.object_edits.duplicate(true)
+		object_removals_after = document.object_removals.duplicate(true)
+	else:
+		var external_object_index: Dictionary = fresh.get("objectExternalIndex", {})
+		var external_object_transforms: Dictionary = fresh.get("objectExternal", {})
+		for raw_pid in object_merged_final:
+			var merged_pid := int(raw_pid)
+			var merged_base := int(external_object_index.get(merged_pid, -1))
+			if merged_base < 0:
+				continue
+			var merged_transform: Transform3D = object_merged_final[raw_pid]
+			var adopted_transform: Transform3D = external_object_transforms.get(merged_pid, Transform3D())
+			if merged_transform != adopted_transform:
+				object_edits_after[merged_base] = {"basis": merged_transform.basis, "position": merged_transform.origin}
+		for raw_pid in external_object_index:
+			var removed_pid := int(raw_pid)
+			if object_deleted_final.has(removed_pid):
+				object_removals_after[int(external_object_index[raw_pid])] = true
+		var baseline_path_index_map: Dictionary = fresh.get("pathBaseIndex", {})
+		var external_path_index_map: Dictionary = fresh.get("pathExternalIndex", {})
+		var external_path_points: Dictionary = fresh.get("pathExternal", {})
+		var external_path_table: Array = fresh.get("pathExternalTable", [])
+		for raw_id in path_merged_final:
+			var merged_path_id := int(raw_id)
+			var baseline_path_index := int(baseline_path_index_map.get(merged_path_id, -1))
+			var adopted_path_index := int(external_path_index_map.get(merged_path_id, -1))
+			if adopted_path_index < 0 or adopted_path_index >= external_path_table.size():
+				continue
+			var adopted_points: PackedVector2Array = _packed_points(external_path_points.get(merged_path_id, []))
+			var merged_points: PackedVector2Array = _packed_points(path_merged_final[raw_id])
+			var adopted_path_entry: Dictionary = external_path_table[adopted_path_index]
+			var current_path_edit: Dictionary = document.path_edits.get(baseline_path_index, {})
+			var edit_name := String(current_path_edit.get("name", adopted_path_entry.get("name", "")))
+			var edit_type := int(current_path_edit.get("type", adopted_path_entry.get("type", 0)))
+			if _points_equal(merged_points, adopted_points) \
+					and edit_name == String(adopted_path_entry.get("name", "")) \
+					and edit_type == int(adopted_path_entry.get("type", 0)):
+				path_edits_after.erase(baseline_path_index)
+				path_edits_after.erase(adopted_path_index)
+			else:
+				if baseline_path_index != adopted_path_index:
+					path_edits_after.erase(baseline_path_index)
+				path_edits_after[adopted_path_index] = {"id": merged_path_id, "name": edit_name, "points": merged_points, "type": edit_type}
+		object_table_after = (fresh.get("objectExternalTable", []) as Array).duplicate(true)
+		path_table_after = (fresh.get("pathExternalTable", []) as Array).duplicate(true)
 	var change := {"merge_state": {
 		"terrain": terrain_name,
 		"base_before": document.base_heights.duplicate(),
@@ -990,6 +1465,16 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 		"tile_edits_after": tile_edits_after,
 		"weight_edits_before": package.terrain.weight_edits.duplicate(true),
 		"weight_edits_after": weight_edits_after,
+		"object_edits_before": document.object_edits.duplicate(true),
+		"object_edits_after": object_edits_after,
+		"object_removals_before": document.object_removals.duplicate(true),
+		"object_removals_after": object_removals_after,
+		"object_table_before": package.objects.duplicate(true),
+		"object_table_after": object_table_after,
+		"path_edits_before": document.path_edits.duplicate(true),
+		"path_edits_after": path_edits_after,
+		"path_table_before": package.path_codec.paths.duplicate(true),
+		"path_table_after": path_table_after,
 		"original_before": package.terrain.original,
 		"original_after": fresh.get("externalBytes", PackedByteArray()),
 		"offsets_before": package.terrain.block_offsets.duplicate(),

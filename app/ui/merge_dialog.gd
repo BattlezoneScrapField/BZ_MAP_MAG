@@ -35,6 +35,8 @@ var conflicts: Array = []
 var colour_conflicts: Array = []
 var tile_conflicts: Array = []
 var weight_conflicts: Array = []
+var object_conflicts: Array = []
+var path_conflicts: Array = []
 var conflict_keys: Array = []
 var conflict_set: Dictionary = {}
 var cursor := -1
@@ -196,6 +198,7 @@ func _ready() -> void:
 	category_option.add_item("Height conflicts", 1)
 	category_option.add_item("Colour conflicts", 2)
 	category_option.add_item("Material conflicts", 3)
+	category_option.add_item("Object/path conflicts", 4)
 	category_option.tooltip_text = "Restrict conflict and region navigation to one merge category; decisions already made are kept"
 	category_option.item_selected.connect(_on_category_filter)
 	region_nav.add_child(category_option)
@@ -356,6 +359,8 @@ func refresh() -> void:
 	colour_conflicts.clear()
 	tile_conflicts.clear()
 	weight_conflicts.clear()
+	object_conflicts.clear()
+	path_conflicts.clear()
 	conflict_keys.clear()
 	conflict_set.clear()
 	height_keys_by_region.clear()
@@ -428,6 +433,8 @@ func refresh() -> void:
 	colour_conflicts = plan.get("colourConflicts", [])
 	tile_conflicts = plan.get("tileConflicts", [])
 	weight_conflicts = plan.get("weightConflicts", [])
+	object_conflicts = plan.get("objectConflicts", [])
+	path_conflicts = plan.get("pathConflicts", [])
 	conflict_keys.clear()
 	for raw_index in conflicts:
 		var height_key := int(raw_index)
@@ -443,26 +450,41 @@ func refresh() -> void:
 	for key: String in weight_conflicts:
 		conflict_keys.append(key)
 		conflict_set[key] = true
+	for key: String in object_conflicts:
+		conflict_keys.append(key)
+		conflict_set[key] = true
+	for key: String in path_conflicts:
+		conflict_keys.append(key)
+		conflict_set[key] = true
 	_rebuild_region_index()
 	var state := String(plan.get("state", ""))
 	var material_conflict_count: int = tile_conflicts.size() + weight_conflicts.size()
+	var native_conflict_count: int = object_conflicts.size() + path_conflicts.size()
 	if state == SemanticMerge.STATE_UP_TO_DATE:
-		summary.text = "[b]Up to date.[/b] The external package has no terrain or material change to merge."
+		summary.text = "[b]Up to date.[/b] The external package has no terrain, material, object or path change to merge."
 	elif state == SemanticMerge.STATE_IDENTITY_ONLY:
-		summary.text = "[b]External file identity only.[/b] The native bytes differ but every supported height, colour, tile and coverage value is equivalent. Apply adopts the exact external file identity and keeps your local edits."
+		summary.text = "[b]External file identity only.[/b] The native bytes differ but every supported height, colour, tile, coverage, object-transform and path-point value is equivalent. Apply adopts the exact external file identity and keeps your local edits."
 	elif state == SemanticMerge.STATE_CONFLICT:
+		var conflict_parts: Array = []
+		if conflicts.size() > 0:
+			conflict_parts.append("%d height conflict(s)" % conflicts.size())
+		if colour_conflicts.size() > 0:
+			conflict_parts.append("%d colour conflict(s)" % colour_conflicts.size())
 		if material_conflict_count > 0:
-			summary.text = "[b]%d height, %d colour, %d material conflict(s).[/b] Every conflict needs a local or external decision before Apply." % [conflicts.size(), colour_conflicts.size(), material_conflict_count]
-		else:
-			summary.text = "[b]%d height, %d colour conflict(s).[/b] Every conflict needs a local or external decision before Apply." % [conflicts.size(), colour_conflicts.size()]
+			conflict_parts.append("%d material conflict(s)" % material_conflict_count)
+		if native_conflict_count > 0:
+			conflict_parts.append("%d object/path conflict(s)" % native_conflict_count)
+		summary.text = "[b]%s.[/b] Every conflict needs a local or external decision before Apply." % ", ".join(conflict_parts)
 	else:
 		summary.text = "[b]Merge preview ready.[/b] Independent changes are accepted automatically."
-	counts.text = "Heights: %d local-only · %d external-only · %d identical · %d conflicts  |  Colour: %d local-only · %d external-only · %d identical · %d conflicts  |  Tiles: %d external-only · %d conflicts  |  Coverage: %d external-only · %d conflicts  |  Regions: %d height · %d colour · %d texture · %d coverage" % [
+	counts.text = "Heights: %d local-only · %d external-only · %d identical · %d conflicts  |  Colour: %d local-only · %d external-only · %d identical · %d conflicts  |  Tiles: %d external-only · %d conflicts  |  Coverage: %d external-only · %d conflicts  |  Objects: %d local-only · %d external-only · %d conflicts  |  Paths: %d local-only · %d external-only · %d conflicts  |  Regions: %d height · %d colour · %d texture · %d coverage" % [
 		int(plan.get("localOnly", 0)), int(plan.get("externalOnly", 0)), int(plan.get("converged", 0)), conflicts.size(),
 		int(plan.get("colourLocalOnly", 0)), int(plan.get("colourExternalOnly", 0)),
 		int(plan.get("colourConverged", 0)), colour_conflicts.size(),
 		int(plan.get("tileExternalOnly", 0)), tile_conflicts.size(),
 		int(plan.get("weightExternalOnly", 0)), weight_conflicts.size(),
+		int(plan.get("objectLocalOnly", 0)), int(plan.get("objectExternalOnly", 0)), object_conflicts.size(),
+		int(plan.get("pathLocalOnly", 0)), int(plan.get("pathExternalOnly", 0)), path_conflicts.size(),
 		int(plan.get("heightRegionCount", 0)), int(plan.get("colourRegionCount", 0)),
 		int(plan.get("tileRegionCount", 0)), int(plan.get("coverageRegionCount", 0))]
 	if not conflict_keys.is_empty():
@@ -506,6 +528,8 @@ func _release_plan() -> void:
 	colour_conflicts.clear()
 	tile_conflicts.clear()
 	weight_conflicts.clear()
+	object_conflicts.clear()
+	path_conflicts.clear()
 	conflict_keys.clear()
 	conflict_set.clear()
 	height_keys_by_region.clear()
@@ -609,7 +633,38 @@ static func _key_kind(key: Variant) -> String:
 			return "tile"
 		if text.begins_with("a"):
 			return "weight"
+		if text.begins_with("o"):
+			return "object_delete" if text.ends_with(":delete") else "object"
+		if text.begins_with("p"):
+			return "path"
 	return "height"
+
+
+func _native_pid(key: String, suffix: String) -> int:
+	var text := key.substr(1)
+	if not suffix.is_empty() and text.ends_with(suffix):
+		text = text.substr(0, text.length() - suffix.length())
+	return text.to_int() if text.is_valid_int() else -1
+
+
+func _world_to_sample(world: Vector3, is_2d: bool) -> int:
+	var dims: Vector2i = plan.get("terrainDimensions", Vector2i.ZERO)
+	var origin: Vector2i = plan.get("terrainOrigin", Vector2i.ZERO)
+	if dims.x <= 0 or dims.y <= 0:
+		return 0
+	var spacing := float(Terrain.SPACING)
+	var x := clampi(int(round(world.x / spacing)) - origin.x, 0, dims.x - 1)
+	var z := clampi(int(round((world.y if is_2d else world.z) / spacing)) - origin.y, 0, dims.y - 1)
+	return z * dims.x + x
+
+
+func _object_transform_for(key: String) -> Transform3D:
+	var pid := _native_pid(key, ":delete")
+	for field in ["objectLocal", "objectExternal", "objectBaseline"]:
+		var map: Dictionary = plan.get(field, {})
+		if map.has(pid):
+			return map[pid]
+	return Transform3D()
 
 
 func _key_sample_index(key: Variant) -> int:
@@ -617,6 +672,17 @@ func _key_sample_index(key: Variant) -> int:
 	if kind == "height":
 		return int(key)
 	var text := String(key)
+	if kind == "object" or kind == "object_delete":
+		return _world_to_sample(_object_transform_for(text).origin, false)
+	if kind == "path":
+		var path_id := _native_pid(text, ":points")
+		for field in ["pathLocal", "pathExternal", "pathBaseline"]:
+			var map: Dictionary = plan.get(field, {})
+			var points: Array = map.get(path_id, [])
+			if not points.is_empty() and points[0] is Vector2:
+				var point: Vector2 = points[0]
+				return _world_to_sample(Vector3(point.x, point.y, 0.0), true)
+		return 0
 	var raw := text.substr(text.find(":") + 1)
 	if kind == "tile":
 		var block := raw.to_int()
@@ -916,6 +982,13 @@ func _rebuild_active() -> void:
 		for key: String in weight_conflicts:
 			active_position[key] = active_keys.size()
 			active_keys.append(key)
+	elif category_filter == 4:
+		for key: String in object_conflicts:
+			active_position[key] = active_keys.size()
+			active_keys.append(key)
+		for key: String in path_conflicts:
+			active_position[key] = active_keys.size()
+			active_keys.append(key)
 	else:
 		var buckets: Array = height_keys_by_region if category_filter == 1 else colour_keys_by_region
 		for bucket: Array in buckets:
@@ -1085,6 +1158,10 @@ func _reset_all_decisions() -> void:
 	_update_controls()
 
 
+static func _format_transform(value: Transform3D) -> String:
+	return "(%.1f, %.1f, %.1f)" % [value.origin.x, value.origin.y, value.origin.z]
+
+
 func _update_detail() -> void:
 	if cursor < 0 or cursor >= active_keys.size():
 		detail.text = ""
@@ -1129,6 +1206,30 @@ func _update_detail() -> void:
 		detail.text = "Coverage conflict %d of %d — sample (%d, %d), index %d, lane %d\nOriginal %d · Local %d · External %d" % [
 			cursor + 1, active_keys.size(), point.x, point.y, index, lane,
 			original_value, local_value, external_value]
+	elif kind == "object" or kind == "object_delete":
+		var object_key := String(key)
+		var pid := _native_pid(object_key, ":delete")
+		var odf: String = String((plan.get("objectOdf", {}) as Dictionary).get(pid, ""))
+		var baseline_xf: Transform3D = (plan.get("objectBaseline", {}) as Dictionary).get(pid, Transform3D())
+		var local_xf: Transform3D = (plan.get("objectLocal", {}) as Dictionary).get(pid, baseline_xf)
+		var external_xf: Transform3D = (plan.get("objectExternal", {}) as Dictionary).get(pid, baseline_xf)
+		var local_deleted: bool = (plan.get("objectLocalDeleted", {}) as Dictionary).has(pid)
+		var external_deleted: bool = (plan.get("objectExternalDeleted", {}) as Dictionary).has(pid)
+		var local_text := "deleted" if local_deleted else _format_transform(local_xf)
+		var external_text := "deleted" if external_deleted else _format_transform(external_xf)
+		detail.text = "Object %s conflict %d of %d — pointer id %d (%s)\nOriginal %s\nLocal %s · External %s" % [
+			"deletion" if kind == "object_delete" else "transform",
+			cursor + 1, active_keys.size(), pid, odf,
+			_format_transform(baseline_xf), local_text, external_text]
+	elif kind == "path":
+		var path_id := _native_pid(String(key), ":points")
+		var path_name := String((plan.get("pathNames", {}) as Dictionary).get(path_id, ""))
+		var baseline_points: Array = (plan.get("pathBaseline", {}) as Dictionary).get(path_id, [])
+		var local_points: Array = (plan.get("pathLocal", {}) as Dictionary).get(path_id, [])
+		var external_points: Array = (plan.get("pathExternal", {}) as Dictionary).get(path_id, [])
+		detail.text = "Path %s conflict %d of %d — path id %d, %d original point(s)\nLocal %d point(s) · External %d point(s); the whole sequence is one semantic unit" % [
+			path_name, cursor + 1, active_keys.size(), path_id,
+			baseline_points.size(), local_points.size(), external_points.size()]
 	else:
 		var index := _key_sample_index(key)
 		var point := Vector2i(index % maxi(dimensions.x, 1), index / maxi(dimensions.x, 1))
@@ -1213,7 +1314,13 @@ func select_regions_in_rect(sample_rect: Rect2i, category: int = -1, mode: Strin
 	if high.x < low.x or high.y < low.y:
 		return _finish_empty_selection(empty)
 	last_selection_rect = Rect2i(low, high - low + Vector2i.ONE)
-	last_selection_category = category if category in [-1, 0, 1, 2, 3] else -1
+	last_selection_category = category if category in [-1, 0, 1, 2, 3, 4] else -1
+	if last_selection_category == 4:
+		# Object/path conflicts are point identities, not spatial regions; the
+		# rectangle control is disabled in that category and never silently turns
+		# into an unrelated terrain selection.
+		_rebuild_selection_membership()
+		return _finish_empty_selection(empty)
 	selection_rect = last_selection_rect
 	var block: int = maxi(Terrain.BLOCK, 1)
 	var bx0 := low.x / block
@@ -1600,8 +1707,9 @@ func _update_controls() -> void:
 	region_remaining_local_button.disabled = region_undecided == 0
 	region_remaining_external_button.disabled = region_undecided == 0
 	var selection_remaining := maxi(selection_total - selection_decided, 0)
-	select_region_button.disabled = not ready or not has_conflicts
-	selection_mode_option.disabled = not has_conflicts
+	var spatial_scope := category_filter != 4
+	select_region_button.disabled = not ready or not has_conflicts or not spatial_scope
+	selection_mode_option.disabled = not has_conflicts or not spatial_scope
 	selection_remaining_local_button.disabled = selection_remaining == 0
 	selection_remaining_external_button.disabled = selection_remaining == 0
 	selection_replace_local_button.disabled = selection_total == 0

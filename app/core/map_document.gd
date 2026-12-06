@@ -4784,6 +4784,36 @@ func apply_merge_state(state: Dictionary, direction: String) -> void:
 				if weight_index < 0 or weight_index >= heights.size():
 					continue
 				package.terrain.weight_edits[weight_layer][weight_index] = int(lane_edits[raw_index]) & 255
+	var object_key := "object_edits_" + suffix
+	if state.has(object_key):
+		object_edits = (state[object_key] as Dictionary).duplicate(true)
+		object_removals = (state.get("object_removals_" + suffix, {}) as Dictionary).duplicate(true)
+		if state.has("object_table_" + suffix):
+			package.objects.clear()
+			for raw_entry in state["object_table_" + suffix]:
+				package.objects.append(raw_entry)
+			_invalidate_object_views()
+		for raw_base in object_edits:
+			var moved_view := view_for_base(int(raw_base))
+			if moved_view >= 0:
+				object_moved.emit(moved_view)
+	var path_key := "path_edits_" + suffix
+	if state.has(path_key):
+		path_edits = (state[path_key] as Dictionary).duplicate(true)
+		if state.has("path_table_" + suffix):
+			# The path table geometry (table_start/table_end and the record spans)
+			# belongs to the BZN baseline this side adopted. Re-read it from the
+			# captured member so export and re-import see the same table the merge
+			# chose, instead of stale offsets from the previous baseline.
+			var captured_members: Dictionary = state.get("captured_" + suffix, {})
+			var captured_bzn: PackedByteArray = captured_members.get(package.bzn_name, PackedByteArray())
+			if captured_bzn.is_empty() or not package.path_codec.read(captured_bzn, package.bzn_version):
+				package.path_codec.paths.clear()
+				for raw_entry in state["path_table_" + suffix]:
+					package.path_codec.paths.append(raw_entry)
+			# BznPaths.read() replaces its internal array, so re-link the package's
+			# path view to the codec the document now uses.
+			package.paths = package.path_codec.paths
 	package.files = (state["files_" + suffix] as Dictionary).duplicate()
 	package.original_members = (state["captured_" + suffix] as Dictionary).duplicate()
 	var low := INF
