@@ -996,6 +996,11 @@ static func preview(document: Object) -> Dictionary:
 	var tile_local_only := 0
 	var tile_external_only := 0
 	var tile_converged := 0
+	# One-sided texture edits tracked by lane/block so a coverage edit on the
+	# matching alpha lane in the same block can be recognized as a dependency
+	# conflict instead of being composed independently.
+	var tile_local_lanes := {}
+	var tile_external_lanes := {}
 	var merged_tiles := external_tiles.duplicate()
 	if material_tiles:
 		for block in block_count:
@@ -1014,9 +1019,13 @@ static func preview(document: Object) -> Dictionary:
 				elif local_nibble == original_nibble:
 					tile_external_only += 1
 					merged_nibble = external_nibble
+					if lane >= 1:
+						tile_external_lanes["%d:%d" % [lane, block]] = true
 				elif external_nibble == original_nibble:
 					tile_local_only += 1
 					merged_nibble = local_nibble
+					if lane >= 1:
+						tile_local_lanes["%d:%d" % [lane, block]] = true
 				elif local_nibble == external_nibble:
 					tile_converged += 1
 					merged_nibble = local_nibble
@@ -1038,6 +1047,9 @@ static func preview(document: Object) -> Dictionary:
 	var weight_local_only := 0
 	var weight_external_only := 0
 	var weight_converged := 0
+	var coverage_columns: int = maxi(int(base_terrain.dimensions.x) / Terrain.BLOCK, 1)
+	var coverage_local_blocks := {}
+	var coverage_external_blocks := {}
 	for lane in 3:
 		var layer := lane + 2
 		var lane_edits: Dictionary = base_terrain.weight_edits[layer]
@@ -1075,9 +1087,15 @@ static func preview(document: Object) -> Dictionary:
 			elif local_value == original_value:
 				weight_external_only += 1
 				merged_value = external_value
+				if layer >= 2:
+					var external_block: int = (index / int(base_terrain.dimensions.x) / Terrain.BLOCK) * coverage_columns + (index % int(base_terrain.dimensions.x)) / Terrain.BLOCK
+					coverage_external_blocks["%d:%d" % [lane + 1, external_block]] = true
 			elif external_value == original_value:
 				weight_local_only += 1
 				merged_value = local_value
+				if layer >= 2:
+					var local_block: int = (index / int(base_terrain.dimensions.x) / Terrain.BLOCK) * coverage_columns + (index % int(base_terrain.dimensions.x)) / Terrain.BLOCK
+					coverage_local_blocks["%d:%d" % [lane + 1, local_block]] = true
 			elif local_value == external_value:
 				weight_converged += 1
 				merged_value = local_value
@@ -1089,6 +1107,21 @@ static func preview(document: Object) -> Dictionary:
 		weight_local.append(local_bytes)
 		weight_external.append(external_bytes)
 		weight_merged.append(merged_bytes)
+
+	# Cross-channel dependency: a texture nibble on lane 1-3 selects the texture
+	# drawn by the matching coverage lane (2-4). If one editor changes the
+	# texture and the other changes that lane's coverage in the same block, the
+	# composed pair was authored by neither side. Independent fields are safe
+	# only when the same editor changed both, or the texture agreed, or the
+	# changes are on different lanes/blocks.
+	for raw_key in tile_local_lanes:
+		if coverage_external_blocks.has(raw_key):
+			var parts := String(raw_key).split(":")
+			return _unsupported(plan, "Cross-channel material dependency: the local texture lane %s and the external coverage lane %s in block %s form a composed pair neither editor authored. Resolve that block manually before merging." % [parts[0], parts[0], parts[1]])
+	for raw_key in tile_external_lanes:
+		if coverage_local_blocks.has(raw_key):
+			var parts2 := String(raw_key).split(":")
+			return _unsupported(plan, "Cross-channel material dependency: the external texture lane %s and the local coverage lane %s in block %s form a composed pair neither editor authored. Resolve that block manually before merging." % [parts2[0], parts2[0], parts2[1]])
 
 	var baseline_heights: PackedFloat32Array = document.base_heights
 	if baseline_heights.size() != sample_count:

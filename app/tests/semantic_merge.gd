@@ -794,6 +794,85 @@ func _initialize() -> void:
 	check(d15.package.terrain.material_value(Terrain.Layer.COLOR, material_index) == local_color, "case15: the local colour edit survives the merge")
 	check(d15.package.terrain.material_value(4, material_index) == external_weight15, "case15: the external coverage lane is adopted")
 
+	# --- Case 15b: cross-channel dependency (local texture, external coverage)
+	# Lane 1-3 selects the texture drawn by the matching coverage lane 2-4. A
+	# local texture change plus an external coverage change on the same lane in
+	# the same block is a composed pair neither editor authored; refuse it.
+	var caseC1 := open_case(scratch, "merge-cross-local-tile", brave)
+	if caseC1.is_empty():
+		quit(1)
+		return
+	var dC1: Object = caseC1["document"]
+	var mapC1: String = caseC1["map"]
+	var dimsC1: Vector2i = dC1.package.terrain.dimensions
+	var sampleC1 := sample_index(100, 100, dimsC1)
+	var blockC1 := (100 / 16) * (dimsC1.x / 16) + 100 / 16
+	var wordC1 := ter_block_word(terrain_path(mapC1), 6, blockC1)
+	var lane_shiftC1 := 1 * 4
+	var local_wordC1 := (wordC1 & ~(15 << lane_shiftC1)) | (((((wordC1 >> lane_shiftC1) & 15) + 1) & 15) << lane_shiftC1)
+	dC1.apply_materials(Terrain.Layer.TILES, {blockC1: local_wordC1})
+	var coverageC1 := ter_layer_byte(terrain_path(mapC1), 2, sampleC1)
+	check(mutate_ter(terrain_path(mapC1), {}, [{"layer": 2, "index": sampleC1, "value": (coverageC1 + 1) & 255}]), "case15b: the external TER changes the matching coverage lane")
+	var planC1 := SemanticMerge.preview(dC1)
+	check(not bool(planC1.get("ok", false)), "case15b: a cross-channel texture/coverage pair refuses")
+	check(String(planC1.get("error", "")).contains("Cross-channel material dependency"), "case15b: the refusal names the cross-channel dependency: " + String(planC1.get("error", "")))
+
+	# --- Case 15c: cross-channel dependency (external texture, local coverage)
+	var caseC2 := open_case(scratch, "merge-cross-external-tile", brave)
+	if caseC2.is_empty():
+		quit(1)
+		return
+	var dC2: Object = caseC2["document"]
+	var mapC2: String = caseC2["map"]
+	var sampleC2 := sample_index(120, 120, dC2.package.terrain.dimensions)
+	var blockC2: int = (120 / 16) * (int(dC2.package.terrain.dimensions.x) / 16) + 120 / 16
+	var wordC2 := ter_block_word(terrain_path(mapC2), 6, blockC2)
+	var shiftC2 := 1 * 4
+	var external_wordC2 := (wordC2 & ~(15 << shiftC2)) | (((((wordC2 >> shiftC2) & 15) + 2) & 15) << shiftC2)
+	dC2.apply_materials(2, {sampleC2: (ter_layer_byte(terrain_path(mapC2), 2, sampleC2) + 1) & 255})
+	check(mutate_ter(terrain_path(mapC2), {}, [], {}, {"%d:%d" % [blockC2, 6]: external_wordC2}), "case15c: the external TER changes the matching texture lane")
+	var planC2 := SemanticMerge.preview(dC2)
+	check(not bool(planC2.get("ok", false)), "case15c: the mirrored cross-channel pair refuses")
+	check(String(planC2.get("error", "")).contains("Cross-channel material dependency"), "case15c: the mirrored refusal names the dependency")
+
+	# --- Case 15d: different coverage lane in the same block stays independent
+	var caseC3 := open_case(scratch, "merge-cross-independent-lane", brave)
+	if caseC3.is_empty():
+		quit(1)
+		return
+	var dC3: Object = caseC3["document"]
+	var mapC3: String = caseC3["map"]
+	var sampleC3 := sample_index(100, 100, dC3.package.terrain.dimensions)
+	var blockC3: int = (100 / 16) * (int(dC3.package.terrain.dimensions.x) / 16) + 100 / 16
+	var wordC3 := ter_block_word(terrain_path(mapC3), 6, blockC3)
+	var shiftC3 := 1 * 4
+	var local_wordC3 := (wordC3 & ~(15 << shiftC3)) | (((((wordC3 >> shiftC3) & 15) + 1) & 15) << shiftC3)
+	dC3.apply_materials(Terrain.Layer.TILES, {blockC3: local_wordC3})
+	var coverageC3 := ter_layer_byte(terrain_path(mapC3), 3, sampleC3)
+	check(mutate_ter(terrain_path(mapC3), {}, [{"layer": 3, "index": sampleC3, "value": (coverageC3 + 1) & 255}]), "case15d: the external TER changes a different coverage lane")
+	var planC3 := SemanticMerge.preview(dC3)
+	check(bool(planC3.get("ok", false)), "case15d: different lanes remain independent: " + String(planC3.get("error", "")))
+	check(int(planC3.get("tileLocalOnly", 0)) == 1 and int(planC3.get("weightExternalOnly", 0)) == 1, "case15d: both independent units are counted")
+
+	# --- Case 15e: both sides choosing the same texture is safe agreement
+	var caseC4 := open_case(scratch, "merge-cross-converged-tile", brave)
+	if caseC4.is_empty():
+		quit(1)
+		return
+	var dC4: Object = caseC4["document"]
+	var mapC4: String = caseC4["map"]
+	var sampleC4 := sample_index(100, 100, dC4.package.terrain.dimensions)
+	var blockC4: int = (100 / 16) * (int(dC4.package.terrain.dimensions.x) / 16) + 100 / 16
+	var wordC4 := ter_block_word(terrain_path(mapC4), 6, blockC4)
+	var shiftC4 := 2 * 4
+	var agreedWordC4 := (wordC4 & ~(15 << shiftC4)) | (((((wordC4 >> shiftC4) & 15) + 1) & 15) << shiftC4)
+	dC4.apply_materials(Terrain.Layer.TILES, {blockC4: agreedWordC4})
+	var coverageC4 := ter_layer_byte(terrain_path(mapC4), 2, sampleC4)
+	check(mutate_ter(terrain_path(mapC4), {}, [{"layer": 2, "index": sampleC4, "value": (coverageC4 + 1) & 255}], {}, {"%d:%d" % [blockC4, 6]: agreedWordC4}), "case15e: both sides write the same texture and the external side changes coverage")
+	var planC4 := SemanticMerge.preview(dC4)
+	check(bool(planC4.get("ok", false)), "case15e: an agreed texture plus external coverage is safe: " + String(planC4.get("error", "")))
+	check(int(planC4.get("tileConverged", 0)) >= 1, "case15e: the agreed texture is a convergence")
+
 	# --- Case 16: the merged heights respect the native authoring range -------
 	var case16 := open_case(scratch, "merge-bounds", brave)
 	if case16.is_empty():
