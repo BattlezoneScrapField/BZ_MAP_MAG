@@ -4467,16 +4467,28 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   An earlier run with an unbounded workshop scan timed the FAST stage out at
   480 s; the size-check-first fix restored the ~200 s stage without weakening
   the dependency rules.
-- **Final certificate.** Because the cache changes are packaged runtime
-  helpers, the distribution was rebuilt: final `8195932` canonical RELEASE is
-  `READY_FOR_RELEASE` with `PASS=31`, artifact
-  `8195932-83f1c5035080-clean-26e3ada9ef44` (artifactDigest
-  `26e3ada9ef44c36b0f16d01ce22dc1c2c1d8e53ae966c0b88c815e81f20fa06e`,
-  helpers `bd50f492cc8b14a58cc6e396222c40107d69e0d6bcf9ecd922c58671ef81aec4`),
-  master log
-  `C181400E2AA4671251A92C4CB55895731CD7A802708F1105678D56CFA9962975`;
-  `playtest-assets` ran 200.9 s and `run-hygiene` executed the handoff-drift
-  check inside the certified run.
   Because `Start-Playtest.ps1` and `Playtest-Assets.ps1` are packaged runtime
-  helpers, the current certified artifact must be rebuilt and rerun before the
-  distribution claim is renewed.
+  helpers, that certificate was rebuilt and rerun as `8195932`; the T-111
+  production change then required a further build, recorded in its own section.
+
+### T-111 — cross-channel material dependency semantics (2026-12-06)
+
+- **Dependency rule.** A texture nibble on lane 1-3 selects the texture drawn by
+  the matching coverage lane 2-4. When one editor changes the texture and the
+  other changes that lane's coverage in the same native block, the composed
+  texture/coverage pair was authored by neither side; the preview refuses with
+  a named `Cross-channel material dependency` error before apply. Different
+  lanes, different blocks, same-side edits and a texture both sides selected
+  identically remain mergeable, so independent authoring is not blocked.
+- **Products preserved.** The safe cases still produce the non-destructive
+  composed preview (merged tile/coverage plan fields) and apply as one
+  transaction; point flags and the drawn-layer word remain byte-identical and
+  protected by the existing opaque-channel refusal.
+- **Witnesses.** `semantic_merge.gd` **424 PASS / FAILURES: 0**, log SHA-256
+  `1D221DF3572A9760BBE0DF48F820F66887758ED898465BC080E8EFC9E8625554`;
+  the four new cases cover local-texture/external-coverage,
+  external-texture/local-coverage, an independent lane and converged-texture
+  agreement. `merge_ui.gd` remains **240 PASS / FAILURES: 0**, log SHA-256
+  `DBAF140313667886C5D49C6F46A792FB65D8AEFA9CEC18E7717BA6B47F486319`.
+- **Certificate.** The T-111 production change alters the app source digest;
+  the final artifact and RELEASE are recorded after the rebuilt certification.

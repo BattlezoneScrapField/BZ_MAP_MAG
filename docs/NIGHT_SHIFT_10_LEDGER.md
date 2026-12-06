@@ -67,6 +67,15 @@ durable ticket).
 | A8.2 | Missing/duplicate/ambiguous identity | VERIFIED | A missing pointer id (zeroed record), a duplicated id and the existing reorder case are distinct witnesses; uniqueness is a real set check, not an array-size comparison. |
 | A9.1 | External object insertion / external deletion versus local modification | DEFERRED (refused) | Insertion refuses because it changes native pointer identity; external deletion against a locally modified object is now an explicit deletion conflict where representable, and an unsupported keep-local refuses. |
 
+## Wave A4 — cross-channel material dependency (T-111)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| A10.1 | A texture change and a coverage change on the matching lane/block by different editors is a composed pair neither authored | VERIFIED | The preview refuses with a named `Cross-channel material dependency` error; both directions and the block mapping are witnessed. |
+| A10.2 | Independent lanes/blocks, same-side edits and an agreed texture stay mergeable | VERIFIED | Four semantic-merge cases: local-texture/external-coverage refusal, the mirrored refusal, a different-lane safe merge and converged-texture agreement. |
+| A10.3 | Non-destructive composed preview, one transaction, protected opaque words | VERIFIED | Safe cases use the existing preview/commit plan fields; point flags and the drawn-layer word remain under the existing refusal and byte-identical witnesses. |
+| A10.4 | Explicit decision where judgment is required | DEFERRED (refused) | The dependency is not a single assignable unit; the merge refuses the block for manual resolution instead of inventing a two-field decision. |
+
 ## Wave B — measured performance (T-107, partially delivered)
 
 | Item | Before | After | Note |
@@ -206,7 +215,8 @@ serializer and the existing recovery suites stay green in this release.
 - T-108 — Integrated Merge Workspace and rendered witnesses (open).
 - T-109 — additional native authoring and environment authoring (open).
 - T-110 — recovery ownership, containment, storage and graph recovery (open).
-- T-111 — cross-channel material dependency semantics (open).
+- T-111 — cross-channel material dependency semantics (closed; cross-channel
+  pairs refuse, independent lanes/blocks and agreed textures merge).
 - T-112 — persistent validator cache adversarial integrity (closed; recursive
   dependency trees, response digest, observed-file correspondence, overflow
   authority restriction, bounded workshop limitation recorded).
