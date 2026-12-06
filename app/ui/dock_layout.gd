@@ -331,6 +331,10 @@ func _reconcile_dynamic_zone_tabs(zone_id: String) -> void:
 			host.add_child(members[0])
 
 
+func refresh_zone_visibility() -> void:
+	_refresh_zone_host_visibility()
+
+
 func _refresh_zone_host_visibility() -> void:
 	for zid: String in [ZONE_LEFT_BOTTOM, ZONE_RIGHT_BOTTOM]:
 		var host := zone_host(zid)

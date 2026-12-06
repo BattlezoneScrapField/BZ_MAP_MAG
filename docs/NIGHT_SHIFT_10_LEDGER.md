@@ -105,13 +105,13 @@ remaining fixture-copy work stay open as honest limits, not claimed objectives.
 |---|---|---|---|
 | C1.1 | Additional evidence-backed native class beyond `mograss02` | OPEN | T-109 |
 | C1.2 | Environment authoring (SKY/fog/lighting/weather/water) with native gates | OPEN | T-109 |
-| C1.3 | Integrated Merge Workspace inside Layers/Attributes/viewport | OPEN | T-108 |
-| C1.4 | Rendered-pixel/theme/DPI heatmap witnesses | OPEN | T-108 |
+| C1.3 | Integrated Merge Workspace inside Layers/Attributes/viewport | VERIFIED | T-108: the existing `merge` surface is a dock panel registered in `ZONE_RIGHT_BOTTOM`; the same model, decisions, regions, selection, heatmap and focus signals are reused; merge_ui 242 PASS and dock persistence/GPU workspace tests green. |
+| C1.4 | Rendered-pixel/theme/DPI heatmap witnesses | PARTIAL | Workspace GPU screenshots and headless dialog/Top View state exist; a dedicated conflict-heatmap pixel capture, theme matrix and physical input remain unclaimed. |
 
-The production merge dialog remains a separate non-modal surface. Its model,
-decisions, regions, selection, heatmap channel and object/path focus are
-reused; only the dock integration is unfinished, so no duplicate merge engine
-was introduced.
+The production merge surface is now dock-hosted instead of a separate window;
+its model, decisions, regions, selection, heatmap channel and object/path focus
+are reused, so no duplicate merge engine was introduced. The remaining C lane
+is additional native authoring/environment work (T-109).
 
 ## Wave D — recovery, storage, validation
 
@@ -225,7 +225,10 @@ serializer and the existing recovery suites stay green in this release.
 - T-107 — measured performance and memory (closed; stage wall/CPU/peak-WS
   profile, isolated 512/1024/2048 merge peaks, real coverage fast path and
   fixture-copy reduction; GPU-upload timing remains an open honest limit).
-- T-108 — Integrated Merge Workspace and rendered witnesses (open).
+- T-108 — Integrated Merge Workspace (closed; the existing merge surface is a
+  right-bottom dock panel, 242-PASS dialog oracle, dock persistence and GPU
+  workspace tests green). Dedicated heatmap pixel/theme/DPI witnesses remain an
+  honest partial limit.
 - T-109 — additional native authoring and environment authoring (open).
 - T-110 — owner publication verification (closed; short/replaced/missing record
   read-back fails closed). T-115 carries bounded storage, unified validation,

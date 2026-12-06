@@ -1,4 +1,4 @@
-extends ConfirmationDialog
+extends PanelContainer
 ## Production three-way terrain merge surface.
 ##
 ## Opens inside the editor as one purposeful dialog: it previews the exact merge
@@ -19,6 +19,8 @@ extends ConfirmationDialog
 const SemanticMerge := preload("res://core/semantic_merge.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
 
+signal confirmed
+signal canceled
 signal applied(result: Dictionary)
 signal focus_sample(index: int)
 signal plan_changed(plan: Dictionary)
@@ -140,23 +142,26 @@ var merge_overlay_visible := true
 var merge_overlay_opacity := 0.45
 var merge_overlay_toggle := CheckBox.new()
 var merge_overlay_opacity_slider := HSlider.new()
+var ok_button := Button.new()
+var cancel_button := Button.new()
 
 
 func _ready() -> void:
 	if _built:
 		return
 	_built = true
-	title = "Merge External Changes"
-	min_size = Vector2i(780, 560)
-	ok_button_text = "Apply Merge"
-	dialog_hide_on_ok = false
-	get_ok_button().disabled = true
+	custom_minimum_size = Vector2(420, 360)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(scroll)
 	var root := VBoxContainer.new()
-	root.custom_minimum_size = Vector2(780, 460)
+	root.custom_minimum_size = Vector2(420, 320)
 	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_theme_constant_override("separation", 6)
-	add_child(root)
+	scroll.add_child(root)
 	summary.bbcode_enabled = true
 	summary.fit_content = false
 	summary.scroll_active = false
@@ -335,14 +340,37 @@ func _ready() -> void:
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom.add_child(hint)
 	root.add_child(bottom)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 6)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions.add_child(spacer)
+	cancel_button.text = "Cancel"
+	cancel_button.tooltip_text = "Close the merge without changing the document"
+	cancel_button.pressed.connect(func() -> void: canceled.emit())
+	actions.add_child(cancel_button)
+	ok_button.text = "Apply Merge"
+	ok_button.disabled = true
+	ok_button.tooltip_text = "Apply the previewed merge as one undoable transaction"
+	ok_button.pressed.connect(func() -> void: confirmed.emit())
+	actions.add_child(ok_button)
+	root.add_child(actions)
 	confirmed.connect(_on_confirmed)
 	canceled.connect(_on_canceled)
 	visibility_changed.connect(_on_visibility_changed)
-	# The preview is non-destructive, and the commit revalidates the exact
-	# subject, so the dialog stays non-modal: the viewport remains inspectable
-	# while conflicts are reviewed. A later edit makes Apply refuse as stale.
-	exclusive = false
 	_update_controls()
+
+
+func get_ok_button() -> Button:
+	return ok_button
+
+
+## The merge surface is a dock panel now; this compatibility method activates it
+## without opening a separate window.
+func popup_centered() -> void:
+	show()
+	if is_inside_tree():
+		grab_focus()
 
 
 func begin(target: Object) -> void:
@@ -512,6 +540,7 @@ func _on_confirmed() -> void:
 func _on_canceled() -> void:
 	# Cancel is the absence of a commit: nothing to roll back, nothing to save.
 	_release_plan()
+	hide()
 
 
 func _on_visibility_changed() -> void:

@@ -4683,3 +4683,33 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 - **Scope.** The tools are outside the packaged runtime helpers, so the
   `d7ea65f` artifact remains exact. Automatic background pruning is not added;
   the operator runs the explicit confirmed command.
+
+### T-108 — Integrated Merge Workspace (2026-12-06)
+
+- **One surface, no duplicate engine.** `merge_dialog.gd` is now a
+  `PanelContainer` hosted as the `merge` panel in the right-bottom dock tab
+  zone. The same object keeps the existing plan, decisions, regions, selection,
+  heatmap signals and Apply/Cancel behaviour; `open_merge_dialog` activates the
+  dock panel instead of opening a window. A compatibility `get_ok_button` and
+  `popup_centered` keep the existing oracle and editor callbacks valid.
+- **Workspace integration.** The panel is registered with `DockLayout` as
+  `merge`/`ZONE_RIGHT_BOTTOM`, participates in the normal dock tree and
+  persistence, and hides back into the dock when applied or cancelled.
+  `DockLayout.refresh_zone_visibility` keeps an empty right-bottom host from
+  leaving dead space.
+- **Witnesses.** `merge_ui.gd` **242 PASS / FAILURES: 0**, log SHA-256
+  `ECA5408F1417BD63A788C56DEFE0DC8D21BEB2474906482A49E3056811AF8660`,
+  including the new assertions that the panel reports `right_bottom` and its
+  parent is the dock host, not a separate window. `t80_dock_persistence.gd`
+  exits 0 (log SHA-256
+  `BA8EC6CC8C7A6DECF5CCDE312FE859D2B2AA2B57CF1ACB431C75D72807F38F69`);
+  `workspace_dock.gd` GPU run exits 0 with `FAILURES: 0` and its screenshots
+  (log SHA-256
+  `014E1500012BD8062A55B244635D270DC2E044774509D24F86A5DD88BDB706A1`).
+- **Honest limit.** The merge heatmap/selection witness remains headless
+  dialog and Top View state plus the workspace GPU screenshots, not a dedicated
+  rendered-pixel capture of a conflict overlay. Theme/DPI variation and
+  physical input remain unasserted. The dock integration is proven; the
+  heatmap pixel witness is not claimed.
+- **Certificate.** The production editor/UI change requires a rebuilt artifact;
+  the final RELEASE identity is recorded after the run.

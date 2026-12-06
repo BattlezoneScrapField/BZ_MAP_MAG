@@ -534,6 +534,8 @@ func _ready() -> void:
 	dock_layout.register_panel("nodes", "Node Graph", studio, DockLayout.ZONE_CENTER_PRIMARY)
 	dock_layout.register_panel("shader", "Shader Graph", shader_studio, DockLayout.ZONE_CENTER_PRIMARY)
 	dock_layout.register_panel("diagnostics", "Diagnostics", diagnostics_drawer, DockLayout.ZONE_BOTTOM)
+	right_bottom_host.add_child(merge_dialog)
+	dock_layout.register_panel("merge", "Merge", merge_dialog, DockLayout.ZONE_RIGHT_BOTTOM)
 
 	# Live magnetic drop overlay (topmost non-blocking CanvasItem)
 	dock_drop_overlay.palette = colors
@@ -1504,7 +1506,7 @@ func _build_allowed_dialogs() -> void:
 	merge_dialog.overlay_delta.connect(_on_merge_overlay_delta)
 	merge_dialog.overlay_selection.connect(_on_merge_overlay_selection)
 	merge_dialog.overlay_settings.connect(_on_merge_overlay_settings)
-	add_child(merge_dialog)
+	merge_dialog.visibility_changed.connect(func() -> void: dock_layout.refresh_zone_visibility())
 
 	confirmation.title = "Open another map"
 	confirmation.dialog_text = "Open another map and discard unsaved edits?"
@@ -4332,6 +4334,11 @@ func open_merge_dialog() -> void:
 	if document == null:
 		report("Open a map before merging external changes.")
 		return
+	# One dock-hosted surface: activate the existing Merge panel in the
+	# right-bottom tab zone. The model, decisions and signals stay the same
+	# object, so no duplicate merge implementation exists.
+	right_bottom_host.visible = true
+	dock_layout.move_panel_to_zone("merge", DockLayout.ZONE_RIGHT_BOTTOM)
 	merge_dialog.begin(document)
 
 
@@ -4763,7 +4770,7 @@ func store_playtest_settings() -> void:
 func all_dialogs() -> Array[Window]:
 	var wins: Array[Window] = [
 		open_dialog, blank_dialog, flat_template_dialog, flat_output_dialog, save_dialog, export_dialog,
-		confirmation, close_confirm_dialog, palette_add_dialog, draft_save_dialog, keys_dialog, recover_dialog, merge_dialog,
+		confirmation, close_confirm_dialog, palette_add_dialog, draft_save_dialog, keys_dialog, recover_dialog,
 		game_picker, vrv_picker, autosave_picker, asset_profile_picker, new_map_wizard.source_picker,
 		new_map_wizard.ter_picker, new_map_wizard.output_picker, target_profile_dialog.custom_dir_picker,
 	]

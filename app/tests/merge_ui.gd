@@ -292,6 +292,8 @@ func run() -> void:
 	await _settle(2)
 	var dialog = editor.merge_dialog
 	check(dialog.visible, "preview: File > Merge External Changes opens the merge dialog")
+	check(editor.dock_layout.panel_zone("merge") == "right_bottom", "preview: the merge surface is docked in the right-bottom workspace zone")
+	check(dialog.get_parent() == editor.right_bottom_host or dialog.get_parent() is TabContainer, "preview: the merge controls live in the dock host, not a separate window")
 	check(String(dialog.plan.get("state", "")) == SemanticMerge.STATE_READY, "preview: the disjoint plan is READY")
 	check(String(dialog.counts.text).contains("1 local-only") and String(dialog.counts.text).contains("1 external-only"), "preview: the dialog reports local and external independent counts")
 	check(not dialog.get_ok_button().disabled, "preview: Apply is enabled with no conflicts")
