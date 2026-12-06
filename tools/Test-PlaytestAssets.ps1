@@ -600,7 +600,10 @@ $jobScript = {
     param($LaunchScript, $GameDir, $GodotExe, $VrvDir, $MissionPath, $CacheDir)
     # The child must carry the explicit controlled-fixture switch: an inherited
     # environment variable alone no longer grants bounded Workshop authority.
-    & $LaunchScript -Game $GameDir -Godot $GodotExe -VrvSource $VrvDir -Mission $MissionPath -ValidatorCache $CacheDir -ValidateOnly -AllowBoundedWorkshopForTest
+    # Two cold validators contend on the same host dependency enumeration, so
+    # this cache-publication witness gets its own bound; the production
+    # single-request allowance stays at the launcher default.
+    & $LaunchScript -Game $GameDir -Godot $GodotExe -VrvSource $VrvDir -Mission $MissionPath -ValidatorCache $CacheDir -ValidateOnly -AllowBoundedWorkshopForTest -ValidatorTimeoutMs 240000
 }
 $jobA = Start-Job -ScriptBlock $jobScript -ArgumentList $launcher, $Game, $Godot, $VrvSource, $source, $concurrentCache
 $jobB = Start-Job -ScriptBlock $jobScript -ArgumentList $launcher, $Game, $Godot, $VrvSource, $source, $concurrentCache
