@@ -128,6 +128,8 @@ is additional native authoring/environment work (T-109).
 | D2.1 | Verify owner publication success before acquisition returns | VERIFIED | T-110: exact owner-record readback after flush; short/replaced/missing records fail closed; race 19 PASS and conflict-recovery 142 PASS. |
 | D3.1 | Adversarial physical containment fixtures (8.3 alias, ancestor junction, substitution, foreign entries) | VERIFIED | T-97 covers ancestor junction, substitution, foreign entries and case aliases; T-114 adds a real 8.3 short-name alias that fails closed and cannot remove an outside tree. |
 | D4.1 | Bounded content-addressed recovery storage, portable bundles, conservative GC | VERIFIED | T-115: byte-verified inventory and confirmed-only unreferenced-blob cleanup. T-117: portable bundle export with exact artifact/blob manifest and protected retention (`-Keep N`, `.retain`, newest per source, complete-only, manual preserved; dry-run default). |
+| D4.2 | Object/path merge Autosave and independent Recovery | VERIFIED (merge slice) | T-120 `merge_recovery.gd` 18 PASS: merge + recovery publication, live sources removed, independent restore, effective local object, adopted external object, local path identity, native export/reimport. |
+| D4.3 | Shared immutable baseline store, active-dependency GC, competing Graph Studio drafts | OPEN | T-120 remaining: a shared content-addressed baseline store with active-dependency-aware GC and explicit competing embedded/external draft resolution. Per-artifact stores, inventory, bundles and retention are already delivered. |
 | D5.1 | Unified classifier/loader/writer/reload guard and independent Graph Studio recovery | VERIFIED | T-116: writer, classifier and loader agree on the artifact classification and fingerprint; an isolated artifact copy recovers the identical Graph Studio draft; a legacy artifact without a fingerprint never trusts its draft. |
 | D6.1 | Coherent multi-member package observation | VERIFIED (justified contract) | T-116: each editable member is read once, parsed from that read and digest-recorded; a post-open change is refused by `check_sources`, project save and native export. Cross-member atomicity against an uncooperative writer is not promised. |
 | E1.1 | Cross-channel texture/coverage dependency semantics and composed preview | VERIFIED | T-111: same-lane cross-editor pair refuses; independent lanes/blocks and agreed textures merge; 424 PASS. |
@@ -281,6 +283,8 @@ serializer and the existing recovery suites stay green in this release.
   before read/publication, restricted uncached path, no global leakage).
 - T-119 — validator cache trust boundaries (closed; bounded Workshop authority,
   keyed HMAC response digest, mandatory membership, fail-closed enumeration).
-- T-120 — recovery storage and merge-recovery convergence (open; shared
-  immutable baseline store, active-dependency GC, merge Autosave/Recovery with
-  sources removed, competing Graph Studio drafts, coherent observation).
+- T-120 — recovery storage and merge-recovery convergence (partially delivered:
+  merge Autosave/Recovery with live sources removed, independent restore and
+  export/reimport verified; shared immutable baseline store, active-dependency
+  GC and competing embedded/external Graph Studio draft resolution remain
+  open).

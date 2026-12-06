@@ -4712,6 +4712,27 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   rendered-pixel capture of a conflict overlay. Theme/DPI variation and
   physical input remain unasserted. The dock integration is proven; the
   heatmap pixel witness is not claimed.
+### T-120 — merged object/path Autosave and independent Recovery (2026-12-06)
+
+- **Workflow.** `app/tests/merge_recovery.gd` opens a copied Brave package,
+  merges a local object shift plus a local path sequence with an external
+  object shift, commits the adopted external BZN, and publishes
+  `recovery-merged.bzmag` with `save_recovery_snapshot`. It then removes the
+  entire live source folder.
+- **Independent restore.** The recovery artifact opens without any live source,
+  reports a `COMPLETE` edit-state classification, keeps the adopted object
+  count, reproduces the local object via the effective overlay transform, keeps
+  the adopted external object by pointer id, and keeps the local path sequence
+  and identity. Native export/reimport from the recovered document keeps both
+  pointer identities, transforms and the path point.
+- **Witness.** **18 PASS / FAILURES: 0**, log SHA-256
+  `7359FD70D4A6B0F3D669DCC7D19FDDF8689EAEFACE0038ADF04F80A00049F54D`.
+  This is a real Autosave/Recovery workflow, not ordinary project reopening.
+- **Remaining.** The shared immutable content-addressed baseline store,
+  active-dependency-aware GC and competing embedded/external Graph Studio draft
+  resolution remain T-120. The per-artifact sidecar blob store, inventory,
+  bundle export and protected retention are already delivered by T-115/T-117.
+
 ### T-118 — validator cache authority ordering (2026-12-06)
 
 - **One subject result.** `Get-BzmagValidatorSubject` now returns the key,
