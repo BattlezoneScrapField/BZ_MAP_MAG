@@ -4393,22 +4393,24 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   109.2 s. Intermediate runs at 135.5 s / 117.2 s and 200.9 s show host
   variance. No FAST cap was raised. `object-merge` is 67.8 s with the expanded
   223-assertion set.
-- **Canonical synthetic RELEASE.** Clean `498c71a` with GPU:
+- **Canonical synthetic RELEASE.** Final clean `8195932` with GPU:
   `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=31 FAIL=0 TIMEOUT=0 BLOCKED=0
   SKIPPED=2` (only the two reason-coded GAME skips); `strictReleaseReady=true`,
-  zero structural defects, artifact `verified=true`; wall time 19 m 54 s,
-  summed stage time 1193.9 s (FAST 780.9, INTEGRATION 172.4, PERFORMANCE 51.3,
-  GUI 189.3). Master log SHA-256
-  `23773DFF01A5F21F585EB9BCFB6491478B29706468DDD1430B26F102C35B3F77`
-  (`V:/_TEMP_/bzmag-accept-0477a48275b34e06b152318bd80e2dbd`). Two earlier
-  attempts under a fully saturated host were `NOT_READY` from stage timeouts
-  and one load-sensitive frame assertion; no limit was changed to hide them.
+  zero structural defects, artifact `verified=true`; wall time 16 m 00 s,
+  summed stage time 960.2 s (FAST 674.4, INTEGRATION 117.6, PERFORMANCE 33.0,
+  GUI 135.2). Master log SHA-256
+  `C181400E2AA4671251A92C4CB55895731CD7A802708F1105678D56CFA9962975`
+  (`V:/_TEMP_/bzmag-accept-c85d169822b64995bfae21e989532c81`). The earlier
+  `498c71a` certificate is superseded by the T-112 helper changes; stages that
+  failed under a fully saturated host or the unbounded workshop scan were
+  rerun, and no cap or assertion was weakened.
 - **Current certified artifact.**
-  `498c71a-83f1c5035080-clean-7694676d3f49` (sourceDigest
+  `8195932-83f1c5035080-clean-26e3ada9ef44` (sourceDigest
   `83f1c5035080a9811a75a85883d860fe995b31312b4972acea7e15315c9195f3`,
-  artifactDigest `7694676d3f49a3d94837d827f70aafc53fcb7f8257e626940d38a87b3ba30d5a`,
+  artifactDigest `26e3ada9ef44c36b0f16d01ce22dc1c2c1d8e53ae966c0b88c815e81f20fa06e`,
   PCK `8de8243a69c060714f9a6c03f288741582ffc1e7f8468483bd66f4bf2c831119`,
-  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`).
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `bd50f492cc8b14a58cc6e396222c40107d69e0d6bcf9ecd922c58671ef81aec4`).
 - **Honest limits.** No BZCC process was launched; `nativeVerification` stays
   `NOT_REQUESTED`. The heatmap/selection evidence is headless state, not a
   rendered frame. Peak RSS was not measured. Native authoring expansion, the
@@ -4465,6 +4467,16 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   An earlier run with an unbounded workshop scan timed the FAST stage out at
   480 s; the size-check-first fix restored the ~200 s stage without weakening
   the dependency rules.
+- **Final certificate.** Because the cache changes are packaged runtime
+  helpers, the distribution was rebuilt: final `8195932` canonical RELEASE is
+  `READY_FOR_RELEASE` with `PASS=31`, artifact
+  `8195932-83f1c5035080-clean-26e3ada9ef44` (artifactDigest
+  `26e3ada9ef44c36b0f16d01ce22dc1c2c1d8e53ae966c0b88c815e81f20fa06e`,
+  helpers `bd50f492cc8b14a58cc6e396222c40107d69e0d6bcf9ecd922c58671ef81aec4`),
+  master log
+  `C181400E2AA4671251A92C4CB55895731CD7A802708F1105678D56CFA9962975`;
+  `playtest-assets` ran 200.9 s and `run-hygiene` executed the handoff-drift
+  check inside the certified run.
   Because `Start-Playtest.ps1` and `Playtest-Assets.ps1` are packaged runtime
   helpers, the current certified artifact must be rebuilt and rerun before the
   distribution claim is renewed.

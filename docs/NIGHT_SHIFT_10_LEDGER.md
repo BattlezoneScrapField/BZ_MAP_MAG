@@ -9,15 +9,16 @@ That file, not the short projection, is the obligation matrix below. The
 recurrence of this intake truncation (SRC-044 was a 245-byte summary of an
 863-line handoff) is routed to T-113 instead of being silently repeated.
 
-**Subject.** Clean `git HEAD 498c71a` (the independent-review fix commit),
+**Subject.** Clean `git HEAD 8195932` (the T-112 validator-cache fix),
 synthetic-only verification. The certified artifact is
-`498c71a-83f1c5035080-clean-7694676d3f49` (sourceDigest
+`8195932-83f1c5035080-clean-26e3ada9ef44` (sourceDigest
 `83f1c5035080a9811a75a85883d860fe995b31312b4972acea7e15315c9195f3`,
-artifactDigest `7694676d3f49a3d94837d827f70aafc53fcb7f8257e626940d38a87b3ba30d5a`,
+artifactDigest `26e3ada9ef44c36b0f16d01ce22dc1c2c1d8e53ae966c0b88c815e81f20fa06e`,
 PCK `8de8243a69c060714f9a6c03f288741582ffc1e7f8468483bd66f4bf2c831119`,
-EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`).
-It is a new certificate; neither `ce9aafa-…` nor the superseded
-`6698897-…` interim certificate is transferable.
+EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+helpers `bd50f492cc8b14a58cc6e396222c40107d69e0d6bcf9ecd922c58671ef81aec4`).
+It is a new certificate; `ce9aafa-…`, `6698897-…` and `498c71a-…` are
+superseded.
 
 Status vocabulary: **VERIFIED** (implemented and demonstrated by the named
 oracle), **PARTIAL**, **DEFERRED (refused)**, **NOT RUN**, **OPEN** (moved to a
@@ -70,10 +71,10 @@ durable ticket).
 
 | Item | Before | After | Note |
 |---|---|---|---|
-| `semantic-merge` oracle | 188.1 s (first clean run this wave) | 129.8 s (final release) | 31% wall-time reduction from the unchanged-lane coverage fast path; the 135.5 s and 200.9 s intermediate runs show host variance. |
-| `merge-ui` oracle | 203.4 s (Night Shift 9) | 109.2 s (final release) | Same host class; the merge preview it drives benefits from the coverage fast path. |
-| `object-merge` oracle | 55 assertions | 223 assertions, 67.8 s | New mandatory and review-fix witnesses included. |
-| RELEASE wall time | — | 19 m 54 s | Summed stage time 1193.9 s; FAST 780.9 s, INTEGRATION 172.4 s, PERFORMANCE 51.3 s, GUI 189.3 s, GAME 0 s. |
+| `semantic-merge` oracle | 188.1 s (first clean run this wave) | 109.0 s (final release) | 42% wall-time reduction from the unchanged-lane coverage fast path; the 129.8 s and 200.9 s intermediate runs show host variance. |
+| `merge-ui` oracle | 203.4 s (Night Shift 9) | 82.9 s (final release) | Same host class; the merge preview it drives benefits from the coverage fast path. |
+| `object-merge` oracle | 55 assertions | 223 assertions, 58.3 s | New mandatory and review-fix witnesses included. |
+| RELEASE wall time | — | 16 m 00 s | Summed stage time 960.2 s; FAST 674.4 s, INTEGRATION 117.6 s, PERFORMANCE 33.0 s, GUI 135.2 s, GAME 0 s. |
 
 Real changes: unedited coverage lanes whose external storage is semantically
 identical skip full per-sample expansion (`_layer_range_equal`), and the merge
@@ -109,7 +110,7 @@ was introduced.
 | D5.1 | Unified classifier/loader/writer/reload guard and independent Graph Studio recovery | OPEN | T-110 |
 | D6.1 | Coherent multi-member package observation | OPEN | T-110 |
 | E1.1 | Cross-channel texture/coverage dependency semantics and composed preview | OPEN | T-111 |
-| F1.1 | Persistent validator cache adversarial integrity | OPEN | T-112 |
+| F1.1 | Persistent validator cache adversarial integrity | VERIFIED (bounded workshop) | T-112: recursive dependency hashing for game/converter/asset trees, response-key+bytes digest, observed-file correspondence, overflow authority restriction; workshop stays on its item/INI identity (45 GB, ~100k files) and canonical uncached validation remains authoritative |
 
 ## Wave E — full-source handoff intake (T-113)
 
@@ -132,19 +133,23 @@ serializer and the existing recovery suites stay green in this release.
   candidate reference validation now runs before mutation, and the tests cover
   the external-reference conflict with both decisions, the path-removal and
   both-deleted-template refusals, and the fallback baseline bytes.
-- **Canonical synthetic RELEASE.** Clean `498c71a`,
+- **Canonical synthetic RELEASE.** Final clean `8195932`,
   `-Level RELEASE -WithGpu -StageTimeoutMs 480000`:
   `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=31 FAIL=0 TIMEOUT=0 BLOCKED=0
   SKIPPED=2`; the only skips are the two reason-coded GAME stages;
   `strictReleaseReady=true`, `profileComplete=true`, zero structural defects;
-  artifact `verified=true`. Wall 19 m 54 s, summed stage time 1193.9 s.
+  artifact `verified=true`. Wall 16 m 00 s, summed stage time 960.2 s.
   Master log SHA-256
-  `23773DFF01A5F21F585EB9BCFB6491478B29706468DDD1430B26F102C35B3F77`,
-  run `V:/_TEMP_/bzmag-accept-0477a48275b34e06b152318bd80e2dbd`.
-- **Host-contention attempts.** Two runs before this one were `NOT_READY`
-  while an unrelated session's recursive search saturated every core: three
-  stage timeouts and one load-sensitive 150 ms frame assertion failed. No cap
-  or assertion was weakened; the certifying run was repeated on a calm host.
+  `C181400E2AA4671251A92C4CB55895731CD7A802708F1105678D56CFA9962975`,
+  run `V:/_TEMP_/bzmag-accept-c85d169822b64995bfae21e989532c81`.
+  `playtest-assets` ran 200.9 s and `run-hygiene` executed the handoff-drift
+  check inside the certified suite.
+- **Host-contention and cache-scope attempts.** Earlier runs were `NOT_READY`:
+  an unrelated session's recursive search saturated every core (three stage
+  timeouts, one load-sensitive 150 ms frame assertion), and the first T-112
+  build scanned a 45 GB workshop tree and timed `playtest-assets` out at
+  480 s. No cap or assertion was weakened; the tree is size-checked first, the
+  workshop keeps its bounded identity, and the suite was repeated.
 - **Inventory reconciliation.** The current release inventory is 17 FAST +
   9 INTEGRATION + 1 PERFORMANCE + 4 GUI = 31 synthetic stages, plus 2 GAME
   opt-in stages. The handoff's "INTEGRATION 10 / GUI 3" is the non-GPU
@@ -153,9 +158,11 @@ serializer and the existing recovery suites stay green in this release.
 - **Focused oracles.** `object_merge.gd` **223 PASS / FAILURES: 0**, log
   SHA-256 `4879C47FED3708ABC30093B8D85BEA029FCB11B4F958FC3FA1B87F198994FAEC`;
   `semantic_merge.gd` **412 PASS / FAILURES: 0**, log SHA-256
-  `D2B7900882F02A454CB068E5573EB2D5BABD4BC4316FBD2AC637F9164A9D627F`;
+  `5F1A93F73D24632C876C52E387D839819DD2B65C258CE6211CBC4D8E1C9F729B`;
   `merge_ui.gd` **240 PASS / FAILURES: 0**, log SHA-256
-  `5E9F2A3B4CFBF815D3B03A283E7E2F4CCC13A62E1F7BD0B80AD3CE3BF24F2E95`.
+  `343EE10963E1DBFE40F2CB76BC3B8A2EA5CB39168EBE397EE987DD33BB8EA778`.
+  `Test-PlaytestAssets.ps1` exit 0 with log SHA-256
+  `99E982186A63F4E7D49DE3626373EFF01ADB31F386BCBD52B43EAC574FB4FAE1`.
 - **Reconciled Night Shift 9 ledger.** Its early summary reports 16 FAST PASS
   on `31a83b5`; the later evidence and E-1539 report 17 PASS on `518d622`
   after the object-merge stage was registered. Both observations stand as
@@ -200,7 +207,9 @@ serializer and the existing recovery suites stay green in this release.
 - T-109 — additional native authoring and environment authoring (open).
 - T-110 — recovery ownership, containment, storage and graph recovery (open).
 - T-111 — cross-channel material dependency semantics (open).
-- T-112 — persistent validator cache adversarial integrity (open).
+- T-112 — persistent validator cache adversarial integrity (closed; recursive
+  dependency trees, response digest, observed-file correspondence, overflow
+  authority restriction, bounded workshop limitation recorded).
 - T-113 — intake must preserve the complete handoff source, not a summary
   (closed; verbatim source, sidecar, AGENTS.md rule and run-hygiene drift
   check).
