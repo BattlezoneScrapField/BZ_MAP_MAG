@@ -138,63 +138,92 @@ function Clear-OwnedRunIfComplete {
 # asset profile, the asset roots, the game install's bounded discovery surface
 # (Missions/mods/Workshop ini and DLL listings) and the converter checkout.
 # Production callers pass nothing and always run a real process.
-function Get-BzmagValidatorSubjectKey([string] $MissionPath, [string] $ValidatorPath, [string] $ValidatorIdentity, [string] $AppDigest, [string] $ImportDigest, [string[]] $Arguments) {
-    # A key that cannot see every dependency must not acquire cache authority.
-    $script:BzmagCacheAuthorityRestricted = $false
-    $script:BzmagSubjectFileDigests = @{}
+function Get-BzmagValidatorSubject([string] $MissionPath, [string] $ValidatorPath, [string] $ValidatorIdentity, [string] $AppDigest, [string] $ImportDigest, [string[]] $Arguments) {
+    # One per-subject result: key, observed mandatory files, dependency
+    # completeness, cache-authority eligibility and the specific restriction
+    # reason. No script-global restriction state survives into another request.
     $parts = [System.Collections.Generic.List[string]]::new()
+    $observed = @{}
+    $reasons = [System.Collections.Generic.List[string]]::new()
     $parts.Add("mission=$MissionPath")
-    $parts.Add("missionSha=$((Get-BzmagFileSha256 $MissionPath).ToLowerInvariant())")
+    try {
+        $parts.Add("missionSha=$((Get-BzmagFileSha256 $MissionPath).ToLowerInvariant())")
+    } catch {
+        $reasons.Add("The mission file could not be hashed: $($_.Exception.Message)")
+    }
     # check_sources() reads the sidecars the BZN references, all in this folder.
-    Add-BzmagShallowListing $parts (Split-Path -Parent $MissionPath) 'missionDir'
-    foreach ($sidecar in @(Get-ChildItem -LiteralPath (Split-Path -Parent $MissionPath) -File | Sort-Object Name)) {
-        # check_sources() hashes every package member up to MAX_MEMBER_BYTES;
-        # a size cap here would let a large sidecar change under a reused key.
-        $digest = (Get-BzmagFileSha256 $sidecar.FullName).ToLowerInvariant()
-        $script:BzmagSubjectFileDigests[$sidecar.Name] = $digest
-        $parts.Add("sidecar:$($sidecar.Name)=$digest")
+    $missionDir = Split-Path -Parent $MissionPath
+    try {
+        Add-BzmagShallowListing $parts $missionDir 'missionDir'
+        foreach ($sidecar in @(Get-ChildItem -LiteralPath $missionDir -File -ErrorAction Stop | Sort-Object Name)) {
+            # check_sources() hashes every package member up to MAX_MEMBER_BYTES;
+            # a size cap here would let a large sidecar change under a reused key.
+            $digest = (Get-BzmagFileSha256 $sidecar.FullName).ToLowerInvariant()
+            $observed[$sidecar.Name] = $digest
+            $parts.Add("sidecar:$($sidecar.Name)=$digest")
+        }
+    } catch {
+        $parts.Add("missionDir|enumeration-failed")
+        $reasons.Add("Mission sidecar enumeration failed: $($_.Exception.Message)")
     }
     $parts.Add("validator=$ValidatorPath")
     $parts.Add("validatorIdentity=$ValidatorIdentity")
     $parts.Add("appDigest=$AppDigest")
     $parts.Add("importDigest=$ImportDigest")
     foreach ($argument in $Arguments) { $parts.Add("arg=$argument") }
+    $budget = 268435456L
+    $budgetText = [Environment]::GetEnvironmentVariable('BZMAG_VALIDATOR_DEPENDENCY_BUDGET_BYTES')
+    if ($budgetText -and $budgetText -match '^[0-9]+$' -and [int64]$budgetText -gt 0) {
+        $budget = [int64]$budgetText
+    }
     if ($Game) {
-        Add-BzmagShallowListing $parts $Game 'game'
-        Add-BzmagShallowListing $parts (Join-Path $Game 'Missions') 'gameMissions'
-        Add-BzmagShallowListing $parts (Join-Path $Game 'mods') 'gameMods'
-        Add-BzmagShallowListing $parts (Join-Path $Game 'VRV') 'gameVrv'
+        try {
+            Add-BzmagShallowListing $parts $Game 'game'
+            Add-BzmagShallowListing $parts (Join-Path $Game 'Missions') 'gameMissions'
+            Add-BzmagShallowListing $parts (Join-Path $Game 'mods') 'gameMods'
+            Add-BzmagShallowListing $parts (Join-Path $Game 'VRV') 'gameVrv'
+        } catch {
+            $parts.Add("game|enumeration-failed")
+            $reasons.Add("Game dependency enumeration failed: $($_.Exception.Message)")
+        }
         # Nested mod/Mission/VRV dependencies: ODF/PAK/INI/CFG/AIP content across
         # the whole install, not only the immediate child listing.
-        Add-BzmagDependencyTree $parts $Game 'gameDeps'
-        if ($script:BzmagDependencyOverflow) { $script:BzmagCacheAuthorityRestricted = $true }
+        $gameDeps = Add-BzmagDependencyTree $parts $Game 'gameDeps' $budget
+        if (-not $gameDeps.complete) { $reasons.Add($gameDeps.reason) }
         $ws = [IO.Path]::GetFullPath((Join-Path $Game '../../workshop/content/624970'))
         if (Test-Path -LiteralPath $ws -PathType Container) {
-            foreach ($item in @(Get-ChildItem -LiteralPath $ws -Directory | Sort-Object Name)) {
-                $parts.Add("wsItem:$($item.Name):$($item.LastWriteTimeUtc.Ticks)")
-                foreach ($ini in @(Get-ChildItem -LiteralPath $item.FullName -File -Filter '*.ini' -ErrorAction SilentlyContinue)) {
-                    $parts.Add("wsIni:$($item.Name)/$($ini.Name)=$((Get-BzmagFileSha256 $ini.FullName).ToLowerInvariant())")
+            if ($env:BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP -eq '1') {
+                foreach ($item in @(Get-ChildItem -LiteralPath $ws -Directory | Sort-Object Name)) {
+                    $parts.Add("wsItem:$($item.Name):$($item.LastWriteTimeUtc.Ticks)")
+                    foreach ($ini in @(Get-ChildItem -LiteralPath $item.FullName -File -Filter '*.ini' -ErrorAction SilentlyContinue)) {
+                        $parts.Add("wsIni:$($item.Name)/$($ini.Name)=$((Get-BzmagFileSha256 $ini.FullName).ToLowerInvariant())")
+                    }
+                    # The Steam workshop on this host is ~45 GB and ~100k dependency
+                    # files. Full content hashing per validation is not economical;
+                    # the item stamp, directory name and INI hashes remain the
+                    # bounded identity. This opt-in is for a controlled fixture.
                 }
-                # The Steam workshop on this host is ~45 GB and ~100k dependency
-                # files. Full content hashing per validation is not economical;
-                # the item stamp, directory name and INI hashes remain the
-                # bounded identity, and the limitation is recorded rather than
-                # silently scanned.
+            } else {
+                # Item directory timestamps are not complete content identity for a
+                # relevant nested ODF/PAK. Without a resolved dependency closure,
+                # the subject cannot acquire authoritative cache authority.
+                $parts.Add("ws|bounded-untrusted")
+                $reasons.Add("Workshop dependency completeness is bounded by item names, directory timestamps and INI hashes; authoritative cache is restricted.")
             }
         }
     }
     $converterRoot = if ($Converter) { $Converter } elseif ($VrvSource) { $VrvSource } else { '' }
     if ($converterRoot -and (Test-Path -LiteralPath $converterRoot -PathType Container)) {
         $toolsDir = Join-Path $converterRoot 'tools'
-        Add-BzmagDependencyTree $parts $toolsDir 'converterTools' 67108864
-        if ($script:BzmagDependencyOverflow) { $script:BzmagCacheAuthorityRestricted = $true }
+        $converterDeps = Add-BzmagDependencyTree $parts $toolsDir 'converterTools' $budget
+        if (-not $converterDeps.complete) { $reasons.Add($converterDeps.reason) }
     }
     if ($AssetProfile) {
         $profilePath = if (Test-Path -LiteralPath $AssetProfile -PathType Leaf) { $AssetProfile } else { '' }
         $parts.Add("assetProfile=$profilePath")
         if ($profilePath) {
-            $parts.Add("assetProfileSha=$((Get-BzmagFileSha256 $profilePath).ToLowerInvariant())")
             try {
+                $parts.Add("assetProfileSha=$((Get-BzmagFileSha256 $profilePath).ToLowerInvariant())")
                 $profileData = Get-Content -LiteralPath $profilePath -Raw -Encoding UTF8 | ConvertFrom-Json
                 foreach ($folderValue in @($profileData.folders)) {
                     if (-not $folderValue) { continue }
@@ -202,18 +231,28 @@ function Get-BzmagValidatorSubjectKey([string] $MissionPath, [string] $Validator
                     if (-not [IO.Path]::IsPathRooted($folderPath)) {
                         $folderPath = Join-Path (Split-Path -Parent $profilePath) $folderPath
                     }
-                    Add-BzmagDependencyTree $parts $folderPath ('assetProfileDeps:' + $folderPath)
-                    if ($script:BzmagDependencyOverflow) { $script:BzmagCacheAuthorityRestricted = $true }
+                    $profileDeps = Add-BzmagDependencyTree $parts $folderPath ('assetProfileDeps:' + $folderPath) $budget
+                    if (-not $profileDeps.complete) { $reasons.Add($profileDeps.reason) }
                 }
-            } catch {}
+            } catch {
+                $parts.Add("assetProfile|parse-failed")
+                $reasons.Add("Asset profile parsing failed: $($_.Exception.Message)")
+            }
+        } else {
+            $reasons.Add("Asset profile is missing: $AssetProfile")
         }
     }
     foreach ($rootValue in @($AssetRoots)) {
         if (-not $rootValue) { continue }
-        Add-BzmagDependencyTree $parts ([string]$rootValue) ('assetRootDeps:' + [string]$rootValue)
-        if ($script:BzmagDependencyOverflow) { $script:BzmagCacheAuthorityRestricted = $true }
+        $rootDeps = Add-BzmagDependencyTree $parts ([string]$rootValue) ('assetRootDeps:' + [string]$rootValue) $budget
+        if (-not $rootDeps.complete) { $reasons.Add($rootDeps.reason) }
     }
-    return (Get-StringSha256 ($parts -join "`n"))
+    return [pscustomobject]@{
+        key = (Get-StringSha256 ($parts -join "`n"))
+        complete = ($reasons.Count -eq 0)
+        reason = ($reasons -join '; ')
+        observed = $observed
+    }
 }
 
 # Opt-in stage profiling. Set BZMAG_VALIDATION_TIMING_LOG to a file path; each
@@ -231,12 +270,14 @@ function Write-BzmagValidationTiming([string] $Mode, [string] $Mission, [long] $
 function Write-BzmagValidatorCacheEntry([string] $CacheFile, [string] $SubjectKey, [object] $Response) {
     if (-not $CacheFile) { return }
     try {
+        $resultDigest = Get-BzmagValidatorCacheResultDigest $SubjectKey $Response
+        if (-not $resultDigest) { return }
         $stage = "$CacheFile.$([guid]::NewGuid().ToString('N')).tmp"
         $payload = @{
             schema = 'bzmag.validator-result-cache/1'
             subjectKey = $SubjectKey
             response = $Response
-            responseSha256 = (Get-BzmagValidatorCacheResultDigest $SubjectKey $Response)
+            responseSha256 = $resultDigest
         } | ConvertTo-Json -Depth 8 -Compress
         [IO.File]::WriteAllText($stage, $payload, [Text.Encoding]::UTF8)
         # Replace a rejected entry so a corrupt response is repaired. A crash
@@ -322,15 +363,24 @@ function Get-ValidatedPackage([string] $MissionPath) {
             "noscript=$([bool]$WithoutMissionScript)"
         )
         $cacheFile = ''
+        $subjectKey = ''
+        $cacheSubject = $null
         # The isolated service is a fixed-installation harness: its responses
         # never read or write the production validator cache, so a result made
         # under weaker freshness assumptions cannot acquire cache authority.
-        if ($ValidatorCache -and -not $NoValidatorCache -and -not $ValidatorService -and -not $script:BzmagCacheAuthorityRestricted) {
+        if ($ValidatorCache -and -not $NoValidatorCache -and -not $ValidatorService) {
             $keyWatch = [Diagnostics.Stopwatch]::StartNew()
-            $subjectKey = Get-BzmagValidatorSubjectKey $MissionPath $validator $validatorIdentity $appDigestForCache $importDigestForCache $subjectArgs
+            # Completeness is established BEFORE any cache read or publication.
+            # The subject result owns the restriction, so one request cannot leak
+            # authority state into the next.
+            $cacheSubject = Get-BzmagValidatorSubject $MissionPath $validator $validatorIdentity $appDigestForCache $importDigestForCache $subjectArgs
             $keyWatch.Stop()
-            Write-BzmagValidationTiming 'key' $MissionPath $keyWatch.ElapsedMilliseconds $subjectKey.Substring(0, 8)
-            $null = [IO.Directory]::CreateDirectory($ValidatorCache)
+            if (-not $cacheSubject.complete) {
+                Write-BzmagValidationTiming 'cache-restricted' $MissionPath $keyWatch.ElapsedMilliseconds $cacheSubject.reason
+            } else {
+                $subjectKey = $cacheSubject.key
+                Write-BzmagValidationTiming 'key' $MissionPath $keyWatch.ElapsedMilliseconds $subjectKey.Substring(0, 8)
+                $null = [IO.Directory]::CreateDirectory($ValidatorCache)
             # A crash between staged write and rename leaves a temp file. Reap
             # only old orphans so a concurrent writer's live stage is untouched.
             $orphanCutoff = [DateTime]::UtcNow.AddMinutes(-10)
@@ -372,12 +422,24 @@ function Get-ValidatedPackage([string] $MissionPath) {
                     # hashes is not proof of a validated subject.
                     $filesMatch = $digestOk
                     if ($filesMatch -and $filesValid) {
-                        $actualMissionDigest = [string]$script:BzmagSubjectFileDigests[$missionLeaf]
+                        $actualMissionDigest = [string]$cacheSubject.observed[$missionLeaf]
                         $filesMatch = $actualMissionDigest -and ($missionIdentity.ToLowerInvariant() -eq $actualMissionDigest.ToLowerInvariant())
-                        foreach ($name in @($script:BzmagSubjectFileDigests.Keys)) {
+                        # A nonempty files object is not a complete package identity.
+                        # Every observed mandatory member must appear, and no
+                        # unobserved member may be reported.
+                        $observedLower = @{}
+                        foreach ($name in @($cacheSubject.observed.Keys)) { $observedLower[([string]$name).ToLowerInvariant()] = $true }
+                        $reportedLower = @{}
+                        foreach ($name in @($filesValue.PSObject.Properties.Name)) { $reportedLower[([string]$name).ToLowerInvariant()] = $true }
+                        $membershipMatch = ($observedLower.Count -eq $reportedLower.Count)
+                        foreach ($name in $observedLower.Keys) {
+                            if (-not $reportedLower.ContainsKey($name)) { $membershipMatch = $false; break }
+                        }
+                        $filesMatch = $filesMatch -and $membershipMatch
+                        foreach ($name in @($cacheSubject.observed.Keys)) {
                             if (@($filesValue.PSObject.Properties.Name) -contains $name) {
                                 $reported = [string]$filesValue.PSObject.Properties[$name].Value
-                                if ($reported.ToLowerInvariant() -ne ([string]$script:BzmagSubjectFileDigests[$name]).ToLowerInvariant()) {
+                                if ($reported.ToLowerInvariant() -ne ([string]$cacheSubject.observed[$name]).ToLowerInvariant()) {
                                     $filesMatch = $false
                                     break
                                 }
@@ -392,6 +454,7 @@ function Get-ValidatedPackage([string] $MissionPath) {
                 } catch {
                     # An unreadable cache entry is a miss, never a result.
                 }
+            }
             }
         }
         if ($ValidatorService) {
@@ -454,7 +517,7 @@ function Get-ValidatedPackage([string] $MissionPath) {
             throw "Playtest package validator failed. $detail"
         }
         $parsed = Get-Content -LiteralPath $response -Raw -Encoding UTF8 | ConvertFrom-Json
-        Write-BzmagValidatorCacheEntry $cacheFile $subjectKey $parsed
+        if ($cacheFile) { Write-BzmagValidatorCacheEntry $cacheFile $subjectKey $parsed }
         Write-BzmagValidationTiming 'process' $MissionPath $validationWatch.ElapsedMilliseconds
         return $parsed
     } finally {

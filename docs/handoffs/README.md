@@ -29,6 +29,7 @@ projection instead of the handoff.
 | File | SHA-256 |
 |---|---|
 | `SAIHANDOFF-BZ_MAP_MAG-74.md` (Night Shift 10, 35,343 bytes) | `bc13e6a7de4bf33f242472b995769d6e0a2d1235a0729eeae706356028797ebd` |
+| `SAIHANDOFF-BZ_MAP_MAG-75.md` (Night Shift 10 continuation, 29,020 bytes) | `39866c3970c3e85dbf23639031de931b10c7edf38b6638b563dd6d0d0bfd0713` |
 
 The Night Shift 10 obligation matrix is disposed in
 `docs/NIGHT_SHIFT_10_LEDGER.md`; its open clauses are tickets T-107 through

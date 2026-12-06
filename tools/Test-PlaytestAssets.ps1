@@ -6,6 +6,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# The cache machinery is exercised through a controlled fixture opt-in because
+# a real 45 GB workshop cannot be fully content-hashed. The default restriction
+# is separately witnessed below.
+$env:BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP = '1'
 $repo = Split-Path -Parent $PSScriptRoot
 $launcher = Join-Path $PSScriptRoot 'Start-Playtest.ps1'
 . (Join-Path $PSScriptRoot 'Playtest-Assets.ps1')
@@ -87,8 +91,8 @@ $treePyTime = (Get-Item -LiteralPath $treePy).LastWriteTimeUtc
 $treeAfterPy = Get-TreeListing
 if ($treeAfterPy -eq $treeAfterIni) { throw 'A nested timestamp-preserving converter edit did not change the recursive dependency listing.' }
 $partsOverflow = [System.Collections.Generic.List[string]]::new()
-$null = Add-BzmagDependencyTree $partsOverflow $treeDir 'tree' 1
-if (-not $script:BzmagDependencyOverflow) { throw 'A dependency tree over its byte budget did not mark cache authority restricted.' }
+$overflowResult = Add-BzmagDependencyTree $partsOverflow $treeDir 'tree' 1
+if ($overflowResult.complete) { throw 'A dependency tree over its byte budget did not report incomplete observation.' }
 Remove-Item -LiteralPath $treeDir -Recurse -Force -ErrorAction SilentlyContinue
 # One isolated headless validator process answers every subject; each request
 # still runs the authoritative validate() against the live bytes and no result
@@ -369,6 +373,159 @@ if ($extraTicksAfter -eq $extraTicksBefore) {
 }
 if ($afterExtra.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
     throw 'An extra-field cache entry changed the revalidated result.'
+}
+# T-118: cache authority is decided from one per-subject result BEFORE any read
+# or publication. A tiny dependency budget forces an incomplete observation
+# through the real Start-Playtest entrypoint; the request must still validate
+# uncached, report the restriction and write no authoritative entry. Clearing
+# the budget must then seed and hit normally, and re-restricting must not read
+# the existing entry. No script-global state may leak between requests.
+$authorityCache = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-cache-authority-' + [guid]::NewGuid().ToString('N'))
+$authorityLog = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-cache-authority-' + [guid]::NewGuid().ToString('N') + '.tsv')
+$null = [IO.Directory]::CreateDirectory($authorityCache)
+$authorityCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $authorityCache }
+$oldBudget = $env:BZMAG_VALIDATOR_DEPENDENCY_BUDGET_BYTES
+$oldTiming = $env:BZMAG_VALIDATION_TIMING_LOG
+$env:BZMAG_VALIDATION_TIMING_LOG = $authorityLog
+try {
+    $env:BZMAG_VALIDATOR_DEPENDENCY_BUDGET_BYTES = '1'
+    $restrictedFirst = & $launcher @authorityCommon -Mission $source -ValidateOnly
+    $restrictedEntries = @(Get-ChildItem -LiteralPath $authorityCache -File -Filter '*.json').Count
+    if ($restrictedEntries -ne 0) { throw 'A restricted subject published an authoritative cache entry.' }
+    if ($restrictedFirst.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
+        throw 'A restricted subject did not execute real uncached validation.'
+    }
+    $restrictedText = Get-Content -LiteralPath $authorityLog -Raw -Encoding UTF8
+    if ($restrictedText -notmatch 'cache-restricted') { throw 'A restricted subject did not report the restriction reason.' }
+
+    Remove-Item Env:BZMAG_VALIDATOR_DEPENDENCY_BUDGET_BYTES -ErrorAction SilentlyContinue
+    $eligible = & $launcher @authorityCommon -Mission $source -ValidateOnly
+    $eligibleEntries = @(Get-ChildItem -LiteralPath $authorityCache -File -Filter '*.json').Count
+    if ($eligibleEntries -lt 1) { throw 'An eligible subject did not publish an authoritative cache entry.' }
+    $beforeRepeat = @(Get-ChildItem -LiteralPath $authorityCache -File -Filter '*.json' | ForEach-Object { $_.Name + ':' + $_.LastWriteTimeUtc.Ticks })
+    $eligibleRepeat = & $launcher @authorityCommon -Mission $source -ValidateOnly
+    $afterRepeat = @(Get-ChildItem -LiteralPath $authorityCache -File -Filter '*.json' | ForEach-Object { $_.Name + ':' + $_.LastWriteTimeUtc.Ticks })
+    if (($beforeRepeat -join '|') -ne ($afterRepeat -join '|')) { throw 'An eligible repeat rewrote the cache instead of hitting it.' }
+    if ($eligibleRepeat.Compatibility.validationStatus -ne $eligible.Compatibility.validationStatus) { throw 'The cache hit disagreed with the eligible validation.' }
+
+    $env:BZMAG_VALIDATOR_DEPENDENCY_BUDGET_BYTES = '1'
+    $hitsBeforeRestricted = ([regex]::Matches((Get-Content -LiteralPath $authorityLog -Raw -Encoding UTF8), 'cache-hit')).Count
+    $restrictedAfter = & $launcher @authorityCommon -Mission $source -ValidateOnly
+    $restrictedTextAfter = Get-Content -LiteralPath $authorityLog -Raw -Encoding UTF8
+    $hitsAfterRestricted = ([regex]::Matches($restrictedTextAfter, 'cache-hit')).Count
+    if ($hitsAfterRestricted -ne $hitsBeforeRestricted) { throw 'A restricted subject read the eligible cached entry.' }
+    if ((([regex]::Matches($restrictedTextAfter, 'cache-restricted')).Count) -lt 2) { throw 'The restricted-after-eligible request did not report its restriction.' }
+    $restrictedAfterEntries = @(Get-ChildItem -LiteralPath $authorityCache -File -Filter '*.json').Count
+    if ($restrictedAfterEntries -ne $eligibleEntries) { throw 'The restricted-after-eligible request changed the authoritative cache.' }
+    if ($restrictedAfter.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) { throw 'The restricted-after-eligible request did not validate uncached.' }
+
+    # Enumeration failure is not a verified absence.
+    $brokenRoot = Join-Path $authorityCache 'missing-asset-root'
+    $entriesBeforeFailure = @(Get-ChildItem -LiteralPath $authorityCache -File -Filter '*.json').Count
+    $failureRefused = $false
+    try {
+        $failure = & $launcher @authorityCommon -Mission $source -ValidateOnly -AssetRoots @($brokenRoot)
+        if ($failure.Compatibility.validationStatus -eq 'READY') { throw 'An enumeration failure acquired a READY validator result.' }
+    } catch {
+        $failureRefused = $true
+    }
+    $entriesAfterFailure = @(Get-ChildItem -LiteralPath $authorityCache -File -Filter '*.json').Count
+    if ($entriesAfterFailure -ne $entriesBeforeFailure) { throw 'An enumeration-failed subject published an authoritative cache entry.' }
+    if ($failureRefused -and $entriesAfterFailure -ne $entriesBeforeFailure) { throw 'Enumeration failure changed the cache.' }
+
+    # A malformed asset profile is an observation failure, not a verified absence.
+    $badProfile = Join-Path $authorityCache 'broken-profile.json'
+    [IO.File]::WriteAllText($badProfile, '{not json', [Text.Encoding]::UTF8)
+    $entriesBeforeProfile = @(Get-ChildItem -LiteralPath $authorityCache -File -Filter '*.json').Count
+    try {
+        $profileResult = & $launcher @authorityCommon -Mission $source -ValidateOnly -AssetProfile $badProfile
+        if ($profileResult.Compatibility.validationStatus -eq 'READY') { throw 'A malformed profile acquired a READY validator result.' }
+    } catch {}
+    $entriesAfterProfile = @(Get-ChildItem -LiteralPath $authorityCache -File -Filter '*.json').Count
+    if ($entriesAfterProfile -ne $entriesBeforeProfile) { throw 'A malformed asset profile published an authoritative cache entry.' }
+    "PASS: cache authority ordering and no cross-subject leakage"
+} finally {
+    if ($null -ne $oldBudget) { $env:BZMAG_VALIDATOR_DEPENDENCY_BUDGET_BYTES = $oldBudget } else { Remove-Item Env:BZMAG_VALIDATOR_DEPENDENCY_BUDGET_BYTES -ErrorAction SilentlyContinue }
+    if ($null -ne $oldTiming) { $env:BZMAG_VALIDATION_TIMING_LOG = $oldTiming } else { Remove-Item Env:BZMAG_VALIDATION_TIMING_LOG -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $authorityCache -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $authorityLog -Force -ErrorAction SilentlyContinue
+}
+# T-119: the cache checksum is keyed. A refusal edited into READY while
+# recomputing a plain SHA-256 is a miss; the real uncached validation wins.
+$authEntry = $firstCacheEntry
+$authRecord = Get-Content -LiteralPath $authEntry -Raw -Encoding UTF8 | ConvertFrom-Json
+$authKey = [IO.Path]::GetFileNameWithoutExtension($authEntry)
+$authRecord.response.compatibility.validationStatus = 'MISSING_ASSETS'
+$authRecord.response.compatibility.ok = $false
+$authRecord.response.compatibility.error = 'synthetic refusal for the trust test'
+$authRecord.responseSha256 = Get-BzmagValidatorCacheResultDigest $authKey $authRecord.response
+[IO.File]::WriteAllText($authEntry, ($authRecord | ConvertTo-Json -Depth 8 -Compress), [Text.Encoding]::UTF8)
+$refusalHit = & $launcher @cacheCommon -Mission $source -ValidateOnly
+if ($refusalHit.Compatibility.validationStatus -ne 'MISSING_ASSETS') {
+    throw 'A correctly keyed synthetic refusal was not a cache hit.'
+}
+$authRecord.response.compatibility.validationStatus = 'READY'
+$authRecord.response.compatibility.ok = $true
+$authRecord.response.compatibility.error = ''
+$authRecord.responseSha256 = Get-StringSha256 ($authKey + "`n" + ($authRecord.response | ConvertTo-Json -Depth 8 -Compress))
+[IO.File]::WriteAllText($authEntry, ($authRecord | ConvertTo-Json -Depth 8 -Compress), [Text.Encoding]::UTF8)
+$beforePlainTamper = (Get-Item -LiteralPath $authEntry).LastWriteTimeUtc.Ticks
+$afterPlainTamper = & $launcher @cacheCommon -Mission $source -ValidateOnly
+$afterPlainTicks = (Get-Item -LiteralPath $authEntry).LastWriteTimeUtc.Ticks
+if ($afterPlainTamper.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
+    throw 'A refusal rewritten to READY with a plain recomputed digest acquired cache authority.'
+}
+if ($afterPlainTicks -eq $beforePlainTamper) {
+    throw 'A plain-digest READY tamper was reused instead of revalidated.'
+}
+# Missing mandatory TER and an unexpected reported file are both membership misses.
+$memberRecord = Get-Content -LiteralPath $authEntry -Raw -Encoding UTF8 | ConvertFrom-Json
+$memberRecord.response.files.PSObject.Properties.Remove('braveliltoaster.TER')
+$memberRecord.response.files | Add-Member -NotePropertyName 'ghost.bzn' -NotePropertyValue ('0' * 64) -Force
+$memberRecord.responseSha256 = Get-BzmagValidatorCacheResultDigest $authKey $memberRecord.response
+[IO.File]::WriteAllText($authEntry, ($memberRecord | ConvertTo-Json -Depth 8 -Compress), [Text.Encoding]::UTF8)
+$beforeMember = (Get-Item -LiteralPath $authEntry).LastWriteTimeUtc.Ticks
+$afterMember = & $launcher @cacheCommon -Mission $source -ValidateOnly
+$afterMemberTicks = (Get-Item -LiteralPath $authEntry).LastWriteTimeUtc.Ticks
+if ($afterMember.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
+    throw 'An incomplete/unexpected member set changed the revalidated result.'
+}
+if ($afterMemberTicks -eq $beforeMember) {
+    throw 'An incomplete or unexpected cached member set was reused instead of revalidated.'
+}
+
+# T-119: a real Workshop tree has only item stamps and immediate INI hashes.
+# That is not complete content identity, so authoritative cache authority is
+# restricted by default; the controlled-fixture opt-in is separately proven.
+$wsCache = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-workshop-authority-' + [guid]::NewGuid().ToString('N'))
+$wsLog = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-workshop-authority-' + [guid]::NewGuid().ToString('N') + '.tsv')
+$null = [IO.Directory]::CreateDirectory($wsCache)
+$oldWorkshopAllow = $env:BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP
+$oldWorkshopTiming = $env:BZMAG_VALIDATION_TIMING_LOG
+try {
+    Remove-Item Env:BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP -ErrorAction SilentlyContinue
+    $env:BZMAG_VALIDATION_TIMING_LOG = $wsLog
+    $wsCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $wsCache }
+    $wsRestricted = & $launcher @wsCommon -Mission $source -ValidateOnly
+    $wsEntries = @(Get-ChildItem -LiteralPath $wsCache -File -Filter '*.json').Count
+    if ($wsEntries -ne 0) { throw 'A bounded workshop subject published an authoritative cache entry.' }
+    if ($wsRestricted.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
+        throw 'A bounded workshop subject did not validate uncached.'
+    }
+    $wsText = Get-Content -LiteralPath $wsLog -Raw -Encoding UTF8
+    if ($wsText -notmatch 'cache-restricted' -or $wsText -notmatch 'Workshop dependency completeness') {
+        throw 'The bounded workshop restriction was not reported.'
+    }
+    $env:BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP = '1'
+    $wsEligible = & $launcher @wsCommon -Mission $source -ValidateOnly
+    $wsEligibleEntries = @(Get-ChildItem -LiteralPath $wsCache -File -Filter '*.json').Count
+    if ($wsEligibleEntries -lt 1) { throw 'The controlled-fixture workshop subject did not publish a cache entry.' }
+    if ($wsEligible.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) { throw 'The controlled-fixture workshop result changed.' }
+} finally {
+    if ($null -ne $oldWorkshopAllow) { $env:BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP = $oldWorkshopAllow } else { Remove-Item Env:BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP -ErrorAction SilentlyContinue }
+    if ($null -ne $oldWorkshopTiming) { $env:BZMAG_VALIDATION_TIMING_LOG = $oldWorkshopTiming } else { Remove-Item Env:BZMAG_VALIDATION_TIMING_LOG -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $wsCache -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $wsLog -Force -ErrorAction SilentlyContinue
 }
 $parent = [IO.Directory]::CreateDirectory((Join-Path $repo 'build')).FullName
 $root = [IO.Directory]::CreateDirectory((Join-Path $parent ('asset-test-' + [guid]::NewGuid().ToString('N')))).FullName

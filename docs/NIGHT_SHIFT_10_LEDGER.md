@@ -9,6 +9,14 @@ That file, not the short projection, is the obligation matrix below. The
 recurrence of this intake truncation (SRC-044 was a 245-byte summary of an
 863-line handoff) is routed to T-113 instead of being silently repeated.
 
+The Night Shift 10 continuation handoff is preserved at
+`docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-75.md` — 29,020 bytes, SHA-256
+`39866c3970c3e85dbf23639031de931b10c7edf38b6638b563dd6d0d0bfd0713` — with a
+`.sha256` sidecar and the same full-source intake contract. The live BOARD
+contains the T-114/T-115/T-116/T-117 follow-ups created after the archived
+snapshot; no identifier was fabricated or duplicated. New cache findings are
+T-118 and T-119; remaining recovery convergence is T-120.
+
 **Subject.** Clean `git HEAD 194b613` (T-108 dock-hosted merge workspace),
 synthetic-only verification. The certified artifact is
 `194b613-a9d3bbed685d-clean-57d05cca9d02` (sourceDigest
@@ -125,6 +133,17 @@ is additional native authoring/environment work (T-109).
 | D6.1 | Coherent multi-member package observation | VERIFIED (justified contract) | T-116: each editable member is read once, parsed from that read and digest-recorded; a post-open change is refused by `check_sources`, project save and native export. Cross-member atomicity against an uncooperative writer is not promised. |
 | E1.1 | Cross-channel texture/coverage dependency semantics and composed preview | VERIFIED | T-111: same-lane cross-editor pair refuses; independent lanes/blocks and agreed textures merge; 424 PASS. |
 | F1.1 | Persistent validator cache adversarial integrity | VERIFIED (bounded workshop) | T-112: recursive dependency hashing for game/converter/asset trees, response-key+bytes digest, observed-file correspondence, overflow authority restriction; workshop stays on its item/INI identity (45 GB, ~100k files) and canonical uncached validation remains authoritative |
+
+## Wave G — validator cache authority and trust boundaries (T-118, T-119)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| G1.1 | Completeness is established before any authoritative cache read or publication | VERIFIED | T-118: `Get-BzmagValidatorSubject` returns key/observed/completeness/eligibility/reason; no script-global restriction leaks. Restricted first, eligible, and restricted-after-eligible are witnessed through the real entrypoint. |
+| G1.2 | Restricted subjects validate uncached, write nothing and report the reason | VERIFIED | 1-byte dependency budget, missing asset root and malformed profile all produce `cache-restricted`, no entry and a real status. |
+| G2.1 | Workshop dependency incompleteness cannot silently acquire full authority | VERIFIED (bounded) | T-119: default restriction when a Workshop root exists; controlled-fixture opt-in is separately witnessed. Relevant-closure hashing remains the only way to lift the default. |
+| G2.2 | A checksum alone is not independent validation | VERIFIED | T-119: HMAC-SHA256 with a per-user DPAPI-protected key outside the cache; a refusal rewritten to READY with a plain recomputed digest misses and revalidates. |
+| G2.3 | Mandatory native membership is complete | VERIFIED | T-119: reported file set must equal the observed mission-folder set; missing TER plus an unexpected `ghost.bzn` force revalidation. |
+| G2.4 | Enumeration/parsing failures fail closed | VERIFIED | Missing asset root and malformed profile restrict authority and publish no entry. |
 
 ## Wave E — full-source handoff intake (T-113)
 
@@ -259,3 +278,10 @@ serializer and the existing recovery suites stay green in this release.
   refusal).
 - T-117 — portable recovery bundles and bounded artifact retention (closed;
   verified bundle manifest export and confirmed-only protected retention).
+- T-118 — validator cache authority ordering (closed; per-subject completeness
+  before read/publication, restricted uncached path, no global leakage).
+- T-119 — validator cache trust boundaries (closed; bounded Workshop authority,
+  keyed HMAC response digest, mandatory membership, fail-closed enumeration).
+- T-120 — recovery storage and merge-recovery convergence (open; shared
+  immutable baseline store, active-dependency GC, merge Autosave/Recovery with
+  sources removed, competing Graph Studio drafts, coherent observation).

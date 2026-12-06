@@ -4712,6 +4712,51 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   rendered-pixel capture of a conflict overlay. Theme/DPI variation and
   physical input remain unasserted. The dock integration is proven; the
   heatmap pixel witness is not claimed.
+### T-118 — validator cache authority ordering (2026-12-06)
+
+- **One subject result.** `Get-BzmagValidatorSubject` now returns the key,
+  observed mandatory file digests, dependency completeness, authority
+  eligibility and the specific restriction reason in one object. There is no
+  `$script:BzmagCacheAuthorityRestricted` or `$script:BzmagSubjectFileDigests`
+  state to leak between subjects. Completeness is established before any cache
+  read or publication.
+- **Restricted subjects.** A subject that cannot see every dependency returns
+  `complete=false`; it performs real uncached validation, writes no cache entry
+  and reports `cache-restricted` with the reason in the opt-in timing log. An
+  eligible subject seeds and hits normally; a restricted request after an
+  eligible one does not read the existing entry.
+- **Production-route witnesses.** `tools/Test-PlaytestAssets.ps1` drives the
+  real `Start-Playtest.ps1` entrypoint with a 1-byte dependency budget:
+  restricted first (zero entries, real status), eligible next (entry created and
+  hit), restricted after eligible (no hit, no write, real revalidation), a
+  missing asset root and a malformed asset profile (no authoritative entry).
+  The full assets oracle exits 0, log SHA-256
+  `692E7D663E9B5C99DCF444BBC3BBF8701F4D3F7A3EAA42B8A08FD0A67549EE74`.
+
+### T-119 — validator cache trust boundaries (2026-12-06)
+
+- **Workshop authority.** A real Workshop tree with only item names, directory
+  timestamps and immediate INI hashes is not complete content identity.
+  Authoritative cache authority is now restricted by default when a Workshop
+  root exists; a controlled fixture may opt in with
+  `BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP=1`. The default restriction and
+  the opt-in path are both witnessed through the real entrypoint.
+- **Keyed response digest.** The cache verdict digest is now HMAC-SHA256 with a
+  per-user DPAPI-protected key stored outside the cache directory. A refusal
+  edited into READY with a plain recomputed SHA-256 is a miss and the real
+  uncached validation wins; the correctly keyed refusal itself is a valid hit.
+- **Mandatory membership.** A cached hit requires the reported file set to equal
+  the observed mission-folder set, not merely a nonempty object with a mission
+  digest. Removing the mandatory TER and adding an unexpected `ghost.bzn` both
+  force revalidation.
+- **Fail-closed observation.** Missing/missing-unreadable asset roots,
+  enumeration errors and malformed asset profiles restrict authority and never
+  become a verified absence. The existing >4 MiB sidecar, interrupted
+  publication, stale-stage and concurrent reader/writer witnesses still run.
+- **Scope.** These are tools-only changes; the packaged helper bytes change, so
+  the distribution must be rebuilt and recertified. Canonical uncached
+  validation remains authoritative; the cache is an opt-in performance layer.
+
 ### T-109 — native authoring expansion inventory (SCOUT, 2026-12-06)
 
 - **Installed-class inventory.** Brave 1196 carries eight ODF classes:

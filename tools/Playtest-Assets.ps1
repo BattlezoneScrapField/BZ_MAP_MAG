@@ -81,38 +81,47 @@ function Add-BzmagShallowListing([System.Collections.Generic.List[string]] $Part
 # mod and tool folders; a nested in-place rewrite that preserves size and mtime
 # is invisible to a parent-directory stamp. Hash the dependency-bearing files,
 # bounded so a huge unrelated tree cannot turn validation into a full-disk scan.
-# On overflow the caller must drop cache authority for this subject rather than
-# reuse a key that cannot see every dependency.
-$script:BzmagDependencyOverflow = $false
+# The return value is the per-tree completeness result; no script-global state
+# leaks between validation subjects.
 function Add-BzmagDependencyTree([System.Collections.Generic.List[string]] $Parts, [string] $Directory, [string] $Tag, [long] $BudgetBytes = 268435456) {
-    $script:BzmagDependencyOverflow = $false
     if (-not $Directory -or -not (Test-Path -LiteralPath $Directory -PathType Container)) {
         $Parts.Add("$Tag=$Directory|missing")
-        return
+        return [pscustomobject]@{ complete = $false; reason = "Dependency tree is missing: $Directory"; count = 0 }
     }
     $Parts.Add("$Tag=$Directory")
     # Size-check before reading any payload. A 45 GB workshop tree cannot be
     # content-hashed economically; discovering that after 256 MB of reads made
     # every validation pay for it. Overflow now costs one enumeration and
     # removes cache authority for the subject.
-    $files = @(Get-ChildItem -LiteralPath $Directory -Recurse -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Extension.ToLowerInvariant() -in '.odf', '.pak', '.ini', '.cfg', '.aip', '.py' } |
-        Sort-Object FullName)
+    try {
+        $files = @(Get-ChildItem -LiteralPath $Directory -Recurse -File -ErrorAction Stop |
+            Where-Object { $_.Extension.ToLowerInvariant() -in '.odf', '.pak', '.ini', '.cfg', '.aip', '.py' } |
+            Sort-Object FullName)
+    } catch {
+        $Parts.Add("$Tag|enumeration-failed")
+        return [pscustomobject]@{ complete = $false; reason = "Dependency enumeration failed for ${Directory}: $($_.Exception.Message)"; count = 0 }
+    }
     $total = 0L
     foreach ($file in $files) { $total += $file.Length }
     if ($total -gt $BudgetBytes) {
-        $script:BzmagDependencyOverflow = $true
         $Parts.Add("$Tag|overflow=$BudgetBytes")
-        return
+        return [pscustomobject]@{ complete = $false; reason = "Dependency tree $Directory is $total bytes, above the $BudgetBytes-byte cache budget."; count = 0 }
     }
     $count = 0
     $root = [IO.Path]::GetFullPath($Directory).TrimEnd('\', '/')
     foreach ($file in $files) {
+        try {
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+        } catch {
+            $Parts.Add("$Tag|unreadable:$($file.Name)")
+            return [pscustomobject]@{ complete = $false; reason = "A dependency file could not be read: $($file.FullName)"; count = $count }
+        }
         $relative = $file.FullName.Substring($root.Length).TrimStart('\', '/')
-        $Parts.Add("$Tag|dep:$relative=$($file.Length):$($file.LastWriteTimeUtc.Ticks):$((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant())")
+        $Parts.Add("$Tag|dep:$relative=$($file.Length):$($file.LastWriteTimeUtc.Ticks):$hash")
         $count += 1
     }
     $Parts.Add("$Tag|deps=$count")
+    return [pscustomobject]@{ complete = $true; reason = ''; count = $count }
 }
 
 function Get-BzmagAppSourceDigest([string] $AppDir) {
@@ -596,9 +605,52 @@ function Get-StringSha256([string] $Text) {
 # Binds a cached validator response to its subject key and exact bytes. A
 # verdict mutated after publication (for example a refusal rewritten into a
 # syntactically consistent READY) no longer matches and becomes a cache miss.
+# The cache record's verdict digest is keyed by a per-user DPAPI-protected
+# secret kept outside the cache directory. A record edited together with a
+# plain recomputed checksum therefore does not become an authoritative READY;
+# a same-user attacker who can read the key is outside this local corruption
+# model, and canonical uncached validation remains authoritative.
+$script:BzmagValidatorCacheHmacKey = $null
+$script:BzmagValidatorCacheHmacLoaded = $false
+function Get-BzmagValidatorCacheKeyPath() {
+    $base = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'BZ_MAP_MAG' } else { Join-Path ([IO.Path]::GetTempPath()) 'BZ_MAP_MAG' }
+    return (Join-Path $base 'validator-cache.hmac.key')
+}
+function Get-BzmagValidatorCacheHmacKey() {
+    if ($script:BzmagValidatorCacheHmacLoaded) { return $script:BzmagValidatorCacheHmacKey }
+    $script:BzmagValidatorCacheHmacLoaded = $true
+    try {
+        # ProtectedData lives in System.Security on Windows PowerShell 5.1.
+        try { Add-Type -AssemblyName System.Security -ErrorAction Stop } catch {}
+        $path = Get-BzmagValidatorCacheKeyPath
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            $protected = [IO.File]::ReadAllBytes($path)
+            $key = [Security.Cryptography.ProtectedData]::Unprotect($protected, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+        } else {
+            $key = New-Object byte[] 32
+            $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+            try { $rng.GetBytes($key) } finally { $rng.Dispose() }
+            $protected = [Security.Cryptography.ProtectedData]::Protect($key, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+            $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $path))
+            [IO.File]::WriteAllBytes($path, $protected)
+        }
+        $script:BzmagValidatorCacheHmacKey = $key
+    } catch {
+        $script:BzmagValidatorCacheHmacKey = $null
+    }
+    return $script:BzmagValidatorCacheHmacKey
+}
 function Get-BzmagValidatorCacheResultDigest([string] $SubjectKey, [object] $Response) {
+    $key = Get-BzmagValidatorCacheHmacKey
+    if ($null -eq $key) { return '' }
     $responseJson = $Response | ConvertTo-Json -Depth 8 -Compress
-    return (Get-StringSha256 ($SubjectKey + "`n" + $responseJson))
+    $hmac = [Security.Cryptography.HMACSHA256]::new($key)
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes($SubjectKey + "`n" + $responseJson)
+        return ([BitConverter]::ToString($hmac.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $hmac.Dispose()
+    }
 }
 
 $script:TrackedStampExtensions = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
