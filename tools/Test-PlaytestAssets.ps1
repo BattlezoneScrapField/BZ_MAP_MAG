@@ -598,7 +598,9 @@ if (Test-Path -LiteralPath $staleStage) {
 $concurrentCache = [IO.Directory]::CreateDirectory((Join-Path $root ('cache-concurrent-' + [guid]::NewGuid().ToString('N')))).FullName
 $jobScript = {
     param($LaunchScript, $GameDir, $GodotExe, $VrvDir, $MissionPath, $CacheDir)
-    & $LaunchScript -Game $GameDir -Godot $GodotExe -VrvSource $VrvDir -Mission $MissionPath -ValidatorCache $CacheDir -ValidateOnly
+    # The child must carry the explicit controlled-fixture switch: an inherited
+    # environment variable alone no longer grants bounded Workshop authority.
+    & $LaunchScript -Game $GameDir -Godot $GodotExe -VrvSource $VrvDir -Mission $MissionPath -ValidatorCache $CacheDir -ValidateOnly -AllowBoundedWorkshopForTest
 }
 $jobA = Start-Job -ScriptBlock $jobScript -ArgumentList $launcher, $Game, $Godot, $VrvSource, $source, $concurrentCache
 $jobB = Start-Job -ScriptBlock $jobScript -ArgumentList $launcher, $Game, $Godot, $VrvSource, $source, $concurrentCache
