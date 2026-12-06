@@ -147,6 +147,7 @@ static func _fresh_plan() -> Dictionary:
 		"objectExternalIndex": {},
 		"pathExternalIndex": {},
 		"externalBznBytes": PackedByteArray(),
+		"baselineBznBytes": PackedByteArray(),
 		"terrainOrigin": Vector2i.ZERO,
 	}
 
@@ -546,6 +547,10 @@ static func _object_path_merge_scope(document: Object, package: Object, external
 	var expected_external := String((external.files as Dictionary).get(String(external.bzn_name), ""))
 	if expected_external.is_empty() or _sha256_bytes(external_bytes) != expected_external:
 		return {"ok": false, "error": "The external BZN changed while the merge preview was reading it; preview the merge again."}
+	# The resolved baseline is the immutable subject the history entry must keep,
+	# including a verified live fallback. Commit embeds it so undo never depends on
+	# a folder that may have changed after the preview.
+	result["baselineBznBytes"] = baseline_bytes.duplicate()
 	if baseline_bytes == external_bytes:
 		# No object/path subject: keep terrain-only previews on the terrain cost
 		# path instead of rebuilding identity maps for an unchanged BZN member.
@@ -571,6 +576,10 @@ static func _object_path_merge_scope(document: Object, package: Object, external
 	for raw_id in path_ext_by:
 		if not path_base_by.has(raw_id):
 			return {"ok": false, "error": "The external package inserted native path id %d; path insertion is outside the supported merge scope." % int(raw_id)}
+	for raw_index in document.path_edits:
+		var pending_edit: Variant = document.path_edits[raw_index]
+		if pending_edit is Dictionary and (pending_edit as Dictionary).is_empty():
+			return {"ok": false, "error": "A local native path removal is outside the supported merge scope; path table membership is unchanged by this merge."}
 	# Every byte outside the recognized object records and the path table is
 	# outside this merge's authority too. A supported object deletion shifts the
 	# following bytes and rewrites the object count word, so only those facts are
@@ -583,7 +592,9 @@ static func _object_path_merge_scope(document: Object, package: Object, external
 	var base_index_to_pid := {}
 	for base in package.objects.size():
 		base_index_to_pid[base] = int((package.objects[base] as Dictionary).get("flag8", 0))
-	var baseline_refs: Dictionary = package.path_codec.pointer_counts(baseline_bytes)
+	# Deletions are checked against the adopted external subject: that is the
+	# table a local removal will finally be applied to.
+	var adopted_refs: Dictionary = external.path_codec.pointer_counts(external_bytes)
 	var local_transforms := {}
 	var local_deleted := {}
 	var local_label := {}
@@ -671,29 +682,36 @@ static func _object_path_merge_scope(document: Object, package: Object, external
 				return {"ok": false, "error": "External object %d (%s) changed a field outside the supported position/orientation fields; that native field is outside the merge scope." % [pid, String(base_entry.get("odf", ""))]}
 		else:
 			object_external_deleted[pid] = true
-		var reference_dependency := int(baseline_refs.get(pid, 0)) > 1
-		if (local_removed or external_removed) and reference_dependency:
-			return {"ok": false, "error": "Native object %d is referenced by another native record; deleting it would rebind or dangle a native reference, so this combination is outside the supported merge scope." % pid}
+		# A kept object contributes its own kind=8 record to the count; an object
+		# the external table already deleted does not, so any remaining count is a
+		# reference to a missing identity.
+		var reference_dependency := int(adopted_refs.get(pid, 0)) > (1 if has_external else 0)
+		if (local_removed or external_removed) and local_addition_templates.has(pid):
+			return {"ok": false, "error": "Native object %d is the template of a local insertion and is deleted by a merge side; re-binding that insertion to another native record is outside the supported merge scope." % pid}
 		if local_removed and external_removed:
+			if reference_dependency:
+				return {"ok": false, "error": "Native object %d is still referenced by another native record; deleting it would dangle a native reference, so this combination is outside the supported merge scope." % pid}
 			object_merged_deleted[pid] = true
 			object_converged += 1
 		elif local_removed:
 			# A local deletion versus any external change is a whole-object deletion
 			# conflict: either the object disappears or the external record survives.
-			var local_delete_conflict := not _transform_equal(external_transform, base_transform) or external_protected_changed
+			# A referenced object is also a conflict: keeping it is safe, removing it
+			# must be refused explicitly at commit instead of dangling the reference.
+			var local_delete_conflict := not _transform_equal(external_transform, base_transform) or external_protected_changed or reference_dependency
 			if local_delete_conflict:
 				object_conflicts.append("o%d:delete" % pid)
 			else:
 				object_local_only += 1
 			object_merged_deleted[pid] = true
 		elif external_removed:
+			if reference_dependency:
+				return {"ok": false, "error": "The external package deletes native object %d, which is referenced by another native record; adopting that dangling reference is outside the supported merge scope." % pid}
 			# The external package deletes the object. Any local authoring state --
 			# transform, label, ODF or a local insertion using this record as its
 			# template -- must surface as a deletion conflict, never be discarded
 			# because the transform happened to stay unchanged.
 			if local_changed:
-				if local_addition_templates.has(pid):
-					return {"ok": false, "error": "The external package deletes native object %d, which is the template of a local insertion; re-binding that insertion to another native record is outside the supported merge scope." % pid}
 				object_conflicts.append("o%d:delete" % pid)
 				object_merged_deleted[pid] = true
 			else:
@@ -1347,6 +1365,22 @@ static func _weight_plan_equal(a: Dictionary, b: Dictionary) -> bool:
 ## The candidate state is only committable when its captured BZN re-reads into
 ## exactly the path ids and object pointer ids the plan will install. This is a
 ## read-only check: the live document codec is untouched until the state passes.
+static func _deleted_reference_problem(captured: Dictionary, bzn_name: String, deleted: Dictionary, final_table: Array) -> String:
+	var bytes: PackedByteArray = captured.get(bzn_name, PackedByteArray())
+	if bytes.is_empty() or deleted.is_empty():
+		return ""
+	var present := {}
+	for raw_entry in final_table:
+		present[int((raw_entry as Dictionary).get("flag8", 0))] = true
+	var counts: Dictionary = PathCodec.new().pointer_counts(bytes)
+	for raw_pid in deleted:
+		var pid := int(raw_pid)
+		var own_record := 1 if present.has(pid) else 0
+		if int(counts.get(pid, 0)) > own_record:
+			return "Cannot delete native object %d: another native record still references its pointer id." % pid
+	return ""
+
+
 static func _candidate_native_problem(captured: Dictionary, bzn_name: String, version: int, path_table: Array, object_table: Array) -> String:
 	var bytes: PackedByteArray = captured.get(bzn_name, PackedByteArray())
 	if bytes.is_empty():
@@ -1420,6 +1454,7 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 			"objectLocalDeleted", "objectExternalDeleted", "objectMergedDeleted",
 			"objectBaseIndex", "objectOdf", "objectLabelLocal", "objectOdfLocal",
 			"objectAdditionTemplates", "objectFieldMerged", "objectExternalFieldMerged",
+			"baselineBznBytes",
 			"pathBaseline", "pathLocal", "pathExternal", "pathMerged", "pathBaseIndex", "pathNames"]:
 		if fresh.get(field) != plan.get(field):
 			return _failure(result, "The object/path merge subject changed after the preview; preview the merge again.")
@@ -1625,10 +1660,18 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 			if merged_lane[index] != external_lane[index]:
 				weight_edits_after[lane + 2][index] = merged_lane[index]
 	var captured_after: Dictionary = package.original_members.duplicate()
+	var captured_before: Dictionary = package.original_members.duplicate()
 	if captured_after.has(terrain_name):
 		captured_after[terrain_name] = fresh.get("externalBytes", PackedByteArray())
 	var native_changed: bool = fresh.has("externalBznBytes") and not (fresh.get("externalBznBytes", PackedByteArray()) as PackedByteArray).is_empty()
-	if native_changed and captured_after.has(String(package.bzn_name)):
+	var baseline_bzn: PackedByteArray = fresh.get("baselineBznBytes", PackedByteArray())
+	if not baseline_bzn.is_empty() and not captured_before.has(String(package.bzn_name)):
+		# A verified live fallback is the immutable baseline for this transaction;
+		# keep it so Undo can re-read the table it previewed against.
+		captured_before[String(package.bzn_name)] = baseline_bzn
+	if native_changed:
+		# The adopted external member is the candidate baseline even when the
+		# original capture omitted the BZN for budget or legacy reasons.
 		captured_after[String(package.bzn_name)] = fresh.get("externalBznBytes", PackedByteArray())
 	var object_edits_after := {}
 	var object_removals_after := {}
@@ -1767,13 +1810,16 @@ static func commit(document: Object, plan: Dictionary, decisions: Dictionary = {
 		"offsets_after": fresh.get("externalOffsets", PackedInt32Array()),
 		"files_before": package.files.duplicate(),
 		"files_after": (fresh.get("externalFiles", {}) as Dictionary).duplicate(),
-		"captured_before": package.original_members.duplicate(),
+		"captured_before": captured_before,
 		"captured_after": captured_after,
 	}}
 	# Verify the complete candidate native codec before history or document
 	# mutation. A candidate that cannot re-read its own tables never becomes
 	# undoable state, so a parse failure cannot leave stale offsets behind.
 	if native_changed:
+		var deletion_problem := _deleted_reference_problem(captured_after, String(package.bzn_name), object_deleted_final, object_table_after)
+		if not deletion_problem.is_empty():
+			return _failure(result, deletion_problem)
 		var candidate_problem := _candidate_native_problem(captured_after, String(package.bzn_name), int(package.bzn_version), path_table_after, object_table_after)
 		if not candidate_problem.is_empty():
 			return _failure(result, candidate_problem)

@@ -402,6 +402,23 @@ func create_reference_case(scratch: String, tag: String, brave: String) -> Dicti
 	return {"map": map_path, "document": document, "folder": folder}
 
 
+func patch_external_reference_to(map_path: String, target_pid: int) -> int:
+	var package := Package.new()
+	if not package.open(map_path):
+		return -1
+	var bytes: PackedByteArray = package.member_bytes(package.bzn_name)
+	for index in range(1, package.objects.size()):
+		var entry: Dictionary = package.objects[index]
+		var at := int(entry["start"])
+		while at + 7 <= int(entry["end"]):
+			if bytes[at] == 8 and bytes.decode_u16(at + 1) == 4 and bytes.decode_u32(at + 3) == 0:
+				var patched := bytes.duplicate()
+				patched.encode_u32(at + 3, target_pid)
+				return index if write_bytes(map_path, patched) else -1
+			at += 1
+	return -1
+
+
 func rewrite_member(map_path: String, mutator: Callable) -> bool:
 	var package := Package.new()
 	if not package.open(map_path):
@@ -834,6 +851,70 @@ func run_deletion_authoring_state(brave: String, scratch: String) -> void:
 		var plan := SemanticMerge.preview(document)
 		check(not bool(plan.get("ok", false)), "external deletion of a referenced object refuses")
 		check(String(plan.get("error", "")).contains("referenced by another native record"), "the refusal names the reference dependency: " + String(plan.get("error", "")))
+	# An external reference added while both objects are kept must still stop a
+	# local removal of the referenced object at commit.
+	var external_ref_case := open_case(scratch, "merge-external-reference", brave)
+	if external_ref_case.is_empty():
+		failures += 1
+	else:
+		var document: Object = external_ref_case["document"]
+		var package: Object = document.package
+		var baseline_count := int((package.objects as Array).size())
+		var pid0 := int(package.objects[0]["flag8"])
+		var ref_index := patch_external_reference_to(String(external_ref_case["map"]), pid0)
+		check(ref_index > 0, "the external reference fixture points an unused slot at the object")
+		if ref_index > 0:
+			var ref_pid := int(package.objects[ref_index]["flag8"])
+			document.remove_base_object(0, false)
+			document.remove_base_object(ref_index, false)
+			var plan := SemanticMerge.preview(document)
+			check(bool(plan.get("ok", false)), "the externally referenced local-deletion preview succeeds: " + String(plan.get("error", "")))
+			if bool(plan.get("ok", false)):
+				var key0 := "o%d:delete" % pid0
+				var key_ref := "o%d:delete" % ref_pid
+				check(Array(plan.get("objectConflicts", [])).has(key0) and Array(plan.get("objectConflicts", [])).has(key_ref), "both local deletions become deletion conflicts")
+				var refuse := SemanticMerge.commit(document, plan, {key0: "local", key_ref: "external"})
+				check(not bool(refuse.get("ok", false)) and String(refuse.get("error", "")).contains("still references"), "removing the externally referenced object refuses at commit")
+				check(document.object_removals.has(0) and document.object_removals.has(ref_index) and int((package.objects as Array).size()) == baseline_count, "the refused referenced deletion leaves the document unchanged")
+				var keep := SemanticMerge.commit(document, plan, {key0: "external", key_ref: "external"})
+				check(bool(keep.get("ok", false)), "keeping both objects accepts the external reference: " + String(keep.get("error", "")))
+				if bool(keep.get("ok", false)):
+					check(document.object_removals.is_empty(), "keeping both objects clears the local deletions")
+	# A local whole-path removal is a membership change; the merge refuses it.
+	var removal_case := open_case(scratch, "merge-path-removal", brave)
+	if removal_case.is_empty():
+		failures += 1
+	else:
+		var document: Object = removal_case["document"]
+		var removed := false
+		for index in document.package.path_codec.paths.size():
+			if document.remove_path(index):
+				removed = true
+				break
+		if not removed:
+			document.path_edits[0] = {}
+			removed = true
+		check(removed, "the path-removal fixture removes one local path")
+		var base: Transform3D = document.package.objects[0]["transform"]
+		check(patch_external(String(removal_case["map"]), {0: shift_transform(base, Vector3(1.0, 0.0, 0.0))}, [], {}), "the path-removal fixture changes an unrelated object externally")
+		var plan := SemanticMerge.preview(document)
+		check(not bool(plan.get("ok", false)), "a local path removal refuses the merge")
+		check(String(plan.get("error", "")).contains("path removal"), "the refusal names the path removal: " + String(plan.get("error", "")))
+	# A template deleted by both sides cannot be re-bound to a local insertion.
+	var both_template_case := open_case(scratch, "merge-both-template", brave)
+	if both_template_case.is_empty():
+		failures += 1
+	else:
+		var document: Object = both_template_case["document"]
+		var view: int = int(document.view_for_base(0))
+		if view >= 0:
+			var added_view: int = int(document.duplicate_object(view, document.object_position(view) + Vector3(1.0, 0.0, 1.0)))
+			check(added_view >= 0 and not document.object_additions.is_empty(), "the both-deleted template fixture creates a local insertion")
+			document.remove_base_object(0, false)
+			check(patch_external(String(both_template_case["map"]), {}, [0], {}), "the both-deleted template fixture removes the template externally")
+			var plan := SemanticMerge.preview(document)
+			check(not bool(plan.get("ok", false)), "a template deleted by both sides refuses")
+			check(String(plan.get("error", "")).contains("template of a local insertion"), "the refusal names the template dependency: " + String(plan.get("error", "")))
 
 
 func run_path_reorder(brave: String, scratch: String) -> void:
@@ -1017,6 +1098,8 @@ func run_baseline_identity(brave: String, scratch: String) -> void:
 		package.original_members.erase(String(package.bzn_name))
 		var plan := SemanticMerge.preview(document)
 		check(bool(plan.get("ok", false)), "a live member whose digest matches the parsed subject is a valid fallback: " + String(plan.get("error", "")))
+		var resolved_baseline: PackedByteArray = plan.get("baselineBznBytes", PackedByteArray())
+		check(not resolved_baseline.is_empty() and resolved_baseline == package.member_bytes(package.bzn_name), "the fallback plan carries the verified baseline bytes for the history entry")
 		var base: Transform3D = package.objects[0]["transform"]
 		check(patch_external(String(fallback_case["map"]), {0: shift_transform(base, Vector3(1.0, 0.0, 0.0))}, [], {}), "the fallback fixture changes the external member")
 		var stale_plan := SemanticMerge.preview(document)
