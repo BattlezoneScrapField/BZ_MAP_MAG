@@ -26,6 +26,7 @@ function Get-BzmagAcceptanceStageGroups {
             'conflict-recovery'
             'semantic-merge'
             'merge-ui'
+            'object-merge'
             'playtest-assets'
             'run-hygiene'
         )
