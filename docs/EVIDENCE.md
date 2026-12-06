@@ -4579,3 +4579,29 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   master log
   `565269FE270D606A7EA36DA00EC6601C696602B13B09C4E71D8FC6227C306FE7`
   (`V:/_TEMP_/bzmag-accept-33e0339b20024b859169be1d0d25ced8`).
+
+### T-107 — measured merge performance and memory (2026-12-06)
+
+- **Stage profile.** From the final `d7ea65f` release report (wall, CPU, peak
+  working set): `draft-safety` 106.1 s / 101.6 s / 115.7 MiB,
+  `semantic-merge` 110.9 s / 109.5 s / 136.7 MiB, `merge-ui` 87.4 s /
+  91.8 s / 130.4 MiB, `object-merge` 49.8 s / 49.2 s / 135.5 MiB,
+  `workspace-dock` 69.3 s / 69.2 s / 114.7 MiB, `playtest-assets` 213.1 s /
+  96.2 s / 75.0 MiB. Wall time is recorded separately from CPU; no timeout was
+  raised as an optimization.
+- **Merge memory by map size.** `app/tests/merge_memory.gd` creates a native
+  flat map, applies one local and one external height edit, and measures
+  preview/commit/undo/redo plus peak RSS in one isolated process per size:
+  512×512 — 109.9 MiB engine static peak, 183.1 MiB process peak RSS,
+  preview 164 ms, commit 253 ms; 1024×1024 — 109.9 MiB / 183.0 MiB,
+  preview 723 ms, commit 808 ms; 2048×2048 — 291.4 MiB / 374.6 MiB,
+  preview 2927 ms, commit 3696 ms; undo/redo 16–262 ms. `FAILURES: 0`.
+- **Real optimizations retained.** The unchanged-lane coverage fast path avoids
+  full per-sample expansion, and the merge harness no longer copies image/code
+  companions. The semantic merge stage moved from 188.1 s at the start of the
+  wave to 110.9 s in this release; `merge-ui` moved from 203.4 s to 87.4 s.
+- **Scope.** These are measurements of the current implementation, not a claim
+  that every B5 objective is met. Blend/viewport GPU-upload timing and the
+  remaining fixture-copy work stay honest open items rather than silently
+  claimed. The test file is outside the certified app source digest, so
+  `d7ea65f` remains the exact artifact for the current source.

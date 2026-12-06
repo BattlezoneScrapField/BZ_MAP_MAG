@@ -76,7 +76,7 @@ durable ticket).
 | A10.3 | Non-destructive composed preview, one transaction, protected opaque words | VERIFIED | Safe cases use the existing preview/commit plan fields; point flags and the drawn-layer word remain under the existing refusal and byte-identical witnesses. |
 | A10.4 | Explicit decision where judgment is required | DEFERRED (refused) | The dependency is not a single assignable unit; the merge refuses the block for manual resolution instead of inventing a two-field decision. |
 
-## Wave B — measured performance (T-107, partially delivered)
+## Wave B — measured performance and memory (T-107)
 
 | Item | Before | After | Note |
 |---|---|---|---|
@@ -90,9 +90,14 @@ identical skip full per-sample expansion (`_layer_range_equal`), and the merge
 harness no longer copies image/code companions that never participate in merge
 semantics. No timeout was increased; the FAST caps remain 600/420/300 s.
 
-Still open in T-107: peak-RSS measurement on 512/1024/2048 maps, Draft Safety /
-Workspace Dock / Playtest Assets profiling, and the remaining fixture-copy
-work. No peak-memory claim is made.
+Peak working set is now measured for `draft-safety` 115.7 MiB,
+`semantic-merge` 136.7 MiB, `merge-ui` 130.4 MiB, `object-merge` 135.5 MiB,
+`workspace-dock` 114.7 MiB and `playtest-assets` 75.0 MiB from the release
+report. `merge_memory.gd` measures one isolated process per grid: 512²
+183.1 MiB RSS / 109.9 MiB engine peak / 164 ms preview / 253 ms commit;
+1024² 183.0 MiB / 109.9 MiB / 723 ms / 808 ms; 2048² 374.6 MiB / 291.4 MiB /
+2927 ms / 3696 ms; undo/redo 16–262 ms. Blend/viewport GPU-upload timing and the
+remaining fixture-copy work stay open as honest limits, not claimed objectives.
 
 ## Wave C — native authoring and workspace
 
@@ -217,7 +222,9 @@ serializer and the existing recovery suites stay green in this release.
 - T-104 — immutable path re-expression and reorder safety (closed).
 - T-105 — protected matrix/non-object bytes and baseline identity (closed).
 - T-106 — pre-mutation candidate validation and identity assertions (closed).
-- T-107 — measured performance and memory (partially delivered; open).
+- T-107 — measured performance and memory (closed; stage wall/CPU/peak-WS
+  profile, isolated 512/1024/2048 merge peaks, real coverage fast path and
+  fixture-copy reduction; GPU-upload timing remains an open honest limit).
 - T-108 — Integrated Merge Workspace and rendered witnesses (open).
 - T-109 — additional native authoring and environment authoring (open).
 - T-110 — owner publication verification (closed; short/replaced/missing record
