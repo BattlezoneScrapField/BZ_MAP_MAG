@@ -583,6 +583,7 @@ static func _object_path_merge_scope(document: Object, package: Object, external
 	var base_index_to_pid := {}
 	for base in package.objects.size():
 		base_index_to_pid[base] = int((package.objects[base] as Dictionary).get("flag8", 0))
+	var baseline_refs: Dictionary = package.path_codec.pointer_counts(baseline_bytes)
 	var local_transforms := {}
 	var local_deleted := {}
 	var local_label := {}
@@ -670,6 +671,9 @@ static func _object_path_merge_scope(document: Object, package: Object, external
 				return {"ok": false, "error": "External object %d (%s) changed a field outside the supported position/orientation fields; that native field is outside the merge scope." % [pid, String(base_entry.get("odf", ""))]}
 		else:
 			object_external_deleted[pid] = true
+		var reference_dependency := int(baseline_refs.get(pid, 0)) > 1
+		if (local_removed or external_removed) and reference_dependency:
+			return {"ok": false, "error": "Native object %d is referenced by another native record; deleting it would rebind or dangle a native reference, so this combination is outside the supported merge scope." % pid}
 		if local_removed and external_removed:
 			object_merged_deleted[pid] = true
 			object_converged += 1

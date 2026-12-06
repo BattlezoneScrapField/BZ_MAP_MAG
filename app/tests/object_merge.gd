@@ -360,6 +360,48 @@ func run_reorder(brave: String, scratch: String) -> void:
 	check(int(plan.get("objectUnchanged", 0)) == package.objects.size(), "every reordered object still matches its pointer identity")
 
 
+func create_reference_case(scratch: String, tag: String, brave: String) -> Dictionary:
+	var folder := scratch.path_join(tag)
+	DirAccess.make_dir_recursive_absolute(folder)
+	var source_dir := brave.get_base_dir()
+	var stem := brave.get_file().get_basename().to_lower()
+	for name: String in DirAccess.get_files_at(source_dir):
+		if name.get_basename().to_lower() != stem:
+			continue
+		if name.get_extension().to_lower() in ["bzn", "trn", "inf", "ter", "wat", "sky"]:
+			copy_file(source_dir.path_join(name), folder.path_join(name))
+	var map_path := folder.path_join(brave.get_file())
+	var probe := Package.new()
+	if not probe.open(map_path) or probe.objects.is_empty():
+		printerr("Could not probe the reference fixture: " + probe.error)
+		return {}
+	var pid := int(probe.objects[0]["flag8"])
+	var bytes: PackedByteArray = probe.member_bytes(probe.bzn_name)
+	var patched := false
+	for index in range(1, probe.objects.size()):
+		var entry: Dictionary = probe.objects[index]
+		var at := int(entry["start"])
+		while at + 7 <= int(entry["end"]):
+			if bytes[at] == 8 and bytes.decode_u16(at + 1) == 4 and bytes.decode_u32(at + 3) == 0:
+				bytes.encode_u32(at + 3, pid)
+				patched = true
+				break
+			at += 1
+		if patched:
+			break
+	if not patched:
+		printerr("Could not find an unused native pointer slot for the reference fixture.")
+		return {}
+	if not write_bytes(map_path, bytes):
+		printerr("Could not write the reference fixture.")
+		return {}
+	var document := Document.new()
+	if not document.open(map_path):
+		printerr("Could not open the reference fixture: " + document.error)
+		return {}
+	return {"map": map_path, "document": document, "folder": folder}
+
+
 func rewrite_member(map_path: String, mutator: Callable) -> bool:
 	var package := Package.new()
 	if not package.open(map_path):
@@ -780,6 +822,18 @@ func run_deletion_authoring_state(brave: String, scratch: String) -> void:
 			var plan := SemanticMerge.preview(document)
 			check(not bool(plan.get("ok", false)), "external deletion of a local insertion template refuses")
 			check(String(plan.get("error", "")).contains("template of a local insertion"), "the refusal names the template dependency: " + String(plan.get("error", "")))
+	var reference_case := create_reference_case(scratch, "merge-reference-delete", brave)
+	if reference_case.is_empty():
+		failures += 1
+	else:
+		var document: Object = reference_case["document"]
+		var package: Object = document.package
+		var pid := int(package.objects[0]["flag8"])
+		check(int(package.path_codec.pointer_counts(package.member_bytes(package.bzn_name)).get(pid, 0)) > 1, "the reference fixture makes one native record reference the object")
+		check(patch_external(String(reference_case["map"]), {}, [0], {}), "the reference fixture deletes the referenced object externally")
+		var plan := SemanticMerge.preview(document)
+		check(not bool(plan.get("ok", false)), "external deletion of a referenced object refuses")
+		check(String(plan.get("error", "")).contains("referenced by another native record"), "the refusal names the reference dependency: " + String(plan.get("error", "")))
 
 
 func run_path_reorder(brave: String, scratch: String) -> void:
@@ -886,6 +940,42 @@ func run_path_reorder(brave: String, scratch: String) -> void:
 			check(_points_equal(effective_path_points(cycle_document, int(cycle_paths[0]["id"])), cycle_local[0]), "cycle path 0 keeps its own edit")
 			check(_points_equal(effective_path_points(cycle_document, int(cycle_paths[1]["id"])), cycle_local[1]), "cycle path 1 keeps its own edit")
 			check(_points_equal(effective_path_points(cycle_document, int(cycle_paths[2]["id"])), cycle_local[2]), "cycle path 2 keeps its own edit")
+	# A local path addition survives an unrelated external native change.
+	var add_case := open_case(scratch, "merge-path-addition", brave)
+	if add_case.is_empty():
+		failures += 1
+		return
+	var add_document: Object = add_case["document"]
+	var add_map := String(add_case["map"])
+	var add_package: Object = add_document.package
+	var path_count: int = int((add_package.path_codec.paths as Array).size())
+	var max_path_id := 0
+	for entry: Dictionary in add_package.path_codec.paths:
+		max_path_id = maxi(max_path_id, int(entry["id"]))
+	var new_path_id := max_path_id + 1
+	var added_points := PackedVector2Array([Vector2(4.0, 4.0), Vector2(8.0, 8.0)])
+	add_document.path_edits[path_count] = {"id": new_path_id, "name": "added_route", "points": added_points, "type": 0}
+	var add_base: Transform3D = add_package.objects[0]["transform"]
+	check(patch_external(add_map, {0: shift_transform(add_base, Vector3(1.0, 0.0, 0.0))}, [], {}), "the path-addition fixture changes an unrelated native object")
+	var add_plan := SemanticMerge.preview(add_document)
+	check(bool(add_plan.get("ok", false)), "the local path addition preview succeeds: " + String(add_plan.get("error", "")))
+	if bool(add_plan.get("ok", false)):
+		var add_commit := SemanticMerge.commit(add_document, add_plan)
+		check(bool(add_commit.get("ok", false)), "the local path addition commits: " + String(add_commit.get("error", "")))
+		if bool(add_commit.get("ok", false)):
+			check(add_document.path_edits.has(path_count), "the local path addition keeps its stable slot")
+			var add_writer := Snapshots.new()
+			var add_export := scratch.path_join("path-addition-export")
+			check(add_writer.export_native(add_document, add_export), "the local path addition exports natively")
+			var add_reimport := Document.new()
+			check(add_reimport.open(add_export.path_join(brave.get_file())), "the added path export reopens")
+			if add_reimport.package != null:
+				check((add_reimport.package.path_codec.paths as Array).size() == path_count + 1, "native export writes the added path record")
+				var found_points: Array = []
+				for entry: Dictionary in add_reimport.package.path_codec.paths:
+					if int(entry["id"]) == new_path_id:
+						found_points = entry["points"]
+				check(_points_equal(found_points, added_points), "native export keeps the added path points and identity")
 
 
 func run_protected_native_bytes(brave: String, scratch: String) -> void:
