@@ -4435,3 +4435,29 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   SHA-256"; restoring the sidecar returned exit 0. The tools change does not
   alter the certified app sourceDigest or PCK; a future release includes it in
   `run-hygiene`.
+
+### T-112 — persistent validator cache correctness (2026-12-06)
+
+- **Recursive dependency identity.** The subject key now hashes nested
+  `.odf`/`.pak`/`.ini`/`.cfg`/`.aip`/`.py` content under the game install,
+  workshop items, converter `tools/` and asset-profile roots, not only the
+  shallow parent listing. A byte budget marks cache authority restricted when a
+  tree is too large to hash, so an incomplete key can never serve a cached
+  result. Zero-byte and size/mtime-preserving nested edits are witnessed.
+- **Response binding.** Each cache record carries a SHA-256 over the subject key
+  and the exact response bytes. A verdict edited after publication (for example
+  a refusal rewritten into a syntactically consistent READY, or an extra field
+  added to a READY response) is a cache miss and revalidates. The hit path also
+  compares the response's reported file digests with the freshly observed
+  mission-folder digests; a valid-looking files object with stale or fake hashes
+  is refused.
+- **Retained witnesses.** The existing tampered-verdict, empty/missing files,
+  contradictory READY, >4 MiB sidecar, interrupted publication, stale stage,
+  concurrent writer/reader and service-cache separation tests still run.
+- **Verification.** `tools/Test-PlaytestAssets.ps1` with the real Stock/VSR/VRV
+  fixtures exits 0 after the recursive, timestamp-preserving ODF/PAK/INI/PY,
+  overflow-restriction and cache-corruption cases; log SHA-256
+  `B46C482A9930CC46FE7FC5E78A02D2257D267BB1488A65FC33747483FA800C57`.
+  Because `Start-Playtest.ps1` and `Playtest-Assets.ps1` are packaged runtime
+  helpers, the current certified artifact must be rebuilt and rerun before the
+  distribution claim is renewed.

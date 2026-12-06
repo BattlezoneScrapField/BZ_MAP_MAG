@@ -76,6 +76,40 @@ function Add-BzmagShallowListing([System.Collections.Generic.List[string]] $Part
     }
 }
 
+# Recursive dependency identity for trees the shallow listing only names. The
+# validator reads ODFs, PAKs, INIs/CFGs, AIPs and converter Python from nested
+# mod and tool folders; a nested in-place rewrite that preserves size and mtime
+# is invisible to a parent-directory stamp. Hash the dependency-bearing files,
+# bounded so a huge unrelated tree cannot turn validation into a full-disk scan.
+# On overflow the caller must drop cache authority for this subject rather than
+# reuse a key that cannot see every dependency.
+$script:BzmagDependencyOverflow = $false
+function Add-BzmagDependencyTree([System.Collections.Generic.List[string]] $Parts, [string] $Directory, [string] $Tag, [long] $BudgetBytes = 268435456) {
+    $script:BzmagDependencyOverflow = $false
+    if (-not $Directory -or -not (Test-Path -LiteralPath $Directory -PathType Container)) {
+        $Parts.Add("$Tag=$Directory|missing")
+        return
+    }
+    $Parts.Add("$Tag=$Directory")
+    $total = 0L
+    $count = 0
+    $root = [IO.Path]::GetFullPath($Directory).TrimEnd('\', '/')
+    foreach ($file in @(Get-ChildItem -LiteralPath $Directory -Recurse -File -ErrorAction SilentlyContinue | Sort-Object FullName)) {
+        $extension = $file.Extension.ToLowerInvariant()
+        if ($extension -notin '.odf', '.pak', '.ini', '.cfg', '.aip', '.py') { continue }
+        $total += $file.Length
+        if ($total -gt $BudgetBytes) {
+            $script:BzmagDependencyOverflow = $true
+            $Parts.Add("$Tag|overflow=$BudgetBytes")
+            return
+        }
+        $relative = $file.FullName.Substring($root.Length).TrimStart('\', '/')
+        $Parts.Add("$Tag|dep:$relative=$($file.Length):$($file.LastWriteTimeUtc.Ticks):$((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant())")
+        $count += 1
+    }
+    $Parts.Add("$Tag|deps=$count")
+}
+
 function Get-BzmagAppSourceDigest([string] $AppDir) {
     if (-not (Test-Path -LiteralPath $AppDir -PathType Container)) { return '' }
     $resolvedApp = (Resolve-Path -LiteralPath $AppDir).Path.TrimEnd('\','/')
@@ -552,6 +586,14 @@ function Get-StringSha256([string] $Text) {
     } finally {
         $sha.Dispose()
     }
+}
+
+# Binds a cached validator response to its subject key and exact bytes. A
+# verdict mutated after publication (for example a refusal rewritten into a
+# syntactically consistent READY) no longer matches and becomes a cache miss.
+function Get-BzmagValidatorCacheResultDigest([string] $SubjectKey, [object] $Response) {
+    $responseJson = $Response | ConvertTo-Json -Depth 8 -Compress
+    return (Get-StringSha256 ($SubjectKey + "`n" + $responseJson))
 }
 
 $script:TrackedStampExtensions = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)

@@ -47,6 +47,49 @@ $pakTime2 = $pakInfo2.LastWriteTimeUtc
 $listingAfterPakEdit = Get-KeyListing
 if ($listingAfterPakEdit -eq $listingAfterOdf) { throw 'A timestamp-preserving in-place PAK edit did not change the subject-key listing.' }
 Remove-Item -LiteralPath $keyDir -Recurse -Force -ErrorAction SilentlyContinue
+# T-112: nested dependency trees. A shallow parent-directory stamp cannot see an
+# in-place edit inside a mod/tool subfolder, so the recursive listing must hash
+# ODF/PAK/INI/CFG/AIP/PY content and must refuse authority on budget overflow.
+$treeDir = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-key-tree-' + [guid]::NewGuid().ToString('N'))
+$modDir = [IO.Directory]::CreateDirectory((Join-Path $treeDir 'mods/modA/nested')).FullName
+[IO.File]::WriteAllText((Join-Path $modDir 'unit.odf'), 'ODF-NESTED-A', [Text.Encoding]::UTF8)
+[IO.File]::WriteAllText((Join-Path $modDir 'assets.pak'), 'PAK-NESTED-A', [Text.Encoding]::UTF8)
+[IO.File]::WriteAllText((Join-Path $modDir 'precedence.ini'), 'ORDER=A', [Text.Encoding]::UTF8)
+[IO.File]::WriteAllText((Join-Path $modDir 'converter.py'), 'print("A")', [Text.Encoding]::UTF8)
+function Get-TreeListing {
+    $parts = [System.Collections.Generic.List[string]]::new()
+    Add-BzmagDependencyTree $parts $treeDir 'tree'
+    return ($parts -join "`n")
+}
+$treeBefore = Get-TreeListing
+$treeOdf = Join-Path $modDir 'unit.odf'
+$treeOdfTime = (Get-Item -LiteralPath $treeOdf).LastWriteTimeUtc
+[IO.File]::WriteAllText($treeOdf, 'ODF-NESTED-B', [Text.Encoding]::UTF8)
+(Get-Item -LiteralPath $treeOdf).LastWriteTimeUtc = $treeOdfTime
+$treeAfterOdf = Get-TreeListing
+if ($treeAfterOdf -eq $treeBefore) { throw 'A nested timestamp-preserving ODF edit did not change the recursive dependency listing.' }
+$treePak = Join-Path $modDir 'assets.pak'
+$treePakTime = (Get-Item -LiteralPath $treePak).LastWriteTimeUtc
+[IO.File]::WriteAllText($treePak, 'PAK-NESTED-B', [Text.Encoding]::UTF8)
+(Get-Item -LiteralPath $treePak).LastWriteTimeUtc = $treePakTime
+$treeAfterPak = Get-TreeListing
+if ($treeAfterPak -eq $treeAfterOdf) { throw 'A nested timestamp-preserving PAK replacement did not change the recursive dependency listing.' }
+$treeIni = Join-Path $modDir 'precedence.ini'
+$treeIniTime = (Get-Item -LiteralPath $treeIni).LastWriteTimeUtc
+[IO.File]::WriteAllText($treeIni, 'ORDER=B', [Text.Encoding]::UTF8)
+(Get-Item -LiteralPath $treeIni).LastWriteTimeUtc = $treeIniTime
+$treeAfterIni = Get-TreeListing
+if ($treeAfterIni -eq $treeAfterPak) { throw 'A nested timestamp-preserving mod-precedence INI edit did not change the recursive dependency listing.' }
+$treePy = Join-Path $modDir 'converter.py'
+$treePyTime = (Get-Item -LiteralPath $treePy).LastWriteTimeUtc
+[IO.File]::WriteAllText($treePy, 'print("B")', [Text.Encoding]::UTF8)
+(Get-Item -LiteralPath $treePy).LastWriteTimeUtc = $treePyTime
+$treeAfterPy = Get-TreeListing
+if ($treeAfterPy -eq $treeAfterIni) { throw 'A nested timestamp-preserving converter edit did not change the recursive dependency listing.' }
+$partsOverflow = [System.Collections.Generic.List[string]]::new()
+$null = Add-BzmagDependencyTree $partsOverflow $treeDir 'tree' 1
+if (-not $script:BzmagDependencyOverflow) { throw 'A dependency tree over its byte budget did not mark cache authority restricted.' }
+Remove-Item -LiteralPath $treeDir -Recurse -Force -ErrorAction SilentlyContinue
 # One isolated headless validator process answers every subject; each request
 # still runs the authoritative validate() against the live bytes and no result
 # is reused across subjects. This removes the repeated engine start cost. The
@@ -293,6 +336,39 @@ $contradictoryRecord.response.compatibility.error = 'contradictory diagnostics f
 $afterContradiction = & $launcher @cacheCommon -Mission $source -ValidateOnly
 if ($afterContradiction.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
     throw 'A contradictory READY/ok=false cache entry was reused as a cached success.'
+}
+# T-112: even a schema-consistent edit must miss when the observed file digests
+# no longer describe the subject. Recompute the response digest so only the file
+# correspondence check can reject this entry; a hit would leave the mtime alone.
+$filesRecord = Get-Content -LiteralPath $firstCacheEntry -Raw -Encoding UTF8 | ConvertFrom-Json
+$filesRecordKey = [IO.Path]::GetFileNameWithoutExtension($firstCacheEntry)
+$filesLeaf = Split-Path -Leaf $source
+$filesRecord.response.files.$filesLeaf = ('0' * 64)
+$filesRecord.responseSha256 = Get-BzmagValidatorCacheResultDigest $filesRecordKey $filesRecord.response
+[IO.File]::WriteAllText($firstCacheEntry, ($filesRecord | ConvertTo-Json -Depth 8 -Compress), [Text.Encoding]::UTF8)
+$correspondenceTicksBefore = (Get-Item -LiteralPath $firstCacheEntry).LastWriteTimeUtc.Ticks
+$afterCorrespondence = & $launcher @cacheCommon -Mission $source -ValidateOnly
+$correspondenceTicksAfter = (Get-Item -LiteralPath $firstCacheEntry).LastWriteTimeUtc.Ticks
+if ($correspondenceTicksAfter -eq $correspondenceTicksBefore) {
+    throw 'A cached response whose file digests disagree with the subject was reused without revalidation.'
+}
+if ($afterCorrespondence.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
+    throw 'A mismatched file-digest cache entry changed the revalidated result.'
+}
+# A syntactically valid READY is not proof: an extra field added after
+# publication changes the response bytes without changing the visible verdict.
+# The recorded response digest must turn it into a miss, not a trusted result.
+$extraRecord = Get-Content -LiteralPath $firstCacheEntry -Raw -Encoding UTF8 | ConvertFrom-Json
+$extraRecord.response | Add-Member -NotePropertyName 't112_probe' -NotePropertyValue 'unpublished' -Force
+[IO.File]::WriteAllText($firstCacheEntry, ($extraRecord | ConvertTo-Json -Depth 8 -Compress), [Text.Encoding]::UTF8)
+$extraTicksBefore = (Get-Item -LiteralPath $firstCacheEntry).LastWriteTimeUtc.Ticks
+$afterExtra = & $launcher @cacheCommon -Mission $source -ValidateOnly
+$extraTicksAfter = (Get-Item -LiteralPath $firstCacheEntry).LastWriteTimeUtc.Ticks
+if ($extraTicksAfter -eq $extraTicksBefore) {
+    throw 'A cache response with unpublished extra fields was reused without revalidation.'
+}
+if ($afterExtra.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
+    throw 'An extra-field cache entry changed the revalidated result.'
 }
 $parent = [IO.Directory]::CreateDirectory((Join-Path $repo 'build')).FullName
 $root = [IO.Directory]::CreateDirectory((Join-Path $parent ('asset-test-' + [guid]::NewGuid().ToString('N')))).FullName
