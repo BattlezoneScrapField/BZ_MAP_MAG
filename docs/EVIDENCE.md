@@ -4658,3 +4658,28 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   exact.
 - **Remaining.** Portable recovery bundles and bounded artifact retention are
   T-117.
+
+### T-117 — portable bundles and bounded retention (2026-12-06)
+
+- **Portable bundle.** `tools/RecoveryBundle.ps1 -Action Export` accepts only a
+  `COMPLETE*` recovery, verifies every declared sidecar blob by size and
+  SHA-256, copies the artifact and its blob folder into an empty destination,
+  writes `bundle.json` with the artifact hash and exact blob list, and refuses a
+  non-empty destination. An embedded-baseline artifact is already one portable
+  file and is copied with its manifest.
+- **Bounded retention.** `-Action Prune -Keep N` protects the newest N complete
+  artifacts per source, every non-complete artifact, every artifact with a
+  `.retain` marker, and all manual `.bzmag` files. The default is a plan;
+  `-Apply` without `-Confirm` is refused; confirmed pruning removes only
+  unprotected complete artifacts and leaves a non-empty blob folder alone so a
+  surviving recovery never loses bytes.
+- **Witness.** `tools/Test-RecoveryBundle.ps1` exports a complete sidecar
+  artifact into a bundle and verifies the artifact/blob manifest; it refuses a
+  non-empty destination; its retention fixture proves the newest, retained,
+  partial and manual material are protected, exactly the unprotected middle
+  complete artifact is a candidate, the dry run deletes nothing, `-Apply`
+  without `-Confirm` refuses, and the applied run removes exactly that artifact.
+  It exits 0.
+- **Scope.** The tools are outside the packaged runtime helpers, so the
+  `d7ea65f` artifact remains exact. Automatic background pruning is not added;
+  the operator runs the explicit confirmed command.
