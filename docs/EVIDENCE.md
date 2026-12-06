@@ -4826,3 +4826,78 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   master log
   `C752A975476987C002FCB0DE95B1B43CB5158C9B7C86026D3282D347EA7DCA55`
   (`V:/_TEMP_/bzmag-accept-5b2b6e22561f4700814984e4de649c5b`).
+
+### T-121 — recovery retention safety and bundle/storage integrity (2026-12-06, Night Shift 11)
+
+- **P0 defect reproduced.** `tools/RecoveryBundle.ps1 -Action Prune` sorted every
+  `recovery-*.bzmag` by modification time and protected the first `Keep` entries
+  regardless of validated class. A disposable fixture with a newer PARTIAL, an
+  older FAILED and the sole COMPLETE recovery produced
+  `candidates: recovery-oldest-complete.bzmag`, proving the only complete
+  recovery was eligible for deletion.
+- **One canonical decision path.** The retained classifier now mirrors
+  `RecoveryState.classify_artifact` and the loader: baseline schema and bounds,
+  member payload size/SHA-256 (embedded or sidecar), the exact original
+  membership manifest, and a recomputed `baselineIdentity` using the writer's
+  compact sorted-key JSON bytes. The JSON `recoveryClassification` string is
+  advisory only; bytes decide. A complete artifact without mandatory identity
+  fields, with a missing blob, with a corrupt blob or with a mismatched identity
+  is never eligible for retention.
+- **Parity with the production writer.** `app/tests/recovery_validation.gd`
+  produced a real Brave recovery plus a legacy copy in `V:/_TEMP_/bzmag-ns11-parity`
+  (**FAILURES: 0**). The PowerShell classifier independently recomputed the
+  identity and classified both as `COMPLETE_EDIT_STATE_WITH_EXTERNAL_DEPENDENCIES`
+  with `eligible=true`; the newest was protected and only the older complete
+  artifact became a candidate. Godot log SHA-256
+  `dc432365d16fb2b3ffc6b1a157ef47d1108b4c161dc3407964632642d49019af`,
+  classification output SHA-256
+  `23cd18cb415bda05823d5e14244ce88c722b96404596a9817f41b6da9b83d6cf`.
+- **Retention semantics.** Only independently verified complete recoveries count
+  toward `Keep`; PARTIAL/FAILED/unreadable/manual/source-less artifacts,
+  `.retain` markers and live writer ownership are additionally protected. Every
+  source keeps its latest verified complete recovery. `-Apply` re-plans
+  immediately before each deletion, compares length and modification time with
+  the reviewed plan, refuses reparse points and anything outside the root, and
+  reports skipped/failed candidates. The GDScript writer's released
+  `.name.lock` folder is detected as stale by probing the owner handle
+  exclusively; only a live handle is ownership.
+- **Storage inventory (A4/A5).** `tools/Get-RecoveryStorageInventory.ps1` now
+  hashes each physical file independently, keyed by path, length and exact
+  modification timestamp; a second file with the same digest name and length is
+  no longer trusted from the first file's hash. Sidecar ownership is canonical
+  (`<artifact>.bzmag.blobs` inside the root), duplicate claims and junctions
+  make the folder unsafe, reparse points are refused, and `-Apply` re-inventories
+  from scratch, re-reads every manifest before each deletion, rejects changed
+  blobs and locked files, and reports errors instead of aborting. The report
+  distinguishes declared logical member bytes, artifact file bytes, observed
+  file bytes, unique and duplicate verified blob bytes, and unverified bytes.
+- **Verified bundles (A6/A7).** Export accepts only a canonically verified
+  complete recovery, records `COMPLETE_EDIT_STATE_WITH_EXTERNAL_DEPENDENCIES`
+  as `selfContained=false` with its dependency list, validates source and
+  destination containment, copies into a private staging folder, verifies every
+  copied artifact and blob by size and SHA-256, and publishes `bundle.json`
+  last. `-Action Import` verifies the manifest, artifact hash, every blob and
+  exact membership, refuses tampered, corrupted, missing or unexpected members
+  and non-empty destinations, and re-verifies the imported artifact. Recovery
+  never consults the original source path.
+- **Witnesses.** `tools/Test-RecoveryBundle.ps1` **71 checks PASS** (log SHA-256
+  `0dc689fed96faa2b2b473255dcd5678602a31c7361807cd0f344f1249ba0840e`):
+  Keep=1/2/3 with newer incomplete artifacts, missing/corrupt complete claims,
+  multiple document identities, missing source, manual recovery-like file,
+  retain marker after planning, live writer ownership and stale lock release,
+  artifact replacement between plan and apply through a deterministic env-gated
+  barrier, failed deletion, interruption convergence, junction-root refusal,
+  embedded/sidecar/dependent export, non-empty destination refusal, failed copy
+  cleanup, embedded/sidecar/dependent import, tampered manifest, corrupted and
+  missing blobs, unexpected members, destination collisions and failed import
+  cleanup. `tools/Test-RecoveryStorage.ps1` **36 checks PASS** (log SHA-256
+  `f94d6a124a35c660b8924678e842a6e19f1623e89a8925435aeaf399afef97d4`):
+  cross-folder duplicate digest with one corrupt payload, canonical ownership,
+  foreign and manifest-less folders, multi-claim safety, junction substitution,
+  manifest replacement after planning, live writer ownership, in-flight blob
+  replacement through the barrier, failed deletion retry, and junction-root
+  refusal.
+- **Scope.** These are tools-only changes outside the packaged runtime helpers;
+  no destructive retention or migration was executed against existing user
+  recovery data. The distribution identity is re-established by the next clean
+  RELEASE run.
