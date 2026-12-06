@@ -120,9 +120,9 @@ was introduced.
 | D1.1 | Deterministic release/takeover interleaving and OS-backed release | VERIFIED | T-114: release is non-destructive (close handle only); the next acquisition reclaims the stale owner exactly once. The interleaving witness proves an old release cannot change the new owner record or directory. |
 | D2.1 | Verify owner publication success before acquisition returns | VERIFIED | T-110: exact owner-record readback after flush; short/replaced/missing records fail closed; race 19 PASS and conflict-recovery 142 PASS. |
 | D3.1 | Adversarial physical containment fixtures (8.3 alias, ancestor junction, substitution, foreign entries) | VERIFIED | T-97 covers ancestor junction, substitution, foreign entries and case aliases; T-114 adds a real 8.3 short-name alias that fails closed and cannot remove an outside tree. |
-| D4.1 | Bounded content-addressed recovery storage, portable bundles, conservative GC | OPEN | T-115 |
-| D5.1 | Unified classifier/loader/writer/reload guard and independent Graph Studio recovery | OPEN | T-115 |
-| D6.1 | Coherent multi-member package observation | OPEN | T-115 |
+| D4.1 | Bounded content-addressed recovery storage, portable bundles, conservative GC | PARTIAL | T-115: inventory verifies declared blobs by size/SHA and measures logical/unique/duplicate bytes; `-Apply -Confirm` removes only unreferenced blobs in a clean complete owner folder and protects manual/corrupt/unknown material. Portable bundles and artifact retention are T-117. |
+| D5.1 | Unified classifier/loader/writer/reload guard and independent Graph Studio recovery | OPEN | T-116 |
+| D6.1 | Coherent multi-member package observation | OPEN | T-116 |
 | E1.1 | Cross-channel texture/coverage dependency semantics and composed preview | VERIFIED | T-111: same-lane cross-editor pair refuses; independent lanes/blocks and agreed textures merge; 424 PASS. |
 | F1.1 | Persistent validator cache adversarial integrity | VERIFIED (bounded workshop) | T-112: recursive dependency hashing for game/converter/asset trees, response-key+bytes digest, observed-file correspondence, overflow authority restriction; workshop stays on its item/INI identity (45 GB, ~100k files) and canonical uncached validation remains authoritative |
 
@@ -242,6 +242,9 @@ serializer and the existing recovery suites stay green in this release.
 - T-113 — intake must preserve the complete handoff source, not a summary
   (closed; verbatim source, sidecar, AGENTS.md rule and run-hygiene drift
   check).
-- T-115 — bounded content-addressed recovery storage, unified
-  classifier/loader/writer/reload validation, independent Graph Studio recovery
-  and coherent multi-member observation (open).
+- T-115 — recovery storage inventory and protected orphan cleanup (closed;
+  byte-verified inventory, logical/unique/duplicate measurement, confirmed-only
+  removal of unreferenced blobs in clean complete owner folders).
+- T-116 — unified classifier/loader/writer/reload validation, independent Graph
+  Studio recovery and coherent multi-member observation (open).
+- T-117 — portable recovery bundles and bounded artifact retention (open).

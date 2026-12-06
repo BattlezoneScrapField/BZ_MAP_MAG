@@ -4605,3 +4605,29 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   remaining fixture-copy work stay honest open items rather than silently
   claimed. The test file is outside the certified app source digest, so
   `d7ea65f` remains the exact artifact for the current source.
+
+### T-115 — recovery storage inventory and protected orphan cleanup (2026-12-06)
+
+- **Inventory.** `tools/Get-RecoveryStorageInventory.ps1` reads every
+  `recovery-*.bzmag` baseline manifest, verifies each declared sidecar blob by
+  size and SHA-256, and reports logical member bytes, unique blob bytes and
+  duplicate bytes. Manual `.bzmag` files are classified `NOT_RECOVERY`; missing,
+  wrong-size, wrong-hash or malformed members are explicit problems.
+- **Cleanup authority.** The default mode is a dry run. `-Apply` without
+  `-Confirm` is refused. `-Apply -Confirm` removes only content-addressed files
+  inside a sidecar folder whose owning artifact parsed cleanly and whose
+  classification is `COMPLETE*`; referenced blobs, manual artifacts, corrupt
+  owner folders, unknown folders and reparse entries are preserved. A folder
+  with no parsed owner is still counted in physical storage and reported, but
+  its blobs are protected.
+- **Witness.** `tools/Test-RecoveryStorage.ps1` builds a complete sidecar
+  artifact, a manual project and a corrupt artifact with a sidecar; it proves
+  the inventory totals, the single removable orphan, the refusal without
+  `-Confirm`, removal of exactly that orphan, preservation of every referenced
+  blob, preservation of the corrupt owner's orphan, and preservation of both
+  artifacts. It exits 0.
+- **Remaining.** Unified classifier/loader/writer/reload validation, independent
+  Graph Studio recovery and coherent multi-member observation are T-116.
+  Portable recovery bundles and bounded artifact retention are T-117. The
+  inventory tool is not part of the packaged runtime helpers, so the `d7ea65f`
+  artifact remains exact.
