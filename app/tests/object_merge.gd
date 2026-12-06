@@ -127,6 +127,7 @@ func _initialize() -> void:
 	run_reorder(brave, scratch)
 	run_same_object_fields(brave, scratch)
 	run_same_object_conflicts(brave, scratch)
+	run_field_matrix(brave, scratch)
 	run_deletion_authoring_state(brave, scratch)
 	run_path_reorder(brave, scratch)
 	run_protected_native_bytes(brave, scratch)
@@ -570,6 +571,139 @@ func run_same_object_conflicts(brave: String, scratch: String) -> void:
 	check(view >= 0 and transform_close(document.object_transform(int(document.view_for_base(0))), Transform3D(local_rotation.basis, local_shift.origin)), "undo restores the exact local field state")
 	document.redo()
 	check(view >= 0 and transform_close(document.object_transform(int(document.view_for_base(0))), expected), "redo restores the mixed field decisions")
+
+
+func run_field_matrix(brave: String, scratch: String) -> void:
+	# Identical field edits converge instead of conflicting.
+	var same_position := open_case(scratch, "merge-same-position", brave)
+	if same_position.is_empty():
+		failures += 1
+	else:
+		var document: Object = same_position["document"]
+		var base: Transform3D = document.package.objects[0]["transform"]
+		var shared := shift_transform(base, Vector3(2.0, 0.0, 0.0))
+		document.set_object_edit(0, shared)
+		check(patch_external(String(same_position["map"]), {0: shared}, [], {}), "the identical-position fixture is written")
+		var plan := SemanticMerge.preview(document)
+		check(bool(plan.get("ok", false)) and int(plan.get("objectConflictCount", 0)) == 0, "identical position changes converge")
+		check(int(plan.get("objectConverged", 0)) == 1, "identical position changes are counted as converged")
+		var committed := SemanticMerge.commit(document, plan)
+		check(bool(committed.get("ok", false)), "the identical-position merge commits")
+	var same_orientation := open_case(scratch, "merge-same-orientation", brave)
+	if same_orientation.is_empty():
+		failures += 1
+	else:
+		var document: Object = same_orientation["document"]
+		var base: Transform3D = document.package.objects[0]["transform"]
+		var shared := rotate_transform(base, Vector3.UP, 0.4)
+		document.set_object_edit(0, shared)
+		check(patch_external(String(same_orientation["map"]), {0: shared}, [], {}), "the identical-orientation fixture is written")
+		var plan := SemanticMerge.preview(document)
+		check(bool(plan.get("ok", false)) and int(plan.get("objectConflictCount", 0)) == 0, "identical orientation changes converge")
+		check(int(plan.get("objectConverged", 0)) == 1, "identical orientation changes are counted as converged")
+		var committed := SemanticMerge.commit(document, plan)
+		check(bool(committed.get("ok", false)), "the identical-orientation merge commits")
+	# A nonuniform scale is part of the opaque basis unit and survives unchanged.
+	var scale_case := open_case(scratch, "merge-nonuniform-scale", brave)
+	if scale_case.is_empty():
+		failures += 1
+	else:
+		var document: Object = scale_case["document"]
+		var base: Transform3D = document.package.objects[0]["transform"]
+		var local_shift := shift_transform(base, Vector3(1.5, 0.0, 0.0))
+		var scaled_basis := Basis(base.basis.x * 2.0, base.basis.y * 0.5, base.basis.z * 1.5)
+		var external_scaled := Transform3D(scaled_basis, base.origin)
+		document.set_object_edit(0, local_shift)
+		check(patch_external(String(scale_case["map"]), {0: external_scaled}, [], {}), "the nonuniform-scale fixture is written")
+		var plan := SemanticMerge.preview(document)
+		check(bool(plan.get("ok", false)) and int(plan.get("objectConflictCount", 0)) == 0, "an independent nonuniform scale merges")
+		var committed := SemanticMerge.commit(document, plan)
+		check(bool(committed.get("ok", false)), "the nonuniform-scale merge commits")
+		if bool(committed.get("ok", false)):
+			var view: int = int(document.view_for_base(0))
+			check(transform_close(document.object_transform(view), Transform3D(scaled_basis, local_shift.origin)), "the merged object keeps the nonuniform scale and local position")
+	# A sheared basis is never decomposed into components; it is one opaque unit.
+	var shear_case := open_case(scratch, "merge-sheared-basis", brave)
+	if shear_case.is_empty():
+		failures += 1
+	else:
+		var document: Object = shear_case["document"]
+		var base: Transform3D = document.package.objects[0]["transform"]
+		var local_shift := shift_transform(base, Vector3(1.0, 0.0, 0.0))
+		var sheared_basis := Basis(base.basis.x + Vector3(0.0, 0.2, 0.0), base.basis.y, base.basis.z)
+		var external_sheared := Transform3D(sheared_basis, base.origin)
+		document.set_object_edit(0, local_shift)
+		check(patch_external(String(shear_case["map"]), {0: external_sheared}, [], {}), "the sheared-basis fixture is written")
+		var plan := SemanticMerge.preview(document)
+		check(bool(plan.get("ok", false)) and int(plan.get("objectConflictCount", 0)) == 0, "a sheared basis merges as one opaque basis unit")
+		var committed := SemanticMerge.commit(document, plan)
+		check(bool(committed.get("ok", false)), "the sheared-basis merge commits")
+		if bool(committed.get("ok", false)):
+			var view: int = int(document.view_for_base(0))
+			check(transform_close(document.object_transform(view), Transform3D(sheared_basis, local_shift.origin)), "the sheared basis is preserved exactly, not rebuilt")
+	# A difference below native float32 precision is not a local change.
+	var quantized := open_case(scratch, "merge-quantization", brave)
+	if quantized.is_empty():
+		failures += 1
+	else:
+		var document: Object = quantized["document"]
+		var base: Transform3D = document.package.objects[0]["transform"]
+		var below_native := Transform3D(base.basis, base.origin + Vector3(0.000000001, 0.0, 0.0))
+		var external_shift := shift_transform(base, Vector3(2.0, 0.0, 0.0))
+		document.set_object_edit(0, below_native)
+		check(patch_external(String(quantized["map"]), {0: external_shift}, [], {}), "the quantization fixture is written")
+		var plan := SemanticMerge.preview(document)
+		check(bool(plan.get("ok", false)) and int(plan.get("objectConflictCount", 0)) == 0, "a below-float32 local delta is not a conflict")
+		check(int(plan.get("objectExternalOnly", 0)) == 1, "the quantized local value counts as unchanged")
+		var committed := SemanticMerge.commit(document, plan)
+		check(bool(committed.get("ok", false)), "the quantized merge commits")
+		if bool(committed.get("ok", false)):
+			var view: int = int(document.view_for_base(0))
+			check(transform_close(document.object_transform(view), external_shift), "the external value is adopted at native precision")
+	# Conflicting positions with an orientation both sides changed identically.
+	var position_case := open_case(scratch, "merge-position-independent-orientation", brave)
+	if position_case.is_empty():
+		failures += 1
+	else:
+		var document: Object = position_case["document"]
+		var base: Transform3D = document.package.objects[0]["transform"]
+		var shared_rotation := rotate_transform(base, Vector3.UP, 0.3)
+		var local := Transform3D(shared_rotation.basis, base.origin + Vector3(2.0, 0.0, 0.0))
+		var external := Transform3D(shared_rotation.basis, base.origin + Vector3(4.0, 0.0, 0.0))
+		document.set_object_edit(0, local)
+		check(patch_external(String(position_case["map"]), {0: external}, [], {}), "the position-conflict fixture is written")
+		var plan := SemanticMerge.preview(document)
+		check(bool(plan.get("ok", false)), "the position-conflict preview succeeds: " + String(plan.get("error", "")))
+		var conflicts: Array = plan.get("objectConflicts", [])
+		check(conflicts.size() == 1 and String(conflicts[0]).ends_with(":position"), "only the position field conflicts")
+		var pid := int(document.package.objects[0]["flag8"])
+		var committed := SemanticMerge.commit(document, plan, {"o%d:position" % pid: "local"})
+		check(bool(committed.get("ok", false)), "the position decision commits: " + String(committed.get("error", "")))
+		if bool(committed.get("ok", false)):
+			var view: int = int(document.view_for_base(0))
+			check(transform_close(document.object_transform(view), local), "the position decision preserves the converged orientation")
+	# Conflicting orientations with a position both sides changed identically.
+	var orientation_case := open_case(scratch, "merge-orientation-independent-position", brave)
+	if orientation_case.is_empty():
+		failures += 1
+	else:
+		var document: Object = orientation_case["document"]
+		var base: Transform3D = document.package.objects[0]["transform"]
+		var shared_position := base.origin + Vector3(2.0, 0.0, 0.0)
+		var local := Transform3D(rotate_transform(base, Vector3.UP, 0.2).basis, shared_position)
+		var external := Transform3D(rotate_transform(base, Vector3.UP, 0.4).basis, shared_position)
+		document.set_object_edit(0, local)
+		check(patch_external(String(orientation_case["map"]), {0: external}, [], {}), "the orientation-conflict fixture is written")
+		var plan := SemanticMerge.preview(document)
+		check(bool(plan.get("ok", false)), "the orientation-conflict preview succeeds: " + String(plan.get("error", "")))
+		var conflicts: Array = plan.get("objectConflicts", [])
+		check(conflicts.size() == 1 and String(conflicts[0]).ends_with(":orientation"), "only the orientation field conflicts")
+		var pid := int(document.package.objects[0]["flag8"])
+		var committed := SemanticMerge.commit(document, plan, {"o%d:orientation" % pid: "external"})
+		check(bool(committed.get("ok", false)), "the orientation decision commits: " + String(committed.get("error", "")))
+		if bool(committed.get("ok", false)):
+			var view: int = int(document.view_for_base(0))
+			check(transform_close(document.object_transform(view), external), "the orientation decision preserves the converged position")
 
 
 func run_deletion_authoring_state(brave: String, scratch: String) -> void:
