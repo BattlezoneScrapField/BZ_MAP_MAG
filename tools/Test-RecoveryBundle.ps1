@@ -5,87 +5,515 @@ $ErrorActionPreference = 'Stop'
 $tool = Join-Path $PSScriptRoot 'RecoveryBundle.ps1'
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-recovery-bundle-' + [guid]::NewGuid().ToString('N'))
 $null = [IO.Directory]::CreateDirectory($fixture)
+$checks = 0
 
 function Assert-Bundle([bool] $Condition, [string] $Message) {
+    $script:checks += 1
     if (-not $Condition) { throw $Message }
 }
 
-function Write-RecoveryArtifact([string] $Directory, [string] $Name, [string] $Source, [string] $Classification, [datetime] $Time) {
-    $artifact = Join-Path $Directory $Name
+function Get-FileSha256Test([string] $Path) {
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Get-Sha256Hex([byte[]] $Bytes) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($sha.ComputeHash($Bytes))).Replace('-', '').ToLowerInvariant() } finally { $sha.Dispose() }
+}
+
+function Get-TextSha256([string] $Text) {
+    return Get-Sha256Hex ([Text.Encoding]::UTF8.GetBytes($Text))
+}
+
+function Add-JsonEscapedString([Text.StringBuilder] $Builder, [string] $Value) {
+    [void]$Builder.Append('"')
+    foreach ($character in $Value.ToCharArray()) {
+        $code = [int][char]$character
+        if ($character -eq '"') { [void]$Builder.Append('\"') }
+        elseif ($character -eq '\') { [void]$Builder.Append('\\') }
+        elseif ($code -lt 0x20) { [void]$Builder.Append('\u' + $code.ToString('x4')) }
+        else { [void]$Builder.Append($character) }
+    }
+    [void]$Builder.Append('"')
+}
+
+function Get-OrdinalSorted([string[]] $Values) {
+    $copy = @($Values)
+    [Array]::Sort($copy, [System.StringComparer]::Ordinal)
+    return $copy
+}
+
+function Get-TestIdentity([hashtable] $OriginalFiles, [hashtable] $MemberEntries, [string[]] $Excluded) {
+    $builder = New-Object System.Text.StringBuilder
+    [void]$builder.Append('{"excluded":[')
+    $excludedNames = Get-OrdinalSorted $Excluded
+    for ($index = 0; $index -lt $excludedNames.Count; $index++) {
+        if ($index -gt 0) { [void]$builder.Append(',') }
+        Add-JsonEscapedString $builder ([string]$excludedNames[$index])
+    }
+    [void]$builder.Append('],"members":{')
+    $memberNames = Get-OrdinalSorted @($MemberEntries.Keys)
+    for ($index = 0; $index -lt $memberNames.Count; $index++) {
+        if ($index -gt 0) { [void]$builder.Append(',') }
+        $name = [string]$memberNames[$index]
+        Add-JsonEscapedString $builder $name
+        $entry = $MemberEntries[$name]
+        [void]$builder.Append(':{"sha256":')
+        Add-JsonEscapedString $builder ([string]$entry.sha256)
+        [void]$builder.Append(',"size":')
+        [void]$builder.Append(([int64]$entry.size).ToString())
+        [void]$builder.Append('}')
+    }
+    [void]$builder.Append('},"originalFiles":{')
+    $originalNames = Get-OrdinalSorted @($OriginalFiles.Keys)
+    for ($index = 0; $index -lt $originalNames.Count; $index++) {
+        if ($index -gt 0) { [void]$builder.Append(',') }
+        $name = [string]$originalNames[$index]
+        Add-JsonEscapedString $builder $name
+        [void]$builder.Append(':')
+        Add-JsonEscapedString $builder ([string]$OriginalFiles[$name])
+    }
+    [void]$builder.Append('}}')
+    return Get-TextSha256 $builder.ToString()
+}
+
+# Writes an artifact that mirrors the production writer: embedded or sidecar
+# baseline, originalFiles, a correctly recomputed baselineIdentity, and a
+# classification that the bytes actually support.
+function New-RecoveryArtifact {
+    param(
+        [Parameter(Mandatory)] [string] $Directory,
+        [Parameter(Mandatory)] [string] $Name,
+        [string] $Source = 'C:/maps/example/a.bzn',
+        [string] $Kind = 'embedded',
+        [string[]] $External = @(),
+        [datetime] $Time = [DateTime]::UtcNow
+    )
+    $memberContent = [ordered]@{
+        'a.ter' = [Text.Encoding]::UTF8.GetBytes('terrain-member-bytes-for-recovery-tests')
+        'b.bzn' = [Text.Encoding]::UTF8.GetBytes('mission-member-bytes')
+    }
+    $members = @{}
+    $original = @{}
+    $total = [int64]0
+    $memberRecord = [ordered]@{}
+    foreach ($memberName in $memberContent.Keys) {
+        $bytes = $memberContent[$memberName]
+        $digest = Get-Sha256Hex $bytes
+        $members[$memberName] = @{ sha256 = $digest; size = [int64]$bytes.Length }
+        $original[$memberName] = $digest
+        $total += $bytes.Length
+        $entry = [ordered]@{ sha256 = $digest; size = [int64]$bytes.Length }
+        if ($Kind -eq 'embedded') { $entry.base64 = [Convert]::ToBase64String($bytes) }
+        $memberRecord[$memberName] = $entry
+    }
+    foreach ($externalName in $External) {
+        $original[$externalName] = ('7' * 64)
+    }
+    $artifactPath = Join-Path $Directory $Name
+    $blobDir = ''
+    if ($Kind -eq 'sidecar') {
+        $blobDir = $Name + '.blobs'
+        $blobFolder = Join-Path $Directory $blobDir
+        $null = [IO.Directory]::CreateDirectory($blobFolder)
+        foreach ($memberName in $memberContent.Keys) {
+            $bytes = $memberContent[$memberName]
+            [IO.File]::WriteAllBytes((Join-Path $blobFolder (Get-Sha256Hex $bytes)), $bytes)
+        }
+    }
+    $identity = Get-TestIdentity $original $members $External
+    $baseline = [ordered]@{
+        schema = if ($Kind -eq 'sidecar') { 'bzmag.recovery-baseline/2' } else { 'bzmag.recovery-baseline/1' }
+        storage = $Kind
+        complete = $true
+        limitBytes = if ($Kind -eq 'sidecar') { [int64](256 * 1024 * 1024) } else { [int64](8 * 1024 * 1024) }
+        totalBytes = $total
+        members = $memberRecord
+        missing = @()
+        excluded = @($External)
+    }
+    if ($Kind -eq 'sidecar') { $baseline.blobDir = $blobDir }
+    $classification = if ($External.Count -eq 0) { 'COMPLETE_INDEPENDENT' } else { 'COMPLETE_EDIT_STATE_WITH_EXTERNAL_DEPENDENCIES' }
     $record = [ordered]@{
         schema = 2
         recovery = $true
         source = $Source
-        recoveryClassification = $Classification
-        baseline = [ordered]@{ schema = 'bzmag.recovery-baseline/2'; storage = 'embedded'; complete = ($Classification -like 'COMPLETE*'); totalBytes = 1; members = [ordered]@{ 'a.ter' = [ordered]@{ sha256 = ('a' * 64); size = 1; base64 = 'AA==' } }; missing = @(); excluded = @() }
+        originalFiles = $original
+        baselineIdentity = $identity
+        recoveryClassification = $classification
+        baseline = $baseline
     }
-    [IO.File]::WriteAllText($artifact, ($record | ConvertTo-Json -Depth 8), [Text.Encoding]::UTF8)
-    (Get-Item -LiteralPath $artifact).LastWriteTimeUtc = $Time
+    [IO.File]::WriteAllText($artifactPath, ($record | ConvertTo-Json -Depth 10), [Text.Encoding]::UTF8)
+    (Get-Item -LiteralPath $artifactPath).LastWriteTimeUtc = $Time
+    return $artifactPath
+}
+
+function New-PartialArtifact {
+    param([string] $Directory, [string] $Name, [datetime] $Time = [DateTime]::UtcNow, [string] $CompleteValue = 'false')
+    $record = [ordered]@{
+        schema = 2; recovery = $true; source = 'C:/maps/example/a.bzn'; recoveryClassification = 'PARTIAL'
+        baseline = [ordered]@{
+            schema = 'bzmag.recovery-baseline/1'; storage = 'embedded'; complete = $false
+            limitBytes = [int64](8 * 1024 * 1024); totalBytes = [int64]3; members = [ordered]@{}
+            missing = @('a.ter'); excluded = @(); reason = 'The editable baseline is incomplete.'
+        }
+    }
+    if ($CompleteValue -ne 'false') { $record.baseline.complete = $CompleteValue }
+    $path = Join-Path $Directory $Name
+    [IO.File]::WriteAllText($path, ($record | ConvertTo-Json -Depth 8), [Text.Encoding]::UTF8)
+    (Get-Item -LiteralPath $path).LastWriteTimeUtc = $Time
+    return $path
+}
+
+function Convert-ArgumentListToParameters([string[]] $Arguments) {
+    $parameters = @{}
+    for ($index = 0; $index -lt $Arguments.Count; $index++) {
+        $token = $Arguments[$index]
+        if ($token -notlike '-*') { throw "Unexpected positional argument: $token" }
+        $name = $token.Substring(1)
+        if ($index + 1 -lt $Arguments.Count -and $Arguments[$index + 1] -notlike '-*') {
+            $parameters[$name] = $Arguments[$index + 1]
+            $index++
+        } else {
+            $parameters[$name] = $true
+        }
+    }
+    return $parameters
+}
+
+function Invoke-ToolJson {
+    param([string[]] $Arguments)
+    $parameters = Convert-ArgumentListToParameters $Arguments
+    $text = & $tool @parameters
+    return ($text | ConvertFrom-Json)
+}
+
+function Invoke-ToolExpectFailure {
+    param([string[]] $Arguments, [string] $Label)
+    $parameters = Convert-ArgumentListToParameters $Arguments
+    $failed = $false
+    try { $null = & $tool @parameters 2>&1 } catch { $failed = $true }
+    Assert-Bundle $failed ($Label + ' did not refuse')
+}
+
+function New-CopyOfBundle([string] $SourceBundle, [string] $NewName) {
+    $copy = Join-Path $fixture $NewName
+    $null = [IO.Directory]::CreateDirectory($copy)
+    foreach ($entry in @(Get-ChildItem -LiteralPath $SourceBundle -Force)) {
+        Copy-Item -LiteralPath $entry.FullName -Destination $copy -Recurse -Force
+    }
+    return $copy
 }
 
 try {
-    # --- Export a complete sidecar artifact into a self-contained bundle -------
-    $a = [Text.Encoding]::UTF8.GetBytes('bundle-member-a')
-    $b = [Text.Encoding]::UTF8.GetBytes('bundle-member-b')
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try {
-        $shaA = ([BitConverter]::ToString($sha.ComputeHash($a))).Replace('-', '').ToLowerInvariant()
-        $shaB = ([BitConverter]::ToString($sha.ComputeHash($b))).Replace('-', '').ToLowerInvariant()
-    } finally { $sha.Dispose() }
-    $artDir = Join-Path $fixture 'artifacts'
-    $null = [IO.Directory]::CreateDirectory($artDir)
-    $blobDir = Join-Path $artDir 'recovery-complete.bzmag.blobs'
-    $null = [IO.Directory]::CreateDirectory($blobDir)
-    [IO.File]::WriteAllBytes((Join-Path $blobDir $shaA), $a)
-    [IO.File]::WriteAllBytes((Join-Path $blobDir $shaB), $b)
-    $record = [ordered]@{
-        schema = 2; recovery = $true; source = 'C:/maps/a.bzn'; recoveryClassification = 'COMPLETE_INDEPENDENT'
-        baseline = [ordered]@{ schema = 'bzmag.recovery-baseline/2'; storage = 'sidecar'; complete = $true; blobDir = 'recovery-complete.bzmag.blobs'; totalBytes = ($a.Length + $b.Length); members = [ordered]@{ 'a.ter' = [ordered]@{ sha256 = $shaA; size = $a.Length }; 'b.bzn' = [ordered]@{ sha256 = $shaB; size = $b.Length } }; missing = @(); excluded = @() }
-    }
-    $complete = Join-Path $artDir 'recovery-complete.bzmag'
-    [IO.File]::WriteAllText($complete, ($record | ConvertTo-Json -Depth 8), [Text.Encoding]::UTF8)
-
-    $bundleDir = Join-Path $fixture 'bundle'
-    $manifest = & $tool -Action Export -Artifact $complete -Destination $bundleDir -Json | ConvertFrom-Json
-    Assert-Bundle ($manifest.schema -eq 'bzmag.recovery-bundle/1') 'Bundle manifest schema is wrong.'
-    Assert-Bundle (Test-Path -LiteralPath (Join-Path $bundleDir 'recovery-complete.bzmag')) 'Bundle artifact is missing.'
-    Assert-Bundle (Test-Path -LiteralPath (Join-Path $bundleDir 'recovery-complete.bzmag.blobs' | Join-Path -ChildPath $shaA)) 'Bundle blob A is missing.'
-    Assert-Bundle (@($manifest.blobs).Count -eq 2) 'Bundle did not record both blobs.'
-    Assert-Bundle ((Get-FileHash -LiteralPath (Join-Path $bundleDir 'recovery-complete.bzmag') -Algorithm SHA256).Hash.ToLowerInvariant() -eq [string]$manifest.artifactSha256) 'Bundle artifact hash disagrees with the manifest.'
-    $nonEmpty = Join-Path $fixture 'nonempty'
-    $null = [IO.Directory]::CreateDirectory($nonEmpty)
-    [IO.File]::WriteAllText((Join-Path $nonEmpty 'x'), 'x')
-    $refused = $false
-    try { $null = & $tool -Action Export -Artifact $complete -Destination $nonEmpty 2>&1 } catch { $refused = $true }
-    Assert-Bundle $refused 'Export into a non-empty destination did not refuse.'
-
-    # --- Retention protects latest, retained, partial and manual material ----
-    $pruneDir = Join-Path $fixture 'prune'
-    $null = [IO.Directory]::CreateDirectory($pruneDir)
+    # ---------------- P0 retention: incomplete artifacts never consume Keep --
+    $prune = Join-Path $fixture 'prune-defect'
+    $null = [IO.Directory]::CreateDirectory($prune)
     $base = [DateTime]::UtcNow
-    Write-RecoveryArtifact $pruneDir 'recovery-newest.bzmag' 'C:/maps/a.bzn' 'COMPLETE_INDEPENDENT' $base
-    Start-Sleep -Milliseconds 20
-    Write-RecoveryArtifact $pruneDir 'recovery-middle.bzmag' 'C:/maps/a.bzn' 'COMPLETE_INDEPENDENT' $base.AddMinutes(-10)
-    Write-RecoveryArtifact $pruneDir 'recovery-old.bzmag' 'C:/maps/a.bzn' 'COMPLETE_INDEPENDENT' $base.AddMinutes(-20)
-    Write-RecoveryArtifact $pruneDir 'recovery-partial.bzmag' 'C:/maps/a.bzn' 'PARTIAL' $base.AddMinutes(-30)
-    [IO.File]::WriteAllText((Join-Path $pruneDir 'recovery-old.bzmag.retain'), 'retain')
-    [IO.File]::WriteAllText((Join-Path $pruneDir 'manual.bzmag'), '{"schema":1}', [Text.Encoding]::UTF8)
-    $plan = & $tool -Action Prune -Directory $pruneDir -Keep 1 -Json | ConvertFrom-Json
-    Assert-Bundle (@($plan.candidates | Where-Object { $_.name -eq 'recovery-newest.bzmag' }).Count -eq 0) 'The newest recovery was a prune candidate.'
-    Assert-Bundle (@($plan.candidates | Where-Object { $_.name -eq 'recovery-partial.bzmag' }).Count -eq 0) 'A partial recovery was a prune candidate.'
-    Assert-Bundle (@($plan.candidates | Where-Object { $_.name -eq 'recovery-middle.bzmag' }).Count -eq 1) 'The unprotected middle complete recovery was not a candidate.'
-    Assert-Bundle (@($plan.candidates | Where-Object { $_.name -eq 'recovery-old.bzmag' }).Count -eq 0) 'An explicitly retained recovery was a prune candidate.'
-    Assert-Bundle (Test-Path -LiteralPath (Join-Path $pruneDir 'recovery-middle.bzmag')) 'The dry run deleted an artifact.'
-    $applyRefused = $false
-    try { $null = & $tool -Action Prune -Directory $pruneDir -Keep 1 -Apply 2>&1 } catch { $applyRefused = $true }
-    Assert-Bundle $applyRefused 'Prune without -Confirm did not refuse.'
-    $applied = & $tool -Action Prune -Directory $pruneDir -Keep 1 -Apply -Confirm -Json | ConvertFrom-Json
-    Assert-Bundle (@($applied.removed).Count -eq 1 -and $applied.removed[0] -eq 'recovery-middle.bzmag') 'Prune did not remove exactly the unprotected middle recovery.'
-    Assert-Bundle (-not (Test-Path -LiteralPath (Join-Path $pruneDir 'recovery-middle.bzmag'))) 'The middle recovery survived an applied prune.'
-    Assert-Bundle ((Test-Path -LiteralPath (Join-Path $pruneDir 'recovery-newest.bzmag')) -and (Test-Path -LiteralPath (Join-Path $pruneDir 'recovery-old.bzmag')) -and (Test-Path -LiteralPath (Join-Path $pruneDir 'recovery-partial.bzmag'))) 'Prune removed protected material.'
-    Assert-Bundle (Test-Path -LiteralPath (Join-Path $pruneDir 'manual.bzmag')) 'Prune removed a manual project.'
+    $null = New-PartialArtifact $prune 'recovery-newest.bzmag' $base
+    $failedPath = Join-Path $prune 'recovery-middle.bzmag'
+    [IO.File]::WriteAllText($failedPath, '{"schema":2,"recovery":true,"baseline":', [Text.Encoding]::UTF8)
+    (Get-Item -LiteralPath $failedPath).LastWriteTimeUtc = $base.AddMinutes(-10)
+    $soleComplete = New-RecoveryArtifact -Directory $prune -Name 'recovery-oldest-complete.bzmag' -Time $base.AddMinutes(-20)
+    $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune, '-Keep', '1', '-Json')
+    Assert-Bundle (@($plan.candidates).Count -eq 0) 'Keep=1 with newer partial/failed made the sole complete recovery a candidate.'
+    $applied = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune, '-Keep', '1', '-Apply', '-Confirm', '-Json')
+    Assert-Bundle (@($applied.removed).Count -eq 0) 'Apply removed material when only one complete recovery existed.'
+    Assert-Bundle (Test-Path -LiteralPath $soleComplete) 'Apply removed the only complete recovery.'
 
-    "PASS: portable recovery bundle export and protected retention prune ($fixture)"
+    $prune2 = Join-Path $fixture 'prune-defect-2'
+    $null = [IO.Directory]::CreateDirectory($prune2)
+    $null = New-PartialArtifact $prune2 'recovery-newest.bzmag' $base
+    $null = New-PartialArtifact $prune2 'recovery-second.bzmag' $base.AddMinutes(-5)
+    $only = New-RecoveryArtifact -Directory $prune2 -Name 'recovery-only-complete.bzmag' -Time $base.AddMinutes(-10)
+    $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune2, '-Keep', '2', '-Json')
+    Assert-Bundle (@($plan.candidates).Count -eq 0) 'Keep=2 with two newer incomplete artifacts made the sole complete a candidate.'
+    $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune2, '-Keep', '3', '-Json')
+    Assert-Bundle (@($plan.candidates).Count -eq 0) 'Keep=3 with two incomplete artifacts made the sole complete a candidate.'
+
+    $prune3 = Join-Path $fixture 'prune-defect-3'
+    $null = [IO.Directory]::CreateDirectory($prune3)
+    $null = New-PartialArtifact $prune3 'recovery-i1.bzmag' $base
+    $null = New-PartialArtifact $prune3 'recovery-i2.bzmag' $base.AddMinutes(-5)
+    $null = New-PartialArtifact $prune3 'recovery-i3.bzmag' $base.AddMinutes(-10)
+    $only3 = New-RecoveryArtifact -Directory $prune3 -Name 'recovery-only3.bzmag' -Time $base.AddMinutes(-15)
+    $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune3, '-Keep', '3', '-Json')
+    Assert-Bundle (@($plan.candidates).Count -eq 0) 'Three newer incomplete artifacts consumed all three Keep slots.'
+    Assert-Bundle (Test-Path -LiteralPath $only3) 'Dry run altered the sole complete recovery.'
+
+    # A newer artifact that merely claims COMPLETE is not complete.
+    $prune4 = Join-Path $fixture 'prune-claims'
+    $null = [IO.Directory]::CreateDirectory($prune4)
+    $missingBlob = New-RecoveryArtifact -Directory $prune4 -Name 'recovery-claims-missing.bzmag' -Kind 'sidecar' -Time $base
+    Remove-Item -LiteralPath (Get-ChildItem -LiteralPath (Join-Path $prune4 'recovery-claims-missing.bzmag.blobs') -File | Select-Object -First 1).FullName -Force
+    $olderReal = New-RecoveryArtifact -Directory $prune4 -Name 'recovery-real-complete.bzmag' -Time $base.AddMinutes(-10)
+    $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune4, '-Keep', '1', '-Json')
+    Assert-Bundle (@($plan.candidates).Count -eq 0) 'A missing-blob COMPLETE claim displaced the real complete recovery.'
+    $claims = @($plan.artifacts | Where-Object { $_.name -eq 'recovery-claims-missing.bzmag' })[0]
+    Assert-Bundle (-not $claims.eligible) 'An artifact with a missing declared blob stayed eligible.'
+
+    $prune5 = Join-Path $fixture 'prune-corrupt-claim'
+    $null = [IO.Directory]::CreateDirectory($prune5)
+    $corruptArtifact = New-RecoveryArtifact -Directory $prune5 -Name 'recovery-corrupt-claim.bzmag' -Kind 'sidecar' -Time $base
+    $blobFolder = Join-Path $prune5 'recovery-corrupt-claim.bzmag.blobs'
+    $victim = @(Get-ChildItem -LiteralPath $blobFolder -File)[0]
+    $bytes = [IO.File]::ReadAllBytes($victim.FullName)
+    $bytes[0] = $bytes[0] -bxor 0x5a
+    [IO.File]::WriteAllBytes($victim.FullName, $bytes)
+    $olderReal = New-RecoveryArtifact -Directory $prune5 -Name 'recovery-real.bzmag' -Time $base.AddMinutes(-10)
+    $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune5, '-Keep', '1', '-Json')
+    Assert-Bundle (@($plan.candidates).Count -eq 0) 'A corrupt COMPLETE claim displaced the real complete recovery.'
+
+    # Manual projects with recovery-like names and missing source identities.
+    $prune6 = Join-Path $fixture 'prune-manual'
+    $null = [IO.Directory]::CreateDirectory($prune6)
+    $manual = Join-Path $prune6 'recovery-manual-project.bzmag'
+    [IO.File]::WriteAllText($manual, '{"schema":1,"notRecovery":true}', [Text.Encoding]::UTF8)
+    $noSource = New-RecoveryArtifact -Directory $prune6 -Name 'recovery-no-source.bzmag' -Source ''
+    $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune6, '-Keep', '1', '-Json')
+    Assert-Bundle (@($plan.candidates).Count -eq 0) 'A manual or source-less artifact became a prune candidate.'
+    $applied = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune6, '-Keep', '1', '-Apply', '-Confirm', '-Json')
+    Assert-Bundle ((Test-Path -LiteralPath $manual) -and (Test-Path -LiteralPath $noSource)) 'Manual or source-less material was removed.'
+
+    # Multiple document identities get one complete allowance each.
+    $prune7 = Join-Path $fixture 'prune-identities'
+    $null = [IO.Directory]::CreateDirectory($prune7)
+    $aNew = New-RecoveryArtifact -Directory $prune7 -Name 'recovery-a-new.bzmag' -Source 'C:/maps/a/a.bzn' -Time $base
+    $aOld = New-RecoveryArtifact -Directory $prune7 -Name 'recovery-a-old.bzmag' -Source 'C:/maps/a/a.bzn' -Time $base.AddMinutes(-10)
+    $bNew = New-RecoveryArtifact -Directory $prune7 -Name 'recovery-b-new.bzmag' -Source 'C:/maps/b/b.bzn' -Time $base.AddMinutes(-1)
+    $bOld = New-RecoveryArtifact -Directory $prune7 -Name 'recovery-b-old.bzmag' -Source 'C:/maps/b/b.bzn' -Time $base.AddMinutes(-11)
+    $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune7, '-Keep', '1', '-Json')
+    $candidateNames = @($plan.candidates | ForEach-Object { $_.name }) | Sort-Object
+    Assert-Bundle (($candidateNames -join ',') -eq 'recovery-a-old.bzmag,recovery-b-old.bzmag') 'Per-document retention did not keep exactly the newest complete recovery for each source.'
+    $applied = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune7, '-Keep', '1', '-Apply', '-Confirm', '-Json')
+    Assert-Bundle ((Test-Path $aNew) -and (Test-Path $bNew)) 'Apply removed a newest complete recovery.'
+    Assert-Bundle (-not (Test-Path $aOld) -and -not (Test-Path $bOld)) 'Apply did not remove the older complete recoveries.'
+
+    # Retain marker added after planning wins over a stale plan.
+    $prune8 = Join-Path $fixture 'prune-retain'
+    $null = [IO.Directory]::CreateDirectory($prune8)
+    $rNew = New-RecoveryArtifact -Directory $prune8 -Name 'recovery-r-new.bzmag' -Time $base
+    $rMid = New-RecoveryArtifact -Directory $prune8 -Name 'recovery-r-mid.bzmag' -Time $base.AddMinutes(-10)
+    $rOld = New-RecoveryArtifact -Directory $prune8 -Name 'recovery-r-old.bzmag' -Time $base.AddMinutes(-20)
+    $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune8, '-Keep', '1', '-Json')
+    Assert-Bundle (@($plan.candidates).Count -eq 2) 'The stale plan did not contain both older complete recoveries.'
+    [IO.File]::WriteAllText($rMid + '.retain', 'retain')
+    $applied = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune8, '-Keep', '1', '-Apply', '-Confirm', '-Json')
+    Assert-Bundle (Test-Path -LiteralPath $rMid) 'A retain marker added after planning was ignored.'
+    Assert-Bundle (-not (Test-Path -LiteralPath $rOld)) 'The unprotected older recovery survived.'
+    Assert-Bundle (Test-Path -LiteralPath $rNew) 'The newest recovery was removed.'
+
+    # Active writer ownership is probed, not inferred from a stale lock folder.
+    $prune9 = Join-Path $fixture 'prune-active-writer'
+    $null = [IO.Directory]::CreateDirectory($prune9)
+    $wNew = New-RecoveryArtifact -Directory $prune9 -Name 'recovery-w-new.bzmag' -Time $base
+    $wOld = New-RecoveryArtifact -Directory $prune9 -Name 'recovery-w-old.bzmag' -Time $base.AddMinutes(-10)
+    $lockDir = Join-Path $prune9 '.recovery-w-new.bzmag.lock'
+    $null = [IO.Directory]::CreateDirectory($lockDir)
+    $ownerPath = Join-Path $lockDir 'owner'
+    [IO.File]::WriteAllText($ownerPath, '{"schema":1,"pid":1,"token":"active"}')
+    $ownerHandle = [IO.File]::Open($ownerPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try {
+        $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune9, '-Keep', '1', '-Json')
+        $row = @($plan.artifacts | Where-Object { $_.name -eq 'recovery-w-new.bzmag' })[0]
+        Assert-Bundle ($row.protected) 'An artifact with a live owner handle was not protected.'
+        Assert-Bundle (@($plan.candidates).Count -eq 0) 'A live writer artifact let the other complete recovery become a candidate.'
+    } finally {
+        $ownerHandle.Close()
+    }
+    $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune9, '-Keep', '1', '-Json')
+    $row = @($plan.artifacts | Where-Object { $_.name -eq 'recovery-w-new.bzmag' })[0]
+    Assert-Bundle ($row.reason -notlike 'Active recovery writer ownership*') 'A released lock folder was still treated as active ownership.'
+    Assert-Bundle (@($plan.candidates | Where-Object { $_.name -eq 'recovery-w-old.bzmag' }).Count -eq 1) 'The older complete recovery was not a candidate after the lock released.'
+
+    # Artifact replacement between the reviewed plan and apply is refused. The
+    # prune runs in a child process so the witness can mutate the file in the
+    # exact window the barrier opens.
+    $prune10 = Join-Path $fixture 'prune-replaced'
+    $null = [IO.Directory]::CreateDirectory($prune10)
+    $pNew = New-RecoveryArtifact -Directory $prune10 -Name 'recovery-p-new.bzmag' -Time $base
+    $pOld = New-RecoveryArtifact -Directory $prune10 -Name 'recovery-p-old.bzmag' -Time $base.AddMinutes(-10)
+    $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune10, '-Keep', '1', '-Json')
+    Assert-Bundle (@($plan.candidates | Where-Object { $_.name -eq 'recovery-p-old.bzmag' }).Count -eq 1) 'The older recovery was not planned as a candidate.'
+    $readyPath = Join-Path $fixture 'prune10-ready.txt'
+    $goPath = Join-Path $fixture 'prune10-go.txt'
+    $outPath = Join-Path $fixture 'prune10-out.json'
+    $errPath = Join-Path $fixture 'prune10-err.txt'
+    $env:BZMAG_RECOVERY_TEST_PRUNE_PLAN_READY = $readyPath
+    $env:BZMAG_RECOVERY_TEST_PRUNE_PLAN_GO = $goPath
+    try {
+        $process = Start-Process -FilePath 'powershell' -ArgumentList @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tool,
+            '-Action', 'Prune', '-Directory', $prune10, '-Keep', '1', '-Apply', '-Confirm', '-Json'
+        ) -PassThru -WindowStyle Hidden -RedirectStandardOutput $outPath -RedirectStandardError $errPath
+        $deadline = [DateTime]::UtcNow.AddSeconds(30)
+        while (-not (Test-Path -LiteralPath $readyPath) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 25 }
+        Assert-Bundle (Test-Path -LiteralPath $readyPath) 'The prune never reached the plan barrier.'
+        New-RecoveryArtifact -Directory $prune10 -Name 'recovery-p-old.bzmag' -External @('changed.dds') -Time $base.AddMinutes(-9) | Out-Null
+        [IO.File]::WriteAllText($goPath, 'GO', [Text.Encoding]::UTF8)
+        $null = $process.WaitForExit(60000)
+    } finally {
+        Remove-Item Env:BZMAG_RECOVERY_TEST_PRUNE_PLAN_READY -ErrorAction SilentlyContinue
+        Remove-Item Env:BZMAG_RECOVERY_TEST_PRUNE_PLAN_GO -ErrorAction SilentlyContinue
+    }
+    $applied = Get-Content -LiteralPath $outPath -Raw | ConvertFrom-Json
+    Assert-Bundle (Test-Path -LiteralPath $pOld) 'An artifact replaced after planning was deleted under the stale plan.'
+    Assert-Bundle (@($applied.skipped | Where-Object { $_ -like 'recovery-p-old.bzmag*' }).Count -ge 1) ('The replacement was not reported as skipped: ' + (@($applied.skipped) -join ' | '))
+
+    # A failed deletion is reported and never endangers the newest recovery.
+    $prune11 = Join-Path $fixture 'prune-failed-delete'
+    $null = [IO.Directory]::CreateDirectory($prune11)
+    $fNew = New-RecoveryArtifact -Directory $prune11 -Name 'recovery-f-new.bzmag' -Time $base
+    $fMid = New-RecoveryArtifact -Directory $prune11 -Name 'recovery-f-mid.bzmag' -Time $base.AddMinutes(-10)
+    $fOld = New-RecoveryArtifact -Directory $prune11 -Name 'recovery-f-old.bzmag' -Time $base.AddMinutes(-20)
+    $held = [IO.File]::Open($fMid, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $applied = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune11, '-Keep', '1', '-Apply', '-Confirm', '-Json')
+    } finally {
+        $held.Close()
+    }
+    Assert-Bundle (Test-Path -LiteralPath $fMid) 'A locked candidate was deleted or lost despite the failed deletion.'
+    Assert-Bundle (Test-Path -LiteralPath $fNew) 'The newest recovery did not survive a partially failed prune.'
+    Assert-Bundle (-not (Test-Path -LiteralPath $fOld)) 'Pruning stopped before the other removable candidate.'
+    Assert-Bundle (@($applied.errors).Count -ge 1) 'The failed deletion was not reported.'
+    $applied = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune11, '-Keep', '1', '-Apply', '-Confirm', '-Json')
+    Assert-Bundle (-not (Test-Path -LiteralPath $fMid)) 'A retried prune did not converge on the now-deletable artifact.'
+
+    # Apply refuses a reparse-point root (junction substitution).
+    $realRoot = Join-Path $fixture 'junction-real'
+    $null = [IO.Directory]::CreateDirectory($realRoot)
+    New-RecoveryArtifact -Directory $realRoot -Name 'recovery-j-new.bzmag' -Time $base | Out-Null
+    New-RecoveryArtifact -Directory $realRoot -Name 'recovery-j-old.bzmag' -Time $base.AddMinutes(-10) | Out-Null
+    $junction = Join-Path $fixture 'junction-link'
+    $junctionCreated = $true
+    try { New-Item -ItemType Junction -Path $junction -Target $realRoot -ErrorAction Stop | Out-Null } catch { $junctionCreated = $false }
+    if ($junctionCreated) {
+        Invoke-ToolExpectFailure -Arguments @('-Action', 'Prune', '-Directory', $junction, '-Keep', '1', '-Apply', '-Confirm', '-Json') 'Apply through a junction root'
+        Assert-Bundle ((Test-Path (Join-Path $realRoot 'recovery-j-old.bzmag')) -and (Test-Path (Join-Path $realRoot 'recovery-j-new.bzmag'))) 'Junction-root pruning removed files.'
+    }
+
+    # ---------------- A6/A7: verified export and import ---------------------
+    $exportFixture = Join-Path $fixture 'export'
+    $null = [IO.Directory]::CreateDirectory($exportFixture)
+    $embedded = New-RecoveryArtifact -Directory $exportFixture -Name 'recovery-embedded.bzmag' -Time $base
+    $bundleDir = Join-Path $fixture 'bundle-embedded'
+    $manifest = Invoke-ToolJson -Arguments @('-Action', 'Export', '-Artifact', $embedded, '-Destination', $bundleDir, '-Json')
+    Assert-Bundle ($manifest.schema -eq 'bzmag.recovery-bundle/2') 'Export manifest schema is wrong.'
+    Assert-Bundle ($manifest.selfContained -eq $true) 'An independent recovery was not marked self-contained.'
+    Assert-Bundle (@($manifest.dependencies).Count -eq 0) 'An independent recovery recorded dependencies.'
+    Assert-Bundle (Test-Path -LiteralPath (Join-Path $bundleDir 'recovery-embedded.bzmag')) 'Bundle artifact is missing.'
+    Assert-Bundle ((Get-FileSha256Test (Join-Path $bundleDir 'recovery-embedded.bzmag')) -eq [string]$manifest.artifactSha256) 'Bundle artifact hash disagrees with the manifest.'
+
+    $sidecar = New-RecoveryArtifact -Directory $exportFixture -Name 'recovery-sidecar.bzmag' -Kind 'sidecar' -Time $base
+    $sidecarBundle = Join-Path $fixture 'bundle-sidecar'
+    $manifest = Invoke-ToolJson -Arguments @('-Action', 'Export', '-Artifact', $sidecar, '-Destination', $sidecarBundle, '-Json')
+    Assert-Bundle ($manifest.storage -eq 'sidecar') 'Sidecar bundle recorded the wrong storage kind.'
+    Assert-Bundle (@($manifest.blobs).Count -eq 2) ('Sidecar bundle did not record both blobs: ' + ($manifest | ConvertTo-Json -Depth 6 -Compress))
+    foreach ($blob in @($manifest.blobs)) {
+        $blobPath = Join-Path (Join-Path $sidecarBundle $manifest.blobDir) ([string]$blob.sha256)
+        Assert-Bundle (Test-Path -LiteralPath $blobPath) ('Bundle blob is missing: ' + $blob.sha256)
+        Assert-Bundle ((Get-Item -LiteralPath $blobPath).Length -eq [int64]$blob.size) ('Bundle blob has the wrong size: ' + $blob.sha256)
+        Assert-Bundle ((Get-FileSha256Test $blobPath) -eq [string]$blob.sha256) ('Bundle blob does not hash to its name: ' + $blob.sha256)
+    }
+
+    $external = New-RecoveryArtifact -Directory $exportFixture -Name 'recovery-external.bzmag' -External @('image.dds') -Time $base
+    $externalBundle = Join-Path $fixture 'bundle-external'
+    $manifest = Invoke-ToolJson -Arguments @('-Action', 'Export', '-Artifact', $external, '-Destination', $externalBundle, '-Json')
+    Assert-Bundle ($manifest.selfContained -eq $false) 'An edit-state recovery with external dependencies claimed self-containment.'
+    Assert-Bundle (@($manifest.dependencies) -contains 'image.dds') 'The export did not record its external dependency.'
+
+    Invoke-ToolExpectFailure -Arguments @('-Action', 'Export', '-Artifact', (New-PartialArtifact (Join-Path $fixture 'export') 'recovery-partial.bzmag'), '-Destination', (Join-Path $fixture 'bundle-partial'), '-Json') 'Export of a partial recovery'
+    $nonEmpty = Join-Path $fixture 'nonempty-dest'
+    $null = [IO.Directory]::CreateDirectory($nonEmpty)
+    [IO.File]::WriteAllText((Join-Path $nonEmpty 'occupied.txt'), 'x')
+    Invoke-ToolExpectFailure -Arguments @('-Action', 'Export', '-Artifact', $embedded, '-Destination', $nonEmpty, '-Json') 'Export into a non-empty destination'
+
+    # A failed copy leaves no manifest and no half-bundle.
+    $failedBundle = Join-Path $fixture 'bundle-failed-copy'
+    $blobFolderName = 'recovery-sidecar.bzmag.blobs'
+    $firstBlob = @(Get-ChildItem -LiteralPath (Join-Path $exportFixture $blobFolderName) -File)[0]
+    $blobHandle = [IO.File]::Open($firstBlob.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+    try {
+        Invoke-ToolExpectFailure -Arguments @('-Action', 'Export', '-Artifact', $sidecar, '-Destination', $failedBundle, '-Json') 'Export while a source blob is unreadable'
+    } finally {
+        $blobHandle.Close()
+    }
+    Assert-Bundle (-not (Test-Path -LiteralPath (Join-Path $failedBundle 'bundle.json'))) 'A failed export published a bundle manifest.'
+    Assert-Bundle (-not (Test-Path -LiteralPath (Join-Path $failedBundle 'recovery-sidecar.bzmag'))) 'A failed export left a complete-looking artifact behind.'
+
+    # Import round-trips, and independent recovery never consults the source.
+    $importDir = Join-Path $fixture 'import-embedded'
+    $import = Invoke-ToolJson -Arguments @('-Action', 'Import', '-Bundle', $bundleDir, '-Destination', $importDir, '-Json')
+    Assert-Bundle ($import.schema -eq 'bzmag.recovery-import/1') 'Import result schema is wrong.'
+    Assert-Bundle (Test-Path -LiteralPath (Join-Path $importDir 'recovery-embedded.bzmag')) 'Imported artifact is missing.'
+    $importValidation = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $importDir, '-Keep', '1', '-Json')
+    $importRow = @($importValidation.artifacts | Where-Object { $_.name -eq 'recovery-embedded.bzmag' })[0]
+    Assert-Bundle ($importRow.eligible) 'The imported artifact did not re-verify as a complete recovery.'
+
+    $importSidecarDir = Join-Path $fixture 'import-sidecar'
+    $import = Invoke-ToolJson -Arguments @('-Action', 'Import', '-Bundle', $sidecarBundle, '-Destination', $importSidecarDir, '-Json')
+    Assert-Bundle (Test-Path -LiteralPath (Join-Path $importSidecarDir 'recovery-sidecar.bzmag.blobs')) 'Imported sidecar folder is missing.'
+    $importValidation = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $importSidecarDir, '-Keep', '1', '-Json')
+    $importRow = @($importValidation.artifacts | Where-Object { $_.name -eq 'recovery-sidecar.bzmag' })[0]
+    Assert-Bundle ($importRow.eligible) 'The imported sidecar artifact did not re-verify.'
+
+    # An export interrupted before the manifest was published is refused.
+    $interruptedBundle = New-CopyOfBundle $bundleDir 'bundle-interrupted'
+    Remove-Item -LiteralPath (Join-Path $interruptedBundle 'bundle.json') -Force
+    Invoke-ToolExpectFailure -Arguments @('-Action', 'Import', '-Bundle', $interruptedBundle, '-Destination', (Join-Path $fixture 'import-interrupted'), '-Json') 'Import of a bundle without a published manifest'
+
+    # Dependency report survives import.
+    $importExternalDir = Join-Path $fixture 'import-external'
+    $import = Invoke-ToolJson -Arguments @('-Action', 'Import', '-Bundle', $externalBundle, '-Destination', $importExternalDir, '-Json')
+    Assert-Bundle ($import.selfContained -eq $false) 'Imported edit-state recovery claimed self-containment.'
+    Assert-Bundle (@($import.dependencies) -contains 'image.dds') 'Imported dependency report lost the external dependency.'
+
+    # Tampered manifest.
+    $tampered = New-CopyOfBundle $bundleDir 'bundle-tampered'
+    $manifestPath = Join-Path $tampered 'bundle.json'
+    $data = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    $data.artifactSha256 = ('0' * 64)
+    [IO.File]::WriteAllText($manifestPath, ($data | ConvertTo-Json -Depth 8), [Text.Encoding]::UTF8)
+    Invoke-ToolExpectFailure -Arguments @('-Action', 'Import', '-Bundle', $tampered, '-Destination', (Join-Path $fixture 'import-tampered'), '-Json') 'Import of a tampered manifest'
+
+    # Corrupted and missing blobs.
+    $corruptBundle = New-CopyOfBundle $sidecarBundle 'bundle-corrupt'
+    $corruptBlob = @(Get-ChildItem -LiteralPath (Join-Path $corruptBundle 'recovery-sidecar.bzmag.blobs') -File)[0]
+    $corruptBytes = [IO.File]::ReadAllBytes($corruptBlob.FullName)
+    $corruptBytes[1] = $corruptBytes[1] -bxor 0x33
+    [IO.File]::WriteAllBytes($corruptBlob.FullName, $corruptBytes)
+    Invoke-ToolExpectFailure -Arguments @('-Action', 'Import', '-Bundle', $corruptBundle, '-Destination', (Join-Path $fixture 'import-corrupt'), '-Json') 'Import of a corrupted blob'
+
+    $missingBundle = New-CopyOfBundle $sidecarBundle 'bundle-missing'
+    $missingBlob = @(Get-ChildItem -LiteralPath (Join-Path $missingBundle 'recovery-sidecar.bzmag.blobs') -File)[0]
+    Remove-Item -LiteralPath $missingBlob.FullName -Force
+    Invoke-ToolExpectFailure -Arguments @('-Action', 'Import', '-Bundle', $missingBundle, '-Destination', (Join-Path $fixture 'import-missing'), '-Json') 'Import of a missing blob'
+
+    # Unexpected members.
+    $unexpectedBundle = New-CopyOfBundle $sidecarBundle 'bundle-unexpected'
+    [IO.File]::WriteAllText((Join-Path $unexpectedBundle 'stray.bin'), 'stray')
+    Invoke-ToolExpectFailure -Arguments @('-Action', 'Import', '-Bundle', $unexpectedBundle, '-Destination', (Join-Path $fixture 'import-unexpected'), '-Json') 'Import with an unexpected member'
+
+    # Destination collisions are never overwritten.
+    $collisionDir = Join-Path $fixture 'import-collision'
+    $null = [IO.Directory]::CreateDirectory($collisionDir)
+    [IO.File]::WriteAllText((Join-Path $collisionDir 'keep.txt'), 'keep')
+    Invoke-ToolExpectFailure -Arguments @('-Action', 'Import', '-Bundle', $bundleDir, '-Destination', $collisionDir, '-Json') 'Import into a non-empty destination'
+    Assert-Bundle ((Get-Content -LiteralPath (Join-Path $collisionDir 'keep.txt') -Raw) -eq 'keep') 'A refused import altered the destination.'
+
+    # A failed import copy leaves no partial recovery.
+    $failedImportDir = Join-Path $fixture 'import-failed-copy'
+    $importBlob = @(Get-ChildItem -LiteralPath (Join-Path $sidecarBundle 'recovery-sidecar.bzmag.blobs') -File)[0]
+    $importHandle = [IO.File]::Open($importBlob.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+    try {
+        Invoke-ToolExpectFailure -Arguments @('-Action', 'Import', '-Bundle', $sidecarBundle, '-Destination', $failedImportDir, '-Json') 'Import while a bundle blob is unreadable'
+    } finally {
+        $importHandle.Close()
+    }
+    Assert-Bundle (-not (Test-Path -LiteralPath (Join-Path $failedImportDir 'recovery-sidecar.bzmag'))) 'A failed import left an artifact in the destination.'
+    Assert-Bundle (-not (Test-Path -LiteralPath (Join-Path $failedImportDir 'recovery-sidecar.bzmag.blobs'))) 'A failed import left blobs in the destination.'
+
+    Write-Output ('PASS: {0} recovery bundle, retention and import checks ({1})' -f $checks, $fixture)
 } finally {
     if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction SilentlyContinue }
 }
