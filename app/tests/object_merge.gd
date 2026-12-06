@@ -944,3 +944,25 @@ func run_baseline_identity(brave: String, scratch: String) -> void:
 		var plan := SemanticMerge.preview(document)
 		check(not bool(plan.get("ok", false)), "a captured baseline that does not match its package identity refuses")
 		check(String(plan.get("error", "")).contains("does not match the package identity"), "the refusal names the captured baseline mismatch: " + String(plan.get("error", "")))
+	var candidate_case := open_case(scratch, "merge-candidate-validation", brave)
+	if candidate_case.is_empty():
+		failures += 1
+	else:
+		var document: Object = candidate_case["document"]
+		var package: Object = document.package
+		var bzn_name := String(package.bzn_name)
+		var revision_before: int = int(document.edit_revision)
+		var count_before: int = int((package.objects as Array).size())
+		var captured: Dictionary = package.original_members.duplicate()
+		var intact := SemanticMerge._candidate_native_problem(captured, bzn_name, int(package.bzn_version), package.path_codec.paths, package.objects)
+		check(intact.is_empty(), "the intact candidate codec re-reads before mutation: " + intact)
+		var broken: Dictionary = captured.duplicate()
+		var broken_bzn: PackedByteArray = (broken[bzn_name] as PackedByteArray).duplicate()
+		broken_bzn[0] = broken_bzn[0] ^ 0x5a
+		broken[bzn_name] = broken_bzn
+		var problem := SemanticMerge._candidate_native_problem(broken, bzn_name, int(package.bzn_version), package.path_codec.paths, package.objects)
+		check(not problem.is_empty(), "a corrupted candidate BZN is rejected by the pre-mutation validator")
+		check(String(problem).contains("path table does not parse") or String(problem).contains("does not parse"), "the validator names the parse failure: " + problem)
+		var wrong_paths := SemanticMerge._candidate_native_problem(captured, bzn_name, int(package.bzn_version), [], package.objects)
+		check(not wrong_paths.is_empty(), "a candidate whose planned path table disagrees with its bytes is rejected")
+		check(int(document.edit_revision) == revision_before and int((package.objects as Array).size()) == count_before, "candidate validation never mutates the document")
