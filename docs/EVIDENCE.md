@@ -4330,3 +4330,73 @@ Subject: app code `3723a71`, clean-head canonical FAST at `518d622`.
   measured. Host-load measurements pushed `semantic-merge` to up to 499 s and
   `merge-ui` to 203 s, so their FAST caps are 600 s and 420 s; that is capacity,
   not optimization.
+
+### T-101 — Night Shift 10 native merge correctness and measured release (2026-12-06)
+
+Subject: clean app/tree `6698897`; full handoff preserved at
+`docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-74.md` (35,343 bytes, SHA-256
+`bc13e6a7de4bf33f242472b995769d6e0a2d1235a0729eeae706356028797ebd`).
+
+- **Field-level object merge.** Object position and orientation are independent
+  three-way units with canonical `o<pid>:position` / `o<pid>:orientation`
+  decisions. A decision on one field keeps the independently merged other
+  field; the basis is one opaque unit so nonuniform scale and a sheared native
+  basis are preserved, never rebuilt. Comparisons are rounded to native float32,
+  so a below-precision local delta cannot fabricate a conflict. The oracle
+  covers both same-object directions, both one-field-conflict directions,
+  identical position/orientation convergence, nonuniform scale, a sheared
+  basis, quantization, undo/redo, save/reopen and native export/reimport.
+- **Deletion and reference integrity.** A local transform, label or ODF edit
+  against an external deletion is an explicit `o<pid>:delete` conflict; choosing
+  local refuses with a named re-insertion error and leaves the document
+  unchanged. An external deletion of a local insertion template, or of an
+  object still pointed to by another native `kind=8` record, refuses instead of
+  rebinding or dangling the reference.
+- **Path re-expression.** The merge rebuilds `path_edits` from immutable local
+  state by stable path id after adopting the external table. Swapped and
+  three-cycle path-record permutations keep every edit; an external-only point
+  change, undo/redo, a local path addition and native export/reimport are
+  witnessed. No index is erased from the dictionary that is being written.
+- **Protected native bytes.** The record comparison masks only the 48 authored
+  transform bytes; the other 16 placement-matrix bytes are protected. A
+  remainder comparison refuses any external BZN change outside the object
+  records and path table (mission/environment/unknown framing), even alongside
+  a legal transform change. The live fallback is accepted only when its digest
+  equals the parsed baseline identity; otherwise the merge refuses.
+- **Transaction safety.** The planned candidate BZN is re-read with fresh path
+  and object codecs and must match the planned path ids and object pointer ids
+  before history or document mutation. A corrupted candidate, a planned table
+  that disagrees with its bytes, a missing captured baseline and a duplicate or
+  missing pointer identity are all refused without mutation.
+- **Focused oracles.** `object_merge.gd` **207 PASS / FAILURES: 0**, log SHA-256
+  `0FC873840123226D8625C92C6BFC8D7305D37994248A1D6323E5C467C1728EFD`;
+  `semantic_merge.gd` **412 PASS / FAILURES: 0**, log SHA-256
+  `7C21F833FC5599C6745A720FDF233E23FA6D4AFD0AE2ADF656E23F9B1532F64C`;
+  `merge_ui.gd` **240 PASS / FAILURES: 0**, log SHA-256
+  `E3A90931ECE7C536E6AC2BD9AB658956F628F0569E421E3A5441DA149A8D3C85`.
+- **Measured performance.** The unchanged-lane coverage fast path cuts the
+  `semantic-merge` stage from 188.1 s (first clean measurement this wave) to
+  135.5 s, and `merge-ui` from 203.4 s (Night Shift 9) to 117.2 s; the
+  intermediate 200.9 s run shows the host variance. No FAST cap was raised.
+  `object-merge` is 64.3 s with the expanded 207-assertion set.
+- **Canonical synthetic RELEASE.** Clean `6698897` with GPU:
+  `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=31 FAIL=0 TIMEOUT=0 BLOCKED=0
+  SKIPPED=2` (only the two reason-coded GAME skips); `strictReleaseReady=true`,
+  zero structural defects, artifact `verified=true`; wall time 22 m 21 s,
+  summed stage time 1340.3 s (FAST 849.5, INTEGRATION 219.7, PERFORMANCE 68.0,
+  GUI 203.1). Master log SHA-256
+  `98E60E512FB4F3B0D15E7D1C79EF2344DA100E3EA589B236DE2E997A643E3AF4`
+  (`V:/_TEMP_/bzmag-accept-903224fbca854c298f1b9206f9efcf4a`).
+- **Current certified artifact.**
+  `6698897-c11899c07020-clean-85d61df0fbcf` (sourceDigest
+  `c11899c0702016a436b5b7c90fa21552eab03997ab56abcda170424770c9c3ae`,
+  artifactDigest `85d61df0fbcf33d6e8f619e3fefc1c9b84f41b3a1b588b9c7646c57a93debeeb`,
+  PCK `8e84e7e40dfbd4684d778e4ec623b2619ea052dc85e6e0b50dba5e7b31e902c7`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`).
+- **Honest limits.** No BZCC process was launched; `nativeVerification` stays
+  `NOT_REQUESTED`. The heatmap/selection evidence is headless state, not a
+  rendered frame. Peak RSS was not measured. Native authoring expansion, the
+  Integrated Merge Workspace, recovery storage/ownership hardening, material
+  cross-channel dependency semantics and the validator-cache adversarial suite
+  remain open as T-109, T-108, T-110, T-111 and T-112. The SRC-045 intake
+  truncation is preserved and routed to T-113.

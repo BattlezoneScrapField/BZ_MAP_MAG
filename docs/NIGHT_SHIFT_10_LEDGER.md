@@ -1,0 +1,181 @@
+# Night Shift 10 execution ledger — T-101 / SRC-045
+
+**Source receipt.** SRC-045 is the SAIPEN intake of the Night Shift 10 mission.
+The intake stored only the one-line task projection (374 bytes); the complete
+handoff is preserved verbatim as
+`docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-74.md` — 35,343 bytes, SHA-256
+`bc13e6a7de4bf33f242472b995769d6e0a2d1235a0729eeae706356028797ebd`.
+That file, not the short projection, is the obligation matrix below. The
+recurrence of this intake truncation (SRC-044 was a 245-byte summary of an
+863-line handoff) is routed to T-113 instead of being silently repeated.
+
+**Subject.** Clean `git HEAD 6698897`, synthetic-only verification. The
+certified artifact is
+`6698897-c11899c07020-clean-85d61df0fbcf` (sourceDigest
+`c11899c0702016a436b5b7c90fa21552eab03997ab56abcda170424770c9c3ae`,
+artifactDigest `85d61df0fbcf33d6e8f619e3fefc1c9b84f41b3a1b588b9c7646c57a93debeeb`,
+PCK `8e84e7e40dfbd4684d778e4ec623b2619ea052dc85e6e0b50dba5e7b31e902c7`,
+EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`).
+It is a new certificate; the earlier `ce9aafa-…` certificate is not
+transferable.
+
+Status vocabulary: **VERIFIED** (implemented and demonstrated by the named
+oracle), **PARTIAL**, **DEFERRED (refused)**, **NOT RUN**, **OPEN** (moved to a
+durable ticket).
+
+## Wave A1 — field-level object transform merge (T-102)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| A1.1 | Position and orientation are independent merge units; a whole-object conflict must not discard the other field | VERIFIED | `semantic_merge.gd` merges `_merge_origin` and `_merge_basis` separately; `object_merge.gd` proves local position + external orientation and the mirrored direction. |
+| A1.2 | Canonical conflict identities for independently supported fields | VERIFIED | `o<pid>:position` and `o<pid>:orientation` are canonical, validated, listed and decided independently; a same-object two-field conflict produces exactly two keys. |
+| A1.3 | A position decision preserves independently merged orientation and vice versa | VERIFIED | Mixed decisions `{position: local, orientation: external}` and the single-field conflict cases prove the untouched field survives. |
+| A1.4 | Preserve scale and native matrix constraints; never merge arbitrary basis components | VERIFIED | The basis is one opaque unit; nonuniform scale and a sheared basis merge as whole values, not rebuilt columns. |
+| A1.5 | Native float32 quantization must not fabricate a conflict | VERIFIED | Comparison rounds both sides to native float32; a below-precision local delta counts as unchanged and the external value is adopted. |
+| A1.6 | Undo/Redo, project save/reopen, native export/reimport | VERIFIED | Each field-level case and the mixed-decision case run undo/redo; the independent-field cases save/reopen and export/reimport with the combined transform. |
+| A1.7 | Product dialog detail and decisions | VERIFIED | `merge_ui.gd` lists the position conflict, renders its detail and applies both decisions. |
+| A1.8 | Rendered viewport witness | NOT RUN | Headless state only; no GPU frame capture. |
+| A1.9 | Autosave/recovery of the adopted native table | NOT RUN | Project save/reopen is proven; Autosave and Recovery of a merged table remain open in T-110. |
+
+## Wave A2 — object deletion and path correctness (T-103, T-104)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| A3.1 | Deletion conflicts cover all local authoring state | VERIFIED | Local transform, label and ODF edits each turn an external deletion into `o<pid>:delete`; the transform-only check is gone. |
+| A3.2 | Unsupported keep-local refuses without mutation | VERIFIED | Choosing local against an external deletion returns a named re-insertion refusal; the oracle proves the object, removal map and edits are unchanged. |
+| A3.3 | Local insertion template dependency | VERIFIED | External deletion of a record used as a local insertion template refuses instead of rebinding the insertion. |
+| A3.4 | Native reference dependency | VERIFIED | A second native `kind=8` record pointing at the deleted object refuses the merge; a fixture builds that reference in an unused pointer slot. |
+| A3.5 | Local deletion versus external modification | VERIFIED | Remains a whole-object deletion conflict; the external decision keeps the external record, the local decision deletes. |
+| A3.6 | Local team state / persistent selection | NOT APPLICABLE | The document model has no team field edit and selection is transient, not authoring state; no invented merge unit. |
+| A5.1 | Path edits rebuild from immutable local state and stable ids | VERIFIED | `commit` constructs a fresh `path_edits` keyed by adopted external index after adoption; no baseline/adopted index is erased from the dictionary being written. |
+| A5.2 | Swapped and cyclic path-table reorders | VERIFIED | Two-swap and three-cycle permutations keep every local edit with its own path id, including an external-only point change on a third path. |
+| A5.3 | Undo/Redo and native export/reimport | VERIFIED | Undo restores baseline order and slots; redo re-expresses them; native export keeps the adopted order, ids, points and the local added path. |
+| A5.4 | Local path addition | VERIFIED | A local added path survives an unrelated external object change and exports/reimports with its id and points. |
+| A5.5 | External path membership change | DEFERRED (refused) | External insertion/removal of path ids refuses; no reference-identity evidence exists for it. |
+| A6.1 | Whole-path semantic unit | VERIFIED | Points still have no per-point identity; a reordered path table is never merged by mutable index. |
+
+## Wave A3 — complete BZN boundaries and transaction safety (T-105, T-106)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| A7.1 | Protect non-authored placement-matrix words | VERIFIED | The record comparison masks only the 48 authored float32 bytes (three 12-byte basis rows + 12-byte origin), leaving the other 16 bytes compared; a change there refuses. |
+| A7.2 | Protect bytes outside object records and the path table | VERIFIED | A remainder comparison masks only object spans, the path table and the supported object count word; a mission-section change, alone or together with a legal transform change, refuses. |
+| A7.3 | Immutable baseline identity | VERIFIED | A captured baseline is checked against `files[bzn_name]`; the live fallback is accepted only when its digest is the parsed subject, otherwise the merge refuses instead of comparing the external file with itself. |
+| A7.4 | External record parse identity | VERIFIED | The external member is re-hashed against the identity recorded when the package was opened; a change while previewing refuses. |
+| A8.1 | Candidate codec before history/mutation | VERIFIED | The planned BZN is re-read with a fresh path codec and object reader and must match the planned path ids and object pointer ids before `push_history`; the validator itself mutates nothing. |
+| A8.2 | Missing/duplicate/ambiguous identity | VERIFIED | A missing pointer id (zeroed record), a duplicated id and the existing reorder case are distinct witnesses; uniqueness is a real set check, not an array-size comparison. |
+| A9.1 | External object insertion / external deletion versus local modification | DEFERRED (refused) | Insertion refuses because it changes native pointer identity; external deletion against a locally modified object is now an explicit deletion conflict where representable, and an unsupported keep-local refuses. |
+
+## Wave B — measured performance (T-107, partially delivered)
+
+| Item | Before | After | Note |
+|---|---|---|---|
+| `semantic-merge` oracle | 188.1 s (first clean run this wave) | 135.5 s (release stage) | 26–28% wall-time reduction from the unchanged-lane coverage fast path; the 200.9 s intermediate run shows host variance. |
+| `merge-ui` oracle | 203.4 s (Night Shift 9) | 117.2 s (release stage) | Same host class; the merge preview it drives benefits from the coverage fast path. |
+| `object-merge` oracle | 55 assertions | 207 assertions, 64.3 s | New mandatory witnesses included. |
+| RELEASE wall time | — | 22 m 21 s | Summed stage time 1340.3 s; FAST 849.5 s, INTEGRATION 219.7 s, PERFORMANCE 68.0 s, GUI 203.1 s, GAME 0 s. |
+
+Real changes: unedited coverage lanes whose external storage is semantically
+identical skip full per-sample expansion (`_layer_range_equal`), and the merge
+harness no longer copies image/code companions that never participate in merge
+semantics. No timeout was increased; the FAST caps remain 600/420/300 s.
+
+Still open in T-107: peak-RSS measurement on 512/1024/2048 maps, Draft Safety /
+Workspace Dock / Playtest Assets profiling, and the remaining fixture-copy
+work. No peak-memory claim is made.
+
+## Wave C — native authoring and workspace
+
+| ID | Requirement | Status | Ticket |
+|---|---|---|---|
+| C1.1 | Additional evidence-backed native class beyond `mograss02` | OPEN | T-109 |
+| C1.2 | Environment authoring (SKY/fog/lighting/weather/water) with native gates | OPEN | T-109 |
+| C1.3 | Integrated Merge Workspace inside Layers/Attributes/viewport | OPEN | T-108 |
+| C1.4 | Rendered-pixel/theme/DPI heatmap witnesses | OPEN | T-108 |
+
+The production merge dialog remains a separate non-modal surface. Its model,
+decisions, regions, selection, heatmap channel and object/path focus are
+reused; only the dock integration is unfinished, so no duplicate merge engine
+was introduced.
+
+## Wave D — recovery, storage, validation
+
+| ID | Requirement | Status | Ticket |
+|---|---|---|---|
+| D1.1 | Deterministic release/takeover interleaving and OS-backed release | OPEN | T-110 |
+| D2.1 | Verify owner publication success before acquisition returns | OPEN | T-110 |
+| D3.1 | Adversarial physical containment fixtures (8.3 alias, ancestor junction, substitution, foreign entries) | OPEN | T-110 |
+| D4.1 | Bounded content-addressed recovery storage, portable bundles, conservative GC | OPEN | T-110 |
+| D5.1 | Unified classifier/loader/writer/reload guard and independent Graph Studio recovery | OPEN | T-110 |
+| D6.1 | Coherent multi-member package observation | OPEN | T-110 |
+| E1.1 | Cross-channel texture/coverage dependency semantics and composed preview | OPEN | T-111 |
+| F1.1 | Persistent validator cache adversarial integrity | OPEN | T-112 |
+
+These are not regression claims: the T-97 three-process lock witness, T-99
+serializer and the existing recovery suites stay green in this release.
+
+## Integrated verification
+
+- **Canonical synthetic RELEASE.** Clean `6698897`,
+  `-Level RELEASE -WithGpu -StageTimeoutMs 480000`:
+  `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=31 FAIL=0 TIMEOUT=0 BLOCKED=0
+  SKIPPED=2`; the only skips are the two reason-coded GAME stages;
+  `strictReleaseReady=true`, `profileComplete=true`, zero structural defects;
+  artifact `verified=true`. Master log SHA-256
+  `98E60E512FB4F3B0D15E7D1C79EF2344DA100E3EA589B236DE2E997A643E3AF4`,
+  run `V:/_TEMP_/bzmag-accept-903224fbca854c298f1b9206f9efcf4a`.
+- **Inventory reconciliation.** The current release inventory is 17 FAST +
+  9 INTEGRATION + 1 PERFORMANCE + 4 GUI = 31 synthetic stages, plus 2 GAME
+  opt-in stages. The handoff's "INTEGRATION 10 / GUI 3" is the non-GPU
+  classification: `terrain-workflow` moves to GUI when GPU/RELEASE runs. The
+  total 31 is unchanged, and no stage was added or removed this wave.
+- **Focused oracles.** `object_merge.gd` **207 PASS / FAILURES: 0**, log
+  SHA-256 `0FC873840123226D8625C92C6BFC8D7305D37994248A1D6323E5C467C1728EFD`;
+  `semantic_merge.gd` **412 PASS / FAILURES: 0**, log SHA-256
+  `7C21F833FC5599C6745A720FDF233E23FA6D4AFD0AE2ADF656E23F9B1532F64C`;
+  `merge_ui.gd` **240 PASS / FAILURES: 0**, log SHA-256
+  `E3A90931ECE7C536E6AC2BD9AB658956F628F0569E421E3A5441DA149A8D3C85`.
+- **Reconciled Night Shift 9 ledger.** Its early summary reports 16 FAST PASS
+  on `31a83b5`; the later evidence and E-1539 report 17 PASS on `518d622`
+  after the object-merge stage was registered. Both observations stand as
+  history; the current release supersedes both with 31/31 synthetic PASS on
+  `6698897`. The stale sentence is not deleted and is not treated as current.
+
+## Honest limits
+
+- No Battlezone Combat Commander process was launched. Real runtime
+  appearance, gameplay and native playtest remain explicit operator opt-in;
+  `nativeVerification` is `NOT_REQUESTED` and the two GAME stages are
+  reason-coded skips.
+- No rendered-pixel/GPU witness exists for the merge heatmap or selection
+  outline; the evidence is production dialog and Top View state in the
+  headless editor.
+- Peak process memory was not measured. The memory objective is open.
+- No genuine parallel engineering jobs ran; this wave was sequential. No
+  parallel-execution evidence is claimed.
+- Object insertion, external deletion versus local modification, external path
+  membership changes and non-transform object fields remain explicit refusals,
+  not silent adoptions.
+- A local path name/type edit is exported through the existing path writer but
+  is not a separate merge unit; the whole point sequence remains the semantic
+  unit.
+- Automatic Autosave/Recovery of the newly adopted native object/path table is
+  not separately witnessed beyond project save/reopen.
+- The SRC-045 intake truncation is preserved as a finding, not repaired by
+  rewriting history; T-113 owns the future intake fix.
+
+## Ticket map
+
+- T-102 — field-level object transform merge (closed this wave).
+- T-103 — deletion-conflict semantics across local authoring state (closed).
+- T-104 — immutable path re-expression and reorder safety (closed).
+- T-105 — protected matrix/non-object bytes and baseline identity (closed).
+- T-106 — pre-mutation candidate validation and identity assertions (closed).
+- T-107 — measured performance and memory (partially delivered; open).
+- T-108 — Integrated Merge Workspace and rendered witnesses (open).
+- T-109 — additional native authoring and environment authoring (open).
+- T-110 — recovery ownership, containment, storage and graph recovery (open).
+- T-111 — cross-channel material dependency semantics (open).
+- T-112 — persistent validator cache adversarial integrity (open).
+- T-113 — intake must preserve the complete handoff source, not a summary
+  (open).
