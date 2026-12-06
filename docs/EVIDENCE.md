@@ -4384,31 +4384,31 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 - **Focused oracles.** `object_merge.gd` **223 PASS / FAILURES: 0**, log SHA-256
   `4879C47FED3708ABC30093B8D85BEA029FCB11B4F958FC3FA1B87F198994FAEC`;
   `semantic_merge.gd` **424 PASS / FAILURES: 0**, log SHA-256
-  `7E15F3175FB654940DF3587C7C3D7A00A1FBF3B0C992E675104A73198A93F2BE`;
+  `7B9C1FB01C8E4AF47050C6D03F9671BA97902E776A939AC0EB4DD6A7077676AF`;
   `merge_ui.gd` **240 PASS / FAILURES: 0**, log SHA-256
-  `6C0616782B704E516B716AAA0CE2F14C96D7D2C20CC42B0B5DBC0C6749F6FD40`.
+  `E88A0A00C08918357CDB3FFB81C7B949D48D7F2EBE4785A612481DF3B2F1217C`.
 - **Measured performance.** The unchanged-lane coverage fast path cuts the
   `semantic-merge` stage from 188.1 s (first clean measurement this wave) to
   129.8 s in the final release, and `merge-ui` from 203.4 s (Night Shift 9) to
   109.2 s. Intermediate runs at 135.5 s / 117.2 s and 200.9 s show host
   variance. No FAST cap was raised. `object-merge` is 67.8 s with the expanded
   223-assertion set.
-- **Canonical synthetic RELEASE.** Final clean `182bc53` with GPU:
+- **Canonical synthetic RELEASE.** Final clean `d7ea65f` with GPU:
   `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=31 FAIL=0 TIMEOUT=0 BLOCKED=0
   SKIPPED=2` (only the two reason-coded GAME skips); `strictReleaseReady=true`,
-  zero structural defects, artifact `verified=true`; wall time 14 m 28 s,
-  summed stage time 867.8 s (FAST 586.5, INTEGRATION 110.4, PERFORMANCE 34.0,
-  GUI 136.9). Master log SHA-256
-  `0F1EAD0EEB6C7081ECCFC91206C56511501FF723DC01A91572420872638FB52A`
-  (`V:/_TEMP_/bzmag-accept-f5fce6f7f602479cb3c73407d0694cb7`). Earlier
-  certificates (`498c71a`, `8195932`, `f301cc4`) are superseded; stages that
-  failed under host saturation or the unbounded workshop scan were rerun, and
-  no cap or assertion was weakened.
+  zero structural defects, artifact `verified=true`; wall time 16 m 58 s,
+  summed stage time 1017.9 s (FAST 689.8, INTEGRATION 130.1, PERFORMANCE 41.7,
+  GUI 156.3). Master log SHA-256
+  `565269FE270D606A7EA36DA00EC6601C696602B13B09C4E71D8FC6227C306FE7`
+  (`V:/_TEMP_/bzmag-accept-33e0339b20024b859169be1d0d25ced8`). Earlier
+  certificates (`498c71a`, `8195932`, `f301cc4`, `182bc53`) are superseded;
+  stages that failed under host saturation or the unbounded workshop scan were
+  rerun, and no cap or assertion was weakened.
 - **Current certified artifact.**
-  `182bc53-e6a7e2ccc909-clean-d70982f20213` (sourceDigest
-  `e6a7e2ccc909534fc3b72ded315b223857ab7f639e7640ad3b545425e6996089`,
-  artifactDigest `d70982f20213e60bff991b12e7f2d5debaba169a6e435b97806f71199a016399`,
-  PCK `56f671f50ec91f9e32b065514365e8a26dd43ef919014af9196f8740c13babc5`,
+  `d7ea65f-45d559bf039d-clean-cc8cc9f4e2ff` (sourceDigest
+  `45d559bf039dc559ea2c81421e85b8e6f1254adcd760d4def5a0f022f5cd6c67`,
+  artifactDigest `cc8cc9f4e2ff180c85e034279ae55aff1fb5515931326c7849c32391a8c4eef7`,
+  PCK `0b11ee19deaca9be52e6f9f02dc268e6e4589a3212d10242d13b29d0cffc8816`,
   EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
   helpers `bd50f492cc8b14a58cc6e396222c40107d69e0d6bcf9ecd922c58671ef81aec4`).
 - **Honest limits.** No BZCC process was launched; `nativeVerification` stays
@@ -4567,3 +4567,15 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 - **Remaining.** Bounded content-addressed recovery storage, unified
   classifier/loader/writer/reload validation, independent Graph Studio recovery
   and coherent multi-member observation remain T-115.
+- **Certificate.** Clean `d7ea65f` canonical RELEASE:
+  `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=31 FAIL=0 TIMEOUT=0 BLOCKED=0
+  SKIPPED=2`, `strictReleaseReady=true`, artifact `verified=true`; wall
+  16 m 58 s, summed stage time 1017.9 s. Artifact
+  `d7ea65f-45d559bf039d-clean-cc8cc9f4e2ff` (sourceDigest
+  `45d559bf039dc559ea2c81421e85b8e6f1254adcd760d4def5a0f022f5cd6c67`,
+  artifactDigest `cc8cc9f4e2ff180c85e034279ae55aff1fb5515931326c7849c32391a8c4eef7`,
+  PCK `0b11ee19deaca9be52e6f9f02dc268e6e4589a3212d10242d13b29d0cffc8816`,
+  helpers `bd50f492cc8b14a58cc6e396222c40107d69e0d6bcf9ecd922c58671ef81aec4`),
+  master log
+  `565269FE270D606A7EA36DA00EC6601C696602B13B09C4E71D8FC6227C306FE7`
+  (`V:/_TEMP_/bzmag-accept-33e0339b20024b859169be1d0d25ced8`).
