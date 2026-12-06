@@ -4901,3 +4901,45 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   no destructive retention or migration was executed against existing user
   recovery data. The distribution identity is re-established by the next clean
   RELEASE run.
+
+### T-121 — unified recovery authority, draft comparison and inter-read detection (2026-12-06)
+
+- **One authoritative contract (A9).** `RecoveryState.classify_artifact` and the
+  `MapDocument.open` loader now require the current-schema identity contract on
+  every complete recovery: the payload must decode, `originalFiles` must be a
+  non-empty manifest, `baselineIdentity` must be a lowercase 64-hex digest, the
+  manifest must recompute that exact identity, and `original_manifest_problem`
+  must account for every original member without reclassifying an editable
+  member as external. Missing fields fail closed; they no longer downgrade to a
+  weaker check. The writer read-back uses the same classifier, so writer,
+  classifier, loader, reload guard, discovery, bundle verification and retention
+  agree.
+- **Deliberate malformed fixtures.** `conflict_recovery.gd` now reseals the
+  identity after mutating a manifest, so unsafe names, case collisions,
+  unaccounted originals and editable-member reclassification still exercise the
+  manifest-specific refusal instead of stopping at an identity mismatch.
+- **Graph Studio writer read-back (A10).** The recovery publisher verifies the
+  fingerprint of the state the reopened artifact actually reconstructed
+  (`recovered_studio_draft`), not the original in-memory parameter. An artifact
+  whose embedded draft differs from the requested one can no longer pass the
+  writer's read-back.
+- **Explicit draft choice (A10).** The editor inspects both the external autosave
+  draft and the embedded recovery draft before applying either. Identical drafts
+  apply once; two valid but different drafts show a comparison dialog with
+  revision, draft-layer count and base-match state for both. The user chooses
+  one; cancelling applies neither and leaves the external autosave recoverable
+  and the embedded draft in its artifact. No draft is silently substituted.
+- **Inter-read mutation (A11).** `MapPackage.open` exposes a deterministic
+  test-only hook that changes a named member immediately after its own read. The
+  recorded identity keeps the bytes actually read, and the load refuses with
+  `Source changed or disappeared` when the live file disagrees by the end of the
+  open. The contract is bounded detection at open/use time, not impossible
+  atomicity against an uncooperative writer.
+- **Witnesses.** `recovery_validation.gd` **24 PASS / FAILURES: 0** (log SHA-256
+  `fa7b327141fb51c99d04cc3600c745264ee0982c04372bf5224d29fb28b23591`), including
+  writer/classifier/loader agreement, isolated draft recovery, legacy draft
+  refusal, post-open source change and the new inter-read mutation refusal.
+  `conflict_recovery.gd` **142 PASS / FAILURES: 0** (log SHA-256
+  `40ac7d0cd370bb9e2066897fdbb1009f0f8f13cdc19ff9a6275bde353c2195ce`);
+  the trailing-dot containment fixture reported the environment's reserved-name
+  skip, not a failure. Both oracles ran headless against the Brave 1196 fixture.

@@ -34,6 +34,7 @@ func _initialize() -> void:
 	DirAccess.make_dir_recursive_absolute(scratch)
 	run_validation(brave, scratch)
 	run_coherent_observation(brave, scratch)
+	run_inter_read_mutation(brave, scratch)
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -131,6 +132,47 @@ func run_coherent_observation(brave: String, scratch: String) -> void:
 	var export_dir := scratch.path_join("coherent-export-dir")
 	check(not writer.export_native(document, export_dir), "native export eligibility follows the same observed identity")
 	check(String(writer.error).contains("Source changed") or String(writer.error).contains("changed"), "the export refusal names the changed source: " + writer.error)
+
+
+## A11: a member changed between individual package member reads. The
+## deterministic test hook alters the file immediately after its own read, so
+## the recorded identity covers the bytes actually read while the live file no
+## longer does. The bounded contract is detection at use time, not impossible
+## atomicity against an uncooperative writer.
+func run_inter_read_mutation(brave: String, scratch: String) -> void:
+	var folder := scratch.path_join("inter-read")
+	DirAccess.make_dir_recursive_absolute(folder)
+	var source_dir := brave.get_base_dir()
+	var stem := brave.get_file().get_basename().to_lower()
+	var ter_name := ""
+	for name: String in DirAccess.get_files_at(source_dir):
+		if name.get_basename().to_lower() != stem:
+			continue
+		if name.get_extension().to_lower() in ["bzn", "trn", "inf", "ter", "wat", "sky", "dds", "des", "tga"]:
+			copy_file(source_dir.path_join(name), folder.path_join(name))
+			if name.get_extension().to_lower() == "ter":
+				ter_name = name
+	check(not ter_name.is_empty(), "the inter-read fixture has a TER member")
+	if ter_name.is_empty():
+		return
+	var recorded_hash := FileAccess.get_sha256(folder.path_join(ter_name))
+	OS.set_environment("BZMAG_PACKAGE_TEST_MUTATE_AFTER_READ", ter_name)
+	var document := Document.new()
+	var opened := document.open(folder.path_join(brave.get_file()))
+	OS.set_environment("BZMAG_PACKAGE_TEST_MUTATE_AFTER_READ", "")
+	check(not opened, "the package refuses an open when a member changes between its reads: " + document.error)
+	if not opened or document.package == null:
+		return
+	check(FileAccess.get_sha256(folder.path_join(ter_name)) != recorded_hash, "the inter-read hook changed the member after its read")
+	if opened:
+		check(String(document.package.files.get(ter_name, "")) == recorded_hash, "the package identity keeps the bytes actually read")
+		check(not document.package.check_sources(), "a member changed between reads is refused at use time")
+		var writer := Snapshots.new()
+		check(not writer.save_project(document, scratch.path_join("inter-read-save.bzmag")), "a save after an inter-read change is refused")
+		check(String(writer.error).contains("Source changed") or String(writer.error).contains("changed"), "the refusal names the changed source: " + writer.error)
+		check(not writer.export_native(document, scratch.path_join("inter-read-export")), "native export after an inter-read change is refused")
+	else:
+		check(String(document.error).contains("Source changed") or String(document.error).contains("changed"), "the open refusal names the changed source: " + document.error)
 
 
 func copy_file(from_path: String, to_path: String) -> void:

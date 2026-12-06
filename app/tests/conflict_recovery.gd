@@ -37,6 +37,13 @@ func write_json(path: String, value: Variant) -> void:
 	handle.close()
 
 
+## A fixture that mutates the original manifest must reseal its identity so the
+## loader reaches the manifest-specific refusal instead of stopping at the
+## identity mismatch the mutation would otherwise create.
+func reseal_identity(record: Dictionary) -> void:
+	record["baselineIdentity"] = RecoveryState.baseline_identity(record["originalFiles"], record["baseline"])
+
+
 func copy_tree(from_dir: String, to_dir: String) -> void:
 	DirAccess.make_dir_recursive_absolute(to_dir)
 	for name: String in DirAccess.get_files_at(from_dir):
@@ -228,13 +235,13 @@ func _initialize() -> void:
 	# B1/B2: recorded original identities must be safe and must account for the
 	# embedded baseline manifest before any name reaches package.files.
 	var manifest_record: Dictionary = (artifact_record as Dictionary).duplicate(true)
-	manifest_record.erase("baselineIdentity")
 	var manifest_names: Array = (manifest_record["originalFiles"] as Dictionary).keys()
 	var manifest_victim := "braveliltoaster.bzn"
 	if not (manifest_record["originalFiles"] as Dictionary).has(manifest_victim):
 		manifest_victim = String(manifest_names[0])
 	var unsafe_original: Dictionary = manifest_record.duplicate(true)
 	unsafe_original["originalFiles"]["../escape.bzn"] = "0".repeat(64)
+	reseal_identity(unsafe_original)
 	var unsafe_original_path := folder.path_join("recovery-unsafe-original.bzmag")
 	write_json(unsafe_original_path, unsafe_original)
 	var unsafe_original_read := Document.new()
@@ -242,6 +249,7 @@ func _initialize() -> void:
 	check(unsafe_original_read.error.contains("unsafe") or unsafe_original_read.error.contains("unsupported"), "the refusal names the unsafe original member: " + unsafe_original_read.error)
 	var colliding_original: Dictionary = manifest_record.duplicate(true)
 	colliding_original["originalFiles"][manifest_victim.to_upper()] = String(colliding_original["originalFiles"][manifest_victim])
+	reseal_identity(colliding_original)
 	var colliding_original_path := folder.path_join("recovery-colliding-original.bzmag")
 	write_json(colliding_original_path, colliding_original)
 	var colliding_original_read := Document.new()
@@ -249,6 +257,7 @@ func _initialize() -> void:
 	check(colliding_original_read.error.contains("collide"), "the refusal names the case collision: " + colliding_original_read.error)
 	var missing_original: Dictionary = manifest_record.duplicate(true)
 	(missing_original["originalFiles"] as Dictionary).erase(manifest_victim)
+	reseal_identity(missing_original)
 	var missing_original_path := folder.path_join("recovery-missing-original.bzmag")
 	write_json(missing_original_path, missing_original)
 	var missing_original_read := Document.new()
@@ -262,6 +271,7 @@ func _initialize() -> void:
 	excluded_list.append(embedded_victim)
 	external_member["baseline"]["excluded"] = excluded_list
 	external_member["baseline"]["totalBytes"] = int(external_member["baseline"]["totalBytes"]) - int(embedded_entry["size"])
+	reseal_identity(external_member)
 	var external_member_path := folder.path_join("recovery-external-editable.bzmag")
 	write_json(external_member_path, external_member)
 	var external_member_read := Document.new()

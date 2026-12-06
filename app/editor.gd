@@ -258,6 +258,9 @@ var merge_region_anchor := Vector2(-1, -1)
 var merge_region_end := Vector2(-1, -1)
 var merge_region_view: Control = null
 var draft_save_dialog := ConfirmationDialog.new()
+var draft_choice_dialog := ConfirmationDialog.new()
+var draft_choice_external: Dictionary = {}
+var draft_choice_embedded: Dictionary = {}
 var keys_dialog := AcceptDialog.new()
 var game_path := LineEdit.new()
 var vrv_path := LineEdit.new()
@@ -1600,6 +1603,35 @@ func _build_allowed_dialogs() -> void:
 	# Cancelling the draft decision cancels the whole Save & Exit attempt: a later
 	# manual save must never become a surprise exit.
 	draft_save_dialog.canceled.connect(func(): _quit_after_save = false)
+
+	# Two valid but different recovery drafts are never auto-substituted. The
+	# user sees both summaries and picks one; cancelling keeps both sources.
+	draft_choice_dialog.title = "Two Recovered Node Graph Drafts"
+	draft_choice_dialog.min_size = Vector2i(640, 320)
+	draft_choice_dialog.ok_button_text = "Use external autosave draft"
+	draft_choice_dialog.cancel_button_text = "Keep both / decide later"
+	draft_choice_dialog.add_button("Use recovered project draft", false, "use_recovered")
+	add_child(draft_choice_dialog)
+	draft_choice_dialog.confirmed.connect(func():
+		var candidate: Dictionary = draft_choice_external
+		draft_choice_external = {}
+		draft_choice_embedded = {}
+		_apply_recovered_draft(candidate)
+	)
+	draft_choice_dialog.custom_action.connect(func(act: StringName):
+		if String(act) != "use_recovered":
+			return
+		var candidate: Dictionary = draft_choice_embedded
+		draft_choice_external = {}
+		draft_choice_embedded = {}
+		draft_choice_dialog.hide()
+		_apply_recovered_draft(candidate)
+	)
+	draft_choice_dialog.canceled.connect(func():
+		draft_choice_external = {}
+		draft_choice_embedded = {}
+		report("Recovery drafts differ: both were preserved. The external autosave is still recoverable and the project artifact keeps its embedded draft.")
+	)
 
 	keys_dialog.title = "Editor Hotkeys"
 	keys_dialog.dialog_text = "CAMERA\nW/S/A/D  Move the 3D camera — ground-plane pan, Fly in flight mode\nQ/E  Fly down / up (Fly profile only)\nF  Toggle Fly profile\nRMB drag  Orbit (Alt+RMB when RMB=Background paint is on) · MMB drag  Pan · Wheel  Zoom\nInsert  Reset view: top, map centred\nAlt+B  Back: restore the previous camera view\nF11  Fullscreen Viewport toggle\n\nTERRAIN\nLMB  Foreground paint · RMB  Background paint when 'RMB = Background' is checked\nShift+1–6  Brush size\nShift+Q/W/E/R  Square / Circle / Cone / Bell\nShift+Z/X/C/V  Pressure 10 / 20 / 50 / 100%\nShift+A/S/D/F/G  Paint / Spray / Raise / Blend / Pick\nAlt+H  Terrain Brush\n\nGENERAL\nF5  Playtest\nCtrl+O/S/Z/Y/Q  Open / Save Project / Undo / Redo / Exit\n\nMMB over Slider  Houdini Value Ladder\n\nMove Points tool: Drag point · Shift+click append · Delete remove · Esc cancel\nMove Object tool: Drag object · Ctrl+LMB hold/drag smooth rotate (Ctrl+Shift 90° snap) · Ctrl+click (stationary) multi-select · Alt+LMB smooth rotate · Shift+LMB 90° snap rotate · RMB or Esc cancels · [ / ] 15° rotate · Ctrl+D duplicate · Delete remove\n\nInput ownership: while a text or graph field owns the keyboard, camera movement is off."
@@ -3601,15 +3633,29 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	# A recovery artifact carries the uncommitted Node Graph draft the refused
 	# save captured. It was fingerprint-verified by MapDocument.open, so it is
 	# offered as a draft exactly like an autosave sidecar, never auto-committed.
-	if not _offer_recovered_draft(draft_payload) and not document.recovered_studio_draft.is_empty():
-		# The offer validates the graph payload against the same layer grammar the
-		# studio uses; an out-of-range parameter refuses the draft, never clamps it.
-		_offer_recovered_draft({
+	# When both are valid and different, neither is silently substituted: both
+	# summaries are shown and the user deliberately chooses one.
+	var embedded_payload: Dictionary = {}
+	if not document.recovered_studio_draft.is_empty():
+		embedded_payload = {
 			"schema": AutoSaveStore.DRAFT_SCHEMA,
 			"source": document.package.source_path,
 			"sourceRevision": AutoSaveStore.digest(JSON.stringify(document.package.files).to_utf8_buffer()),
 			"draft": document.recovered_studio_draft,
-		}, true)
+		}
+	var external_candidate := _inspect_recovered_draft(draft_payload)
+	var embedded_candidate := _inspect_recovered_draft(embedded_payload, true)
+	if not external_candidate.is_empty() and not embedded_candidate.is_empty():
+		var external_identity := JSON.stringify(external_candidate["inner"], "", true, true)
+		var embedded_identity := JSON.stringify(embedded_candidate["inner"], "", true, true)
+		if external_identity == embedded_identity:
+			_apply_recovered_draft(external_candidate)
+		else:
+			_present_recovered_draft_choice(external_candidate, embedded_candidate)
+	elif not external_candidate.is_empty():
+		_apply_recovered_draft(external_candidate)
+	else:
+		_apply_recovered_draft(embedded_candidate)
 	if workspace_state.center_mode in [WorkspaceState.CenterMode.NODES, WorkspaceState.CenterMode.SHADER_GRAPH, WorkspaceState.CenterMode.NEW_MAP, WorkspaceState.CenterMode.SETTINGS]:
 		set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
 	if workspace_state.left_tab == WorkspaceState.LeftTab.ASSETS:
@@ -3642,30 +3688,31 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 ## `trusted` is for a draft that came out of a fingerprint-verified recovery
 ## artifact: its identity was already proven against the artifact's own record,
 ## so the sidecar's source/source-revision checks do not apply.
-func _offer_recovered_draft(payload: Dictionary, trusted: bool = false) -> bool:
-	recovered_draft = {}
-	recovered_draft_slot = ""
+##
+## Validation and application are separate so two valid candidates can be
+## compared first. Nothing here mutates the studio or the document.
+func _inspect_recovered_draft(payload: Dictionary, trusted: bool = false) -> Dictionary:
 	if payload.is_empty() or document == null:
-		return false
+		return {}
 	if int(payload.get("schema", 0)) != AutoSaveStore.DRAFT_SCHEMA:
 		report("Recovery draft ignored: unsupported schema.")
-		return false
+		return {}
 	if not trusted and String(payload.get("source", "")) != document.package.source_path:
 		report("Recovery draft ignored: source project differs.")
-		return false
+		return {}
 	if not trusted and String(payload.get("sourceRevision", "")) != AutoSaveStore.digest(JSON.stringify(document.package.files).to_utf8_buffer()):
 		report("Recovery draft ignored: source revision drift.")
-		return false
+		return {}
 	var draft: Variant = payload.get("draft", null)
 	if not draft is Dictionary or (draft as Dictionary).is_empty():
 		report("Recovery draft ignored: invalid payload.")
-		return false
+		return {}
 	var inner: Dictionary = (draft as Dictionary).duplicate(true)
 	var raw_base: Variant = inner.get("baseUids", [])
 	var raw_layers: Variant = inner.get("baseLayers", [])
 	if not raw_base is Array or not raw_layers is Array:
 		report("Recovery draft ignored: invalid base stack.")
-		return false
+		return {}
 	document.ensure_layer_uids()
 	var recovered_base_uids: Array[int] = []
 	for uid in (raw_base as Array):
@@ -3681,36 +3728,72 @@ func _offer_recovered_draft(payload: Dictionary, trusted: bool = false) -> bool:
 	var graph := NodeStudio.Graph.new()
 	if not raw_working is Array or not raw_work_uids is Array or (raw_work_uids as Array).size() != (raw_working as Array).size() or not graph.validate_stack(raw_working):
 		report("Recovery draft ignored: invalid graph payload.")
-		return false
+		return {}
 	var diff := PackedStringArray()
 	if not base_match:
 		diff.append("Base layer stack changed since the draft was captured · three-way merge required")
 	else:
 		diff.append("Base layer stack matches the recovered project")
 	diff.append("Draft layers: %d · Committed layers: %d" % [(raw_working as Array).size(), document.layers.size()])
+	var source_label := String(payload.get("source", "unknown source"))
+	var summary := "%s · revision %d · %d draft layer(s) · %s" % [source_label,
+		maxi(int(inner.get("revision", 1)), 1), (raw_working as Array).size(),
+		"base matches" if base_match else "base changed"]
+	return {"payload": payload, "inner": inner, "base_match": base_match, "diff": diff, "summary": summary}
+
+
+func _apply_recovered_draft(candidate: Dictionary) -> bool:
+	if candidate.is_empty() or document == null:
+		return false
+	var payload: Dictionary = candidate["payload"]
+	var inner: Dictionary = candidate["inner"]
+	var raw_base: Array = Array(inner.get("baseUids", []))
+	var raw_layers: Array = Array(inner.get("baseLayers", []))
+	var raw_working: Array = Array(inner.get("working", []))
+	var raw_work_uids: Array = Array(inner.get("workingUids", []))
+	var base_match := bool(candidate.get("base_match", false))
 	recovered_draft = inner
-	recovered_draft_slot = payload.get("source", "")
-	_prepare_node_studio(clampi(int(inner.get("selected", 0)), 0, (raw_working as Array).size() - 1))
-	studio.working = (raw_working as Array).duplicate(true)
+	recovered_draft_slot = String(payload.get("source", ""))
+	_prepare_node_studio(clampi(int(inner.get("selected", 0)), 0, raw_working.size() - 1))
+	studio.working = raw_working.duplicate(true)
 	studio.working_uids = []
-	for uid in (raw_work_uids as Array):
+	for uid in raw_work_uids:
 		studio.working_uids.append(int(uid))
 	studio.draft_revision = maxi(int(inner.get("revision", 1)), 1)
 	studio.conflict_pending = not base_match
 	studio.conflict_reason = "Recovered draft base revision differs from the project." if not base_match else ""
 	studio.draft_state = NodeStudio.DraftState.DRAFT
-	studio.base_snapshot = (raw_layers as Array).duplicate(true)
+	studio.base_snapshot = raw_layers.duplicate(true)
 	studio.base_uids = []
-	for uid in (raw_base as Array):
+	for uid in raw_base:
 		studio.base_uids.append(int(uid))
 	studio.base_layer_revision = int(inner.get("baseLayerRevision", -1))
 	studio.draft_state_changed.emit(true, not base_match, studio.conflict_reason)
-	studio.conflict_diff_changed.emit(diff)
+	studio.conflict_diff_changed.emit(candidate["diff"])
 	studio.set_message("Recovered project + uncommitted Node Graph draft. Keep Layers to commit or Discard Draft to reject.")
 	report("Recovered project + uncommitted Node Graph draft from " + recovered_draft_slot)
 	if not base_match:
 		studio.sync_from_document(studio.selected)
 	return true
+
+
+func _offer_recovered_draft(payload: Dictionary, trusted: bool = false) -> bool:
+	recovered_draft = {}
+	recovered_draft_slot = ""
+	var candidate := _inspect_recovered_draft(payload, trusted)
+	if candidate.is_empty():
+		return false
+	return _apply_recovered_draft(candidate)
+
+
+## Both candidates stay intact; applying one does not delete the other's source.
+## Cancelling applies neither and leaves the external autosave recoverable.
+func _present_recovered_draft_choice(external: Dictionary, embedded: Dictionary) -> void:
+	draft_choice_external = external
+	draft_choice_embedded = embedded
+	draft_choice_dialog.dialog_text = "Two valid Node Graph drafts were recovered and they differ. Neither has been applied and neither source has been deleted.\n\nEXTERNAL AUTOSAVE\n%s\n\nRECOVERED PROJECT ARTIFACT\n%s\n\nChoose one draft, or keep both and decide later." % [
+		String(external.get("summary", "")), String(embedded.get("summary", ""))]
+	draft_choice_dialog.popup_centered(Vector2i(680, 340))
 
 
 func open_new_map_wizard() -> void:

@@ -646,7 +646,11 @@ func _save_project_record_body(document: Document, target: String, recovery: boo
 			recovery_classification = RecoveryState.CLASSIFICATION_FAILED
 			recovery_reason = "The written artifact did not reopen."
 			return fail("Recovery snapshot was written to " + target + " but does not reopen: " + verify.error)
-		if String(verify.recovery_state_fingerprint(studio_draft)) != String(record["stateFingerprint"]):
+		# Verify the state the reopened artifact actually reconstructed, including
+		# the draft it decoded from its fingerprint-verified baseline. Comparing
+		# against the original supplied studio_draft would accept an artifact whose
+		# embedded draft differs from the one the writer was asked to capture.
+		if String(verify.recovery_state_fingerprint(verify.recovered_studio_draft)) != String(record["stateFingerprint"]):
 			recovery_classification = RecoveryState.CLASSIFICATION_FAILED
 			recovery_reason = "The written artifact does not reproduce the edited state."
 			return fail("Recovery snapshot was written to " + target + " but does not reproduce the edited state.")

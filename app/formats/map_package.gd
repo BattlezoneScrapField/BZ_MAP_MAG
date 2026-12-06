@@ -147,7 +147,30 @@ func open(path: String) -> bool:
 		# full copy of the asset in memory.
 		if RecoveryState.EDIT_MEMBER_EXTENSIONS.has(extension):
 			_observed_members[name] = member_bytes
+		_maybe_test_inter_read_mutation(name)
 	return _open_parsed(path, roles, true)
+
+
+## Deterministic test hook; production never sets this variable. When it names a
+## member, that member's file is changed exactly once immediately after its own
+## read. This exercises an external writer between individual package member
+## reads; the recorded digest still covers the bytes actually read, so use-time
+## source checks refuse the mixed observation.
+func _maybe_test_inter_read_mutation(name: String) -> void:
+	var victim := OS.get_environment("BZMAG_PACKAGE_TEST_MUTATE_AFTER_READ")
+	if victim.is_empty() or victim != name:
+		return
+	var path := source_path.get_base_dir().path_join(name)
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if bytes.is_empty():
+		return
+	OS.set_environment("BZMAG_PACKAGE_TEST_MUTATE_AFTER_READ", "")
+	bytes.append(0x5a)
+	var handle := FileAccess.open(path, FileAccess.WRITE)
+	if handle == null:
+		return
+	handle.store_buffer(bytes)
+	handle.close()
 
 
 ## Opens the same package identity from an embedded recovery baseline instead of

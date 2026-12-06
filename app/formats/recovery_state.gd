@@ -264,6 +264,12 @@ static func _is_sha256(value: String) -> bool:
 	return true
 
 
+## Public guard for readers that must reject a malformed identity before using
+## it as authoritative evidence (the loader, bundle verification, retention).
+static func valid_identity_digest(value: String) -> bool:
+	return _is_sha256(value)
+
+
 static func _as_int(value: Variant) -> int:
 	if value is int:
 		return int(value)
@@ -444,20 +450,18 @@ static func classify_baseline(baseline: Variant) -> Dictionary:
 ## and every member hash is verified before the artifact may authorize a reload.
 ## `artifact_dir` is the folder holding the .bzmag file; a sidecar baseline is
 ## verified against its blobs there and cannot establish completeness without it.
+##
+## Complete authority additionally requires the current-schema identity contract:
+## a non-empty original member manifest, a declared 64-hex baseline identity that
+## the manifest recomputes exactly, and a manifest that accounts for every
+## original member without reclassifying an editable member as external. Missing
+## required fields fail closed instead of quietly using a weaker check.
 static func classify_artifact(record: Dictionary, artifact_dir: String = "") -> Dictionary:
 	if not bool(record.get("recovery", false)):
 		return {"classification": CLASSIFICATION_NOT_RECOVERY, "reason": "Not a recovery artifact.", "dependencies": []}
 	var result := classify_baseline(record.get("baseline", null))
 	var classification := String(result.get("classification", CLASSIFICATION_FAILED))
 	if classification == CLASSIFICATION_COMPLETE_INDEPENDENT or classification == CLASSIFICATION_COMPLETE_EDIT_STATE_WITH_EXTERNAL_DEPENDENCIES:
-		var declared_identity := String(record.get("baselineIdentity", ""))
-		if not declared_identity.is_empty():
-			var original_value: Variant = record.get("originalFiles", null)
-			var baseline_value: Variant = record.get("baseline", null)
-			if not original_value is Dictionary or not baseline_value is Dictionary:
-				return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline identity inputs are missing.", "dependencies": []}
-			if baseline_identity(original_value as Dictionary, baseline_value as Dictionary) != declared_identity:
-				return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline identity does not match its contents.", "dependencies": []}
 		var decoded := decode_baseline(record.get("baseline", null), artifact_dir)
 		if not bool(decoded.get("ok", false)):
 			var missing_blobs: Array = decoded.get("missing", [])
@@ -465,6 +469,18 @@ static func classify_artifact(record: Dictionary, artifact_dir: String = "") -> 
 				return {"classification": CLASSIFICATION_PARTIAL, "reason": String(decoded.get("error", "Recovery baseline blobs are missing.")),
 					"dependencies": result.get("dependencies", [])}
 			return {"classification": CLASSIFICATION_FAILED, "reason": String(decoded.get("error", "Recovery baseline is corrupt.")), "dependencies": []}
+		var original_value: Variant = record.get("originalFiles", null)
+		var baseline_value: Variant = record.get("baseline", null)
+		if not original_value is Dictionary or (original_value as Dictionary).is_empty() or not baseline_value is Dictionary:
+			return {"classification": CLASSIFICATION_FAILED, "reason": "A complete recovery artifact must carry its original member identities.", "dependencies": []}
+		var declared_identity := String(record.get("baselineIdentity", ""))
+		if not _is_sha256(declared_identity):
+			return {"classification": CLASSIFICATION_FAILED, "reason": "A complete recovery artifact must carry its baseline identity.", "dependencies": []}
+		if baseline_identity(original_value as Dictionary, baseline_value as Dictionary) != declared_identity:
+			return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline identity does not match its contents.", "dependencies": []}
+		var manifest_problem := original_manifest_problem(original_value, baseline_value)
+		if not manifest_problem.is_empty():
+			return {"classification": CLASSIFICATION_FAILED, "reason": manifest_problem, "dependencies": []}
 	return result
 
 
