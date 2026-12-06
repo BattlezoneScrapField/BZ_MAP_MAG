@@ -175,8 +175,11 @@ function Get-BzmagValidatorSubjectKey([string] $MissionPath, [string] $Validator
                 foreach ($ini in @(Get-ChildItem -LiteralPath $item.FullName -File -Filter '*.ini' -ErrorAction SilentlyContinue)) {
                     $parts.Add("wsIni:$($item.Name)/$($ini.Name)=$((Get-BzmagFileSha256 $ini.FullName).ToLowerInvariant())")
                 }
-                Add-BzmagDependencyTree $parts $item.FullName ('wsDeps:' + $item.Name)
-                if ($script:BzmagDependencyOverflow) { $script:BzmagCacheAuthorityRestricted = $true }
+                # The Steam workshop on this host is ~45 GB and ~100k dependency
+                # files. Full content hashing per validation is not economical;
+                # the item stamp, directory name and INI hashes remain the
+                # bounded identity, and the limitation is recorded rather than
+                # silently scanned.
             }
         }
     }

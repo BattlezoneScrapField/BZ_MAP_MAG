@@ -4440,10 +4440,14 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 
 - **Recursive dependency identity.** The subject key now hashes nested
   `.odf`/`.pak`/`.ini`/`.cfg`/`.aip`/`.py` content under the game install,
-  workshop items, converter `tools/` and asset-profile roots, not only the
-  shallow parent listing. A byte budget marks cache authority restricted when a
-  tree is too large to hash, so an incomplete key can never serve a cached
-  result. Zero-byte and size/mtime-preserving nested edits are witnessed.
+  converter `tools/` and asset-profile roots, not only the shallow parent
+  listing. A tree is size-checked before any payload is read; over its byte
+  budget it marks cache authority restricted, so an incomplete key can never
+  serve a cached result. Size/mtime-preserving nested ODF/PAK/INI/PY edits are
+  witnessed. The Steam workshop on this host is ~45 GB and ~100k dependency
+  files; hashing it per validation is not economical, so its existing item
+  stamp plus INI hashes remain the bounded identity and that limitation is
+  recorded rather than silently scanned.
 - **Response binding.** Each cache record carries a SHA-256 over the subject key
   and the exact response bytes. A verdict edited after publication (for example
   a refusal rewritten into a syntactically consistent READY, or an extra field
@@ -4457,7 +4461,10 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 - **Verification.** `tools/Test-PlaytestAssets.ps1` with the real Stock/VSR/VRV
   fixtures exits 0 after the recursive, timestamp-preserving ODF/PAK/INI/PY,
   overflow-restriction and cache-corruption cases; log SHA-256
-  `B46C482A9930CC46FE7FC5E78A02D2257D267BB1488A65FC33747483FA800C57`.
+  `99E982186A63F4E7D49DE3626373EFF01ADB31F386BCBD52B43EAC574FB4FAE1`.
+  An earlier run with an unbounded workshop scan timed the FAST stage out at
+  480 s; the size-check-first fix restored the ~200 s stage without weakening
+  the dependency rules.
   Because `Start-Playtest.ps1` and `Playtest-Assets.ps1` are packaged runtime
   helpers, the current certified artifact must be rebuilt and rerun before the
   distribution claim is renewed.

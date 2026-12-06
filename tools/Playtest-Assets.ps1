@@ -91,18 +91,23 @@ function Add-BzmagDependencyTree([System.Collections.Generic.List[string]] $Part
         return
     }
     $Parts.Add("$Tag=$Directory")
+    # Size-check before reading any payload. A 45 GB workshop tree cannot be
+    # content-hashed economically; discovering that after 256 MB of reads made
+    # every validation pay for it. Overflow now costs one enumeration and
+    # removes cache authority for the subject.
+    $files = @(Get-ChildItem -LiteralPath $Directory -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension.ToLowerInvariant() -in '.odf', '.pak', '.ini', '.cfg', '.aip', '.py' } |
+        Sort-Object FullName)
     $total = 0L
+    foreach ($file in $files) { $total += $file.Length }
+    if ($total -gt $BudgetBytes) {
+        $script:BzmagDependencyOverflow = $true
+        $Parts.Add("$Tag|overflow=$BudgetBytes")
+        return
+    }
     $count = 0
     $root = [IO.Path]::GetFullPath($Directory).TrimEnd('\', '/')
-    foreach ($file in @(Get-ChildItem -LiteralPath $Directory -Recurse -File -ErrorAction SilentlyContinue | Sort-Object FullName)) {
-        $extension = $file.Extension.ToLowerInvariant()
-        if ($extension -notin '.odf', '.pak', '.ini', '.cfg', '.aip', '.py') { continue }
-        $total += $file.Length
-        if ($total -gt $BudgetBytes) {
-            $script:BzmagDependencyOverflow = $true
-            $Parts.Add("$Tag|overflow=$BudgetBytes")
-            return
-        }
+    foreach ($file in $files) {
         $relative = $file.FullName.Substring($root.Length).TrimStart('\', '/')
         $Parts.Add("$Tag|dep:$relative=$($file.Length):$($file.LastWriteTimeUtc.Ticks):$((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant())")
         $count += 1
