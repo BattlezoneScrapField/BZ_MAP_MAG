@@ -350,6 +350,41 @@ func run() -> void:
 	dialog._reset_all_decisions()
 	dialog._decide_all("local")
 	check(dialog.decisions.size() == 1 and not dialog.get_ok_button().disabled, "conflict: a bulk local decision enables Apply")
+
+	# --- Recheck keeps exactly the decisions whose conflict is unchanged ------
+	var recheck_new := 3 + 3 * dimensions.x
+	var recheck_new_original := original2[recheck_new]
+	dialog.refresh()
+	await _settle(1)
+	check(String(dialog.decisions.get(a, "")) == "local", "recheck: an unchanged conflict keeps its decision")
+	check(not dialog.get_ok_button().disabled, "recheck: preserved decisions keep Apply enabled")
+	doc.set_height(a, original2[a] + 4.0)
+	dialog.refresh()
+	await _settle(1)
+	check(not dialog.decisions.has(a), "recheck: a changed local value invalidates the stale decision")
+	check(dialog.get_ok_button().disabled, "recheck: an invalidated decision disables Apply")
+	dialog._decide_all("external")
+	check(String(dialog.decisions.get(a, "")) == "external", "recheck: the conflict can be re-decided after invalidation")
+	doc.set_height(recheck_new, recheck_new_original + 2.0)
+	check(patch_ter(map2, {recheck_new: recheck_new_original + 9.0}), "recheck: a second conflict is added elsewhere")
+	dialog.refresh()
+	await _settle(1)
+	check(String(dialog.decisions.get(a, "")) == "external", "recheck: a new conflict elsewhere preserves the unchanged decision")
+	check(not dialog.decisions.has(recheck_new), "recheck: the new conflict starts undecided")
+	dialog._apply_decision(recheck_new, "local")
+	check(dialog.decisions.size() == 2, "recheck: both conflicts are decided before the removal witness")
+	doc.set_height(recheck_new, recheck_new_original)
+	check(patch_ter(map2, {recheck_new: recheck_new_original}), "recheck: the second conflict is removed")
+	dialog.refresh()
+	await _settle(1)
+	check(not dialog.decisions.has(recheck_new), "recheck: a removed conflict retires its decision")
+	check(String(dialog.decisions.get(a, "")) == "external", "recheck: removing one conflict preserves the other")
+	doc.set_height(a, local2)
+	dialog.refresh()
+	await _settle(1)
+	check(not dialog.decisions.has(a), "recheck: restoring the value still invalidates the decision made for the changed value")
+	dialog._decide_all("local")
+	check(not dialog.get_ok_button().disabled, "recheck: the final decision enables Apply")
 	dialog.confirmed.emit()
 	await _settle(2)
 	check(doc.package.terrain.heights[a] == local2, "conflict: the local decision is applied")
@@ -1005,6 +1040,33 @@ func run() -> void:
 	check(String(dialog.detail.text).contains("Path "), "object merge: the detail names the path sequence conflict")
 	dialog._decide("external")
 	check(not dialog.get_ok_button().disabled, "object merge: both decisions enable Apply")
+	# Native identities survive Recheck only with identical values.
+	dialog.refresh()
+	await _settle(1)
+	check(String(dialog.decisions.get("o%d:position" % pid0, "")) == "local", "object recheck: an unchanged object conflict keeps its decision")
+	check(String(dialog.decisions.get("p%d:points" % int(path0["id"]), "")) == "external", "object recheck: an unchanged path conflict keeps its decision")
+	var changed_external_path: Array = external_path_points.duplicate(true)
+	changed_external_path[0] = (changed_external_path[0] as Vector2) + Vector2(2.0, 0.0)
+	check(patch_bzn(map4o, {
+		0: Transform3D(base0.basis, base0.origin + Vector3(4.0, 0.0, 0.0)),
+	}, [], {
+		0: {"id": int(path0["id"]), "name": String(path0["name"]), "points": changed_external_path, "type": int(path0["type"])},
+	}), "setup: the external path changes again")
+	dialog.refresh()
+	await _settle(1)
+	check(String(dialog.decisions.get("o%d:position" % pid0, "")) == "local", "object recheck: a changed path conflict does not clear the object decision")
+	check(not dialog.decisions.has("p%d:points" % int(path0["id"])), "object recheck: a changed path value invalidates the path decision")
+	check(patch_bzn(map4o, {
+		0: Transform3D(base0.basis, base0.origin + Vector3(4.0, 0.0, 0.0)),
+	}, [], {
+		0: {"id": int(path0["id"]), "name": String(path0["name"]), "points": external_path_points, "type": int(path0["type"])},
+	}), "setup: the external path conflict is restored")
+	dialog.refresh()
+	await _settle(1)
+	check(String(dialog.decisions.get("o%d:position" % pid0, "")) == "local", "object recheck: the object decision survives the path re-check")
+	dialog.cursor = dialog.active_keys.find("p%d:points" % int(path0["id"]))
+	dialog._decide("external")
+	check(not dialog.get_ok_button().disabled, "object recheck: the restored path decision enables Apply")
 	dialog.confirmed.emit()
 	await _settle(2)
 	var view0: int = doc.view_for_base(0)

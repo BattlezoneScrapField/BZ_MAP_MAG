@@ -313,7 +313,7 @@ func _ready() -> void:
 	var bottom := HBoxContainer.new()
 	bottom.add_theme_constant_override("separation", 4)
 	recheck_button.text = "Recheck Preview"
-	recheck_button.tooltip_text = "Re-analyze the current document and disk version; conflict decisions are cleared"
+	recheck_button.tooltip_text = "Re-analyze the current document and disk version; only decisions whose exact conflict is unchanged are kept"
 	recheck_button.pressed.connect(func(): refresh())
 	bottom.add_child(recheck_button)
 	var opacity_label := Label.new()
@@ -375,6 +375,9 @@ func begin(target: Object) -> void:
 
 
 func refresh() -> void:
+	# Capture before any state is rebuilt. A decision survives only when its
+	# exact conflict and both sides are unchanged in the new plan.
+	var preserved_decisions := _capture_decision_stamps()
 	decisions.clear()
 	conflicts.clear()
 	colour_conflicts.clear()
@@ -511,10 +514,12 @@ func refresh() -> void:
 	if not conflict_keys.is_empty():
 		cursor = 0
 	_sync_region_cursor()
+	_restore_decision_stamps(preserved_decisions)
 	_update_detail()
 	_update_controls()
 	plan_changed.emit(plan)
 	_emit_overlay_reset()
+	_flush_overlay_deltas()
 
 
 func _on_confirmed() -> void:
@@ -730,6 +735,132 @@ func _key_sample_index(key: Variant) -> int:
 		var point := Vector2i((block % columns) * Terrain.BLOCK, (block / columns) * Terrain.BLOCK)
 		return point.y * dims.x + point.x
 	return raw.to_int()
+
+
+## A decision is preserved only when the new plan still contains the exact
+## conflict and both sides have the same values. The signature binds the document,
+## the terrain subject (name, dimensions, origin), the conflict category and key,
+## and the baseline/local/external values. Native object/path keys carry the
+## pointer identity, so a reordered table cannot reuse a decision merely because
+## a sample index matches.
+func _decision_signature(plan_data: Dictionary, key: Variant) -> String:
+	if plan_data.is_empty() or not bool(plan_data.get("ok", false)):
+		return ""
+	var kind := _key_kind(key)
+	var parts := PackedStringArray()
+	parts.append("doc:%d" % int(plan_data.get("documentId", -1)))
+	parts.append("terrain:%s|%s|%s" % [String(plan_data.get("terrainName", "")),
+		var_to_str(plan_data.get("terrainDimensions", Vector2i.ZERO)),
+		var_to_str(plan_data.get("terrainOrigin", Vector2i.ZERO))])
+	match kind:
+		"height":
+			var index := int(key)
+			var baseline: Array = plan_data.get("baselineHeights", [])
+			var local: Array = plan_data.get("localHeights", [])
+			var external: Array = plan_data.get("externalHeights", [])
+			if index < 0 or index >= baseline.size() or index >= local.size() or index >= external.size():
+				return ""
+			parts.append("h:%d|%s|%s|%s" % [index, var_to_str(baseline[index]), var_to_str(local[index]), var_to_str(external[index])])
+		"colour":
+			var index := int(String(key).substr(2))
+			var baseline: Array = plan_data.get("baselineColors", [])
+			var local: Array = plan_data.get("localColors", [])
+			var external: Array = plan_data.get("externalColors", [])
+			if index < 0 or index >= baseline.size() or index >= local.size() or index >= external.size():
+				return ""
+			parts.append("c:%d|%s|%s|%s" % [index, var_to_str(baseline[index]), var_to_str(local[index]), var_to_str(external[index])])
+		"tile":
+			var text := String(key)
+			var colon := text.find(":")
+			var lane := int(text.substr(1, colon - 1))
+			var block := int(text.substr(colon + 1))
+			var baseline: Array = plan_data.get("tileBaseline", [])
+			var local: Array = plan_data.get("tileLocal", [])
+			var external: Array = plan_data.get("tileExternal", [])
+			if block < 0 or block >= baseline.size() or block >= local.size() or block >= external.size():
+				return ""
+			var shift := lane * 4
+			parts.append("t:%d:%d|%d|%d|%d" % [lane, block,
+				(int(baseline[block]) >> shift) & 15,
+				(int(local[block]) >> shift) & 15,
+				(int(external[block]) >> shift) & 15])
+		"weight":
+			var text := String(key)
+			var colon := text.find(":")
+			var lane := int(text.substr(1, colon - 1))
+			var index := int(text.substr(colon + 1))
+			var lane_index := lane - 1
+			var baseline: Array = plan_data.get("weightBaseline", [])
+			var local: Array = plan_data.get("weightLocal", [])
+			var external: Array = plan_data.get("weightExternal", [])
+			if lane_index < 0 or lane_index >= baseline.size() or lane_index >= local.size() or lane_index >= external.size():
+				return ""
+			var baseline_bytes: PackedByteArray = baseline[lane_index]
+			var local_bytes: PackedByteArray = local[lane_index]
+			var external_bytes: PackedByteArray = external[lane_index]
+			if index < 0 or index >= baseline_bytes.size() or index >= local_bytes.size() or index >= external_bytes.size():
+				return ""
+			parts.append("a:%d:%d|%d|%d|%d" % [lane, index,
+				int(baseline_bytes[index]), int(local_bytes[index]), int(external_bytes[index])])
+		"object", "object_delete", "object_position", "object_orientation":
+			var text := String(key)
+			var suffix := ""
+			if kind == "object_delete":
+				suffix = ":delete"
+			elif kind == "object_position":
+				suffix = ":position"
+			elif kind == "object_orientation":
+				suffix = ":orientation"
+			var pid := _native_pid(text, suffix)
+			if pid < 0:
+				return ""
+			var baseline: Dictionary = plan_data.get("objectBaseline", {})
+			var local: Dictionary = plan_data.get("objectLocal", {})
+			var external: Dictionary = plan_data.get("objectExternal", {})
+			var local_deleted: Dictionary = plan_data.get("objectLocalDeleted", {})
+			var external_deleted: Dictionary = plan_data.get("objectExternalDeleted", {})
+			parts.append("o:%d:%s|%s|%s|%s|%s|%s" % [pid, suffix,
+				var_to_str(baseline.get(pid)), var_to_str(local.get(pid)), var_to_str(external.get(pid)),
+				var_to_str(local_deleted.get(pid, false)), var_to_str(external_deleted.get(pid, false))])
+		"path":
+			var path_id := _native_pid(String(key), ":points")
+			if path_id < 0:
+				return ""
+			var baseline: Dictionary = plan_data.get("pathBaseline", {})
+			var local: Dictionary = plan_data.get("pathLocal", {})
+			var external: Dictionary = plan_data.get("pathExternal", {})
+			parts.append("p:%d|%s|%s|%s" % [path_id,
+				var_to_str(baseline.get(path_id)), var_to_str(local.get(path_id)), var_to_str(external.get(path_id))])
+		_:
+			return ""
+	return "|".join(parts)
+
+
+func _capture_decision_stamps() -> Dictionary:
+	var captured := {}
+	if decisions.is_empty() or plan.is_empty():
+		return captured
+	for key: Variant in decisions:
+		var signature := _decision_signature(plan, key)
+		if signature.is_empty():
+			continue
+		captured[key] = {"signature": signature, "side": String(decisions[key])}
+	return captured
+
+
+## Replays preserved choices through the ordinary decision path so region,
+## block and overlay counters stay consistent with the rebuilt plan.
+func _restore_decision_stamps(captured: Dictionary) -> int:
+	var restored := 0
+	for key: Variant in captured:
+		if not conflict_set.has(key):
+			continue
+		var entry: Dictionary = captured[key]
+		if _decision_signature(plan, key) != String(entry["signature"]):
+			continue
+		if _apply_decision(key, String(entry["side"])):
+			restored += 1
+	return restored
 
 
 func _decide(side: String) -> void:

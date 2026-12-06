@@ -6,10 +6,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-# The cache machinery is exercised through a controlled fixture opt-in because
-# a real 45 GB workshop cannot be fully content-hashed. The default restriction
-# is separately witnessed below.
-$env:BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP = '1'
+# The cache machinery is exercised through the explicit test switch
+# -AllowBoundedWorkshopForTest because a real 45 GB workshop cannot be fully
+# content-hashed. The production entrypoint ignores an inherited environment
+# override; the default restriction is separately witnessed below with the
+# override set.
 $repo = Split-Path -Parent $PSScriptRoot
 $launcher = Join-Path $PSScriptRoot 'Start-Playtest.ps1'
 . (Join-Path $PSScriptRoot 'Playtest-Assets.ps1')
@@ -117,7 +118,7 @@ if (-not (Test-Path -LiteralPath $serviceReady -PathType Leaf)) {
     $detail = if (Test-Path -LiteralPath $serviceLog) { (Get-Content -LiteralPath $serviceLog -Tail 8) -join ' ' } else { '' }
     throw "The isolated validator service did not become ready. $detail"
 }
-$common = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $validatorCache; ValidatorService = $serviceDir }
+$common = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $validatorCache; ValidatorService = $serviceDir; AllowBoundedWorkshopForTest = $true }
 $source = Join-Path $repo 'map_references/Brave Lil Toaster/braveliltoaster.bzn'
 $stock = & $launcher @common -Mission $source -ValidateOnly
 # A malformed service request must receive a published error response; the
@@ -285,7 +286,7 @@ if ($stock.ScriptCheck -ne 'resolved' -or (Split-Path -Leaf $stock.MissionDll) -
 # assumptions stay inside the harness.
 $serviceEntries = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json').Count
 if ($serviceEntries -ne 0) { throw 'The isolated validator service wrote a production cache entry.' }
-$cacheCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $validatorCache }
+$cacheCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $validatorCache; AllowBoundedWorkshopForTest = $true }
 $cacheSeed = & $launcher @cacheCommon -Mission $source -ValidateOnly
 if ($cacheSeed.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
     throw 'The single-process cache seed disagreed with the service result.'
@@ -383,7 +384,7 @@ if ($afterExtra.Compatibility.validationStatus -ne $stock.Compatibility.validati
 $authorityCache = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-cache-authority-' + [guid]::NewGuid().ToString('N'))
 $authorityLog = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-cache-authority-' + [guid]::NewGuid().ToString('N') + '.tsv')
 $null = [IO.Directory]::CreateDirectory($authorityCache)
-$authorityCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $authorityCache }
+$authorityCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $authorityCache; AllowBoundedWorkshopForTest = $true }
 $oldBudget = $env:BZMAG_VALIDATOR_DEPENDENCY_BUDGET_BYTES
 $oldTiming = $env:BZMAG_VALIDATION_TIMING_LOG
 $env:BZMAG_VALIDATION_TIMING_LOG = $authorityLog
@@ -503,7 +504,8 @@ $null = [IO.Directory]::CreateDirectory($wsCache)
 $oldWorkshopAllow = $env:BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP
 $oldWorkshopTiming = $env:BZMAG_VALIDATION_TIMING_LOG
 try {
-    Remove-Item Env:BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP -ErrorAction SilentlyContinue
+    # A stray inherited override must not grant production authority.
+    $env:BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP = '1'
     $env:BZMAG_VALIDATION_TIMING_LOG = $wsLog
     $wsCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $wsCache }
     $wsRestricted = & $launcher @wsCommon -Mission $source -ValidateOnly
@@ -516,8 +518,8 @@ try {
     if ($wsText -notmatch 'cache-restricted' -or $wsText -notmatch 'Workshop dependency completeness') {
         throw 'The bounded workshop restriction was not reported.'
     }
-    $env:BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP = '1'
-    $wsEligible = & $launcher @wsCommon -Mission $source -ValidateOnly
+    Remove-Item Env:BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP -ErrorAction SilentlyContinue
+    $wsEligible = & $launcher @wsCommon -Mission $source -ValidateOnly -AllowBoundedWorkshopForTest
     $wsEligibleEntries = @(Get-ChildItem -LiteralPath $wsCache -File -Filter '*.json').Count
     if ($wsEligibleEntries -lt 1) { throw 'The controlled-fixture workshop subject did not publish a cache entry.' }
     if ($wsEligible.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) { throw 'The controlled-fixture workshop result changed.' }

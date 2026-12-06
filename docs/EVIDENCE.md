@@ -4943,3 +4943,40 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `40ac7d0cd370bb9e2066897fdbb1009f0f8f13cdc19ff9a6275bde353c2195ce`);
   the trailing-dot containment fixture reported the environment's reserved-name
   skip, not a failure. Both oracles ran headless against the Brave 1196 fixture.
+
+### T-121 — decision-preserving Recheck and test-only Workshop authority (2026-12-06)
+
+- **Recheck keeps only exact conflicts (C1).** `MergeDialog.refresh()` captures a
+  decision signature before rebuilding the plan and replays a decision only when
+  the new plan still contains the same key and category with identical
+  baseline/local/external values. The signature binds the document id, terrain
+  name/dimensions/origin, the conflict key and both sides; object keys carry the
+  native pointer id and include deletion flags, path keys carry the native path
+  id and point sequence. A new conflict elsewhere leaves unchanged decisions
+  intact; a changed value, a removed conflict or a different native identity
+  retires the stale decision. Replayed choices go through the ordinary decision
+  path, so region/block counters and the overlay deltas stay consistent.
+- **Witness.** `merge_ui.gd` **264 PASS / FAILURES: 0** (log SHA-256
+  `e2452c68ac25e760a20651c0ffc044d5537d9c18f280782d47fd015891b51422`), including
+  14 height-conflict Recheck checks (unchanged keep, changed value invalidate,
+  re-decide, new conflict coexistence, removed conflict retirement, Apply state)
+  and 6 native object/path checks (unchanged object and path keep, changed path
+  invalidates only the path decision, object decision survives, restored path
+  re-decides and applies). The existing 242-PASS docked merge surface and
+  window/dock assertions remain green.
+- **Test-only bounded Workshop authority (D1).** `Start-Playtest.ps1` no longer
+  reads `BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP`. A bounded Workshop
+  observation (item stamps plus immediate INI hashes) is incomplete content
+  identity, so production authority is restricted by default regardless of an
+  inherited environment variable. The controlled-fixture route now requires the
+  explicit `-AllowBoundedWorkshopForTest` switch; the playtest-assets oracle
+  passes it for its controlled sections and deliberately omits it for the
+  restriction witness.
+- **Witness.** With `BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP=1` and no
+  switch, a `-ValidateOnly` run wrote **zero** authoritative cache entries and
+  reported `cache-restricted` plus the Workshop completeness reason (timing log
+  SHA-256 `71b7b5f17073865fa2a806d00f2aec784cb5d70144c2a71103a5ab2df89c8bba`).
+  With the switch and no environment override, the same subject published one
+  cache entry and reported no restriction (timing log SHA-256
+  `d260a211394c5880cbdcde97b5202d2b8af3cbe58bb91d74503b0e1818139213`). The
+  canonical offline validation result was unchanged.

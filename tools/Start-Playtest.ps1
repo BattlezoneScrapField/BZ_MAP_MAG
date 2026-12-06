@@ -18,6 +18,12 @@ param(
     [switch] $ValidateOnly,
     [string] $ValidatorCache,
     [switch] $NoValidatorCache,
+    # Test-harness only. A bounded Workshop observation (item stamps and
+    # immediate INI hashes) is incomplete content identity, so it must never
+    # acquire authoritative cache authority in production. An inherited
+    # environment variable is not an authorization; only this explicit switch
+    # turns the controlled-fixture route on.
+    [switch] $AllowBoundedWorkshopForTest,
     # Test-harness only: a directory served by one headless validator process
     # (--validate-playtest-service). Each call writes one request and waits for
     # its own response. Production callers never pass this; the canonical
@@ -192,7 +198,7 @@ function Get-BzmagValidatorSubject([string] $MissionPath, [string] $ValidatorPat
         if (-not $gameDeps.complete) { $reasons.Add($gameDeps.reason) }
         $ws = [IO.Path]::GetFullPath((Join-Path $Game '../../workshop/content/624970'))
         if (Test-Path -LiteralPath $ws -PathType Container) {
-            if ($env:BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP -eq '1') {
+            if ($AllowBoundedWorkshopForTest) {
                 foreach ($item in @(Get-ChildItem -LiteralPath $ws -Directory | Sort-Object Name)) {
                     $parts.Add("wsItem:$($item.Name):$($item.LastWriteTimeUtc.Ticks)")
                     foreach ($ini in @(Get-ChildItem -LiteralPath $item.FullName -File -Filter '*.ini' -ErrorAction SilentlyContinue)) {
