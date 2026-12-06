@@ -54,7 +54,7 @@ func open_case(scratch: String, tag: String, brave: String) -> Dictionary:
 	for name: String in DirAccess.get_files_at(source_dir):
 		if name.get_basename().to_lower() != stem.to_lower():
 			continue
-		if name.get_extension().to_lower() in ["bzn", "trn", "inf", "ter", "wat", "sky", "dds", "des", "tga"]:
+		if name.get_extension().to_lower() in ["bzn", "trn", "inf", "ter", "wat", "sky"]:
 			copy_file(source_dir.path_join(name), folder.path_join(name))
 	var map_path := folder.path_join(brave.get_file())
 	var document := Document.new()
@@ -122,8 +122,15 @@ func _initialize() -> void:
 	DirAccess.make_dir_recursive_absolute(scratch)
 	run_merge(brave, scratch)
 	run_duplicate_identity(brave, scratch)
+	run_missing_identity(brave, scratch)
 	run_unsupported_field(brave, scratch)
 	run_reorder(brave, scratch)
+	run_same_object_fields(brave, scratch)
+	run_same_object_conflicts(brave, scratch)
+	run_deletion_authoring_state(brave, scratch)
+	run_path_reorder(brave, scratch)
+	run_protected_native_bytes(brave, scratch)
+	run_baseline_identity(brave, scratch)
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -146,7 +153,10 @@ func run_merge(brave: String, scratch: String) -> void:
 	for index in 8:
 		baseline.append(package.objects[index]["transform"])
 		pids.append(int(package.objects[index]["flag8"]))
-	check(pids.size() == 8 and pids.duplicate().size() == 8, "the fixture exposes stable pointer identities")
+	var unique_pids := {}
+	for pid: int in pids:
+		unique_pids[pid] = true
+	check(pids.size() == 8 and unique_pids.size() == pids.size(), "the fixture exposes eight distinct pointer identities")
 	# Local side: A and D move, C and F are deleted, paths P and R change.
 	document.set_object_edit(0, shift_transform(baseline[0], Vector3(2.0, 0.0, 0.0)))
 	document.set_object_edit(3, shift_transform(baseline[3], Vector3(2.0, 0.0, 0.0)))
@@ -177,7 +187,7 @@ func run_merge(brave: String, scratch: String) -> void:
 		return
 	check(String(plan.get("state", "")) == SemanticMerge.STATE_CONFLICT, "the object/path preview is a conflict state")
 	var object_conflicts: Array = plan.get("objectConflicts", [])
-	check(object_conflicts.has("o%d" % int(pids[0])), "the moved object is a canonical pointer-id conflict")
+	check(object_conflicts.has("o%d:position" % int(pids[0])), "the moved object is a canonical position conflict")
 	check(object_conflicts.has("o%d:delete" % int(pids[2])), "delete-versus-modification is a canonical deletion conflict")
 	check(int(plan.get("objectConflictCount", 0)) == 2, "the object conflict set is exact")
 	check(int(plan.get("objectLocalOnly", 0)) == 2, "the local-only object count includes the deletion and the moved object")
@@ -192,7 +202,7 @@ func run_merge(brave: String, scratch: String) -> void:
 	check(not bool(undecided.get("ok", false)), "the merge refuses while object/path conflicts are undecided")
 	check(String(undecided.get("error", "")).contains("o%d" % int(pids[0])), "the refusal names the undecided object conflict")
 	var decisions := {
-		"o%d" % int(pids[0]): "local",
+		"o%d:position" % int(pids[0]): "local",
 		"o%d:delete" % int(pids[2]): "external",
 		"p%d:points" % int(base_paths[0]["id"]): "external",
 	}
@@ -321,7 +331,7 @@ func run_unsupported_field(brave: String, scratch: String) -> void:
 	check(patch_external(String(case["map"]), {}, [], {}, {"index": 1, "team": changed_team}), "the unsupported-field fixture rebuilds one object record")
 	var plan := SemanticMerge.preview(document)
 	check(not bool(plan.get("ok", false)), "an external non-transform object field refuses the merge")
-	check(String(plan.get("error", "")).contains("outside position/orientation"), "the refusal names the unsupported native field: " + String(plan.get("error", "")))
+	check(String(plan.get("error", "")).contains("outside the supported position/orientation fields"), "the refusal names the unsupported native field: " + String(plan.get("error", "")))
 
 
 func run_reorder(brave: String, scratch: String) -> void:
@@ -347,3 +357,456 @@ func run_reorder(brave: String, scratch: String) -> void:
 	check(bool(plan.get("ok", false)), "a pure object reorder keeps the merge valid: " + String(plan.get("error", "")))
 	check(int(plan.get("objectConflictCount", 0)) == 0, "record order is not object identity and creates no conflict")
 	check(int(plan.get("objectUnchanged", 0)) == package.objects.size(), "every reordered object still matches its pointer identity")
+
+
+func rewrite_member(map_path: String, mutator: Callable) -> bool:
+	var package := Package.new()
+	if not package.open(map_path):
+		return false
+	var bytes: PackedByteArray = package.member_bytes(package.bzn_name)
+	var patched: PackedByteArray = mutator.call(bytes, package)
+	if patched.is_empty() or patched == bytes:
+		return false
+	return write_bytes(map_path, patched)
+
+
+func flip_object_matrix_word(map_path: String, object_index: int, byte_offset: int) -> bool:
+	return rewrite_member(map_path, func(bytes: PackedByteArray, package: Object) -> PackedByteArray:
+		if object_index < 0 or object_index >= package.objects.size():
+			return PackedByteArray()
+		var entry: Dictionary = package.objects[object_index]
+		var at := int(entry["matrix_offset"]) + byte_offset
+		if at < int(entry["start"]) or at >= int(entry["end"]):
+			return PackedByteArray()
+		var out := bytes.duplicate()
+		out[at] = out[at] ^ 0x5a
+		return out)
+
+
+func flip_mission_byte(map_path: String, relative: int) -> bool:
+	return rewrite_member(map_path, func(bytes: PackedByteArray, package: Object) -> PackedByteArray:
+		var at := int(package.object_insert_offset) + relative
+		if at < 0 or at >= bytes.size():
+			return PackedByteArray()
+		var out := bytes.duplicate()
+		out[at] = out[at] ^ 0x5a
+		return out)
+
+
+func reorder_path_records(map_path: String, order: Array) -> bool:
+	return rewrite_member(map_path, func(bytes: PackedByteArray, package: Object) -> PackedByteArray:
+		var codec: Object = package.path_codec
+		if order.size() != codec.paths.size():
+			return PackedByteArray()
+		var head := bytes.slice(0, int(codec.table_start))
+		var tail := bytes.slice(int(codec.table_end), bytes.size())
+		var records: Array = []
+		for entry: Dictionary in codec.paths:
+			records.append(bytes.slice(int(entry["start"]), int(entry["end"])))
+		var seen := {}
+		var body := PackedByteArray()
+		for raw_index in order:
+			var index := int(raw_index)
+			if index < 0 or index >= records.size() or seen.has(index):
+				return PackedByteArray()
+			seen[index] = true
+			body.append_array(records[index])
+		var out := PackedByteArray()
+		out.append_array(head)
+		out.append_array(body)
+		out.append_array(tail)
+		return out)
+
+
+func zero_pointer_id(map_path: String, object_index: int) -> bool:
+	return rewrite_member(map_path, func(bytes: PackedByteArray, package: Object) -> PackedByteArray:
+		if object_index < 0 or object_index >= package.objects.size():
+			return PackedByteArray()
+		var entry: Dictionary = package.objects[object_index]
+		var at := int(entry["start"])
+		while at + 7 <= int(entry["end"]):
+			if bytes[at] == 8 and bytes.decode_u16(at + 1) == 4 and bytes.decode_u32(at + 3) == int(entry["flag8"]):
+				var out := bytes.duplicate()
+				out.encode_u32(at + 3, 0)
+				return out
+			at += 1
+		return PackedByteArray())
+
+
+func rotate_transform(value: Transform3D, axis: Vector3, angle: float) -> Transform3D:
+	return Transform3D(value.basis.rotated(axis, angle), value.origin)
+
+
+func transform_close(left: Transform3D, right: Transform3D) -> bool:
+	if left.origin.distance_to(right.origin) > 0.0001:
+		return false
+	return (left.basis.x - right.basis.x).length() <= 0.0001 \
+		and (left.basis.y - right.basis.y).length() <= 0.0001 \
+		and (left.basis.z - right.basis.z).length() <= 0.0001
+
+
+func effective_path_points(document: Object, path_id: int) -> Array:
+	var paths: Array = document.package.path_codec.paths
+	for index in paths.size():
+		var entry: Dictionary = paths[index]
+		if int(entry.get("id", 0)) != path_id:
+			continue
+		if document.path_edits.has(index):
+			return (document.path_edits[index] as Dictionary).get("points", [])
+		return entry["points"]
+	return []
+
+
+func run_missing_identity(brave: String, scratch: String) -> void:
+	var case := open_case(scratch, "merge-missing-id", brave)
+	if case.is_empty():
+		failures += 1
+		return
+	var document: Object = case["document"]
+	if document.package.objects.is_empty():
+		return
+	check(zero_pointer_id(String(case["map"]), 0), "the missing-identity fixture zeroes one pointer id")
+	var plan := SemanticMerge.preview(document)
+	check(not bool(plan.get("ok", false)), "a missing native pointer identity refuses the merge")
+	check(String(plan.get("error", "")).contains("no pointer identity"), "the refusal names the missing identity: " + String(plan.get("error", "")))
+
+
+func run_same_object_fields(brave: String, scratch: String) -> void:
+	for direction in ["local-position", "local-orientation"]:
+		var case := open_case(scratch, "merge-fields-" + direction, brave)
+		if case.is_empty():
+			failures += 1
+			continue
+		var document: Object = case["document"]
+		var map_path := String(case["map"])
+		var package: Object = document.package
+		var pid := int(package.objects[0]["flag8"])
+		var base: Transform3D = package.objects[0]["transform"]
+		var shifted := shift_transform(base, Vector3(2.5, 0.0, 0.0))
+		var rotated := rotate_transform(base, Vector3.UP, 0.35)
+		if direction == "local-position":
+			document.set_object_edit(0, shifted)
+			check(patch_external(map_path, {0: rotated}, [], {}), "the external orientation-only change is written")
+		else:
+			document.set_object_edit(0, rotated)
+			check(patch_external(map_path, {0: shifted}, [], {}), "the external position-only change is written")
+		var expected := Transform3D(rotated.basis, shifted.origin)
+		var plan := SemanticMerge.preview(document)
+		check(bool(plan.get("ok", false)), "the independent-field preview succeeds: " + String(plan.get("error", "")))
+		if not bool(plan.get("ok", false)):
+			continue
+		check(int(plan.get("objectConflictCount", 0)) == 0, "independent position and orientation changes do not conflict")
+		check(int(plan.get("objectFieldMerged", 0)) == 1, "the same object reports one field-level merge")
+		var merged: Transform3D = (plan.get("objectMerged", {}) as Dictionary).get(pid, Transform3D())
+		check(transform_close(merged, expected), "the preview keeps position and orientation independently")
+		var committed := SemanticMerge.commit(document, plan)
+		check(bool(committed.get("ok", false)), "the independent-field merge commits: " + String(committed.get("error", "")))
+		if not bool(committed.get("ok", false)):
+			continue
+		var view: int = int(document.view_for_base(0))
+		check(view >= 0 and transform_close(document.object_transform(view), expected), "the committed object carries both independent changes")
+		var local_state := Transform3D(base.basis, shifted.origin) if direction == "local-position" else Transform3D(rotated.basis, base.origin)
+		document.undo()
+		check(view >= 0 and transform_close(document.object_transform(int(document.view_for_base(0))), local_state), "undo restores the exact pre-merge local transform")
+		document.redo()
+		check(view >= 0 and transform_close(document.object_transform(int(document.view_for_base(0))), expected), "redo restores the field-level merge")
+		var writer := Snapshots.new()
+		var project := scratch.path_join("fields-" + direction + ".bzmag")
+		check(writer.save_project(document, project), "the field-level merge saves as a project")
+		var saved := Document.new()
+		check(saved.open(project), "the field-level project reopens")
+		if saved.package != null:
+			var saved_view := saved.view_for_base(0)
+			check(saved_view >= 0 and transform_close(saved.object_transform(saved_view), expected), "save/reopen keeps both independent changes")
+		var export_dir := scratch.path_join("fields-export-" + direction)
+		check(writer.export_native(document, export_dir), "the field-level merge exports natively")
+		var reimport := Document.new()
+		check(reimport.open(export_dir.path_join(brave.get_file())), "the native field export reopens")
+		if reimport.package != null:
+			var found: Dictionary = {}
+			for entry in reimport.package.objects:
+				if int(entry["flag8"]) == pid:
+					found = entry
+			check(not found.is_empty() and transform_close(found["transform"], expected), "native export/reimport keeps both independent changes")
+
+
+func run_same_object_conflicts(brave: String, scratch: String) -> void:
+	var case := open_case(scratch, "merge-field-conflicts", brave)
+	if case.is_empty():
+		failures += 1
+		return
+	var document: Object = case["document"]
+	var map_path := String(case["map"])
+	var package: Object = document.package
+	var pid := int(package.objects[0]["flag8"])
+	var base: Transform3D = package.objects[0]["transform"]
+	var local_shift := shift_transform(base, Vector3(2.0, 0.0, 0.0))
+	var external_shift := shift_transform(base, Vector3(4.0, 0.0, 0.0))
+	var local_rotation := rotate_transform(base, Vector3.UP, 0.17)
+	var external_rotation := rotate_transform(base, Vector3.UP, 0.35)
+	document.set_object_edit(0, Transform3D(local_rotation.basis, local_shift.origin))
+	check(patch_external(map_path, {0: Transform3D(external_rotation.basis, external_shift.origin)}, [], {}), "the conflicting field fixture is written")
+	var plan := SemanticMerge.preview(document)
+	check(bool(plan.get("ok", false)), "the same-object two-field conflict preview succeeds: " + String(plan.get("error", "")))
+	if not bool(plan.get("ok", false)):
+		return
+	var conflicts: Array = plan.get("objectConflicts", [])
+	check(conflicts.has("o%d:position" % pid) and conflicts.has("o%d:orientation" % pid), "position and orientation carry independent canonical conflict identities")
+	check(int(plan.get("objectConflictCount", 0)) == 2, "the same object contributes two field conflicts")
+	var undecided := SemanticMerge.commit(document, plan)
+	check(not bool(undecided.get("ok", false)), "both field conflicts must be decided")
+	var decisions := {
+		"o%d:position" % pid: "local",
+		"o%d:orientation" % pid: "external",
+	}
+	var committed := SemanticMerge.commit(document, plan, decisions)
+	check(bool(committed.get("ok", false)), "mixed field decisions commit: " + String(committed.get("error", "")))
+	if not bool(committed.get("ok", false)):
+		return
+	var expected := Transform3D(external_rotation.basis, local_shift.origin)
+	var view: int = int(document.view_for_base(0))
+	check(view >= 0 and transform_close(document.object_transform(view), expected), "the position decision preserves merged orientation and vice versa")
+	document.undo()
+	check(view >= 0 and transform_close(document.object_transform(int(document.view_for_base(0))), Transform3D(local_rotation.basis, local_shift.origin)), "undo restores the exact local field state")
+	document.redo()
+	check(view >= 0 and transform_close(document.object_transform(int(document.view_for_base(0))), expected), "redo restores the mixed field decisions")
+
+
+func run_deletion_authoring_state(brave: String, scratch: String) -> void:
+	var label_case := open_case(scratch, "merge-delete-label", brave)
+	if label_case.is_empty():
+		failures += 1
+	else:
+		var document: Object = label_case["document"]
+		var package: Object = document.package
+		var baseline_count: int = int((package.objects as Array).size())
+		var pid := int(package.objects[0]["flag8"])
+		document.set_base_object_label(0, "kept_label")
+		check(patch_external(String(label_case["map"]), {}, [0], {}), "the label-deletion fixture removes the object externally")
+		var plan := SemanticMerge.preview(document)
+		check(bool(plan.get("ok", false)), "a local label edit versus external deletion previews: " + String(plan.get("error", "")))
+		var key := "o%d:delete" % pid
+		check(Array(plan.get("objectConflicts", [])).has(key), "the label edit produces a deletion conflict")
+		var refuse := SemanticMerge.commit(document, plan, {key: "local"})
+		check(not bool(refuse.get("ok", false)) and String(refuse.get("error", "")).contains("re-insert"), "keeping the locally edited object refuses explicitly")
+		check(package.objects.size() == baseline_count and document.object_label_edits.has(0), "the refused decision leaves the document unchanged")
+		var commit := SemanticMerge.commit(document, plan, {key: "external"})
+		check(bool(commit.get("ok", false)), "accepting the external deletion commits: " + String(commit.get("error", "")))
+		if bool(commit.get("ok", false)):
+			check(not document.object_label_edits.has(0), "the external deletion drops the label edit with the object")
+			document.undo()
+			check(document.object_label_edits.has(0) and document.package.objects.size() == baseline_count, "undo restores the label edit and the object")
+			document.redo()
+			check(not document.object_label_edits.has(0), "redo drops the deleted object's label edit again")
+	var odf_case := open_case(scratch, "merge-delete-odf", brave)
+	if odf_case.is_empty():
+		failures += 1
+	else:
+		var document: Object = odf_case["document"]
+		var package: Object = document.package
+		var pid := int(package.objects[1]["flag8"])
+		document.set_base_object_odf(1, "morock03")
+		check(patch_external(String(odf_case["map"]), {}, [1], {}), "the ODF-deletion fixture removes the object externally")
+		var plan := SemanticMerge.preview(document)
+		check(bool(plan.get("ok", false)), "a local ODF edit versus external deletion previews: " + String(plan.get("error", "")))
+		var key := "o%d:delete" % pid
+		check(Array(plan.get("objectConflicts", [])).has(key), "the ODF edit produces a deletion conflict")
+		var commit := SemanticMerge.commit(document, plan, {key: "external"})
+		check(bool(commit.get("ok", false)), "the ODF edit deletion conflict commits: " + String(commit.get("error", "")))
+		if bool(commit.get("ok", false)):
+			check(document.object_odf_edits.is_empty(), "the deleted object's ODF edit is dropped")
+	var transform_case := open_case(scratch, "merge-delete-transform", brave)
+	if transform_case.is_empty():
+		failures += 1
+	else:
+		var document: Object = transform_case["document"]
+		var package: Object = document.package
+		var pid := int(package.objects[2]["flag8"])
+		var base: Transform3D = package.objects[2]["transform"]
+		document.set_object_edit(2, shift_transform(base, Vector3(3.0, 0.0, 0.0)))
+		check(patch_external(String(transform_case["map"]), {}, [2], {}), "the transform-deletion fixture removes the object externally")
+		var plan := SemanticMerge.preview(document)
+		check(bool(plan.get("ok", false)), "a local transform edit versus external deletion previews: " + String(plan.get("error", "")))
+		var key := "o%d:delete" % pid
+		check(Array(plan.get("objectConflicts", [])).has(key), "the transform edit produces a deletion conflict instead of a refusal")
+		var refuse := SemanticMerge.commit(document, plan, {key: "local"})
+		check(not bool(refuse.get("ok", false)), "keeping a locally moved object refuses")
+		var commit := SemanticMerge.commit(document, plan, {key: "external"})
+		check(bool(commit.get("ok", false)), "accepting the external transform deletion commits: " + String(commit.get("error", "")))
+	var addition_case := open_case(scratch, "merge-delete-template", brave)
+	if addition_case.is_empty():
+		failures += 1
+	else:
+		var document: Object = addition_case["document"]
+		var view: int = int(document.view_for_base(0))
+		if view >= 0:
+			var added_view: int = int(document.duplicate_object(view, document.object_position(view) + Vector3(1.0, 0.0, 1.0)))
+			check(added_view >= 0 and not document.object_additions.is_empty(), "the local insertion fixture duplicates one object")
+			check(patch_external(String(addition_case["map"]), {}, [0], {}), "the template-deletion fixture removes the template externally")
+			var plan := SemanticMerge.preview(document)
+			check(not bool(plan.get("ok", false)), "external deletion of a local insertion template refuses")
+			check(String(plan.get("error", "")).contains("template of a local insertion"), "the refusal names the template dependency: " + String(plan.get("error", "")))
+
+
+func run_path_reorder(brave: String, scratch: String) -> void:
+	var case := open_case(scratch, "merge-path-reorder", brave)
+	if case.is_empty():
+		failures += 1
+		return
+	var document: Object = case["document"]
+	var map_path := String(case["map"])
+	var package: Object = document.package
+	var base_paths: Array = (package.path_codec.paths as Array).duplicate(true)
+	if base_paths.size() < 3:
+		return
+	var base_ids: Array = []
+	for entry: Dictionary in base_paths:
+		base_ids.append(int(entry["id"]))
+	var p0_local := _shift_points(base_paths[0]["points"], Vector2(8.0, 0.0))
+	var p2_local := _shift_points(base_paths[2]["points"], Vector2(9.0, 0.0))
+	document.path_edits[0] = {"id": int(base_paths[0]["id"]), "name": String(base_paths[0]["name"]), "points": p0_local, "type": int(base_paths[0]["type"])}
+	document.path_edits[2] = {"id": int(base_paths[2]["id"]), "name": String(base_paths[2]["name"]), "points": p2_local, "type": int(base_paths[2]["type"])}
+	var order: Array = []
+	for index in base_paths.size():
+		order.append(index)
+	order[0] = 2
+	order[1] = 1
+	order[2] = 0
+	check(reorder_path_records(map_path, order), "the path-reorder fixture swaps the native path records")
+	var reordered := Package.new()
+	if reordered.open(map_path):
+		var id1 := int(base_ids[1])
+		for index in reordered.path_codec.paths.size():
+			if int(reordered.path_codec.paths[index]["id"]) != id1:
+				continue
+			var external_entry: Dictionary = reordered.path_codec.paths[index]
+			var points := _shift_points(external_entry["points"], Vector2(16.0, 0.0))
+			check(patch_external(map_path, {}, [], {index: {"id": id1, "name": String(external_entry["name"]), "points": points, "type": int(external_entry["type"])}}), "the reorder case also changes one path externally")
+	var plan := SemanticMerge.preview(document)
+	check(bool(plan.get("ok", false)), "the reordered path table preview succeeds: " + String(plan.get("error", "")))
+	if not bool(plan.get("ok", false)):
+		return
+	check(int(plan.get("pathConflictCount", 0)) == 0, "the reorder itself creates no path conflict")
+	check(int(plan.get("pathLocalOnly", 0)) == 2 and int(plan.get("pathExternalOnly", 0)) == 1, "reordered paths keep their independent edit counts")
+	var committed := SemanticMerge.commit(document, plan)
+	check(bool(committed.get("ok", false)), "the reordered path merge commits: " + String(committed.get("error", "")))
+	if not bool(committed.get("ok", false)):
+		return
+	var expected_ids: Array = []
+	for raw_index in order:
+		expected_ids.append(int(base_ids[int(raw_index)]))
+	var adopted_ids: Array = []
+	for entry: Dictionary in document.package.path_codec.paths:
+		adopted_ids.append(int(entry["id"]))
+	check(adopted_ids == expected_ids, "the adopted path table follows the external record order")
+	check(_points_equal(effective_path_points(document, int(base_ids[0])), p0_local), "the first swapped path edit follows its stable id")
+	check(_points_equal(effective_path_points(document, int(base_ids[2])), p2_local), "the second swapped path edit follows its stable id")
+	var id1_points := _shift_points((base_paths[1] as Dictionary)["points"], Vector2(16.0, 0.0))
+	check(_points_equal(effective_path_points(document, int(base_ids[1])), id1_points), "the external-only path change is applied")
+	document.undo()
+	var undone_ids: Array = []
+	for entry: Dictionary in document.package.path_codec.paths:
+		undone_ids.append(int(entry["id"]))
+	check(undone_ids == base_ids, "undo restores the baseline path order")
+	check(_points_equal(effective_path_points(document, int(base_ids[0])), p0_local), "undo restores the local edits at their baseline slots")
+	document.redo()
+	check(_points_equal(effective_path_points(document, int(base_ids[2])), p2_local), "redo re-expresses the local edit at the adopted slot")
+	var writer := Snapshots.new()
+	var export_dir := scratch.path_join("path-reorder-export")
+	check(writer.export_native(document, export_dir), "the reordered path state exports natively")
+	var reimport := Document.new()
+	check(reimport.open(export_dir.path_join(brave.get_file())), "the reordered native path export reopens")
+	if reimport.package != null:
+		var export_ids: Array = []
+		for entry: Dictionary in reimport.package.path_codec.paths:
+			export_ids.append(int(entry["id"]))
+		check(export_ids == expected_ids, "native export keeps the adopted path order and ids")
+		check(_points_equal(effective_path_points(reimport, int(base_ids[0])), p0_local), "native export keeps the first reordered path edit")
+		check(_points_equal(effective_path_points(reimport, int(base_ids[2])), p2_local), "native export keeps the second reordered path edit")
+	# Three-path cyclic permutation.
+	var cycle_case := open_case(scratch, "merge-path-cycle", brave)
+	if cycle_case.is_empty():
+		failures += 1
+		return
+	var cycle_document: Object = cycle_case["document"]
+	var cycle_map := String(cycle_case["map"])
+	var cycle_paths: Array = (cycle_document.package.path_codec.paths as Array).duplicate(true)
+	var cycle_local: Array = []
+	for index in 3:
+		var shifted := _shift_points(cycle_paths[index]["points"], Vector2(3.0 + index, 0.0))
+		cycle_local.append(shifted)
+		cycle_document.path_edits[index] = {"id": int(cycle_paths[index]["id"]), "name": String(cycle_paths[index]["name"]), "points": shifted, "type": int(cycle_paths[index]["type"])}
+	var cycle_order: Array = []
+	for index in cycle_paths.size():
+		cycle_order.append(index)
+	cycle_order[0] = 1
+	cycle_order[1] = 2
+	cycle_order[2] = 0
+	check(reorder_path_records(cycle_map, cycle_order), "the three-path cycle fixture is written")
+	var cycle_plan := SemanticMerge.preview(cycle_document)
+	check(bool(cycle_plan.get("ok", false)), "the three-path cycle preview succeeds: " + String(cycle_plan.get("error", "")))
+	if bool(cycle_plan.get("ok", false)):
+		var cycle_commit := SemanticMerge.commit(cycle_document, cycle_plan, {}, true)
+		check(bool(cycle_commit.get("ok", false)), "the three-path cycle commits: " + String(cycle_commit.get("error", "")))
+		if bool(cycle_commit.get("ok", false)):
+			check(_points_equal(effective_path_points(cycle_document, int(cycle_paths[0]["id"])), cycle_local[0]), "cycle path 0 keeps its own edit")
+			check(_points_equal(effective_path_points(cycle_document, int(cycle_paths[1]["id"])), cycle_local[1]), "cycle path 1 keeps its own edit")
+			check(_points_equal(effective_path_points(cycle_document, int(cycle_paths[2]["id"])), cycle_local[2]), "cycle path 2 keeps its own edit")
+
+
+func run_protected_native_bytes(brave: String, scratch: String) -> void:
+	var matrix_case := open_case(scratch, "merge-matrix-word", brave)
+	if matrix_case.is_empty():
+		failures += 1
+	else:
+		check(flip_object_matrix_word(String(matrix_case["map"]), 1, 12), "the non-authored matrix word fixture is written")
+		var plan := SemanticMerge.preview(matrix_case["document"])
+		check(not bool(plan.get("ok", false)), "a change in a non-authored matrix word refuses")
+		check(String(plan.get("error", "")).contains("outside the supported position/orientation fields"), "the refusal names the protected transform words: " + String(plan.get("error", "")))
+	var mission_case := open_case(scratch, "merge-mission-byte", brave)
+	if mission_case.is_empty():
+		failures += 1
+	else:
+		check(flip_mission_byte(String(mission_case["map"]), 8), "the mission-section byte fixture is written")
+		var plan := SemanticMerge.preview(mission_case["document"])
+		check(not bool(plan.get("ok", false)), "a mission-section change refuses even without object edits")
+		check(String(plan.get("error", "")).contains("outside the supported object records and path table"), "the refusal names the unsupported native bytes: " + String(plan.get("error", "")))
+	var mixed_case := open_case(scratch, "merge-mission-and-transform", brave)
+	if mixed_case.is_empty():
+		failures += 1
+	else:
+		var document: Object = mixed_case["document"]
+		var base: Transform3D = document.package.objects[0]["transform"]
+		check(patch_external(String(mixed_case["map"]), {0: shift_transform(base, Vector3(1.0, 0.0, 0.0))}, [], {}), "the mixed fixture writes a supported transform change")
+		check(flip_mission_byte(String(mixed_case["map"]), 8), "the mixed fixture also changes mission bytes")
+		var plan := SemanticMerge.preview(document)
+		check(not bool(plan.get("ok", false)), "a supported transform change does not authorize mission-byte adoption")
+
+
+func run_baseline_identity(brave: String, scratch: String) -> void:
+	var fallback_case := open_case(scratch, "merge-baseline-fallback", brave)
+	if fallback_case.is_empty():
+		failures += 1
+	else:
+		var document: Object = fallback_case["document"]
+		var package: Object = document.package
+		package.original_members.erase(String(package.bzn_name))
+		var plan := SemanticMerge.preview(document)
+		check(bool(plan.get("ok", false)), "a live member whose digest matches the parsed subject is a valid fallback: " + String(plan.get("error", "")))
+		var base: Transform3D = package.objects[0]["transform"]
+		check(patch_external(String(fallback_case["map"]), {0: shift_transform(base, Vector3(1.0, 0.0, 0.0))}, [], {}), "the fallback fixture changes the external member")
+		var stale_plan := SemanticMerge.preview(document)
+		check(not bool(stale_plan.get("ok", false)), "a live member that is not the parsed subject refuses")
+		check(String(stale_plan.get("error", "")).contains("not the parsed subject"), "the refusal names the unverified baseline: " + String(stale_plan.get("error", "")))
+	var mismatch_case := open_case(scratch, "merge-baseline-mismatch", brave)
+	if mismatch_case.is_empty():
+		failures += 1
+	else:
+		var document: Object = mismatch_case["document"]
+		var package: Object = document.package
+		var captured: PackedByteArray = (package.original_members[String(package.bzn_name)] as PackedByteArray).duplicate()
+		captured[0] = captured[0] ^ 0x5a
+		package.original_members[String(package.bzn_name)] = captured
+		var plan := SemanticMerge.preview(document)
+		check(not bool(plan.get("ok", false)), "a captured baseline that does not match its package identity refuses")
+		check(String(plan.get("error", "")).contains("does not match the package identity"), "the refusal names the captured baseline mismatch: " + String(plan.get("error", "")))

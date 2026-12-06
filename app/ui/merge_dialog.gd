@@ -634,7 +634,13 @@ static func _key_kind(key: Variant) -> String:
 		if text.begins_with("a"):
 			return "weight"
 		if text.begins_with("o"):
-			return "object_delete" if text.ends_with(":delete") else "object"
+			if text.ends_with(":delete"):
+				return "object_delete"
+			if text.ends_with(":position"):
+				return "object_position"
+			if text.ends_with(":orientation"):
+				return "object_orientation"
+			return "object"
 		if text.begins_with("p"):
 			return "path"
 	return "height"
@@ -658,8 +664,17 @@ func _world_to_sample(world: Vector3, is_2d: bool) -> int:
 	return z * dims.x + x
 
 
+func _object_pid(key: String) -> int:
+	var text := key.substr(1)
+	for suffix in [":delete", ":position", ":orientation"]:
+		if text.ends_with(suffix):
+			text = text.substr(0, text.length() - suffix.length())
+			break
+	return text.to_int() if text.is_valid_int() else -1
+
+
 func _object_transform_for(key: String) -> Transform3D:
-	var pid := _native_pid(key, ":delete")
+	var pid := _object_pid(key)
 	for field in ["objectLocal", "objectExternal", "objectBaseline"]:
 		var map: Dictionary = plan.get(field, {})
 		if map.has(pid):
@@ -672,7 +687,7 @@ func _key_sample_index(key: Variant) -> int:
 	if kind == "height":
 		return int(key)
 	var text := String(key)
-	if kind == "object" or kind == "object_delete":
+	if kind == "object" or kind == "object_delete" or kind == "object_position" or kind == "object_orientation":
 		return _world_to_sample(_object_transform_for(text).origin, false)
 	if kind == "path":
 		var path_id := _native_pid(text, ":points")
@@ -1206,9 +1221,9 @@ func _update_detail() -> void:
 		detail.text = "Coverage conflict %d of %d — sample (%d, %d), index %d, lane %d\nOriginal %d · Local %d · External %d" % [
 			cursor + 1, active_keys.size(), point.x, point.y, index, lane,
 			original_value, local_value, external_value]
-	elif kind == "object" or kind == "object_delete":
+	elif kind == "object" or kind == "object_delete" or kind == "object_position" or kind == "object_orientation":
 		var object_key := String(key)
-		var pid := _native_pid(object_key, ":delete")
+		var pid := _object_pid(object_key)
 		var odf: String = String((plan.get("objectOdf", {}) as Dictionary).get(pid, ""))
 		var baseline_xf: Transform3D = (plan.get("objectBaseline", {}) as Dictionary).get(pid, Transform3D())
 		var local_xf: Transform3D = (plan.get("objectLocal", {}) as Dictionary).get(pid, baseline_xf)
@@ -1217,9 +1232,15 @@ func _update_detail() -> void:
 		var external_deleted: bool = (plan.get("objectExternalDeleted", {}) as Dictionary).has(pid)
 		var local_text := "deleted" if local_deleted else _format_transform(local_xf)
 		var external_text := "deleted" if external_deleted else _format_transform(external_xf)
+		var field_label := "transform"
+		if kind == "object_delete":
+			field_label = "deletion"
+		elif kind == "object_position":
+			field_label = "position"
+		elif kind == "object_orientation":
+			field_label = "orientation"
 		detail.text = "Object %s conflict %d of %d — pointer id %d (%s)\nOriginal %s\nLocal %s · External %s" % [
-			"deletion" if kind == "object_delete" else "transform",
-			cursor + 1, active_keys.size(), pid, odf,
+			field_label, cursor + 1, active_keys.size(), pid, odf,
 			_format_transform(baseline_xf), local_text, external_text]
 	elif kind == "path":
 		var path_id := _native_pid(String(key), ":points")

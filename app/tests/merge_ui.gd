@@ -116,7 +116,7 @@ func stage_case(tag: String) -> String:
 		var lower := name.to_lower()
 		if lower.get_basename() != stem:
 			continue
-		if lower.get_extension() in ["bzn", "trn", "inf", "ter", "wat", "sky", "dds", "des", "tga"]:
+		if lower.get_extension() in ["bzn", "trn", "inf", "ter", "wat", "sky"]:
 			copy_file(source_dir.path_join(name), folder.path_join(name))
 	return folder.path_join(stem + ".bzn")
 
@@ -989,13 +989,13 @@ func run() -> void:
 	await _settle(2)
 	check(bool(dialog.plan.get("ok", false)), "object merge: the dialog preview succeeds: " + String(dialog.plan.get("error", "")))
 	check(dialog.category_option.item_count == 5, "object merge: the category control exposes the object/path category")
-	check(dialog.conflict_keys.has("o%d" % pid0) and dialog.conflict_keys.has("p%d:points" % int(path0["id"])), "object merge: both canonical conflict keys are listed")
+	check(dialog.conflict_keys.has("o%d:position" % pid0) and dialog.conflict_keys.has("p%d:points" % int(path0["id"])), "object merge: both canonical conflict keys are listed")
 	dialog._on_category_filter(4)
 	check(dialog.active_keys.size() == 2 and dialog.active_regions.is_empty(), "object merge: the category lists object/path conflicts without synthetic regions")
 	check(dialog.select_region_button.disabled and dialog.selection_mode_option.disabled, "object merge: the spatial rectangle control is unavailable for point identities")
-	dialog.cursor = dialog.active_keys.find("o%d" % pid0)
+	dialog.cursor = dialog.active_keys.find("o%d:position" % pid0)
 	dialog._update_detail()
-	check(String(dialog.detail.text).contains("Object transform conflict"), "object merge: the detail names the object transform conflict")
+	check(String(dialog.detail.text).contains("Object position conflict"), "object merge: the detail names the object position conflict")
 	check(dialog.get_ok_button().disabled, "object merge: Apply waits for both decisions")
 	dialog._decide("local")
 	dialog.cursor = dialog.active_keys.find("p%d:points" % int(path0["id"]))

@@ -60,7 +60,7 @@ func open_case(scratch: String, tag: String, brave: String, skip_extensions: Arr
 			continue
 		if skip_extensions.has(lower.get_extension()):
 			continue
-		if lower.get_extension() in ["bzn", "trn", "inf", "ter", "wat", "sky", "dds", "des", "tga"]:
+		if lower.get_extension() in ["bzn", "trn", "inf", "ter", "wat", "sky"]:
 			if not copy_file(source_dir.path_join(name), folder.path_join(name)):
 				printerr("Could not copy fixture member " + name)
 				return {}

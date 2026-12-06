@@ -4788,6 +4788,17 @@ func apply_merge_state(state: Dictionary, direction: String) -> void:
 	if state.has(object_key):
 		object_edits = (state[object_key] as Dictionary).duplicate(true)
 		object_removals = (state.get("object_removals_" + suffix, {}) as Dictionary).duplicate(true)
+		var label_key := "object_label_edits_" + suffix
+		if state.has(label_key):
+			object_label_edits = (state[label_key] as Dictionary).duplicate(true)
+		var odf_key := "object_odf_edits_" + suffix
+		if state.has(odf_key):
+			object_odf_edits = (state[odf_key] as Dictionary).duplicate(true)
+		var addition_key := "object_additions_" + suffix
+		if state.has(addition_key):
+			object_additions.clear()
+			for raw_addition in state[addition_key]:
+				object_additions.append((raw_addition as Dictionary).duplicate(true))
 		if state.has("object_table_" + suffix):
 			package.objects.clear()
 			for raw_entry in state["object_table_" + suffix]:
@@ -4797,6 +4808,7 @@ func apply_merge_state(state: Dictionary, direction: String) -> void:
 			var moved_view := view_for_base(int(raw_base))
 			if moved_view >= 0:
 				object_moved.emit(moved_view)
+		objects_changed.emit()
 	var path_key := "path_edits_" + suffix
 	if state.has(path_key):
 		path_edits = (state[path_key] as Dictionary).duplicate(true)
