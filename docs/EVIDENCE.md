@@ -4333,7 +4333,7 @@ Subject: app code `3723a71`, clean-head canonical FAST at `518d622`.
 
 ### T-101 — Night Shift 10 native merge correctness and measured release (2026-12-06)
 
-Subject: clean app/tree `6698897`; full handoff preserved at
+Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserved at
 `docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-74.md` (35,343 bytes, SHA-256
 `bc13e6a7de4bf33f242472b995769d6e0a2d1235a0729eeae706356028797ebd`).
 
@@ -4368,30 +4368,46 @@ Subject: clean app/tree `6698897`; full handoff preserved at
   before history or document mutation. A corrupted candidate, a planned table
   that disagrees with its bytes, a missing captured baseline and a duplicate or
   missing pointer identity are all refused without mutation.
-- **Focused oracles.** `object_merge.gd` **207 PASS / FAILURES: 0**, log SHA-256
-  `0FC873840123226D8625C92C6BFC8D7305D37994248A1D6323E5C467C1728EFD`;
+- **Independent adversarial review.** A fresh-context reviewer found four P2
+  defects and one P3 gap in the first delivery: a verified live-fallback
+  baseline was not embedded in history; reference counts were checked only in
+  the baseline, so an externally added reference could survive a local removal;
+  a local whole-path removal previewed successfully and then failed inside
+  commit; and a template deleted by both sides reached commit and failed its
+  rebind. All four are fixed: history embeds the resolved baseline and the
+  adopted BZN, deletions are checked against the adopted table including
+  commit-time final-candidate reference validation, local path removal refuses
+  as a membership change, and a template dependency refuses whenever a merge
+  side deletes it. Tests cover the external-added-reference conflict and both
+  decisions, the path-removal and both-deleted-template refusals, and the
+  fallback plan's baseline bytes.
+- **Focused oracles.** `object_merge.gd` **223 PASS / FAILURES: 0**, log SHA-256
+  `4879C47FED3708ABC30093B8D85BEA029FCB11B4F958FC3FA1B87F198994FAEC`;
   `semantic_merge.gd` **412 PASS / FAILURES: 0**, log SHA-256
-  `7C21F833FC5599C6745A720FDF233E23FA6D4AFD0AE2ADF656E23F9B1532F64C`;
+  `D2B7900882F02A454CB068E5573EB2D5BABD4BC4316FBD2AC637F9164A9D627F`;
   `merge_ui.gd` **240 PASS / FAILURES: 0**, log SHA-256
-  `E3A90931ECE7C536E6AC2BD9AB658956F628F0569E421E3A5441DA149A8D3C85`.
+  `5E9F2A3B4CFBF815D3B03A283E7E2F4CCC13A62E1F7BD0B80AD3CE3BF24F2E95`.
 - **Measured performance.** The unchanged-lane coverage fast path cuts the
   `semantic-merge` stage from 188.1 s (first clean measurement this wave) to
-  135.5 s, and `merge-ui` from 203.4 s (Night Shift 9) to 117.2 s; the
-  intermediate 200.9 s run shows the host variance. No FAST cap was raised.
-  `object-merge` is 64.3 s with the expanded 207-assertion set.
-- **Canonical synthetic RELEASE.** Clean `6698897` with GPU:
+  129.8 s in the final release, and `merge-ui` from 203.4 s (Night Shift 9) to
+  109.2 s. Intermediate runs at 135.5 s / 117.2 s and 200.9 s show host
+  variance. No FAST cap was raised. `object-merge` is 67.8 s with the expanded
+  223-assertion set.
+- **Canonical synthetic RELEASE.** Clean `498c71a` with GPU:
   `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=31 FAIL=0 TIMEOUT=0 BLOCKED=0
   SKIPPED=2` (only the two reason-coded GAME skips); `strictReleaseReady=true`,
-  zero structural defects, artifact `verified=true`; wall time 22 m 21 s,
-  summed stage time 1340.3 s (FAST 849.5, INTEGRATION 219.7, PERFORMANCE 68.0,
-  GUI 203.1). Master log SHA-256
-  `98E60E512FB4F3B0D15E7D1C79EF2344DA100E3EA589B236DE2E997A643E3AF4`
-  (`V:/_TEMP_/bzmag-accept-903224fbca854c298f1b9206f9efcf4a`).
+  zero structural defects, artifact `verified=true`; wall time 19 m 54 s,
+  summed stage time 1193.9 s (FAST 780.9, INTEGRATION 172.4, PERFORMANCE 51.3,
+  GUI 189.3). Master log SHA-256
+  `23773DFF01A5F21F585EB9BCFB6491478B29706468DDD1430B26F102C35B3F77`
+  (`V:/_TEMP_/bzmag-accept-0477a48275b34e06b152318bd80e2dbd`). Two earlier
+  attempts under a fully saturated host were `NOT_READY` from stage timeouts
+  and one load-sensitive frame assertion; no limit was changed to hide them.
 - **Current certified artifact.**
-  `6698897-c11899c07020-clean-85d61df0fbcf` (sourceDigest
-  `c11899c0702016a436b5b7c90fa21552eab03997ab56abcda170424770c9c3ae`,
-  artifactDigest `85d61df0fbcf33d6e8f619e3fefc1c9b84f41b3a1b588b9c7646c57a93debeeb`,
-  PCK `8e84e7e40dfbd4684d778e4ec623b2619ea052dc85e6e0b50dba5e7b31e902c7`,
+  `498c71a-83f1c5035080-clean-7694676d3f49` (sourceDigest
+  `83f1c5035080a9811a75a85883d860fe995b31312b4972acea7e15315c9195f3`,
+  artifactDigest `7694676d3f49a3d94837d827f70aafc53fcb7f8257e626940d38a87b3ba30d5a`,
+  PCK `8de8243a69c060714f9a6c03f288741582ffc1e7f8468483bd66f4bf2c831119`,
   EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`).
 - **Honest limits.** No BZCC process was launched; `nativeVerification` stays
   `NOT_REQUESTED`. The heatmap/selection evidence is headless state, not a

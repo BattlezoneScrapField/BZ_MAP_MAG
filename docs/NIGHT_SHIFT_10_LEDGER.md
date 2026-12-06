@@ -9,15 +9,15 @@ That file, not the short projection, is the obligation matrix below. The
 recurrence of this intake truncation (SRC-044 was a 245-byte summary of an
 863-line handoff) is routed to T-113 instead of being silently repeated.
 
-**Subject.** Clean `git HEAD 6698897`, synthetic-only verification. The
-certified artifact is
-`6698897-c11899c07020-clean-85d61df0fbcf` (sourceDigest
-`c11899c0702016a436b5b7c90fa21552eab03997ab56abcda170424770c9c3ae`,
-artifactDigest `85d61df0fbcf33d6e8f619e3fefc1c9b84f41b3a1b588b9c7646c57a93debeeb`,
-PCK `8e84e7e40dfbd4684d778e4ec623b2619ea052dc85e6e0b50dba5e7b31e902c7`,
+**Subject.** Clean `git HEAD 498c71a` (the independent-review fix commit),
+synthetic-only verification. The certified artifact is
+`498c71a-83f1c5035080-clean-7694676d3f49` (sourceDigest
+`83f1c5035080a9811a75a85883d860fe995b31312b4972acea7e15315c9195f3`,
+artifactDigest `7694676d3f49a3d94837d827f70aafc53fcb7f8257e626940d38a87b3ba30d5a`,
+PCK `8de8243a69c060714f9a6c03f288741582ffc1e7f8468483bd66f4bf2c831119`,
 EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`).
-It is a new certificate; the earlier `ce9aafa-…` certificate is not
-transferable.
+It is a new certificate; neither `ce9aafa-…` nor the superseded
+`6698897-…` interim certificate is transferable.
 
 Status vocabulary: **VERIFIED** (implemented and demonstrated by the named
 oracle), **PARTIAL**, **DEFERRED (refused)**, **NOT RUN**, **OPEN** (moved to a
@@ -70,10 +70,10 @@ durable ticket).
 
 | Item | Before | After | Note |
 |---|---|---|---|
-| `semantic-merge` oracle | 188.1 s (first clean run this wave) | 135.5 s (release stage) | 26–28% wall-time reduction from the unchanged-lane coverage fast path; the 200.9 s intermediate run shows host variance. |
-| `merge-ui` oracle | 203.4 s (Night Shift 9) | 117.2 s (release stage) | Same host class; the merge preview it drives benefits from the coverage fast path. |
-| `object-merge` oracle | 55 assertions | 207 assertions, 64.3 s | New mandatory witnesses included. |
-| RELEASE wall time | — | 22 m 21 s | Summed stage time 1340.3 s; FAST 849.5 s, INTEGRATION 219.7 s, PERFORMANCE 68.0 s, GUI 203.1 s, GAME 0 s. |
+| `semantic-merge` oracle | 188.1 s (first clean run this wave) | 129.8 s (final release) | 31% wall-time reduction from the unchanged-lane coverage fast path; the 135.5 s and 200.9 s intermediate runs show host variance. |
+| `merge-ui` oracle | 203.4 s (Night Shift 9) | 109.2 s (final release) | Same host class; the merge preview it drives benefits from the coverage fast path. |
+| `object-merge` oracle | 55 assertions | 223 assertions, 67.8 s | New mandatory and review-fix witnesses included. |
+| RELEASE wall time | — | 19 m 54 s | Summed stage time 1193.9 s; FAST 780.9 s, INTEGRATION 172.4 s, PERFORMANCE 51.3 s, GUI 189.3 s, GAME 0 s. |
 
 Real changes: unedited coverage lanes whose external storage is semantically
 identical skip full per-sample expansion (`_layer_range_equal`), and the merge
@@ -116,30 +116,43 @@ serializer and the existing recovery suites stay green in this release.
 
 ## Integrated verification
 
-- **Canonical synthetic RELEASE.** Clean `6698897`,
+- **Independent adversarial review.** A fresh-context reviewer found four P2
+  defects and one P3 gap, all fixed before the certifying run: the fallback
+  baseline was not embedded in history; an externally added reference could
+  survive a local removal; a local path removal previewed and then failed in
+  commit; a template deleted by both sides failed only at the rebind. Final
+  candidate reference validation now runs before mutation, and the tests cover
+  the external-reference conflict with both decisions, the path-removal and
+  both-deleted-template refusals, and the fallback baseline bytes.
+- **Canonical synthetic RELEASE.** Clean `498c71a`,
   `-Level RELEASE -WithGpu -StageTimeoutMs 480000`:
   `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=31 FAIL=0 TIMEOUT=0 BLOCKED=0
   SKIPPED=2`; the only skips are the two reason-coded GAME stages;
   `strictReleaseReady=true`, `profileComplete=true`, zero structural defects;
-  artifact `verified=true`. Master log SHA-256
-  `98E60E512FB4F3B0D15E7D1C79EF2344DA100E3EA589B236DE2E997A643E3AF4`,
-  run `V:/_TEMP_/bzmag-accept-903224fbca854c298f1b9206f9efcf4a`.
+  artifact `verified=true`. Wall 19 m 54 s, summed stage time 1193.9 s.
+  Master log SHA-256
+  `23773DFF01A5F21F585EB9BCFB6491478B29706468DDD1430B26F102C35B3F77`,
+  run `V:/_TEMP_/bzmag-accept-0477a48275b34e06b152318bd80e2dbd`.
+- **Host-contention attempts.** Two runs before this one were `NOT_READY`
+  while an unrelated session's recursive search saturated every core: three
+  stage timeouts and one load-sensitive 150 ms frame assertion failed. No cap
+  or assertion was weakened; the certifying run was repeated on a calm host.
 - **Inventory reconciliation.** The current release inventory is 17 FAST +
   9 INTEGRATION + 1 PERFORMANCE + 4 GUI = 31 synthetic stages, plus 2 GAME
   opt-in stages. The handoff's "INTEGRATION 10 / GUI 3" is the non-GPU
   classification: `terrain-workflow` moves to GUI when GPU/RELEASE runs. The
   total 31 is unchanged, and no stage was added or removed this wave.
-- **Focused oracles.** `object_merge.gd` **207 PASS / FAILURES: 0**, log
-  SHA-256 `0FC873840123226D8625C92C6BFC8D7305D37994248A1D6323E5C467C1728EFD`;
+- **Focused oracles.** `object_merge.gd` **223 PASS / FAILURES: 0**, log
+  SHA-256 `4879C47FED3708ABC30093B8D85BEA029FCB11B4F958FC3FA1B87F198994FAEC`;
   `semantic_merge.gd` **412 PASS / FAILURES: 0**, log SHA-256
-  `7C21F833FC5599C6745A720FDF233E23FA6D4AFD0AE2ADF656E23F9B1532F64C`;
+  `D2B7900882F02A454CB068E5573EB2D5BABD4BC4316FBD2AC637F9164A9D627F`;
   `merge_ui.gd` **240 PASS / FAILURES: 0**, log SHA-256
-  `E3A90931ECE7C536E6AC2BD9AB658956F628F0569E421E3A5441DA149A8D3C85`.
+  `5E9F2A3B4CFBF815D3B03A283E7E2F4CCC13A62E1F7BD0B80AD3CE3BF24F2E95`.
 - **Reconciled Night Shift 9 ledger.** Its early summary reports 16 FAST PASS
   on `31a83b5`; the later evidence and E-1539 report 17 PASS on `518d622`
   after the object-merge stage was registered. Both observations stand as
   history; the current release supersedes both with 31/31 synthetic PASS on
-  `6698897`. The stale sentence is not deleted and is not treated as current.
+  `498c71a`. The stale sentence is not deleted and is not treated as current.
 
 ## Honest limits
 
@@ -153,9 +166,12 @@ serializer and the existing recovery suites stay green in this release.
 - Peak process memory was not measured. The memory objective is open.
 - No genuine parallel engineering jobs ran; this wave was sequential. No
   parallel-execution evidence is claimed.
-- Object insertion, external deletion versus local modification, external path
-  membership changes and non-transform object fields remain explicit refusals,
-  not silent adoptions.
+- External object insertion, external path insertion/removal, local whole-path
+  removal and non-transform object fields remain explicit refusals. External
+  deletion versus local modification is an explicit conflict when representable;
+  keeping a locally modified object against an external deletion refuses because
+  it would re-insert a native pointer identity, and removing an object that
+  another native record references refuses at commit.
 - A local path name/type edit is exported through the existing path writer but
   is not a separate merge unit; the whole point sequence remains the semantic
   unit.
