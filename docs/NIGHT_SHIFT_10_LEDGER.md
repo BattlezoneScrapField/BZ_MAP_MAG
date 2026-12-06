@@ -283,8 +283,11 @@ serializer and the existing recovery suites stay green in this release.
   before read/publication, restricted uncached path, no global leakage).
 - T-119 — validator cache trust boundaries (closed; bounded Workshop authority,
   keyed HMAC response digest, mandatory membership, fail-closed enumeration).
-- T-120 — recovery storage and merge-recovery convergence (partially delivered:
-  merge Autosave/Recovery with live sources removed, independent restore and
-  export/reimport verified; shared immutable baseline store, active-dependency
-  GC and competing embedded/external Graph Studio draft resolution remain
-  open).
+- T-120 — recovery storage and merge-recovery convergence (merge Autosave/
+  Recovery delivered and verified, 18 PASS; blocked on operator authority for
+  the remaining shared immutable baseline-store migration and active-dependency
+  GC, which would move/delete existing recovery material. Competing embedded/
+  external Graph Studio draft precedence remains a recorded non-destructive
+  limitation: neither draft is deleted—the external file stays on disk and the
+  embedded draft stays in the fingerprint-verified artifact—but only one is
+  auto-offered).
