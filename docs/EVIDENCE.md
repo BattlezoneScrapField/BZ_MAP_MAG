@@ -4416,3 +4416,22 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   cross-channel dependency semantics and the validator-cache adversarial suite
   remain open as T-109, T-108, T-110, T-111 and T-112. The SRC-045 intake
   truncation is preserved and routed to T-113.
+
+### T-113 — full-source handoff intake and drift enforcement (2026-12-06)
+
+- **Runtime capability.** `saipen.py::_start` already reads `--file` as UTF-8
+  text and stores the whole body as the request; the defect was procedural, not
+  a missing CLI feature.
+- **Preserved source.** `docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-74.md` is the
+  35,343-byte Night Shift 10 handoff, SHA-256
+  `bc13e6a7de4bf33f242472b995769d6e0a2d1235a0729eeae706356028797ebd`, with a
+  `SAIHANDOFF-*.md.sha256` sidecar and a README contract requiring
+  `saipen start '<title>' --file docs/handoffs/<name>.md --json` for future
+  waves.
+- **Enforcement.** `tools/Test-RunHygiene.ps1` re-hashes every
+  `docs/handoffs/SAIHANDOFF-*.md` in the FAST `run-hygiene` stage. Positive run:
+  exit 0 with "1 byte-bound handoff source(s)"; deliberately corrupting the
+  sidecar made the stage exit 1 with "Handoff source drifted from its recorded
+  SHA-256"; restoring the sidecar returned exit 0. The tools change does not
+  alter the certified app sourceDigest or PCK; a future release includes it in
+  `run-hygiene`.

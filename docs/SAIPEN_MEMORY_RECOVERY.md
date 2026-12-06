@@ -154,3 +154,22 @@ missing inputs remain `.saipen/logs/LOG-001.md` (SHA-256 prefix
 `09b5a14630565d81`, 133427 bytes) and `.saipen/logs/LOG-002.md` (`8a7b9138d30bc50b`,
 271358 bytes). The operator action is unchanged: restore those exact files, then
 run `saipen recover --json`.
+
+## Full-source handoff intake (T-113, 2026-12-06)
+
+The runtime already carries the whole request: `saipen start --file <path>`
+reads the file as UTF-8 text (`saipen.py::_start`) and stores it as the source
+body. The Night Shift 9/10 loss was procedural: the agent started with a short
+task string, so SRC-044 held a 245-byte summary and SRC-045 a 374-byte
+projection. The full Night Shift 10 source is now preserved verbatim as
+`docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-74.md` (35,343 bytes, SHA-256
+`bc13e6a7de4bf33f242472b995769d6e0a2d1235a0729eeae706356028797ebd`) with a
+`.sha256` sidecar.
+
+Future waves must copy the handoff verbatim, start with
+`saipen start '<one-line title>' --file docs/handoffs/<name>.md --json`, and map
+every clause to a ledger disposition or a durable ticket. `Test-RunHygiene.ps1`
+re-hashes preserved handoffs in the FAST `run-hygiene` stage, so a truncated or
+edited copy cannot pass as the operator source. The Night Shift 10 obligation
+matrix is in `docs/NIGHT_SHIFT_10_LEDGER.md`; its open clauses are T-107 to
+T-113.

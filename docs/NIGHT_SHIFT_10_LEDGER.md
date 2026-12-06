@@ -111,6 +111,14 @@ was introduced.
 | E1.1 | Cross-channel texture/coverage dependency semantics and composed preview | OPEN | T-111 |
 | F1.1 | Persistent validator cache adversarial integrity | OPEN | T-112 |
 
+## Wave E — full-source handoff intake (T-113)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| E1.1 | Preserve the complete handoff verbatim with exact identity | VERIFIED | `docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-74.md`, 35,343 bytes, SHA-256 `bc13e6a7…`, plus a `.sha256` sidecar and README contract. |
+| E1.2 | Future intake stores the whole source, not a summary | VERIFIED | The runtime's `start --file` already ingests the whole body; AGENTS.md now requires `saipen start '<title>' --file docs/handoffs/<name>.md --json`. |
+| E1.3 | Drift or a missing identity fails a routine gate | VERIFIED | `Test-RunHygiene.ps1` re-hashes every `SAIHANDOFF-*.md`; positive exit 0, corrupted sidecar exit 1 with the drift message, restore exit 0. The tools change is outside the certified app source digest; a future release carries it in `run-hygiene`. |
+
 These are not regression claims: the T-97 three-process lock witness, T-99
 serializer and the existing recovery suites stay green in this release.
 
@@ -194,4 +202,5 @@ serializer and the existing recovery suites stay green in this release.
 - T-111 — cross-channel material dependency semantics (open).
 - T-112 — persistent validator cache adversarial integrity (open).
 - T-113 — intake must preserve the complete handoff source, not a summary
-  (open).
+  (closed; verbatim source, sidecar, AGENTS.md rule and run-hygiene drift
+  check).

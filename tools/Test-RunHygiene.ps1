@@ -224,4 +224,21 @@ Assert-Hygiene ((Test-Path -LiteralPath (Join-Path $runOwnedUser 'unrelated.txt'
 Assert-Hygiene ((Test-Path -LiteralPath (Join-Path $runNoMark 'playtest.json') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $runNoMark 'mystery.bin') -PathType Leaf)) 'Unmarked GUID folder was mutated!'
 Assert-Hygiene (Test-Path -LiteralPath (Join-Path $runLive 'playtest.json') -PathType Leaf) 'Active owned PID run was deleted!'
 
-"PASS: build, profile, temp, concurrency lock, and ownership-safe cleanup ($fixture)"
+# T-113: a preserved handoff is byte-bound evidence. Every source markdown in
+# docs/handoffs must have a sidecar whose first token is its exact SHA-256; a
+# missing sidecar or a drifted byte fails hygiene instead of silently shrinking
+# the operator contract to a summary.
+$handoffDir = Join-Path $repo 'docs/handoffs'
+$handoffCount = 0
+if (Test-Path -LiteralPath $handoffDir -PathType Container) {
+    foreach ($handoff in Get-ChildItem -LiteralPath $handoffDir -Filter 'SAIHANDOFF-*.md' -File) {
+        $sidecar = $handoff.FullName + '.sha256'
+        Assert-Hygiene (Test-Path -LiteralPath $sidecar -PathType Leaf) ("Handoff source has no recorded SHA-256 sidecar: " + $handoff.Name)
+        $recorded = (Get-Content -LiteralPath $sidecar -Raw).Trim().Split(' ')[0].ToLowerInvariant()
+        $actual = (Get-FileHash -LiteralPath $handoff.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        Assert-Hygiene ($recorded -eq $actual) ("Handoff source drifted from its recorded SHA-256: " + $handoff.Name)
+        $handoffCount += 1
+    }
+}
+
+"PASS: build, profile, temp, concurrency lock, ownership-safe cleanup, and $handoffCount byte-bound handoff source(s) ($fixture)"

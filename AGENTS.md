@@ -4,6 +4,24 @@ Vibe loads this file automatically at every session start in this project, and o
 agent CLIs discover `AGENTS.md` the same way. It records the working rules that are
 expensive to re-derive between sessions. Keep it short and factual.
 
+## SAIPEN handoff intake — full source, not a summary
+
+A handoff is the operator contract for the whole wave. Never start one with a
+one-line task string: SRC-044 and SRC-045 became 245-byte and 374-byte
+projections of real handoffs, losing the clause matrix.
+
+1. Copy the handoff verbatim to `docs/handoffs/<name>.md`; record its exact
+   SHA-256 in `<name>.md.sha256` (`<hash>  <filename>`).
+2. Start the Work with
+   `saipen start '<one-line title>' --file docs/handoffs/<name>.md --json`.
+   The CLI reads the file as the request; do not retype or summarize it.
+3. Map every actionable clause to a durable ticket or a terminal disposition in
+   a ledger under `docs/`. Unfinished obligations stay as tickets; a generic
+   VERIFIED status never replaces the full-source semantics.
+4. `tools/Test-RunHygiene.ps1` re-hashes every `docs/handoffs/SAIHANDOFF-*.md`
+   against its sidecar in the FAST `run-hygiene` stage, so drift fails
+   acceptance.
+
 ## Workspace hygiene — every session
 
 Generated playtest/export/QA folders pile up into gigabytes of useless by-products.
