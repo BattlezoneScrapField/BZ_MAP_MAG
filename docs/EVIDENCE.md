@@ -4502,3 +4502,26 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   master log
   `2F8776A5CAC8B2DEE40C68680134328FA69D2E548FD44B88E024CD55F5D19790`
   (`V:/_TEMP_/bzmag-accept-cd9f6d326ce34d4cbb6dfbe07992e7da`).
+
+### T-110 — owner publication verification (2026-12-06)
+
+- **Publication proof.** Acquisition no longer asserts a successful owner write:
+  after `store_string` and `flush`, the exact owner record is re-read and must
+  match the published payload byte-for-byte. A short write, a replaced
+  generation or a missing record fails closed without publishing an artifact;
+  the stale record is left for the ordinary liveness probe to reclaim. The
+  predicate is `Snapshots.owner_record_matches` and is used by every
+  acquisition.
+- **Witnesses.** `recovery_lock_race.gd` **19 PASS / FAILURES: 0** (log SHA-256
+  `D630222AF57FBD7AABE8A1AF11B89E6A52AED2A701ABF8BC3EAC477DAB935870`): the
+  existing three-process 1-acquired/2-refused race, interrupted ownerless lock,
+  generation-bound release, plus exact/short/replaced/missing owner-record
+  cases. `conflict_recovery.gd` **142 PASS / FAILURES: 0** (log SHA-256
+  `24BE9433CD5E4B32E17526391846A361E791E05353176C80E90761608085726A`)
+  keeps the containment matrix green.
+- **Remaining recovery obligations.** Deterministic release/takeover
+  interleaving and 8.3 alias containment move to T-114; bounded
+  content-addressed recovery storage, unified classifier/loader/writer/reload
+  validation, independent Graph Studio recovery and coherent multi-member
+  observation move to T-115. T-110 closes only the owner-publication slice; the
+  storage claim is not inherited from this ticket.

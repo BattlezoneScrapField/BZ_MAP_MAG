@@ -439,8 +439,17 @@ func _acquire_target_lock(target: String) -> String:
 				if DirAccess.get_files_at(lock_path).is_empty():
 					DirAccess.remove_absolute(lock_path)
 				continue
-			owner.store_string(JSON.stringify({"schema": LOCK_RECORD_SCHEMA, "pid": OS.get_process_id(), "token": token}))
+			var payload := JSON.stringify({"schema": LOCK_RECORD_SCHEMA, "pid": OS.get_process_id(), "token": token})
+			owner.store_string(payload)
 			owner.flush()
+			_test_barrier("OWNER")
+			# Acquisition succeeds only after the published record reads back as the
+			# exact generation this writer wrote. A short, failed or replaced write
+			# fails closed without publishing an artifact; the stale record is left
+			# for the ordinary liveness probe to reclaim later.
+			if not owner_record_matches(lock_path.path_join("owner"), payload):
+				owner.close()
+				return ""
 			_lock_dir = lock_path
 			_lock_token = token
 			_lock_owner_handle = owner
@@ -503,6 +512,18 @@ func _release_target_lock(lock_path: String) -> void:
 	# already opened its owner file makes the directory non-empty or undeletable.
 	if DirAccess.get_files_at(lock_path).is_empty() and DirAccess.get_directories_at(lock_path).is_empty():
 		DirAccess.remove_absolute(lock_path)
+
+
+## True only when the published owner record reads back byte-exact. A short,
+## failed or replaced write is not an acquisition; callers fail closed instead
+## of publishing under an unverified generation.
+func owner_record_matches(path: String, payload: String) -> bool:
+	var readback := FileAccess.open(path, FileAccess.READ)
+	if readback == null:
+		return false
+	var matches := readback.get_as_text() == payload
+	readback.close()
+	return matches
 
 
 ## Deterministic test hook; production never sets these variables.

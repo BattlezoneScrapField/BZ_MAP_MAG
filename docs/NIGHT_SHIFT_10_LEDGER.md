@@ -112,13 +112,13 @@ was introduced.
 
 | ID | Requirement | Status | Ticket |
 |---|---|---|---|
-| D1.1 | Deterministic release/takeover interleaving and OS-backed release | OPEN | T-110 |
-| D2.1 | Verify owner publication success before acquisition returns | OPEN | T-110 |
-| D3.1 | Adversarial physical containment fixtures (8.3 alias, ancestor junction, substitution, foreign entries) | OPEN | T-110 |
-| D4.1 | Bounded content-addressed recovery storage, portable bundles, conservative GC | OPEN | T-110 |
-| D5.1 | Unified classifier/loader/writer/reload guard and independent Graph Studio recovery | OPEN | T-110 |
-| D6.1 | Coherent multi-member package observation | OPEN | T-110 |
-| E1.1 | Cross-channel texture/coverage dependency semantics and composed preview | OPEN | T-111 |
+| D1.1 | Deterministic release/takeover interleaving and OS-backed release | OPEN | T-114 |
+| D2.1 | Verify owner publication success before acquisition returns | VERIFIED | T-110: exact owner-record readback after flush; short/replaced/missing records fail closed; race 19 PASS and conflict-recovery 142 PASS. |
+| D3.1 | Adversarial physical containment fixtures (8.3 alias, ancestor junction, substitution, foreign entries) | PARTIAL | T-97 covers ancestor junction, substitution, foreign entries and case aliases; 8.3 short aliases remain T-114. |
+| D4.1 | Bounded content-addressed recovery storage, portable bundles, conservative GC | OPEN | T-115 |
+| D5.1 | Unified classifier/loader/writer/reload guard and independent Graph Studio recovery | OPEN | T-115 |
+| D6.1 | Coherent multi-member package observation | OPEN | T-115 |
+| E1.1 | Cross-channel texture/coverage dependency semantics and composed preview | VERIFIED | T-111: same-lane cross-editor pair refuses; independent lanes/blocks and agreed textures merge; 424 PASS. |
 | F1.1 | Persistent validator cache adversarial integrity | VERIFIED (bounded workshop) | T-112: recursive dependency hashing for game/converter/asset trees, response-key+bytes digest, observed-file correspondence, overflow authority restriction; workshop stays on its item/INI identity (45 GB, ~100k files) and canonical uncached validation remains authoritative |
 
 ## Wave E — full-source handoff intake (T-113)
@@ -214,7 +214,10 @@ serializer and the existing recovery suites stay green in this release.
 - T-107 — measured performance and memory (partially delivered; open).
 - T-108 — Integrated Merge Workspace and rendered witnesses (open).
 - T-109 — additional native authoring and environment authoring (open).
-- T-110 — recovery ownership, containment, storage and graph recovery (open).
+- T-110 — owner publication verification (closed; short/replaced/missing record
+  read-back fails closed). T-114 carries release/takeover interleaving and 8.3
+  alias containment; T-115 carries bounded storage, unified validation,
+  Graph Studio recovery and coherent observation.
 - T-111 — cross-channel material dependency semantics (closed; cross-channel
   pairs refuse, independent lanes/blocks and agreed textures merge).
 - T-112 — persistent validator cache adversarial integrity (closed; recursive

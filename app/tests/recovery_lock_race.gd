@@ -72,6 +72,7 @@ func _initialize() -> void:
 	run_race()
 	run_interrupted()
 	run_generation()
+	run_publication()
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -172,3 +173,25 @@ func run_generation() -> void:
 		"the foreign lock record is preserved byte-exact")
 	DirAccess.remove_absolute(held.path_join("owner"))
 	DirAccess.remove_absolute(held)
+
+
+func run_publication() -> void:
+	var publication_dir := scratch.path_join("publication")
+	DirAccess.make_dir_recursive_absolute(publication_dir)
+	var record_path := publication_dir.path_join("owner")
+	var writer := Snapshots.new()
+	var payload := JSON.stringify({"schema": 1, "pid": OS.get_process_id(), "token": "publication-token"})
+	var handle := FileAccess.open(record_path, FileAccess.WRITE)
+	handle.store_string(payload)
+	handle.close()
+	check(writer.owner_record_matches(record_path, payload), "an exact owner record verifies as published")
+	var short := FileAccess.open(record_path, FileAccess.WRITE)
+	short.store_string(payload.substr(0, maxi(1, payload.length() / 2)))
+	short.close()
+	check(not writer.owner_record_matches(record_path, payload), "a short owner write is not an acquisition")
+	var replaced := FileAccess.open(record_path, FileAccess.WRITE)
+	replaced.store_string(payload.replace("publication-token", "replaced-token-x"))
+	replaced.close()
+	check(not writer.owner_record_matches(record_path, payload), "a replaced owner generation is not an acquisition")
+	DirAccess.remove_absolute(record_path)
+	check(not writer.owner_record_matches(record_path, payload), "a missing owner record is not an acquisition")
