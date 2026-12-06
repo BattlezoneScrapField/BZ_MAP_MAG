@@ -121,8 +121,8 @@ was introduced.
 | D2.1 | Verify owner publication success before acquisition returns | VERIFIED | T-110: exact owner-record readback after flush; short/replaced/missing records fail closed; race 19 PASS and conflict-recovery 142 PASS. |
 | D3.1 | Adversarial physical containment fixtures (8.3 alias, ancestor junction, substitution, foreign entries) | VERIFIED | T-97 covers ancestor junction, substitution, foreign entries and case aliases; T-114 adds a real 8.3 short-name alias that fails closed and cannot remove an outside tree. |
 | D4.1 | Bounded content-addressed recovery storage, portable bundles, conservative GC | PARTIAL | T-115: inventory verifies declared blobs by size/SHA and measures logical/unique/duplicate bytes; `-Apply -Confirm` removes only unreferenced blobs in a clean complete owner folder and protects manual/corrupt/unknown material. Portable bundles and artifact retention are T-117. |
-| D5.1 | Unified classifier/loader/writer/reload guard and independent Graph Studio recovery | OPEN | T-116 |
-| D6.1 | Coherent multi-member package observation | OPEN | T-116 |
+| D5.1 | Unified classifier/loader/writer/reload guard and independent Graph Studio recovery | VERIFIED | T-116: writer, classifier and loader agree on the artifact classification and fingerprint; an isolated artifact copy recovers the identical Graph Studio draft; a legacy artifact without a fingerprint never trusts its draft. |
+| D6.1 | Coherent multi-member package observation | VERIFIED (justified contract) | T-116: each editable member is read once, parsed from that read and digest-recorded; a post-open change is refused by `check_sources`, project save and native export. Cross-member atomicity against an uncooperative writer is not promised. |
 | E1.1 | Cross-channel texture/coverage dependency semantics and composed preview | VERIFIED | T-111: same-lane cross-editor pair refuses; independent lanes/blocks and agreed textures merge; 424 PASS. |
 | F1.1 | Persistent validator cache adversarial integrity | VERIFIED (bounded workshop) | T-112: recursive dependency hashing for game/converter/asset trees, response-key+bytes digest, observed-file correspondence, overflow authority restriction; workshop stays on its item/INI identity (45 GB, ~100k files) and canonical uncached validation remains authoritative |
 
@@ -246,5 +246,7 @@ serializer and the existing recovery suites stay green in this release.
   byte-verified inventory, logical/unique/duplicate measurement, confirmed-only
   removal of unreferenced blobs in clean complete owner folders).
 - T-116 — unified classifier/loader/writer/reload validation, independent Graph
-  Studio recovery and coherent multi-member observation (open).
+  Studio recovery and coherent multi-member observation (closed; 22-PASS
+  witness, isolated draft recovery, legacy authority and post-open change
+  refusal).
 - T-117 — portable recovery bundles and bounded artifact retention (open).

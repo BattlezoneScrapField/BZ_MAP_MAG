@@ -4631,3 +4631,30 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   Portable recovery bundles and bounded artifact retention are T-117. The
   inventory tool is not part of the packaged runtime helpers, so the `d7ea65f`
   artifact remains exact.
+
+### T-116 — unified recovery validation and independent observation (2026-12-06)
+
+- **One decision path.** `app/tests/recovery_validation.gd` saves a recovery
+  artifact with an uncommitted Graph Studio draft and proves the writer's
+  classification, `RecoveryState.classify_artifact` and the loader's
+  `recovery_classification` agree; the artifact fingerprint matches its own
+  bytes; the loaded document reproduces the saved fingerprint and edit state.
+- **Independent Graph Studio recovery.** The same artifact is copied to an
+  isolated folder with no draft file and no second read-back source; the copy
+  recovers the identical draft from its fingerprint-verified baseline. The
+  original in-memory draft object is never written anywhere else.
+- **Legacy authority.** An artifact with `stateFingerprint` removed does not
+  gain modern complete-recovery draft authority; its recovered draft stays
+  empty, or the load refuses explicitly if its external sources are absent.
+- **Coherent observation contract.** Each editable member is read once, parsed
+  from that read and recorded with its digest; cross-member atomicity against an
+  uncooperative writer is not promised. A member changed after the observed open
+  makes `check_sources` false and is refused by both project save and native
+  export eligibility with the named source. This is the justified contract the
+  handoff allows, not a claim of impossible atomicity.
+- **Witness.** `recovery_validation.gd` **22 PASS / FAILURES: 0**, log SHA-256
+  `803A6645E240766BDE29FBF588A383CDA765A85C1A76DDF2918BE20C9D3E2516`.
+  The file is outside the certified app source digest, so `d7ea65f` remains
+  exact.
+- **Remaining.** Portable recovery bundles and bounded artifact retention are
+  T-117.
