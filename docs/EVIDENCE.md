@@ -4712,6 +4712,28 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   rendered-pixel capture of a conflict overlay. Theme/DPI variation and
   physical input remain unasserted. The dock integration is proven; the
   heatmap pixel witness is not claimed.
+### T-109 — native authoring expansion inventory (SCOUT, 2026-12-06)
+
+- **Installed-class inventory.** Brave 1196 carries eight ODF classes:
+  `ivscout_vsr` (1), `mograss02` (10), `mopalm02` (6), `morock01` (2),
+  `morock03` (2), `npscrx` (45), `pspwn_1` (2), `uepool01` (8). Only
+  `ivscout_vsr` is unregistered, and it is a unit/Craft record rather than a
+  prop or building; the existing I76Building/serializer registry covers the
+  practical map-authoring classes in this fixture. No byte-exact evidence for
+  the unit layout was established, so it is not synthesized from DLL strings.
+- **Reference availability.** Stock `PLGR` has no same-stem `.INF`, and the
+  other inspected mission maps use different-stem TRN/INF/TER names, so
+  `MapPackage.open` refuses them as reference packages. No installed same-stem
+  map exposing an unregistered prop/building class was found in this pass.
+- **Environment lane.** The 8-field `1YKS` SKY editor, fog/lighting/sun/
+  ambient controls and WAT water authoring are already native, version-gated
+  and documented; no additional established environment field was added.
+- **Disposition.** T-109 stays open: a new class needs a same-stem reference
+  package with an unregistered prop/building record, or an operator-selected
+  target class/asset, plus differential byte evidence. Fabricating a serializer
+  from an ODF name is explicitly outside policy. No production change was made
+  for this SCOUT.
+
 - **Certificate.** Clean `194b613` canonical RELEASE:
   `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=31 FAIL=0 TIMEOUT=0 BLOCKED=0
   SKIPPED=2`, `strictReleaseReady=true`, artifact `verified=true`; wall

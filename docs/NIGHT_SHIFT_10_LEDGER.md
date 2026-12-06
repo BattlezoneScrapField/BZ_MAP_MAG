@@ -103,8 +103,8 @@ remaining fixture-copy work stay open as honest limits, not claimed objectives.
 
 | ID | Requirement | Status | Ticket |
 |---|---|---|---|
-| C1.1 | Additional evidence-backed native class beyond `mograss02` | OPEN | T-109 |
-| C1.2 | Environment authoring (SKY/fog/lighting/weather/water) with native gates | OPEN | T-109 |
+| C1.1 | Additional evidence-backed native class beyond `mograss02` | OPEN (blocked on evidence) | T-109 SCOUT: Brave's only unregistered class is `ivscout_vsr`, a unit/Craft record, not a prop/building; Stock PLGR lacks a same-stem INF and the other inspected mission maps use different-stem members, so no same-stem unregistered prop reference package was found. A new class needs a real reference asset and differential bytes, not a name-only serializer. |
+| C1.2 | Environment authoring (SKY/fog/lighting/weather/water) with native gates | VERIFIED (existing) | The 8-field `1YKS` SKY editor (fog/sun/ambient/visibility), water authoring and per-version gates are already implemented and runtime-verified from earlier waves; no additional established field was added this wave. |
 | C1.3 | Integrated Merge Workspace inside Layers/Attributes/viewport | VERIFIED | T-108: the existing `merge` surface is a dock panel registered in `ZONE_RIGHT_BOTTOM`; the same model, decisions, regions, selection, heatmap and focus signals are reused; merge_ui 242 PASS and dock persistence/GPU workspace tests green. |
 | C1.4 | Rendered-pixel/theme/DPI heatmap witnesses | PARTIAL | Workspace GPU screenshots and headless dialog/Top View state exist; a dedicated conflict-heatmap pixel capture, theme matrix and physical input remain unclaimed. |
 
@@ -229,7 +229,12 @@ serializer and the existing recovery suites stay green in this release.
   right-bottom dock panel, 242-PASS dialog oracle, dock persistence and GPU
   workspace tests green). Dedicated heatmap pixel/theme/DPI witnesses remain an
   honest partial limit.
-- T-109 — additional native authoring and environment authoring (open).
+- T-109 — additional native authoring (open; blocked on evidence): the
+  installed same-stem fixtures expose no unregistered practical prop/building
+  class beyond the registered set, and Brave's only unregistered ODF is a
+  unit/Craft record. Environment authoring is already native and verified. A
+  new class needs a target reference asset with differential bytes; no
+  name-only serializer is invented.
 - T-110 — owner publication verification (closed; short/replaced/missing record
   read-back fails closed). T-115 carries bounded storage, unified validation,
   Graph Studio recovery and coherent observation.
