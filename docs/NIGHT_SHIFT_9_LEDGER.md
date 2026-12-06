@@ -83,6 +83,7 @@ not proof for this tree.
 - `app/formats/bzn_objects.gd` — `mograss02` 1196-only I76Building builder and per-class version gate.
 - `app/tests/semantic_merge.gd`, `app/tests/merge_ui.gd`, `app/tests/terrain_workflow.gd`, `app/tests/conflict_recovery.gd`, `app/tests/compatibility_truth.gd` — witnesses.
 - `app/tests/recovery_lock_race.gd`, `app/tests/recovery_lock_child.gd` — three-process takeover witness and contender.
+- `app/tests/object_merge.gd` — native object/path merge oracle (55 PASS).
 
 ## Independent witnesses
 
@@ -139,7 +140,19 @@ T-95 root PCK; the clean rebuild resolved it.
 - The historical T-94/T-90 operator blockers and the accepted-history semantics
   are unchanged.
 
-## Wave 2 final report — T-96/T-97/T-99/T-100 delivered, T-98 open
+## Wave A3/B/C — native object and path three-way merge (T-98)
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| A3.1 | Stable native object and path identity | VERIFIED | Object identity is the kind=8 pointer id plus the record span and matrix offset from `BznObjects.read`; path identity is the path-table id. Non-positive or duplicated ids refuse the merge with a named ambiguity error. Labels and array positions are never identity. |
+| A3.2 | Narrow object transform merge | VERIFIED | Independent position/orientation changes merge; identical changes converge; same-field differences require a canonical `o<pid>` decision; local deletion versus external modification requires `o<pid>:delete`; a one-sided deletion is adopted or kept. Every external record is compared outside its 64-byte placement matrix, so class, label, team, pointer references and unknown tail bytes must be byte-identical or the merge refuses. |
+| A3.3 | Native path merge | VERIFIED | A path is one semantic unit keyed by its path-table id because points carry no per-point identity. Independent sequence changes merge, both-sided differences require `p<id>:points`, and external name/type or path-table membership changes refuse instead of rebinding references. Points are normalized to `PackedVector2Array`. |
+| A3.4 | Product integration | VERIFIED | The production Merge dialog exposes an "Object/path conflicts" category (5 categories total) with canonical keys, object/path detail, viewport focus through the existing focus path, Apply gated on every decision, and the spatial rectangle controls explicitly disabled for point identities instead of silently doing nothing. |
+| A3.5 | Transaction verification | VERIFIED | The merge keeps the existing exact-document/generation gate, adds exact object/path plan equality, is a non-destructive preview, refuses undecided conflicts, and commits through one atomic `merge_state` history entry. The external BZN becomes the adopted baseline and local decisions are re-expressed as edits relative to it. Undo/redo restore both the tables and the overlays; project save/reopen, native export/reimport, an unaffected-record byte witness and the full authoring/decision slice pass. |
+| A3.6 | External object insertion and external deletion versus local modification | DEFERRED (refused) | The external-insertion case, and the case where the external package deletes an object that the local side also modified, refuse with explicit errors because keeping or rebinding that object would change its native pointer identity. The local-deletion-versus-external-modification direction is decided explicitly. Widening the scope is future Work, not a claim. |
+| A3.7 | Rendered viewport witness | NOT RUN | The witness is the production dialog and document state in the headless editor; no desktop or GPU pixel capture was made. |
+
+## Wave 2 final report — T-96/T-97/T-98/T-99/T-100 delivered
 
 ### Actual editor-facing capabilities
 
@@ -154,6 +167,9 @@ T-95 root PCK; the clean rebuild resolved it.
 - `mograss02` (I76Building prop) is creatable from scratch on 1196, editable,
   duplicable, deletable, undo/redo, save/reopen and native export/reimport with
   byte-identical 279-byte records and a per-class layout gate.
+- Native object position/orientation and whole path point sequences merge by
+  stable pointer/path identity with explicit canonical conflict decisions,
+  undo/redo, save/reopen and native export/reimport.
 
 ### Ticket dispositions
 
@@ -165,9 +181,11 @@ T-95 root PCK; the clean rebuild resolved it.
   authoring green; engine load and runtime `NOT_RUN`.
 - **T-100 DONE** — material regions/selection/heatmap; semantic-merge 412 PASS,
   merge-ui 226 PASS, canonical FAST green.
-- **T-98 OPEN** — native object/path three-way merge was not started.
+- **T-98 DONE** — narrow native object/path three-way merge with stable
+  pointer/path identity, explicit conflicts, undo/redo, save/reopen and native
+  export/re-import.
 
-### T-98 identity baseline for the next session (design memory, not coverage)
+### T-98 identity baseline as implemented
 
 - Object identity is the native pointer id (`kind=8` tag) plus the record span
   from `BznObjects.read`; labels are not unique and array indices are not
@@ -182,7 +200,10 @@ T-95 root PCK; the clean rebuild resolved it.
 
 ### Native object/path merge scope
 
-None shipped this wave. No object/path merge code exists or is claimed.
+A narrow but complete slice ships: object transform and whole path point
+sequence three-way merge with stable identity. External object insertion,
+external deletion versus local modification and path membership changes are
+explicit refusals because they would rebind native identity.
 
 ### Additional native serializer evidence
 
@@ -252,7 +273,9 @@ operator opt-in.
 
 ### Honest remaining full-source obligations
 
-- T-98 native object/path merge — the sole remaining ticket.
+- Object/path merge scope extensions: external object insertion, external
+  deletion versus local modification, and path membership changes are explicit
+  refusals today.
 - Handoff §9 cross-channel material dependency policy (E1-E3).
 - Rendered-pixel witnesses for heatmap and selection.
 - Recovery: shared baseline dedup, bounded retention, ownership-aware orphan

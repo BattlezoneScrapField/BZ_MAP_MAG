@@ -4270,3 +4270,63 @@ Subject: current tree after T-100 (`45a1e79`/`fd2a341` plus this increment).
 - **Honest limits.** No Battlezone process was launched, so the class has no
   engine-load, visual-placement or gameplay witness, and only the 1196 layout
   is evidenced.
+
+### T-98 — narrow native object/path three-way merge (2026-12-06)
+
+Subject: app code `3723a71`, clean-head canonical FAST at `518d622`.
+
+- **Stable identity.** Object identity is the native kind=8 pointer id plus the
+  record span and 64-byte placement-matrix offset parsed by `BznObjects.read`;
+  path identity is the path-table id. A missing or duplicated id refuses the
+  merge with a named ambiguity error, and labels or array positions are never
+  used as identity.
+- **Object merge.** Independent position/orientation changes merge, identical
+  changes converge, and same-field differences require a canonical `o<pid>`
+  decision. A local deletion against an external modification requires
+  `o<pid>:delete`; one-sided deletions are adopted or kept. Every external
+  record is compared outside its placement matrix, so class, label, team,
+  pointer references and unknown tail bytes must be byte-identical or the merge
+  refuses. External object insertion and external deletion versus local
+  modification refuse explicitly because keeping/rebinding those objects would
+  change native pointer identity.
+- **Path merge.** A path is one semantic unit keyed by its path-table id because
+  points carry no per-point identity. Independent sequence changes merge,
+  both-sided differences require `p<id>:points`, and external name/type or
+  path-table membership changes refuse instead of rebinding references. Path
+  points are normalized to `PackedVector2Array`.
+- **Adopted baseline.** After a merge the external BZN becomes the baseline and
+  local decisions are re-expressed as edits relative to it. Undo/redo restore
+  both the native tables and the overlays; project save/reopen keeps the merged
+  state; native export/re-import keeps the decided transforms/sequences and an
+  untouched object keeps its exact record bytes.
+- **Product and transaction.** The Merge dialog gains an "Object/path conflicts"
+  category with canonical keys, detail, viewport focus and Apply gated on every
+  decision; the rectangle controls are disabled for point identities instead of
+  silently doing nothing. The existing exact-document/generation gate is
+  extended with exact object/path plan equality and one atomic history entry.
+- **Focused oracles.** `object_merge.gd` **55 PASS / FAILURES: 0**, log SHA-256
+  `45D332ED6973BD66E00F777BF93ADFA56EE95C9BE57BAE6104AFE39393735279`
+  (`V:/_TEMP_/bzmag-t98-om9/run.log`); `merge_ui.gd` **240 PASS /
+  FAILURES: 0**, log SHA-256
+  `9D8F9A36F840DA2CB3F006D546F173161DC5359DA73F778DAAD55CC94565EAB9`
+  (`V:/_TEMP_/bzmag-t98-mu5/run.log`); `semantic_merge.gd` **412 PASS /
+  FAILURES: 0**, log SHA-256
+  `4D80284D0E173F5B6BB09A3AD342BCB686A3D11380C9A6BB7216A6451A3CD2D3`
+  (`V:/_TEMP_/bzmag-t98-sm4/run.log`).
+- **Canonical FAST.** Clean head `518d622`, `gitDirty=false`:
+  `VERDICT=PASS_PARTIAL EXIT=0 PASS=17 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=16`;
+  `object-merge` is a registered FAST stage now. Master log SHA-256
+  `86663E6F2C4FD025CA6D59533165B0C4B8F3227F971C0B63D28CACEC58F06691`.
+- **Workflow regression.** `tools/Test-Terrain.ps1` exit 0 with three chained
+  `FAILURES: 0` verdicts: terrain workflow log SHA-256
+  `B16FE596FA241D58ED654041B790E6961E70CA6593C7050F7DEC92F3CBA7E0E3`,
+  BZN layout `A6EE4FDFE9F42D6AF90F8F2DA3BCF9D9006ABA02ABB26FC0DEE2984EC960E19B`,
+  autosave failure injection
+  `3061D1E69B067768CDB1C603FAFF9D79C7F979AB176DCF438EDA53C956A72694`.
+- **Honest limits.** The refusals above are real scope boundaries, not
+  implementation gaps hidden as success. The viewport witness is headless state,
+  not a rendered pixel capture. Autosave and recovery of a merged native table
+  were not separately witnessed beyond project save/reopen. Peak memory was not
+  measured. Host-load measurements pushed `semantic-merge` to up to 499 s and
+  `merge-ui` to 203 s, so their FAST caps are 600 s and 420 s; that is capacity,
+  not optimization.
