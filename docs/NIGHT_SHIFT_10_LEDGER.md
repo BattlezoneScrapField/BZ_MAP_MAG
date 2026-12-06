@@ -17,16 +17,15 @@ contains the T-114/T-115/T-116/T-117 follow-ups created after the archived
 snapshot; no identifier was fabricated or duplicated. New cache findings are
 T-118 and T-119; remaining recovery convergence is T-120.
 
-**Subject.** Clean `git HEAD 194b613` (T-108 dock-hosted merge workspace),
-synthetic-only verification. The certified artifact is
-`194b613-a9d3bbed685d-clean-57d05cca9d02` (sourceDigest
+**Subject.** Clean `git HEAD c0363b1` (T-118/T-119 cache authority and trust
+boundaries), synthetic-only verification. The certified artifact is
+`c0363b1-a9d3bbed685d-clean-b769a90efc36` (sourceDigest
 `a9d3bbed685d496f9b9068e4402385acd0831e42cbaec7da74e7b8ad8c35a5b5`,
-artifactDigest `57d05cca9d0290d70b64830ca764d470796f07e5a4aff8831148947fb1ff6543`,
+artifactDigest `b769a90efc36693f1ba64e3a309c46f00b8a7e6de6cf5e4b045eadb9b3a89dca`,
 PCK `ea1f95ef89618f2ae10edaa3b6e71462fdf9bbc7fae27dbca1f3186273e97b23`,
 EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
-helpers `bd50f492cc8b14a58cc6e396222c40107d69e0d6bcf9ecd922c58671ef81aec4`).
-It is a new certificate; `ce9aafa-…`, `6698897-…`, `498c71a-…`, `8195932-…`,
-`f301cc4-…`, `182bc53-…` and `d7ea65f-…` are superseded.
+helpers `609ed6609d8644a5779c75ee396dd60b086d393acdcd3fc2dcd535d8e7e4b50c`).
+It is a new certificate; every earlier identifier is superseded.
 
 Status vocabulary: **VERIFIED** (implemented and demonstrated by the named
 oracle), **PARTIAL**, **DEFERRED (refused)**, **NOT RUN**, **OPEN** (moved to a
@@ -91,7 +90,7 @@ durable ticket).
 | `semantic-merge` oracle | 188.1 s (first clean run this wave) | 110.9–133.0 s | The unchanged-lane coverage fast path removed the repeated full-lane expansion; the range is host variance across certified runs. |
 | `merge-ui` oracle | 203.4 s (Night Shift 9) | 87.4–115.4 s | The dock-hosted surface adds 2 dock assertions; the range is host variance. |
 | `object-merge` oracle | 55 assertions | 223 assertions, 49.8–68.5 s | New mandatory and review-fix witnesses included. |
-| RELEASE wall time | — | 21 m 34 s (host-loaded run) | Summed stage time 1293.8 s; FAST 855.3 s, INTEGRATION 166.3 s, PERFORMANCE 56.0 s, GUI 216.2 s, GAME 0 s. Calmer certified runs were 14–17 min. |
+| RELEASE wall time | — | 21 m 50 s (host-loaded run) | Summed stage time 1309.3 s; FAST 935.9 s, INTEGRATION 149.3 s, PERFORMANCE 47.3 s, GUI 176.8 s, GAME 0 s. The cache-authority suite adds component calls; calmer certified runs were 14–17 min. |
 
 Real changes: unedited coverage lanes whose external storage is semantically
 identical skip full per-sample expansion (`_layer_range_equal`), and the merge
@@ -166,17 +165,17 @@ serializer and the existing recovery suites stay green in this release.
   candidate reference validation now runs before mutation, and the tests cover
   the external-reference conflict with both decisions, the path-removal and
   both-deleted-template refusals, and the fallback baseline bytes.
-- **Canonical synthetic RELEASE.** Final clean `194b613`,
+- **Canonical synthetic RELEASE.** Final clean `c0363b1`,
   `-Level RELEASE -WithGpu -StageTimeoutMs 480000`:
   `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=31 FAIL=0 TIMEOUT=0 BLOCKED=0
   SKIPPED=2`; the only skips are the two reason-coded GAME stages;
   `strictReleaseReady=true`, `profileComplete=true`, zero structural defects;
-  artifact `verified=true`. Wall 21 m 34 s, summed stage time 1293.8 s.
+  artifact `verified=true`. Wall 21 m 50 s, summed stage time 1309.3 s.
   Master log SHA-256
-  `C752A975476987C002FCB0DE95B1B43CB5158C9B7C86026D3282D347EA7DCA55`,
-  run `V:/_TEMP_/bzmag-accept-5b2b6e22561f4700814984e4de649c5b`.
-  `playtest-assets` ran inside the certified suite and `run-hygiene` executed
-  the handoff-drift check.
+  `5C4835E2AF9D16F595EB601A863324B1F20AE1D618FF4233C916700662A43B0E`,
+  run `V:/_TEMP_/bzmag-accept-ee749bcd5b5a42cc8e3e4dd88f863f1c`.
+  `playtest-assets` ran 336.9 s with the cache-authority witnesses and
+  `run-hygiene` executed the handoff-drift check over both preserved sources.
 - **Host-contention and cache-scope attempts.** Earlier runs were `NOT_READY`:
   an unrelated session's recursive search saturated every core (three stage
   timeouts, one load-sensitive 150 ms frame assertion), and the first T-112

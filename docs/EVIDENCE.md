@@ -4393,25 +4393,25 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   109.2 s. Intermediate runs at 135.5 s / 117.2 s and 200.9 s show host
   variance. No FAST cap was raised. `object-merge` is 67.8 s with the expanded
   223-assertion set.
-- **Canonical synthetic RELEASE.** Final clean `194b613` with GPU:
+- **Canonical synthetic RELEASE.** Final clean `c0363b1` with GPU:
   `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=31 FAIL=0 TIMEOUT=0 BLOCKED=0
   SKIPPED=2` (only the two reason-coded GAME skips); `strictReleaseReady=true`,
-  zero structural defects, artifact `verified=true`; wall time 21 m 34 s,
-  summed stage time 1293.8 s (FAST 855.3, INTEGRATION 166.3, PERFORMANCE 56.0,
-  GUI 216.2). Master log SHA-256
-  `C752A975476987C002FCB0DE95B1B43CB5158C9B7C86026D3282D347EA7DCA55`
-  (`V:/_TEMP_/bzmag-accept-5b2b6e22561f4700814984e4de649c5b`). Earlier
-  certificates (`498c71a`, `8195932`, `f301cc4`, `182bc53`, `d7ea65f`) are
-  superseded; stages that failed under host saturation, the unbounded workshop
-  scan or the oversized dock panel were rerun, and no cap or assertion was
-  weakened.
+  zero structural defects, artifact `verified=true`; wall time 21 m 50 s,
+  summed stage time 1309.3 s (FAST 935.9, INTEGRATION 149.3, PERFORMANCE 47.3,
+  GUI 176.8). Master log SHA-256
+  `5C4835E2AF9D16F595EB601A863324B1F20AE1D618FF4233C916700662A43B0E`
+  (`V:/_TEMP_/bzmag-accept-ee749bcd5b5a42cc8e3e4dd88f863f1c`). Earlier
+  certificates (`498c71a`, `8195932`, `f301cc4`, `182bc53`, `d7ea65f`,
+  `194b613`) are superseded; stages that failed under host saturation, the
+  unbounded workshop scan or the oversized dock panel were rerun, and no cap or
+  assertion was weakened.
 - **Current certified artifact.**
-  `194b613-a9d3bbed685d-clean-57d05cca9d02` (sourceDigest
+  `c0363b1-a9d3bbed685d-clean-b769a90efc36` (sourceDigest
   `a9d3bbed685d496f9b9068e4402385acd0831e42cbaec7da74e7b8ad8c35a5b5`,
-  artifactDigest `57d05cca9d0290d70b64830ca764d470796f07e5a4aff8831148947fb1ff6543`,
+  artifactDigest `b769a90efc36693f1ba64e3a309c46f00b8a7e6de6cf5e4b045eadb9b3a89dca`,
   PCK `ea1f95ef89618f2ae10edaa3b6e71462fdf9bbc7fae27dbca1f3186273e97b23`,
   EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
-  helpers `bd50f492cc8b14a58cc6e396222c40107d69e0d6bcf9ecd922c58671ef81aec4`).
+  helpers `609ed6609d8644a5779c75ee396dd60b086d393acdcd3fc2dcd535d8e7e4b50c`).
 - **Honest limits.** No BZCC process was launched; `nativeVerification` stays
   `NOT_REQUESTED`. The heatmap/selection evidence is headless state, not a
   rendered frame. Peak RSS was not measured. Native authoring expansion, the
@@ -4732,6 +4732,17 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   missing asset root and a malformed asset profile (no authoritative entry).
   The full assets oracle exits 0, log SHA-256
   `692E7D663E9B5C99DCF444BBC3BBF8701F4D3F7A3EAA42B8A08FD0A67549EE74`.
+- **Certificate.** Clean `c0363b1` canonical RELEASE:
+  `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=31 FAIL=0 TIMEOUT=0 BLOCKED=0
+  SKIPPED=2`; `playtest-assets` 336.9 s / 71.7 MiB, `run-hygiene` 2 byte-bound
+  handoffs; wall 21 m 50 s, summed stage time 1309.3 s. Artifact
+  `c0363b1-a9d3bbed685d-clean-b769a90efc36` (sourceDigest
+  `a9d3bbed685d496f9b9068e4402385acd0831e42cbaec7da74e7b8ad8c35a5b5`,
+  artifactDigest `b769a90efc36693f1ba64e3a309c46f00b8a7e6de6cf5e4b045eadb9b3a89dca`,
+  PCK `ea1f95ef89618f2ae10edaa3b6e71462fdf9bbc7fae27dbca1f3186273e97b23`,
+  helpers `609ed6609d8644a5779c75ee396dd60b086d393acdcd3fc2dcd535d8e7e4b50c`),
+  master log `5C4835E2AF9D16F595EB601A863324B1F20AE1D618FF4233C916700662A43B0E`
+  (`V:/_TEMP_/bzmag-accept-ee749bcd5b5a42cc8e3e4dd88f863f1c`).
 
 ### T-119 — validator cache trust boundaries (2026-12-06)
 
@@ -4754,8 +4765,9 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   become a verified absence. The existing >4 MiB sidecar, interrupted
   publication, stale-stage and concurrent reader/writer witnesses still run.
 - **Scope.** These are tools-only changes; the packaged helper bytes change, so
-  the distribution must be rebuilt and recertified. Canonical uncached
-  validation remains authoritative; the cache is an opt-in performance layer.
+  the distribution was rebuilt and recertified as `c0363b1` (see T-118). The
+  canonical uncached validation remains authoritative; the cache is an opt-in
+  performance layer.
 
 ### T-109 — native authoring expansion inventory (SCOUT, 2026-12-06)
 
