@@ -9,16 +9,16 @@ That file, not the short projection, is the obligation matrix below. The
 recurrence of this intake truncation (SRC-044 was a 245-byte summary of an
 863-line handoff) is routed to T-113 instead of being silently repeated.
 
-**Subject.** Clean `git HEAD d7ea65f` (T-114 non-destructive release),
+**Subject.** Clean `git HEAD 194b613` (T-108 dock-hosted merge workspace),
 synthetic-only verification. The certified artifact is
-`d7ea65f-45d559bf039d-clean-cc8cc9f4e2ff` (sourceDigest
-`45d559bf039dc559ea2c81421e85b8e6f1254adcd760d4def5a0f022f5cd6c67`,
-artifactDigest `cc8cc9f4e2ff180c85e034279ae55aff1fb5515931326c7849c32391a8c4eef7`,
-PCK `0b11ee19deaca9be52e6f9f02dc268e6e4589a3212d10242d13b29d0cffc8816`,
+`194b613-a9d3bbed685d-clean-57d05cca9d02` (sourceDigest
+`a9d3bbed685d496f9b9068e4402385acd0831e42cbaec7da74e7b8ad8c35a5b5`,
+artifactDigest `57d05cca9d0290d70b64830ca764d470796f07e5a4aff8831148947fb1ff6543`,
+PCK `ea1f95ef89618f2ae10edaa3b6e71462fdf9bbc7fae27dbca1f3186273e97b23`,
 EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
 helpers `bd50f492cc8b14a58cc6e396222c40107d69e0d6bcf9ecd922c58671ef81aec4`).
 It is a new certificate; `ce9aafa-…`, `6698897-…`, `498c71a-…`, `8195932-…`,
-`f301cc4-…` and `182bc53-…` are superseded.
+`f301cc4-…`, `182bc53-…` and `d7ea65f-…` are superseded.
 
 Status vocabulary: **VERIFIED** (implemented and demonstrated by the named
 oracle), **PARTIAL**, **DEFERRED (refused)**, **NOT RUN**, **OPEN** (moved to a
@@ -80,10 +80,10 @@ durable ticket).
 
 | Item | Before | After | Note |
 |---|---|---|---|
-| `semantic-merge` oracle | 188.1 s (first clean run this wave) | 110.9 s (final release) | 41% wall-time reduction from the unchanged-lane coverage fast path; 97.4–135.5 s in other runs shows host variance. |
-| `merge-ui` oracle | 203.4 s (Night Shift 9) | 87.4 s (final release) | Same host class; the merge preview it drives benefits from the coverage fast path. |
-| `object-merge` oracle | 55 assertions | 223 assertions, 49.8 s | New mandatory and review-fix witnesses included. |
-| RELEASE wall time | — | 16 m 58 s | Summed stage time 1017.9 s; FAST 689.8 s, INTEGRATION 130.1 s, PERFORMANCE 41.7 s, GUI 156.3 s, GAME 0 s. |
+| `semantic-merge` oracle | 188.1 s (first clean run this wave) | 110.9–133.0 s | The unchanged-lane coverage fast path removed the repeated full-lane expansion; the range is host variance across certified runs. |
+| `merge-ui` oracle | 203.4 s (Night Shift 9) | 87.4–115.4 s | The dock-hosted surface adds 2 dock assertions; the range is host variance. |
+| `object-merge` oracle | 55 assertions | 223 assertions, 49.8–68.5 s | New mandatory and review-fix witnesses included. |
+| RELEASE wall time | — | 21 m 34 s (host-loaded run) | Summed stage time 1293.8 s; FAST 855.3 s, INTEGRATION 166.3 s, PERFORMANCE 56.0 s, GUI 216.2 s, GAME 0 s. Calmer certified runs were 14–17 min. |
 
 Real changes: unedited coverage lanes whose external storage is semantically
 identical skip full per-sample expansion (`_layer_range_equal`), and the merge
@@ -147,15 +147,15 @@ serializer and the existing recovery suites stay green in this release.
   candidate reference validation now runs before mutation, and the tests cover
   the external-reference conflict with both decisions, the path-removal and
   both-deleted-template refusals, and the fallback baseline bytes.
-- **Canonical synthetic RELEASE.** Final clean `d7ea65f`,
+- **Canonical synthetic RELEASE.** Final clean `194b613`,
   `-Level RELEASE -WithGpu -StageTimeoutMs 480000`:
   `VERDICT=READY_FOR_RELEASE EXIT=0 PASS=31 FAIL=0 TIMEOUT=0 BLOCKED=0
   SKIPPED=2`; the only skips are the two reason-coded GAME stages;
   `strictReleaseReady=true`, `profileComplete=true`, zero structural defects;
-  artifact `verified=true`. Wall 16 m 58 s, summed stage time 1017.9 s.
+  artifact `verified=true`. Wall 21 m 34 s, summed stage time 1293.8 s.
   Master log SHA-256
-  `565269FE270D606A7EA36DA00EC6601C696602B13B09C4E71D8FC6227C306FE7`,
-  run `V:/_TEMP_/bzmag-accept-33e0339b20024b859169be1d0d25ced8`.
+  `C752A975476987C002FCB0DE95B1B43CB5158C9B7C86026D3282D347EA7DCA55`,
+  run `V:/_TEMP_/bzmag-accept-5b2b6e22561f4700814984e4de649c5b`.
   `playtest-assets` ran inside the certified suite and `run-hygiene` executed
   the handoff-drift check.
 - **Host-contention and cache-scope attempts.** Earlier runs were `NOT_READY`:
@@ -173,8 +173,8 @@ serializer and the existing recovery suites stay green in this release.
   SHA-256 `4879C47FED3708ABC30093B8D85BEA029FCB11B4F958FC3FA1B87F198994FAEC`;
   `semantic_merge.gd` **424 PASS / FAILURES: 0**, log SHA-256
   `7B9C1FB01C8E4AF47050C6D03F9671BA97902E776A939AC0EB4DD6A7077676AF`;
-  `merge_ui.gd` **240 PASS / FAILURES: 0**, log SHA-256
-  `E88A0A00C08918357CDB3FFB81C7B949D48D7F2EBE4785A612481DF3B2F1217C`;
+  `merge_ui.gd` **242 PASS / FAILURES: 0**, log SHA-256
+  `ECA5408F1417BD63A788C56DEFE0DC8D21BEB2474906482A49E3056811AF8660`;
   `conflict_recovery.gd` **142 PASS**, log SHA-256
   `973747E124DEF615D1E7EA794FE00997B78E1A2DDBA59842C060D371616A3CFB`;
   `recovery_lock_race.gd` **30 PASS**, log SHA-256
