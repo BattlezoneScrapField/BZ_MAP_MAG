@@ -150,14 +150,12 @@ func _ready() -> void:
 	if _built:
 		return
 	_built = true
-	custom_minimum_size = Vector2(420, 360)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(scroll)
 	var root := VBoxContainer.new()
-	root.custom_minimum_size = Vector2(420, 320)
 	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_theme_constant_override("separation", 6)
@@ -165,20 +163,16 @@ func _ready() -> void:
 	summary.bbcode_enabled = true
 	summary.fit_content = false
 	summary.scroll_active = false
-	summary.custom_minimum_size = Vector2(620, 36)
 	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root.add_child(summary)
 	counts.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	counts.custom_minimum_size.x = 620
 	counts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root.add_child(counts)
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	detail.custom_minimum_size = Vector2(620, 54)
 	root.add_child(detail)
 	decision_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	decision_label.custom_minimum_size.x = 620
 	decision_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root.add_child(decision_label)
 	var nav := HBoxContainer.new()
@@ -336,7 +330,6 @@ func _ready() -> void:
 	var hint := Label.new()
 	hint.text = "Unchanged samples take the external value; local-only samples stay local. Every conflict needs an explicit side. Resolve Remaining keeps earlier choices; Replace All overwrites them."
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.custom_minimum_size.x = 360
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom.add_child(hint)
 	root.add_child(bottom)

@@ -535,6 +535,7 @@ func _ready() -> void:
 	dock_layout.register_panel("shader", "Shader Graph", shader_studio, DockLayout.ZONE_CENTER_PRIMARY)
 	dock_layout.register_panel("diagnostics", "Diagnostics", diagnostics_drawer, DockLayout.ZONE_BOTTOM)
 	right_bottom_host.add_child(merge_dialog)
+	merge_dialog.visible = false
 	dock_layout.register_panel("merge", "Merge", merge_dialog, DockLayout.ZONE_RIGHT_BOTTOM)
 
 	# Live magnetic drop overlay (topmost non-blocking CanvasItem)
