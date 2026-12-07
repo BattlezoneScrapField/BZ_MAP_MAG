@@ -29,6 +29,7 @@ signal overlay_reset(status: Dictionary)
 signal overlay_delta(delta: Dictionary)
 signal overlay_selection(selection: Dictionary)
 signal overlay_settings(settings: Dictionary)
+signal composed_preview(preview: Dictionary)
 
 var document: Object
 var plan: Dictionary = {}
@@ -138,9 +139,11 @@ var height_block_external := {}
 var colour_block_local := {}
 var colour_block_external := {}
 var overlay_pending := {}
+var _composed_queued := false
 var merge_overlay_visible := true
 var merge_overlay_opacity := 0.45
 var merge_overlay_toggle := CheckBox.new()
+var composed_toggle := CheckBox.new()
 var merge_overlay_opacity_slider := HSlider.new()
 var ok_button := Button.new()
 var cancel_button := Button.new()
@@ -249,6 +252,11 @@ func _ready() -> void:
 	merge_overlay_toggle.button_pressed = true
 	merge_overlay_toggle.toggled.connect(_on_overlay_visibility)
 	selection.add_child(merge_overlay_toggle)
+	composed_toggle.text = "Composed"
+	composed_toggle.tooltip_text = "Show the composed merged Height/RGB/tile/coverage result in the Top View; the document and its bytes are never modified"
+	composed_toggle.button_pressed = true
+	composed_toggle.toggled.connect(_on_composed_visibility)
+	selection.add_child(composed_toggle)
 	selection_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	selection_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	selection.add_child(selection_label)
@@ -551,6 +559,7 @@ func _on_visibility_changed() -> void:
 ## keeps obsolete terrain arrays or a detached document alive.
 func _release_plan() -> void:
 	plan = {}
+	composed_preview.emit({})
 	conflicts.clear()
 	colour_conflicts.clear()
 	tile_conflicts.clear()
@@ -1843,6 +1852,29 @@ func _on_overlay_visibility(on: bool) -> void:
 	_emit_overlay_settings()
 
 
+func _on_composed_visibility(on: bool) -> void:
+	if on:
+		_queue_composed_preview()
+	else:
+		composed_preview.emit({})
+
+
+## Coalesces decision bursts into one composed array build per deferred frame.
+func _queue_composed_preview() -> void:
+	if _composed_queued:
+		return
+	_composed_queued = true
+	call_deferred("_emit_composed_preview")
+
+
+func _emit_composed_preview() -> void:
+	_composed_queued = false
+	if not is_inside_tree() or not composed_toggle.button_pressed or document == null or plan.is_empty() or not bool(plan.get("ok", false)):
+		composed_preview.emit({})
+		return
+	composed_preview.emit(SemanticMerge.compose_visual(plan, decisions))
+
+
 func _on_overlay_opacity(value: float) -> void:
 	merge_overlay_opacity = clampf(value, 0.05, 1.0)
 	_emit_overlay_settings()
@@ -1850,6 +1882,7 @@ func _on_overlay_opacity(value: float) -> void:
 
 func _update_controls() -> void:
 	_flush_overlay_deltas()
+	_queue_composed_preview()
 	var state := String(plan.get("state", "")) if not plan.is_empty() else ""
 	var ready := not plan.is_empty() and bool(plan.get("ok", false)) \
 		and state != SemanticMerge.STATE_UP_TO_DATE

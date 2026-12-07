@@ -1438,6 +1438,54 @@ static func _candidate_native_problem(captured: Dictionary, bzn_name: String, ve
 
 
 
+## Composed render arrays for the editor-only comparison preview. The plan's
+## one-sided merges are copied and the explicit decisions replace only their own
+## conflict units; the document, its edit journal and its native bytes are never
+## touched. Object/path decisions are not rasterized here (the Top View draws
+## native markers separately); this covers Height, RGB, tile and coverage.
+static func compose_visual(plan: Dictionary, decisions: Dictionary) -> Dictionary:
+	if plan.is_empty() or not bool(plan.get("ok", false)):
+		return {}
+	var heights: PackedFloat32Array = (plan.get("merged", PackedFloat32Array()) as PackedFloat32Array).duplicate()
+	var external_heights: PackedFloat32Array = plan.get("externalHeights", PackedFloat32Array())
+	for raw_key in plan.get("conflicts", []):
+		var index := int(raw_key)
+		if String(decisions.get(index, "")) == "external" and index >= 0 and index < external_heights.size():
+			heights[index] = external_heights[index]
+	var colours: PackedInt32Array = (plan.get("mergedColors", PackedInt32Array()) as PackedInt32Array).duplicate()
+	var external_colours: PackedInt32Array = plan.get("externalColors", PackedInt32Array())
+	for raw_key in plan.get("colourConflicts", []):
+		var index := int(raw_key)
+		if String(decisions.get("c:%d" % index, "")) == "external" and index >= 0 and index < external_colours.size():
+			colours[index] = external_colours[index]
+	var tiles: Array = (plan.get("tileMerged", []) as Array).duplicate()
+	var external_tiles: Array = plan.get("tileExternal", [])
+	for raw_key in plan.get("tileConflicts", []):
+		var text := String(raw_key)
+		var colon := text.find(":")
+		var lane := int(text.substr(1, colon - 1))
+		var block := int(text.substr(colon + 1))
+		if String(decisions.get(raw_key, "")) == "external" and block >= 0 and block < external_tiles.size() and block < tiles.size():
+			var shift := lane * 4
+			var external_nibble := (int(external_tiles[block]) >> shift) & 15
+			tiles[block] = (int(tiles[block]) & ~(15 << shift)) | (external_nibble << shift)
+	var weights: Array = (plan.get("weightMerged", []) as Array).duplicate(true)
+	var external_weights: Array = plan.get("weightExternal", [])
+	for raw_key in plan.get("weightConflicts", []):
+		var text := String(raw_key)
+		var colon := text.find(":")
+		var lane := int(text.substr(1, colon - 1))
+		var index := int(text.substr(colon + 1))
+		var lane_index := lane - 1
+		if String(decisions.get(raw_key, "")) == "external" and lane_index >= 0 and lane_index < external_weights.size() and lane_index < weights.size():
+			var external_bytes: PackedByteArray = external_weights[lane_index]
+			var merged_bytes: PackedByteArray = weights[lane_index]
+			if index >= 0 and index < external_bytes.size() and index < merged_bytes.size():
+				merged_bytes[index] = external_bytes[index]
+				weights[lane_index] = merged_bytes
+	return {"active": true, "heights": heights, "colors": colours, "tiles": tiles, "weights": weights}
+
+
 ## Applies a previously previewed merge as one undoable document transaction.
 ## Every conflict must carry an explicit "local" or "external" decision. An
 ## identity-only plan (equal decoded values, different native bytes) requires the

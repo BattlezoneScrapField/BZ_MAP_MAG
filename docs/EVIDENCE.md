@@ -5271,3 +5271,27 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   Run `bzmag-accept-5dddb75bcd4744989a665da7d74b7983`, master log SHA-256
   `B3575B492A8556DEEA8AE75CC143F4B6A41353D860B5EA55CF21D878158C8EE2`;
   release pointer `build/releases/d2864ce-03c91b6c0e94-clean-fd9616eb2fe0`.
+
+### T-122 — composed decision preview in the Top View (2026-12-07, partial)
+
+- **Composed preview.** `SemanticMerge.compose_visual(plan, decisions)` copies
+  the plan's one-sided Height/RGB/tile/coverage merges and replaces only the
+  explicitly decided conflict units. `TopView.merge_preview` renders those
+  arrays in place of the committed values for the Height, Colour, tile-lane and
+  coverage material modes; it never writes to the document, its edit journal or
+  its bytes. Clearing the preview restores the committed rendering. The merge
+  dialog gains a `Composed` toggle next to `Heatmap`; composition is coalesced
+  per deferred frame so a decision burst rebuilds once, and closing the dialog
+  clears the preview.
+- **Witness.** New `app/tests/merge_preview_pixels.gd` drives the real editor
+  and reports **22 PASS / FAILURES: 0** (log SHA-256
+  `a7dc69bcf5cad385e6b64bd0e0e9d1fcf26f7615d6855bbb279ff1dffa4f9717`):
+  Height external/local decisions change/restore the shaded pixel; RGB, tile
+  lane and coverage external decisions match the exact expected 8-bit pixel;
+  clearing restores the committed colour; the committed height/colour/tile/
+  coverage and edit revision are unchanged; closing clears the preview.
+- **Regression.** `merge_ui.gd` remains **264 PASS / FAILURES: 0** in 132.5 s
+  (log SHA-256 `33d0124f9b2eb38f0bb2c3055875fa45e1c9ef49ffbe31fcc3f675b8348301cf`).
+- **Open scope.** Object/path composed rendering, the 3D viewport preview,
+  procedural-layer composition, theme/DPI screenshot witnesses and the full C3
+  graphical evidence matrix remain open under T-122.

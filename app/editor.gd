@@ -1510,6 +1510,7 @@ func _build_allowed_dialogs() -> void:
 	merge_dialog.overlay_delta.connect(_on_merge_overlay_delta)
 	merge_dialog.overlay_selection.connect(_on_merge_overlay_selection)
 	merge_dialog.overlay_settings.connect(_on_merge_overlay_settings)
+	merge_dialog.composed_preview.connect(_on_merge_composed_preview)
 	merge_dialog.visibility_changed.connect(func() -> void: dock_layout.refresh_zone_visibility())
 
 	confirmation.title = "Open another map"
@@ -4450,6 +4451,8 @@ func _on_merge_plan_changed(merge_plan: Dictionary) -> void:
 func _on_merge_overlay_reset(status: Dictionary) -> void:
 	if top != null:
 		top.apply_merge_overlay(status)
+		if status.is_empty():
+			top.apply_merge_preview({})
 
 
 func _on_merge_overlay_delta(delta: Dictionary) -> void:
@@ -4465,6 +4468,11 @@ func _on_merge_overlay_selection(selection: Dictionary) -> void:
 func _on_merge_overlay_settings(settings: Dictionary) -> void:
 	if top != null:
 		top.apply_merge_settings(settings)
+
+
+func _on_merge_composed_preview(preview: Dictionary) -> void:
+	if top != null:
+		top.apply_merge_preview(preview)
 
 
 ## The dialog asks for one viewport rectangle; the drag is handled by the same

@@ -19,6 +19,7 @@ var document: Document:
 			if document.object_moved.is_connected(_on_object_moved):
 				document.object_moved.disconnect(_on_object_moved)
 		document = value
+		merge_preview = {}
 		_markers_valid = false
 		if document != null:
 			document.objects_changed.connect(_invalidate_markers)
@@ -81,6 +82,9 @@ var merge_overlay := {}
 var merge_overlay_local := {}
 var merge_overlay_external := {}
 var merge_selection := {}
+## Composed comparison preview: the merge dialog publishes render arrays here.
+## They are never written back to the document, its edit journal or its bytes.
+var merge_preview := {}
 var merge_heatmap_visible := true
 var merge_heatmap_opacity := 0.45
 var merge_heatmap_category := 0
@@ -132,6 +136,14 @@ func apply_merge_overlay(status: Dictionary) -> void:
 		merge_heatmap_category = int(status.get("category", 0))
 		_rebuild_merge_cells()
 	queue_redraw()
+
+
+## Composed preview from the merge dialog. Passing an empty dictionary restores
+## the committed document rendering. A preview never mutates the document.
+func apply_merge_preview(preview: Dictionary) -> void:
+	merge_preview = preview.duplicate(true) if not preview.is_empty() else {}
+	if document != null:
+		_request_surface_rebuild()
 
 
 ## The heatmap's derived block palette. Membership and colours depend only on
@@ -367,6 +379,14 @@ func show_material(layer: int, lane: int) -> void:
 func update_tile(start: Vector2i) -> void:
 	var terrain := document.package.terrain
 	var heights := terrain.heights
+	var preview_active := not merge_preview.is_empty() and bool(merge_preview.get("active", false))
+	if preview_active:
+		var preview_heights: Variant = merge_preview.get("heights", null)
+		if preview_heights is PackedFloat32Array and (preview_heights as PackedFloat32Array).size() == heights.size():
+			heights = preview_heights
+	var preview_colors: Variant = merge_preview.get("colors", null) if preview_active else null
+	var preview_tiles: Variant = merge_preview.get("tiles", null) if preview_active else null
+	var preview_weights: Variant = merge_preview.get("weights", null) if preview_active else null
 	var row := terrain.dimensions.x
 	var span := (terrain.dimensions - start).min(Vector2i(TILE, TILE))
 	var size := span / STRIDE
@@ -400,15 +420,28 @@ func update_tile(start: Vector2i) -> void:
 				image.set_pixel(i, j, Color8(value, value, value))
 				continue
 			if preview_layer == Terrain.Layer.COLOR:
-				image.set_pixel(i, j, terrain.color_at(x, z))
+				var colour := terrain.color_at(x, z)
+				if preview_colors is PackedInt32Array and (z0 + x) < (preview_colors as PackedInt32Array).size():
+					colour = Terrain.word_color(int((preview_colors as PackedInt32Array)[z0 + x]))
+				image.set_pixel(i, j, colour)
 				continue
 			if preview_layer == Terrain.Layer.TILES:
 				var block := terrain.block_at(Vector2i(x, z))
-				var slot := (terrain.material_value(Terrain.Layer.TILES, block) >> (preview_tile_lane * 4)) & 15
+				var word: int = terrain.material_value(Terrain.Layer.TILES, block)
+				if preview_tiles is Array and block < (preview_tiles as Array).size():
+					word = int((preview_tiles as Array)[block])
+				var slot := (word >> (preview_tile_lane * 4)) & 15
 				image.set_pixel(i, j, surf_col.lerp(hi_col, slot / 15.0))
 				continue
 			if preview_layer >= 2 and preview_layer <= 4:
-				var coverage := terrain.material_value(preview_layer, z0 + x) / 255.0
+				var coverage_value: int = terrain.material_value(preview_layer, z0 + x)
+				if preview_weights is Array:
+					var lane_index := preview_layer - 2
+					if lane_index < (preview_weights as Array).size():
+						var lane_bytes: Variant = (preview_weights as Array)[lane_index]
+						if lane_bytes is PackedByteArray and (z0 + x) < (lane_bytes as PackedByteArray).size():
+							coverage_value = int((lane_bytes as PackedByteArray)[z0 + x])
+				var coverage := coverage_value / 255.0
 				image.set_pixel(i, j, bg_col.lerp(hi_col, coverage))
 				continue
 			var sum := heights[z0 + x] + heights[z0 + x + 1] + heights[z1 + x] + heights[z1 + x + 1]
