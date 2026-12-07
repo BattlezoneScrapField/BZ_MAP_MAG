@@ -5007,3 +5007,39 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   test-only install-identity reuse (previously the repeated enumeration was
   ~4.7 s per validation). The canonical stage bound stays 480 s; the FAST
   objective is still 2-3 minutes and remains an open performance obligation.
+
+### T-121 — canonical recovery authority and publish hardening (2026-12-07)
+
+- **Independent-review finding (P1).** The standalone classifier verified the
+  payload, original manifest and baseline identity, but not the loader's
+  `stateFingerprint` or the declared-vs-computed classification. A newer
+  artifact with a well-formed but corrupt fingerprint still ranked as complete
+  and could consume `Keep`; the loadable complete recovery became the pruning
+  candidate while `MapDocument.open` refused the survivor.
+- **Fix.** `app/startup.gd` exposes `--validate-recovery <artifact> <out>` and
+  opens the artifact through `MapDocument`, so the canonical loader decides
+  payload, identity, manifest, declared classification, state fingerprint and
+  state reproduction. `tools/RecoveryBundle.ps1` requires
+  `-CanonicalValidator <BZ_MAP_MAG.exe>` before any complete artifact becomes
+  retention-eligible or exportable; without it complete artifacts fail closed
+  and are preserved. Results are cached by physical file identity within one
+  process, and a declaration that disagrees with the computed baseline class is
+  refused before the validator starts.
+- **Publish hardening (P2).** Export and import now move files and sidecar
+  folders with no-overwrite `File.Move`/`Directory.Move`, publish the manifest
+  last, and on failure remove only a file whose hash equals the operation's own
+  artifact and a blob folder containing only this operation's expected digests.
+  A destination file created by another process is never deleted.
+- **Witnesses.** `tools/Test-RecoveryBundle.ps1` **92 checks PASS** (log SHA-256
+  `ac229b93c32a8cccaa1ea75788d040413a586811987cb0644eab40b8026739f6`). Complete
+  fixtures are derived from one real Brave writer artifact (the canonical loader
+  parses the embedded native map): stripped embedded and sidecar variants, a
+  real external-dependency variant, a tampered state fingerprint that is refused
+  while the loadable older recovery survives Apply, a declaration mismatch that
+  is refused, and a no-validator plan in which every complete artifact fails
+  closed. In-flight replacement appends bytes and is reported as changed after
+  planning. `tools/Test-RecoveryStorage.ps1` remains **36 checks PASS** (log
+  SHA-256 `307f84bb04b600df2443758f1d4cdea08eeb540568cbbcbef652690571724bb7`).
+- **Scope.** The canonical validator is the packaged application; the focused
+  bundle oracle therefore requires a built distribution and the Godot template
+  oracle. The canonical stage inventory and its 480 s bound are unchanged.
