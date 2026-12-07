@@ -5601,3 +5601,22 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   operator amendment to reduce the mandated timeout/lifecycle or
   production-entrypoint witnesses, or a deeper oracle redesign. Tracked on
   T-128 as OPERATOR_REQUIRED.
+
+### T-130 — invalid recovery validation signals a non-zero status (2026-12-07)
+
+- **Defect.** `app/startup.gd` `_run_recovery_validation` wrote `ok:false` for
+  an invalid artifact but always exited 0, so a caller trusting the process
+  status could treat a rejected artifact as validated.
+- **Fix.** The mode now exits 1 when the canonical loader rejects the artifact;
+  `tools/Test-RecoveryBundle.ps1` asserts both the non-zero status and the JSON
+  `ok:false` as two new checks (94 total checks).
+- **Verification.** Clean distribution built for `16043c2`
+  (`16043c2-20fcce0c5c42-clean-6be2e624b357`). Recovery bundle oracle **94
+  checks PASS** (log SHA-256
+  `ebe24747c429f65a5ad6f1283e3b11ac9749e7e413481a6fe9c05ca8bba9b2a3`, 96 s).
+  Direct red/green probe on the same garbage artifact: the previous certified
+  build `3c30027-a5cccf564bf7-clean-62e74557f424` exits **0** with
+  `{"ok":false,"error":"Missing same-stem .bzn"}`, while the rebuilt root
+  `BZ_MAP_MAG.exe` exits **1** with the same JSON (transcript SHA-256
+  `10ee29f126582afe88e18b4991c700308465c6f09cf1a8b68cd24af818c4b6d4`),
+  establishing the red-to-green transition.
