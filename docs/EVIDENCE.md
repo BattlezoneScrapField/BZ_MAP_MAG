@@ -5583,10 +5583,11 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 
 - **Measurements.** `app/tests/gpu_merge_metrics.gd` (windowed, 14.9 s) opens
   the editor, composes a preview, and reports: **784** draw calls, **404,298**
-  primitives, **1,705** objects, **207.0 MiB** static memory, **36 FPS**, first
-  visually updated frame after the preview **11.5 ms**, actual Blend
-  brush upload-to-frame **10.7 ms**, and max main-thread frame stall
-  **13.5 ms** over 60 frames. Log SHA-256
+  primitives, **1,705** objects, **207.0 MiB** static memory, first visually
+  updated frame after the preview **11.5 ms**, actual Blend brush
+  upload-to-frame **10.7 ms**, and max main-thread frame stall **13.5 ms** over
+  60 frames. FPS is reported as `fps_indicative` only: it follows window
+  focus/OS throttling, not scene cost (T-129). Log SHA-256
   `f9c702a3483ab57da969452b32b86b9620c7b708eefcdad5fe89224ed3a11160`
   (FAILURES: 0).
 - **FAST floor.** Profiling the playtest-assets stage shows 66.2 s in 38 service
@@ -5601,6 +5602,22 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   operator amendment to reduce the mandated timeout/lifecycle or
   production-entrypoint witnesses, or a deeper oracle redesign. Tracked on
   T-128 as OPERATOR_REQUIRED.
+
+### T-129 — performance witness frame-time basis (2026-12-07)
+
+- **Defect.** The T-128 witness reported `Performance.TIME_FPS` as a scene
+  measurement, but two runs on unchanged bytes reported fps 36.0 and 3.0 while
+  draw calls, primitives and object counts were identical; the value follows
+  window focus/OS scheduling.
+- **Fix.** `app/tests/gpu_merge_metrics.gd` now prints `fps_indicative` and an
+  explicit 60-frame `avg_frame_ms` basis, and the T-128 evidence above no
+  longer treats FPS as GPU throughput.
+- **Verification.** Windowed re-run on the Brave fixture reports
+  `fps_indicative=48.0`, `avg_frame_ms=9.9`, first preview frame 8.5 ms,
+  Blend upload 9.0 ms, max stall 13.5 ms and FAILURES: 0 (log SHA-256
+  `028381e525b93511401f546545a3b80ed67e463663b80f1ac0061cabf91d086b`, 18 s).
+  The three runs' FPS values (36.0, 3.0, 48.0) with identical scene counters
+  confirm why the value is labelled indicative.
 
 ### T-130 — invalid recovery validation signals a non-zero status (2026-12-07)
 

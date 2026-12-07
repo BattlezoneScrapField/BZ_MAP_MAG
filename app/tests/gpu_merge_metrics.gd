@@ -105,12 +105,16 @@ func run() -> void:
 
 	# Main-thread stalls over 60 frames while the preview is active.
 	var max_delta_ms := 0.0
+	var frame_total_ms := 0.0
 	var previous := Time.get_ticks_usec()
 	for _i in 60:
 		await process_frame
 		var now := Time.get_ticks_usec()
-		max_delta_ms = maxf(max_delta_ms, (now - previous) / 1000.0)
+		var delta_ms := (now - previous) / 1000.0
+		frame_total_ms += delta_ms
+		max_delta_ms = maxf(max_delta_ms, delta_ms)
 		previous = now
+	var average_frame_ms := frame_total_ms / 60.0
 	check(max_delta_ms > 0.0 and max_delta_ms < 5000.0, "main-thread frame stalls are bounded: %.1f ms" % max_delta_ms)
 
 	# Actual Blend brush path: a smooth dab uploads the changed surface to the
@@ -127,10 +131,12 @@ func run() -> void:
 	var primitives := Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
 	var objects := Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)
 	var static_mib := Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
-	var fps := Performance.get_monitor(Performance.TIME_FPS)
+	# TIME_FPS follows window focus and OS throttling, not scene cost; report it
+	# as indicative and cite the measured frame time as the reproducible basis.
+	var fps_indicative := Performance.get_monitor(Performance.TIME_FPS)
 	check(draw_calls >= 0 and primitives >= 0 and objects >= 0 and static_mib > 0.0, "GPU/frame monitors are available")
-	print("MEASURE gpu draw_calls=%d primitives=%d objects=%d static_mib=%.1f fps=%.1f first_preview_frame_ms=%.1f blend_upload_frame_ms=%.1f max_frame_stall_ms=%.1f" % [
-		int(draw_calls), int(primitives), int(objects), static_mib, fps, first_frame_ms, blend_frame_ms, max_delta_ms])
+	print("MEASURE gpu draw_calls=%d primitives=%d objects=%d static_mib=%.1f fps_indicative=%.1f avg_frame_ms=%.1f first_preview_frame_ms=%.1f blend_upload_frame_ms=%.1f max_frame_stall_ms=%.1f" % [
+		int(draw_calls), int(primitives), int(objects), static_mib, fps_indicative, average_frame_ms, first_frame_ms, blend_frame_ms, max_delta_ms])
 	check((document.package.objects[0]["transform"] as Transform3D).origin.is_finite(), "document state remains valid")
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
