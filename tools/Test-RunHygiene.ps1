@@ -241,4 +241,18 @@ if (Test-Path -LiteralPath $handoffDir -PathType Container) {
     }
 }
 
-"PASS: build, profile, temp, concurrency lock, ownership-safe cleanup, and $handoffCount byte-bound handoff source(s) ($fixture)"
+# T-144: an unguarded diagnostic redirect can create a reserved Windows device
+# name in the repository root. Enumerating names is safe; the guard never opens
+# such an entry and fails hygiene before it can reach an archive or release.
+$reservedStems = @('CON', 'PRN', 'AUX', 'NUL')
+for ($index = 1; $index -le 9; $index++) {
+    $reservedStems += ('COM' + $index)
+    $reservedStems += ('LPT' + $index)
+}
+foreach ($rootPath in [IO.Directory]::GetFileSystemEntries($repo)) {
+    $rootName = [IO.Path]::GetFileName($rootPath)
+    $rootStem = $rootName.Split('.')[0].ToUpperInvariant()
+    Assert-Hygiene ($reservedStems -notcontains $rootStem) ("Repository root contains a reserved Windows device name: " + $rootName)
+}
+
+"PASS: build, profile, temp, concurrency lock, ownership-safe cleanup, $handoffCount byte-bound handoff source(s), and no reserved root names ($fixture)"
