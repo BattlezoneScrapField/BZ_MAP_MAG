@@ -5210,3 +5210,44 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   durations and once pushed a single rebuild frame to 209.5 ms against the
   150 ms bound; the retry with our own process tree at High priority passed
   without changing any threshold.
+
+### T-124 — isolated content-addressed recovery store (2026-12-07)
+
+- **Implementation.** `tools/RecoveryStore.ps1` is a new standalone store under
+  an explicit root: content-addressed `objects/` (one artifact per SHA-256),
+  content-addressed `blobs/` (the artifact's declared members, deduplicated
+  across snapshots), immutable `snapshots/<artifactSha>.json` manifests,
+  `retained/<artifactSha>` markers and private `staging/`. Add/Import/Migrate
+  require the packaged canonical loader, so only a recovery the editor can
+  actually open becomes a snapshot; a classification string alone is never
+  trusted. Publication is append-only: verified blobs, then the object, then
+  the manifest. Re-adding the same artifact is idempotent; a concurrent Add
+  either publishes once and reuses the winner's verified bytes or reports the
+  existing manifest.
+- **Retention and GC.** `GcPlan` protects the newest `Keep` snapshots per
+  source and every retained snapshot, reports older snapshots and
+  unreferenced blobs as candidates, and is explicitly a plan only
+  (`applied=false`, `destructive=false`). Actual deletion remains separately
+  controlled. `Retain` creates an immutable marker.
+- **Portable bundles.** `Export` reconstructs the artifact and its sidecar blobs
+  into a fresh destination, re-validates the reconstructed artifact
+  canonically, and publishes `bundle.json` last. `Import` runs the existing
+  portable-bundle import, then Adds the imported artifact through the same
+  canonical gate.
+- **Migration boundary.** `MigratePlan` reports each legacy `recovery-*.bzmag`
+  with canonical eligibility, classification, retain marker and active-lock
+  state. `Migrate` is copy-only and opt-in: it refuses `-Apply` without
+  `-Confirm`, copies eligible artifacts into the store, carries retain markers,
+  verifies every byte, and never modifies or deletes the legacy folder. A
+  failure rolls back only paths this attempt created.
+- **Measurement.** `List` distinguishes logical declared member bytes, unique
+  referenced blob bytes, object bytes and observed file bytes.
+- **Witness.** `tools/Test-RecoveryStore.ps1` **26 checks PASS** (log SHA-256
+  `6b98941e1b954dfae82d64b5c16d179108ea8f35da6aeb35512f07242c9d7bd7`): Add and
+  idempotent re-Add, embedded and sidecar variants, clean Verify, three distinct
+  snapshots with real measurement, GC candidates before/after Retain, plan-only
+  guarantees, sidecar Export into a portable bundle, Import into a second store,
+  copy-only Migrate with plan/confirm gating and a preserved source, concurrent
+  Add producing one valid snapshot, and a loader-rejected artifact refused with
+  no manifest. The fixture is a real writer artifact; the canonical validator is
+  the packaged application.

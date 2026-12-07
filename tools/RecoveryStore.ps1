@@ -1,0 +1,625 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)] [ValidateSet('Add', 'Verify', 'List', 'Retain', 'GcPlan', 'Export', 'Import', 'MigratePlan', 'Migrate')] [string] $Action,
+    [Parameter(Mandatory)] [string] $Store,
+    [string] $Artifact,
+    [string] $Source,
+    [string] $Destination,
+    [string] $Bundle,
+    [string] $CanonicalValidator,
+    [int] $CanonicalTimeoutMs = 120000,
+    [int] $Keep = 3,
+    [switch] $Apply,
+    [switch] $Confirm,
+    [switch] $Json
+)
+
+$ErrorActionPreference = 'Stop'
+
+# Isolated, content-addressed recovery store. It never migrates, prunes or
+# modifies an existing user recovery folder; Migrate copies into the store and
+# leaves every source byte in place. Add/Import/Migrate require the packaged
+# canonical loader, so only a recovery the editor can actually open becomes a
+# snapshot. Publication is append-only: verified blobs and the object publish
+# before an immutable manifest. Actual destructive garbage collection and live
+# migration remain separately controlled; GcPlan is a plan only.
+
+function Get-FileSha256([string] $Path) {
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Test-Sha256([string] $Value) {
+    return $Value -cmatch '^[0-9a-f]{64}$'
+}
+
+function Get-Int64OrMinusOne([object] $Value) {
+    if ($null -eq $Value) { return [int64]-1 }
+    if ($Value -is [int] -or $Value -is [long] -or $Value -is [int16] -or $Value -is [byte]) { return [int64]$Value }
+    if ($Value -is [double] -or $Value -is [decimal]) {
+        $number = [double]$Value
+        if (-not [double]::IsNaN($number) -and -not [double]::IsInfinity($number) -and $number -eq [math]::Floor($number)) { return [int64]$number }
+    }
+    return [int64]-1
+}
+
+function Test-LeafName([string] $Name) {
+    if ([string]::IsNullOrEmpty($Name) -or $Name -ne [IO.Path]::GetFileName($Name)) { return $false }
+    if ($Name.Contains('..') -or $Name.Contains('/') -or $Name.Contains('\') -or $Name.Contains(':')) { return $false }
+    return $true
+}
+
+function Test-ReparseEntry([string] $Path) {
+    try { $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop } catch { return $false }
+    return [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+}
+
+function Get-StorePaths([string] $Root) {
+    return [ordered]@{
+        root = $Root
+        objects = Join-Path $Root 'objects'
+        blobs = Join-Path $Root 'blobs'
+        snapshots = Join-Path $Root 'snapshots'
+        retained = Join-Path $Root 'retained'
+        staging = Join-Path $Root 'staging'
+    }
+}
+
+function Initialize-Store([string] $Root) {
+    if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
+        return $false
+    }
+    if (Test-ReparseEntry $Root) { throw 'The store root is a reparse point.' }
+    $paths = Get-StorePaths $Root
+    foreach ($folder in $paths.objects, $paths.blobs, $paths.snapshots, $paths.retained, $paths.staging) {
+        if (-not (Test-Path -LiteralPath $folder -PathType Container)) {
+            $null = [IO.Directory]::CreateDirectory($folder)
+        }
+    }
+    return $true
+}
+
+function New-Store([string] $Root) {
+    if (-not (Test-Path -LiteralPath $Root)) {
+        $null = [IO.Directory]::CreateDirectory($Root)
+    }
+    if (-not (Test-Path -LiteralPath $Root -PathType Container)) { throw "Store is not a folder: $Root" }
+    $null = Initialize-Store $Root
+    return (Resolve-Path -LiteralPath $Root).Path
+}
+
+function Get-ObjectPath([string] $Root, [string] $Sha) {
+    return Join-Path (Join-Path (Join-Path $Root 'objects') $Sha.Substring(0, 2)) $Sha
+}
+
+function Get-BlobPath([string] $Root, [string] $Sha) {
+    return Join-Path (Join-Path (Join-Path $Root 'blobs') $Sha.Substring(0, 2)) $Sha
+}
+
+function Get-SnapshotPath([string] $Root, [string] $Sha) {
+    return Join-Path (Join-Path $Root 'snapshots') ($Sha + '.json')
+}
+
+function Get-RetainPath([string] $Root, [string] $Sha) {
+    return Join-Path (Join-Path $Root 'retained') $Sha
+}
+
+function Publish-ImmutableFile([string] $StagePath, [string] $FinalPath, [string] $ExpectedSha, [string] $What) {
+    $parent = Split-Path -Parent $FinalPath
+    if (-not (Test-Path -LiteralPath $parent -PathType Container)) { $null = [IO.Directory]::CreateDirectory($parent) }
+    if (Test-Path -LiteralPath $FinalPath -PathType Leaf) {
+        if ((Get-FileSha256 $FinalPath) -ne $ExpectedSha) { throw "$What exists with a different hash: $FinalPath" }
+        Remove-Item -LiteralPath $StagePath -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+    if (Test-Path -LiteralPath $FinalPath) { throw "$What path is not a file: $FinalPath" }
+    [IO.File]::Move($StagePath, $FinalPath)
+    if ((Get-FileSha256 $FinalPath) -ne $ExpectedSha) { throw "$What publication did not reproduce its bytes: $FinalPath" }
+    return $true
+}
+
+function Test-CanonicalRecovery([string] $Path) {
+    if (-not $CanonicalValidator) { return $null }
+    $executable = (Resolve-Path -LiteralPath $CanonicalValidator).Path
+    $item = Get-Item -LiteralPath $Path -Force
+    $key = $item.FullName.ToLowerInvariant() + '|' + $item.Length + '|' + $item.LastWriteTimeUtc.Ticks + '|' + $executable.ToLowerInvariant()
+    if ($null -eq $global:BzmagStoreCanonicalCache) { $global:BzmagStoreCanonicalCache = @{} }
+    if ($global:BzmagStoreCanonicalCache.ContainsKey($key)) { return $global:BzmagStoreCanonicalCache[$key] }
+    $resultPath = [IO.Path]::GetTempFileName()
+    try {
+        $arguments = '--headless -- --validate-recovery "{0}" "{1}"' -f $Path, $resultPath
+        $process = Start-Process -FilePath $executable -ArgumentList $arguments -WindowStyle Hidden -PassThru
+        if (-not $process.WaitForExit([Math]::Max(5000, $CanonicalTimeoutMs))) {
+            $process.Kill()
+            $process.WaitForExit()
+            throw 'Canonical recovery validation timed out.'
+        }
+        if (-not (Test-Path -LiteralPath $resultPath -PathType Leaf)) { throw 'Canonical recovery validation produced no result.' }
+        $text = Get-Content -LiteralPath $resultPath -Raw -Encoding UTF8
+        if ([string]::IsNullOrWhiteSpace($text)) { throw 'Canonical recovery validation produced an empty result.' }
+        $value = ($text | ConvertFrom-Json)
+        $global:BzmagStoreCanonicalCache[$key] = $value
+        return $value
+    } finally {
+        Remove-Item -LiteralPath $resultPath -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Get-ArtifactSnapshot([string] $ArtifactPath) {
+    if (-not $CanonicalValidator) { throw 'Add/Import/Migrate require -CanonicalValidator with the packaged BZ_MAP_MAG.exe.' }
+    $item = Get-Item -LiteralPath $ArtifactPath -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The artifact is a reparse point.' }
+    $canonical = Test-CanonicalRecovery $item.FullName
+    if ($null -eq $canonical -or $canonical.ok -ne $true) {
+        $detail = if ($null -ne $canonical -and $canonical.error) { [string]$canonical.error } else { 'the canonical loader refused the artifact' }
+        throw ('The artifact is not a canonical complete recovery: ' + $detail)
+    }
+    $classification = [string]$canonical.classification
+    if (-not $classification.StartsWith('COMPLETE')) { throw "Only a complete recovery can enter the store; artifact is '$classification'." }
+    $record = Get-Content -LiteralPath $item.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($null -eq $record -or $null -eq $record.baseline) { throw 'The artifact has no baseline record.' }
+    $baseline = $record.baseline
+    $storage = [string]$baseline.storage
+    if ($storage -ne 'embedded' -and $storage -ne 'sidecar') { throw 'The baseline storage kind is unsupported.' }
+    $blobDir = ''
+    if ($storage -eq 'sidecar') {
+        $blobDir = [string]$baseline.blobDir
+        if (-not (Test-LeafName $blobDir)) { throw 'The sidecar folder name is unsafe.' }
+    }
+    $members = @()
+    $memberRecord = [ordered]@{}
+    $artifactDir = Split-Path -Parent $item.FullName
+    foreach ($property in @($baseline.members.PSObject.Properties)) {
+        $name = [string]$property.Name
+        $entry = $property.Value
+        $digest = [string]$entry.sha256
+        $size = Get-Int64OrMinusOne $entry.size
+        if (-not (Test-Sha256 $digest) -or $size -le 0) { throw "Member $name has an invalid digest or size." }
+        $bytes = $null
+        if ($storage -eq 'embedded') {
+            $encoded = [string]$entry.base64
+            if ([string]::IsNullOrEmpty($encoded)) { throw "Embedded member $name has no payload." }
+            $bytes = [Convert]::FromBase64String($encoded)
+            if ($bytes.Length -ne $size) { throw "Embedded member $name has the wrong size." }
+        } else {
+            $blobPath = Join-Path (Join-Path $artifactDir $blobDir) $digest
+            if (-not (Test-Path -LiteralPath $blobPath -PathType Leaf)) { throw "Sidecar blob is missing: $digest" }
+            if ((Get-Item -LiteralPath $blobPath).Length -ne $size) { throw "Sidecar blob has the wrong size: $digest" }
+            $bytes = [IO.File]::ReadAllBytes($blobPath)
+        }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $actual = ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant() } finally { $sha.Dispose() }
+        if ($actual -ne $digest) { throw "Member $name does not hash to its declared digest." }
+        $members += [ordered]@{ name = $name; sha256 = $digest; size = $size; bytes = $bytes }
+        $memberRecord[$name] = [ordered]@{ sha256 = $digest; size = $size }
+    }
+    if ($members.Count -eq 0) { throw 'The artifact has no baseline members.' }
+    return [ordered]@{
+        artifactPath = $item.FullName
+        artifactName = $item.Name
+        artifactSha = Get-FileSha256 $item.FullName
+        source = [string]$record.source
+        classification = $classification
+        dependencies = @($canonical.dependencies)
+        storage = $storage
+        blobDir = $blobDir
+        members = $members
+        memberRecord = $memberRecord
+    }
+}
+
+function Publish-Snapshot([string] $Root, [object] $Snapshot) {
+    $created = [System.Collections.Generic.List[string]]::new()
+    $stageRoot = Join-Path (Join-Path $Root 'staging') ('add-' + [guid]::NewGuid().ToString('N'))
+    $null = [IO.Directory]::CreateDirectory($stageRoot)
+    try {
+        # Blobs first: a manifest never references an unpublished blob.
+        foreach ($member in $Snapshot.members) {
+            $blobStage = Join-Path $stageRoot ('blob-' + $member.sha256)
+            [IO.File]::WriteAllBytes($blobStage, $member.bytes)
+            $final = Get-BlobPath $Root $member.sha256
+            if (Publish-ImmutableFile $blobStage $final $member.sha256 'Blob') { $created.Add($final) }
+        }
+        $objectStage = Join-Path $stageRoot 'object'
+        Copy-Item -LiteralPath $Snapshot.artifactPath -Destination $objectStage -Force
+        $objectFinal = Get-ObjectPath $Root $Snapshot.artifactSha
+        if (Publish-ImmutableFile $objectStage $objectFinal $Snapshot.artifactSha 'Object') { $created.Add($objectFinal) }
+        $manifestPath = Get-SnapshotPath $Root $Snapshot.artifactSha
+        if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
+            $existing = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ([string]$existing.artifactSha -ne $Snapshot.artifactSha) { throw 'Snapshot manifest identity disagrees with its filename.' }
+            return [ordered]@{ snapshot = $manifestPath; artifactSha = $Snapshot.artifactSha; created = @(); existing = $true }
+        }
+        $manifest = [ordered]@{
+            schema = 'bzmag.recovery-store-snapshot/1'
+            artifactSha = $Snapshot.artifactSha
+            artifactName = $Snapshot.artifactName
+            source = $Snapshot.source
+            classification = $Snapshot.classification
+            dependencies = @($Snapshot.dependencies)
+            storage = $Snapshot.storage
+            members = $Snapshot.memberRecord
+            addedUtc = [DateTime]::UtcNow.ToString('o')
+        }
+        if ($Snapshot.storage -eq 'sidecar') { $manifest.blobDir = $Snapshot.blobDir }
+        $manifestStage = Join-Path $stageRoot 'snapshot.json'
+        [IO.File]::WriteAllText($manifestStage, ($manifest | ConvertTo-Json -Depth 8), [Text.Encoding]::UTF8)
+        # A manifest publishes last. Compare-and-fail if another writer won.
+        try {
+            [IO.File]::Move($manifestStage, $manifestPath)
+        } catch {
+            # A concurrent Add may have published the identical manifest.
+            if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
+                $winner = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ([string]$winner.artifactSha -ne $Snapshot.artifactSha) { throw 'A concurrent snapshot manifest disagrees with this artifact.' }
+                return [ordered]@{ snapshot = $manifestPath; artifactSha = $Snapshot.artifactSha; created = @($created); existing = $true }
+            }
+            throw
+        }
+        $created.Add($manifestPath)
+        return [ordered]@{ snapshot = $manifestPath; artifactSha = $Snapshot.artifactSha; created = @($created); existing = $false }
+    } catch {
+        # Roll back only the paths this attempt created; an existing object or blob
+        # from another writer is never removed.
+        for ($index = $created.Count - 1; $index -ge 0; $index--) {
+            $path = $created[$index]
+            if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
+        }
+        throw
+    } finally {
+        if (Test-Path -LiteralPath $stageRoot) { Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Get-Snapshots([string] $Root) {
+    $snapshots = @()
+    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $Root 'snapshots') -File -Filter '*.json' -ErrorAction SilentlyContinue | Sort-Object Name)) {
+        try {
+            $record = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+            $snapshots += [pscustomobject]@{
+                path = $file.FullName
+                artifactSha = [string]$record.artifactSha
+                artifactName = [string]$record.artifactName
+                source = [string]$record.source
+                classification = [string]$record.classification
+                storage = [string]$record.storage
+                blobDir = [string]$record.blobDir
+                members = $record.members
+                dependencies = @($record.dependencies)
+                retained = (Test-Path -LiteralPath (Get-RetainPath $Root ([string]$record.artifactSha)) -PathType Leaf)
+            }
+        } catch {
+            $snapshots += [pscustomobject]@{ path = $file.FullName; artifactSha = ''; artifactName = $file.Name; source = ''; classification = 'UNREADABLE'; storage = ''; blobDir = ''; members = $null; dependencies = @(); retained = $false }
+        }
+    }
+    return $snapshots
+}
+
+function Verify-Store([string] $Root) {
+    $problems = [System.Collections.Generic.List[object]]::new()
+    $snapshots = Get-Snapshots $Root
+    foreach ($snapshot in $snapshots) {
+        if ($snapshot.classification -eq 'UNREADABLE' -or -not (Test-Sha256 $snapshot.artifactSha)) {
+            $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'manifest is unreadable or has no valid artifact digest' })
+            continue
+        }
+        $objectPath = Get-ObjectPath $Root $snapshot.artifactSha
+        if (-not (Test-Path -LiteralPath $objectPath -PathType Leaf)) {
+            $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'artifact object is missing' })
+        } elseif ((Get-FileSha256 $objectPath) -ne $snapshot.artifactSha) {
+            $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'artifact object does not hash to its name' })
+        }
+        if ($null -ne $snapshot.members) {
+            foreach ($property in @($snapshot.members.PSObject.Properties)) {
+                $digest = [string]$property.Value.sha256
+                $size = Get-Int64OrMinusOne $property.Value.size
+                $blobPath = Get-BlobPath $Root $digest
+                if (-not (Test-Sha256 $digest) -or $size -le 0) {
+                    $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = "member $($property.Name) has an invalid digest or size" })
+                    continue
+                }
+                if (-not (Test-Path -LiteralPath $blobPath -PathType Leaf)) {
+                    $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = "blob $digest is missing" })
+                    continue
+                }
+                if ((Get-Item -LiteralPath $blobPath).Length -ne $size) {
+                    $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = "blob $digest has the wrong size" })
+                    continue
+                }
+                if ((Get-FileSha256 $blobPath) -ne $digest) {
+                    $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = "blob $digest does not hash to its name" })
+                }
+            }
+        }
+    }
+    return [ordered]@{
+        schema = 'bzmag.recovery-store-verify/1'
+        root = $Root
+        snapshots = $snapshots.Count
+        problems = $problems.ToArray()
+        ok = ($problems.Count -eq 0)
+    }
+}
+
+function Measure-Store([string] $Root) {
+    $snapshots = Get-Snapshots $Root
+    $referenced = @{}
+    $logical = [int64]0
+    foreach ($snapshot in $snapshots) {
+        if ($null -eq $snapshot.members) { continue }
+        foreach ($property in @($snapshot.members.PSObject.Properties)) {
+            $digest = [string]$property.Value.sha256
+            $size = Get-Int64OrMinusOne $property.Value.size
+            if ($size -gt 0) { $logical += $size }
+            if (Test-Sha256 $digest) { $referenced[$digest] = $true }
+        }
+    }
+    $uniqueBlobBytes = [int64]0
+    $observedBytes = [int64]0
+    foreach ($file in @(Get-ChildItem -LiteralPath $Root -File -Recurse -Force -ErrorAction SilentlyContinue)) {
+        $observedBytes += [int64]$file.Length
+        if ($file.DirectoryName -eq (Join-Path $Root 'blobs') -or $file.DirectoryName -like (Join-Path $Root 'blobs') + '\*') {
+            if ($referenced.ContainsKey($file.Name)) { $uniqueBlobBytes += [int64]$file.Length }
+        }
+    }
+    $objectBytes = [int64]0
+    foreach ($snapshot in $snapshots) {
+        $object = Get-ObjectPath $Root $snapshot.artifactSha
+        if (Test-Path -LiteralPath $object -PathType Leaf) { $objectBytes += [int64](Get-Item -LiteralPath $object).Length }
+    }
+    return [ordered]@{
+        snapshots = $snapshots.Count
+        logicalMemberBytes = $logical
+        uniqueReferencedBlobBytes = $uniqueBlobBytes
+        objectBytes = $objectBytes
+        observedFileBytes = $observedBytes
+    }
+}
+
+function Get-GcPlan([string] $Root, [int] $KeepCount) {
+    $snapshots = Get-Snapshots $Root
+    $groups = @{}
+    foreach ($snapshot in $snapshots) {
+        if (-not $groups.ContainsKey($snapshot.source)) { $groups[$snapshot.source] = @() }
+        $groups[$snapshot.source] += $snapshot
+    }
+    $protected = @{}
+    foreach ($source in $groups.Keys) {
+        $ordered = @($groups[$source] | Sort-Object { (Get-Item -LiteralPath $_.path).LastWriteTimeUtc } -Descending)
+        for ($index = 0; $index -lt $ordered.Count; $index++) {
+            if ($index -lt $KeepCount -or $ordered[$index].retained) {
+                $protected[$ordered[$index].artifactSha] = $true
+            }
+        }
+    }
+    $candidateSnapshots = @($snapshots | Where-Object { -not $protected.ContainsKey($_.artifactSha) })
+    $referenced = @{}
+    foreach ($snapshot in $snapshots) {
+        if ($null -eq $snapshot.members) { continue }
+        foreach ($property in @($snapshot.members.PSObject.Properties)) {
+            $digest = [string]$property.Value.sha256
+            if (Test-Sha256 $digest) { $referenced[$digest] = $true }
+        }
+    }
+    $orphanBlobs = @()
+    $orphanBytes = [int64]0
+    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $Root 'blobs') -File -Recurse -Force -ErrorAction SilentlyContinue)) {
+        if (-not $referenced.ContainsKey($file.Name)) {
+            $orphanBlobs += [pscustomobject]@{ path = $file.FullName; sha256 = $file.Name; size = [int64]$file.Length }
+            $orphanBytes += [int64]$file.Length
+        }
+    }
+    return [ordered]@{
+        schema = 'bzmag.recovery-store-gc-plan/1'
+        root = $Root
+        keep = $KeepCount
+        protectedSnapshots = @($snapshots | Where-Object { $protected.ContainsKey($_.artifactSha) } | ForEach-Object { $_.artifactSha })
+        candidateSnapshots = @($candidateSnapshots | ForEach-Object { [ordered]@{ artifactSha = $_.artifactSha; artifactName = $_.artifactName; source = $_.source; retained = $_.retained } })
+        orphanBlobs = $orphanBlobs
+        orphanBytes = $orphanBytes
+        applied = $false
+        destructive = $false
+        note = 'Plan only. Actual garbage collection and migration are separately controlled.'
+    }
+}
+
+function Export-Snapshot([string] $Root, [string] $Selector, [string] $DestinationPath) {
+    if (-not $DestinationPath) { throw 'Export needs -Destination.' }
+    $snapshots = Get-Snapshots $Root
+    $match = @($snapshots | Where-Object { $_.artifactSha -eq $Selector -or $_.artifactSha.StartsWith($Selector) -or $_.artifactName -eq $Selector })
+    if ($match.Count -ne 1) { throw "Snapshot selector matched $($match.Count) snapshots." }
+    $snapshot = $match[0]
+    $objectPath = Get-ObjectPath $Root $snapshot.artifactSha
+    if (-not (Test-Path -LiteralPath $objectPath -PathType Leaf)) { throw 'Snapshot artifact object is missing.' }
+    $destination = [IO.Path]::GetFullPath($DestinationPath)
+    if (Test-Path -LiteralPath $destination) {
+        if (-not (Test-Path -LiteralPath $destination -PathType Container)) { throw 'Destination is not a folder.' }
+        if (@(Get-ChildItem -LiteralPath $destination -Force -ErrorAction SilentlyContinue).Count -gt 0) { throw 'Destination is not empty.' }
+    } else {
+        $null = [IO.Directory]::CreateDirectory($destination)
+    }
+    $stage = Join-Path $destination ('.bzmag-store-export-' + [guid]::NewGuid().ToString('N'))
+    $null = [IO.Directory]::CreateDirectory($stage)
+    try {
+        $targetArtifact = Join-Path $stage $snapshot.artifactName
+        Copy-Item -LiteralPath $objectPath -Destination $targetArtifact -Force
+        if ((Get-FileSha256 $targetArtifact) -ne $snapshot.artifactSha) { throw 'Copied artifact does not reproduce its hash.' }
+        $blobs = @()
+        if ($snapshot.storage -eq 'sidecar') {
+            $blobDir = [string]$snapshot.blobDir
+            if (-not (Test-LeafName $blobDir)) { throw 'Snapshot sidecar folder is unsafe.' }
+            $blobTarget = Join-Path $stage $blobDir
+            $null = [IO.Directory]::CreateDirectory($blobTarget)
+            foreach ($property in @($snapshot.members.PSObject.Properties)) {
+                $digest = [string]$property.Value.sha256
+                $size = Get-Int64OrMinusOne $property.Value.size
+                $sourceBlob = Get-BlobPath $Root $digest
+                if (-not (Test-Path -LiteralPath $sourceBlob -PathType Leaf)) { throw "Blob is missing: $digest" }
+                $targetBlob = Join-Path $blobTarget $digest
+                Copy-Item -LiteralPath $sourceBlob -Destination $targetBlob -Force
+                if ((Get-FileSha256 $targetBlob) -ne $digest) { throw "Copied blob does not hash to its name: $digest" }
+                $blobs += [ordered]@{ sha256 = $digest; size = $size }
+            }
+        }
+        $validation = Test-CanonicalRecovery $targetArtifact
+        if ($null -eq $validation -or $validation.ok -ne $true) {
+            throw 'The reconstructed artifact is not canonically loadable; refusing to publish a bundle.'
+        }
+        $manifest = [ordered]@{
+            schema = 'bzmag.recovery-bundle/2'
+            artifact = $snapshot.artifactName
+            artifactSha256 = $snapshot.artifactSha
+            storage = $snapshot.storage
+            blobs = $blobs
+            classification = $snapshot.classification
+            selfContained = ($snapshot.classification -eq 'COMPLETE_INDEPENDENT')
+            dependencies = @($snapshot.dependencies)
+        }
+        if ($snapshot.storage -eq 'sidecar') { $manifest.blobDir = [string]$snapshot.blobDir }
+        [IO.File]::WriteAllText((Join-Path $stage 'bundle.json'), ($manifest | ConvertTo-Json -Depth 8), [Text.Encoding]::UTF8)
+        foreach ($entry in @(Get-ChildItem -LiteralPath $stage -Force)) {
+            $target = Join-Path $destination $entry.Name
+            if (Test-Path -LiteralPath $target) { throw "Destination member already exists: $($entry.Name)" }
+        }
+        foreach ($entry in @(Get-ChildItem -LiteralPath $stage -Force | Sort-Object Name)) {
+            if ($entry.Name -eq 'bundle.json') { continue }
+            if ($entry.PSIsContainer) { [IO.Directory]::Move($entry.FullName, (Join-Path $destination $entry.Name)) } else { [IO.File]::Move($entry.FullName, (Join-Path $destination $entry.Name)) }
+        }
+        $bundleFinal = Join-Path $destination 'bundle.json'
+        if (Test-Path -LiteralPath $bundleFinal) { throw 'Destination manifest already exists.' }
+        [IO.File]::Move((Join-Path $stage 'bundle.json'), $bundleFinal)
+        return $manifest
+    } finally {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Import-BundleToStore([string] $Root, [string] $BundlePath) {
+    if (-not $BundlePath) { throw 'Import needs -Bundle.' }
+    $bundle = (Resolve-Path -LiteralPath $BundlePath).Path
+    $tool = Join-Path $PSScriptRoot 'RecoveryBundle.ps1'
+    $temp = Join-Path (Join-Path $Root 'staging') ('import-' + [guid]::NewGuid().ToString('N'))
+    $null = [IO.Directory]::CreateDirectory($temp)
+    try {
+        $arguments = @{ Action = 'Import'; Bundle = $bundle; Destination = $temp; Json = $true }
+        if ($CanonicalValidator) { $arguments.CanonicalValidator = $CanonicalValidator }
+        $imported = & $tool @arguments | ConvertFrom-Json
+        $artifactName = [string]$imported.artifact
+        $artifactPath = Join-Path $temp $artifactName
+        $snapshot = Get-ArtifactSnapshot $artifactPath
+        return (Publish-Snapshot $Root $snapshot)
+    } finally {
+        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Get-MigrationPlan([string] $SourcePath) {
+    if (-not $SourcePath) { throw 'MigratePlan/Migrate need -Source (the legacy recovery folder).' }
+    if (-not $CanonicalValidator) { throw 'MigratePlan/Migrate require -CanonicalValidator with the packaged BZ_MAP_MAG.exe.' }
+    $source = (Resolve-Path -LiteralPath $SourcePath).Path
+    $rows = @()
+    foreach ($file in @(Get-ChildItem -LiteralPath $source -File -Filter 'recovery-*.bzmag' -Force | Sort-Object Name)) {
+        $row = [ordered]@{
+            name = $file.Name
+            path = $file.FullName
+            classification = 'FAILED'
+            eligible = $false
+            reason = ''
+            retained = (Test-Path -LiteralPath ($file.FullName + '.retain') -PathType Leaf)
+            active = $false
+        }
+        try {
+            $canonical = Test-CanonicalRecovery $file.FullName
+            $row.classification = [string]$canonical.classification
+            $row.eligible = ($null -ne $canonical -and $canonical.ok -eq $true -and $row.classification.StartsWith('COMPLETE'))
+            if (-not $row.eligible) {
+                $row.reason = if ($null -ne $canonical -and $canonical.error) { [string]$canonical.error } else { 'not a canonical complete recovery' }
+            }
+        } catch {
+            $row.reason = $_.Exception.Message
+        }
+        $row.active = (Test-Path -LiteralPath (Join-Path $source ('.' + $file.Name + '.lock')))
+        $rows += $row
+    }
+    return [ordered]@{
+        schema = 'bzmag.recovery-store-migration-plan/1'
+        source = $source
+        artifacts = $rows
+        eligible = @($rows | Where-Object { $_.eligible }).Count
+        note = 'Copy-only, opt-in. The legacy source folder is never modified or deleted.'
+    }
+}
+
+$root = New-Store $Store
+
+$result = switch ($Action) {
+    'Add' {
+        if (-not $Artifact) { throw 'Add needs -Artifact.' }
+        $snapshot = Get-ArtifactSnapshot (Resolve-Path -LiteralPath $Artifact).Path
+        Publish-Snapshot $root $snapshot
+    }
+    'Verify' { Verify-Store $root }
+    'List' {
+        [ordered]@{
+            schema = 'bzmag.recovery-store-list/1'
+            root = $root
+            snapshots = @(Get-Snapshots $root | ForEach-Object {
+                [ordered]@{ artifactSha = $_.artifactSha; artifactName = $_.artifactName; source = $_.source; classification = $_.classification; retained = $_.retained }
+            })
+            measure = Measure-Store $root
+        }
+    }
+    'Retain' {
+        if (-not $Artifact) { throw 'Retain needs -Artifact (snapshot digest, name or .bzmag path).' }
+        $selector = $Artifact
+        if (Test-Path -LiteralPath $Artifact -PathType Leaf) { $selector = Get-FileSha256 (Resolve-Path -LiteralPath $Artifact).Path }
+        $snapshots = Get-Snapshots $root
+        $match = @($snapshots | Where-Object { $_.artifactSha -eq $selector -or $_.artifactSha.StartsWith($selector) -or $_.artifactName -eq $selector })
+        if ($match.Count -ne 1) { throw "Retain selector matched $($match.Count) snapshots." }
+        $marker = Get-RetainPath $root $match[0].artifactSha
+        if (-not (Test-Path -LiteralPath $marker)) { [IO.File]::WriteAllText($marker, '', [Text.Encoding]::UTF8) }
+        [ordered]@{ schema = 'bzmag.recovery-store-retain/1'; artifactSha = $match[0].artifactSha; retained = $true }
+    }
+    'GcPlan' {
+        if ($Keep -lt 1) { throw '-Keep must be at least 1.' }
+        Get-GcPlan $root $Keep
+    }
+    'Export' {
+        if (-not $Artifact) { throw 'Export needs -Artifact (snapshot digest or name).' }
+        Export-Snapshot $root $Artifact $Destination
+    }
+    'Import' { Import-BundleToStore $root $Bundle }
+    'MigratePlan' { Get-MigrationPlan $Source }
+    'Migrate' {
+        if (-not $Apply) { Get-MigrationPlan $Source }
+        elseif (-not $Confirm) { throw 'Migrate copies into the store; rerun with -Apply -Confirm after reviewing the plan.' }
+        else {
+            $plan = Get-MigrationPlan $Source
+            $migrated = @()
+            $failed = @()
+            foreach ($row in $plan.artifacts) {
+                if (-not $row.eligible) { continue }
+                try {
+                    $snapshot = Get-ArtifactSnapshot $row.path
+                    $published = Publish-Snapshot $root $snapshot
+                    if ($row.retained) {
+                        $marker = Get-RetainPath $root $published.artifactSha
+                        if (-not (Test-Path -LiteralPath $marker)) { [IO.File]::WriteAllText($marker, '', [Text.Encoding]::UTF8) }
+                    }
+                    $migrated += $published.artifactSha
+                } catch {
+                    $failed += [ordered]@{ name = $row.name; error = $_.Exception.Message }
+                }
+            }
+            [ordered]@{
+                schema = 'bzmag.recovery-store-migration/1'
+                source = $plan.source
+                migrated = $migrated
+                failed = $failed
+                sourceModified = $false
+                note = 'Copy-only. The legacy source folder was not modified or deleted.'
+            }
+        }
+    }
+}
+
+if ($Json) { $result | ConvertTo-Json -Depth 10 -Compress } else { $result | ConvertTo-Json -Depth 10 }
