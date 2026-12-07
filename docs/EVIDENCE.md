@@ -5770,3 +5770,29 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   A corrupt newest manifest no longer consumes the slot; the newest genuinely
   loadable complete recovery stays protected; a retained corrupt snapshot is
   never a candidate; an in-flight staging publication suppresses orphan claims.
+
+### T-137 — reviewed deletion identity and bundle rollback ownership (2026-12-07)
+
+- **Defect.** `Prune` re-planned each candidate immediately before deletion but
+  compared only file length and timestamp. A same-length,
+  timestamp-preserving content replacement after that fresh review, or a
+  `.retain` marker or active writer appearing in the same window, could still be
+  deleted.
+- **Fix.** A retention row now carries the artifact SHA-256. After the fresh
+  review the tool re-hashes the candidate and requires equality with both the
+  planned and fresh rows, and re-checks the retain marker and live-writer
+  probe. Any mismatch is skipped with an explicit reason. A new deterministic
+  `BZMAG_RECOVERY_TEST_PRUNE_DELETE_READY/GO` barrier exposes the window only to
+  witnesses; production never sets it.
+- **Bundle rollback audit.** Export and import set `artifactPublished` /
+  `blobDirPublished` only after this operation's own atomic move succeeds, and
+  refuse a non-empty destination before any move. Rollback therefore removes
+  only an entry this operation created, and only after content and foreign-member
+  checks; a concurrently published entry makes the move fail with the flag
+  unset, so it is never deleted. The 94 original checks are preserved.
+- **RED.** A disposable copy with only the content/retain/writer recheck removed
+  failed at `A same-size same-timestamp replacement was deleted after the fresh
+  review.` (exit 1).
+- **GREEN.** `tools/Test-RecoveryBundle.ps1` reports **PASS: 116 recovery
+  bundle, retention and import checks** (log SHA-256
+  `0e8b108f1c817f69a9ba73d33efb7728a02231306ba3b0f02fe411a0c77fa310`).
