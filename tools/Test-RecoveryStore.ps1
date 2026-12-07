@@ -372,6 +372,45 @@ try {
     $verifyA2 = Invoke-Store @{ Action = 'Verify'; Store = $storeA; Json = $true }
     Assert-Store ($verifyA2.ok -eq $true) 'Manifest tampering in copied stores affected the source store.'
 
+    # T-136: only genuinely recoverable snapshots consume complete-recovery
+    # retention slots, and orphan claims require complete enumeration.
+    $storeGc = Join-Path $fixture 'store-gc-complete'
+    Copy-Item -LiteralPath $storeA -Destination $storeGc -Recurse -Force
+    $orphanDigest = ('f' * 64)
+    $orphanFolder = Join-Path (Join-Path $storeGc 'blobs') 'ff'
+    $null = [IO.Directory]::CreateDirectory($orphanFolder)
+    [IO.File]::WriteAllText((Join-Path $orphanFolder $orphanDigest), 'orphan', [Text.Encoding]::UTF8)
+    $gcClean = Invoke-Store @{ Action = 'GcPlan'; Store = $storeGc; Keep = 1; Json = $true }
+    Assert-Store ($gcClean.enumerationComplete -eq $true) 'A clean store reported incomplete GC enumeration.'
+    Assert-Store (@($gcClean.orphanBlobs | Where-Object { $_.sha256 -eq $orphanDigest }).Count -eq 1) 'A clean store did not identify the unreferenced blob.'
+
+    $sideSha = [string]$addSide.artifactSha
+    $sideManifest = Join-Path (Join-Path $storeGc 'snapshots') ($sideSha + '.json')
+    $sideRecord = Get-Content -LiteralPath $sideManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+    $sideRecord.PSObject.Properties.Remove('members')
+    [IO.File]::WriteAllText($sideManifest, ($sideRecord | ConvertTo-Json -Depth 10), [Text.Encoding]::UTF8)
+    $gcCorrupt = Invoke-Store @{ Action = 'GcPlan'; Store = $storeGc; Keep = 1; Json = $true }
+    Assert-Store ($gcCorrupt.enumerationComplete -eq $false) 'A corrupt manifest did not make GC enumeration incomplete.'
+    Assert-Store (@($gcCorrupt.orphanBlobs).Count -eq 0) 'An incomplete enumeration still claimed orphan blobs.'
+    $protected = @($gcCorrupt.protectedSnapshots)
+    Assert-Store ($protected -notcontains $sideSha) 'A corrupt manifest consumed a complete-recovery retention slot.'
+    Assert-Store ($protected -contains [string]$addB.artifactSha) 'The newest genuinely recoverable complete recovery was not protected.'
+    Assert-Store (@($gcCorrupt.candidateSnapshots | Where-Object { $_.artifactSha -eq $sideSha }).Count -eq 1) 'The corrupt snapshot was not a GC candidate.'
+    [IO.File]::WriteAllText((Join-Path (Join-Path $storeGc 'retained') $sideSha), 'retain', [Text.Encoding]::UTF8)
+    $gcRetained = Invoke-Store @{ Action = 'GcPlan'; Store = $storeGc; Keep = 1; Json = $true }
+    Assert-Store (@($gcRetained.candidateSnapshots | Where-Object { $_.artifactSha -eq $sideSha }).Count -eq 0) 'An explicitly retained corrupt snapshot stayed a GC candidate.'
+    Assert-Store (@($gcRetained.protectedSnapshots) -contains $sideSha) 'An explicitly retained corrupt snapshot was not protected.'
+
+    $storeFlight = Join-Path $fixture 'store-gc-inflight'
+    Copy-Item -LiteralPath $storeA -Destination $storeFlight -Recurse -Force
+    $inflight = Join-Path (Join-Path $storeFlight 'staging') 'add-inflight'
+    $null = [IO.Directory]::CreateDirectory($inflight)
+    [IO.File]::WriteAllText((Join-Path $inflight 'partial'), 'partial', [Text.Encoding]::UTF8)
+    $gcFlight = Invoke-Store @{ Action = 'GcPlan'; Store = $storeFlight; Keep = 1; Json = $true }
+    Assert-Store ($gcFlight.inFlightPublications -ge 1) 'An in-flight staging publication was not reported.'
+    Assert-Store ($gcFlight.enumerationComplete -eq $false) 'An in-flight publication left GC enumeration complete.'
+    Assert-Store (@($gcFlight.orphanBlobs).Count -eq 0) 'An in-flight publication still produced a collectible orphan claim.'
+
     # Corrupt one blob: Verify must report it and GcPlan must not call it removable.
     $blobFile = @(Get-ChildItem -LiteralPath (Join-Path $storeA 'blobs') -File -Recurse | Select-Object -First 1)
     Assert-Store ($blobFile.Count -eq 1) 'The store has no blobs to corrupt.'

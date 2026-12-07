@@ -596,10 +596,72 @@ function Measure-Store([string] $Root) {
     }
 }
 
+# A snapshot consumes a complete-recovery retention slot only when it is
+# genuinely reconstructable: exact manifest, matching artifact object, every
+# declared blob verified, and an artifact baseline that agrees with the
+# manifest. Corrupt or unreadable manifests never outrank a loadable state.
+function Test-SnapshotRecoverable([string] $Root, [object] $Snapshot) {
+    if ($Snapshot.classification -eq 'UNREADABLE' -or -not (Test-Sha256 $Snapshot.artifactSha)) { return $false }
+    if ($Snapshot.schema -cne 'bzmag.recovery-store-snapshot/1') { return $false }
+    if ($Snapshot.manifestName -cne ($Snapshot.artifactSha + '.json')) { return $false }
+    if (-not (Test-LeafName $Snapshot.artifactName)) { return $false }
+    if ($Snapshot.classification -cnotlike 'COMPLETE*') { return $false }
+    if ($Snapshot.storage -ne 'embedded' -and $Snapshot.storage -ne 'sidecar') { return $false }
+    if ($Snapshot.storage -eq 'sidecar') {
+        if (-not (Test-LeafName $Snapshot.blobDir)) { return $false }
+    } elseif (-not [string]::IsNullOrEmpty($Snapshot.blobDir)) { return $false }
+    if ($null -eq $Snapshot.members) { return $false }
+    $manifestMembers = @($Snapshot.members.PSObject.Properties)
+    if ($manifestMembers.Count -eq 0) { return $false }
+    $objectPath = Get-ObjectPath $Root $Snapshot.artifactSha
+    if (-not (Test-Path -LiteralPath $objectPath -PathType Leaf)) { return $false }
+    if ((Get-FileSha256 $objectPath) -ne $Snapshot.artifactSha) { return $false }
+    foreach ($property in $manifestMembers) {
+        $digest = [string]$property.Value.sha256
+        $size = Get-Int64OrMinusOne $property.Value.size
+        if (-not (Test-Sha256 $digest) -or $size -le 0) { return $false }
+        $blobPath = Get-BlobPath $Root $digest
+        if (-not (Test-Path -LiteralPath $blobPath -PathType Leaf)) { return $false }
+        if ((Get-Item -LiteralPath $blobPath).Length -ne $size) { return $false }
+        if ((Get-FileSha256 $blobPath) -ne $digest) { return $false }
+    }
+    try {
+        $artifact = Get-Content -LiteralPath $objectPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $baseline = $artifact.baseline
+        if ($null -eq $baseline) { return $false }
+        if ([string]$baseline.storage -cne $Snapshot.storage) { return $false }
+        if ([string]$artifact.source -cne $Snapshot.source) { return $false }
+        if ($Snapshot.storage -eq 'sidecar' -and [string]$baseline.blobDir -cne $Snapshot.blobDir) { return $false }
+        $expectedMembers = @($baseline.members.PSObject.Properties)
+        if ($expectedMembers.Count -ne $manifestMembers.Count) { return $false }
+        $expectedByName = @{}
+        foreach ($property in $expectedMembers) { $expectedByName[[string]$property.Name] = $property.Value }
+        foreach ($property in $manifestMembers) {
+            $name = [string]$property.Name
+            if (-not $expectedByName.ContainsKey($name)) { return $false }
+            if ([string]$expectedByName[$name].sha256 -cne [string]$property.Value.sha256) { return $false }
+            if ((Get-Int64OrMinusOne $expectedByName[$name].size) -ne (Get-Int64OrMinusOne $property.Value.size)) { return $false }
+        }
+        $excluded = @($baseline.excluded | ForEach-Object { [string]$_ })
+        $dependencies = @($Snapshot.dependencies | ForEach-Object { [string]$_ })
+        if ((@($excluded | Sort-Object) -join '|') -cne (@($dependencies | Sort-Object) -join '|')) { return $false }
+        $expectedClass = if ($excluded.Count -eq 0) { 'COMPLETE_INDEPENDENT' } else { 'COMPLETE_EDIT_STATE_WITH_EXTERNAL_DEPENDENCIES' }
+        if ($Snapshot.classification -cne $expectedClass) { return $false }
+    } catch {
+        return $false
+    }
+    return $true
+}
+
 function Get-GcPlan([string] $Root, [int] $KeepCount) {
     $snapshots = Get-Snapshots $Root
+    $complete = @{}
+    foreach ($snapshot in $snapshots) {
+        if (Test-SnapshotRecoverable $Root $snapshot) { $complete[$snapshot.artifactSha] = $true }
+    }
     $groups = @{}
     foreach ($snapshot in $snapshots) {
+        if (-not $complete.ContainsKey($snapshot.artifactSha)) { continue }
         if (-not $groups.ContainsKey($snapshot.source)) { $groups[$snapshot.source] = @() }
         $groups[$snapshot.source] += $snapshot
     }
@@ -607,27 +669,43 @@ function Get-GcPlan([string] $Root, [int] $KeepCount) {
     foreach ($source in $groups.Keys) {
         $ordered = @($groups[$source] | Sort-Object { (Get-Item -LiteralPath $_.path).LastWriteTimeUtc } -Descending)
         for ($index = 0; $index -lt $ordered.Count; $index++) {
-            if ($index -lt $KeepCount -or $ordered[$index].retained) {
+            if ($index -lt $KeepCount) {
                 $protected[$ordered[$index].artifactSha] = $true
             }
         }
     }
-    $candidateSnapshots = @($snapshots | Where-Object { -not $protected.ContainsKey($_.artifactSha) })
-    $referenced = @{}
+    # An explicit retain decision protects even an incomplete snapshot.
     foreach ($snapshot in $snapshots) {
-        if ($null -eq $snapshot.members) { continue }
-        foreach ($property in @($snapshot.members.PSObject.Properties)) {
-            $digest = [string]$property.Value.sha256
-            if (Test-Sha256 $digest) { $referenced[$digest] = $true }
-        }
+        if ($snapshot.retained) { $protected[$snapshot.artifactSha] = $true }
+    }
+    $candidateSnapshots = @($snapshots | Where-Object { -not $protected.ContainsKey($_.artifactSha) })
+    $staging = @(Get-ChildItem -LiteralPath (Join-Path $Root 'staging') -Force -ErrorAction SilentlyContinue)
+    $enumerationComplete = ($staging.Count -eq 0)
+    foreach ($snapshot in $snapshots) {
+        if (-not $complete.ContainsKey($snapshot.artifactSha)) { $enumerationComplete = $false }
     }
     $orphanBlobs = @()
     $orphanBytes = [int64]0
-    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $Root 'blobs') -File -Recurse -Force -ErrorAction SilentlyContinue)) {
-        if (-not $referenced.ContainsKey($file.Name)) {
-            $orphanBlobs += [pscustomobject]@{ path = $file.FullName; sha256 = $file.Name; size = [int64]$file.Length }
-            $orphanBytes += [int64]$file.Length
+    if ($enumerationComplete) {
+        $referenced = @{}
+        foreach ($snapshot in $snapshots) {
+            if ($null -eq $snapshot.members) { continue }
+            foreach ($property in @($snapshot.members.PSObject.Properties)) {
+                $digest = [string]$property.Value.sha256
+                if (Test-Sha256 $digest) { $referenced[$digest] = $true }
+            }
         }
+        foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $Root 'blobs') -File -Recurse -Force -ErrorAction SilentlyContinue)) {
+            if (-not $referenced.ContainsKey($file.Name)) {
+                $orphanBlobs += [pscustomobject]@{ path = $file.FullName; sha256 = $file.Name; size = [int64]$file.Length }
+                $orphanBytes += [int64]$file.Length
+            }
+        }
+    }
+    $note = if ($enumerationComplete) {
+        'Plan only. Actual garbage collection and migration are separately controlled.'
+    } else {
+        'Plan only. Orphan claims are suppressed while manifest enumeration is incomplete or publications are in flight.'
     }
     return [ordered]@{
         schema = 'bzmag.recovery-store-gc-plan/1'
@@ -635,11 +713,13 @@ function Get-GcPlan([string] $Root, [int] $KeepCount) {
         keep = $KeepCount
         protectedSnapshots = @($snapshots | Where-Object { $protected.ContainsKey($_.artifactSha) } | ForEach-Object { $_.artifactSha })
         candidateSnapshots = @($candidateSnapshots | ForEach-Object { [ordered]@{ artifactSha = $_.artifactSha; artifactName = $_.artifactName; source = $_.source; retained = $_.retained } })
+        enumerationComplete = [bool]$enumerationComplete
+        inFlightPublications = $staging.Count
         orphanBlobs = $orphanBlobs
         orphanBytes = $orphanBytes
         applied = $false
         destructive = $false
-        note = 'Plan only. Actual garbage collection and migration are separately controlled.'
+        note = $note
     }
 }
 
