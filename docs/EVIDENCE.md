@@ -5578,3 +5578,26 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 - **Witness.** **16 PASS / FAILURES: 0** (log SHA-256
   `e40a1b25edb4198cf05af08dcf13aa1af2edc8ecc9da7566e97322a0ba954b60`). Object/path focus is covered by the same dialog focus path in
   `merge_ui.gd` and the native rendered witness in T-122.
+
+### T-128 — GPU, Blend upload, first frame and stall measurements (2026-12-07)
+
+- **Measurements.** `app/tests/gpu_merge_metrics.gd` (windowed, 14.9 s) opens
+  the editor, composes a preview, and reports: **784** draw calls, **404,298**
+  primitives, **1,705** objects, **207.0 MiB** static memory, **36 FPS**, first
+  visually updated frame after the preview **11.5 ms**, actual Blend
+  brush upload-to-frame **10.7 ms**, and max main-thread frame stall
+  **13.5 ms** over 60 frames. Log SHA-256
+  `f9c702a3483ab57da969452b32b86b9620c7b708eefcdad5fe89224ed3a11160`
+  (FAILURES: 0).
+- **FAST floor.** Profiling the playtest-assets stage shows 66.2 s in 38 service
+  validations, 28.3 s in the three mandated single-process production-entrypoint
+  witnesses, 12.4 s key construction, 3.9 s restriction and 1.3 s cache hits;
+  the remaining ~104 s is service startup, deliberate timeout/lifecycle
+  witnesses, ownership-safe cleanup and the prepared process boundary. The
+  cache-authority matrix now runs through the service-backed client cache,
+  reducing the stage to **216.4 s**; the strict 2-3 minute target still needs a
+  verification-scope decision.
+- **Blocker.** Reaching <=180 s without weakening verification requires an
+  operator amendment to reduce the mandated timeout/lifecycle or
+  production-entrypoint witnesses, or a deeper oracle redesign. Tracked on
+  T-128 as OPERATOR_REQUIRED.

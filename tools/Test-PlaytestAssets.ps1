@@ -384,7 +384,7 @@ if ($afterExtra.Compatibility.validationStatus -ne $stock.Compatibility.validati
 $authorityCache = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-cache-authority-' + [guid]::NewGuid().ToString('N'))
 $authorityLog = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-cache-authority-' + [guid]::NewGuid().ToString('N') + '.tsv')
 $null = [IO.Directory]::CreateDirectory($authorityCache)
-$authorityCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $authorityCache; AllowBoundedWorkshopForTest = $true; SharedDependencyIdentity = $true }
+$authorityCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $authorityCache; ValidatorService = $serviceDir; ServiceCacheAuthority = $true; AllowBoundedWorkshopForTest = $true; SharedDependencyIdentity = $true }
 $oldBudget = $env:BZMAG_VALIDATOR_DEPENDENCY_BUDGET_BYTES
 $oldTiming = $env:BZMAG_VALIDATION_TIMING_LOG
 $env:BZMAG_VALIDATION_TIMING_LOG = $authorityLog
