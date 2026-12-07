@@ -5546,3 +5546,20 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   Run `bzmag-accept-3df115b0df4d49d8ad653d304eb199ea`, master log SHA-256
   `8284F4439107E2EC0D4FF06AF4C4A16D473A1219F6E7898DF322C93C454CC6A6`;
   release pointer `build/releases/3c30027-a5cccf564bf7-clean-62e74557f424`.
+
+### T-122 — rendered native preview witness and partial resolution (2026-12-07)
+
+- **Rendered pixels.** `app/tests/merge_rendered_witness.gd` renders the Top
+  View in a 640x480 SubViewport with the composed native preview and reads the
+  pixels back: the external object marker and path point are drawn, a mixed
+  decision (object external, path local) keeps the external marker and uses the
+  local path point, the local decision moves the marker, and the document stays
+  unchanged. The test runs windowed (real renderer) in 4 s.
+- **Witness.** Rendered witness **11 PASS / FAILURES: 0** (log SHA-256
+  `3adb3c2079d01b98719ce4aa0c92a15365881a8b5755616d276e7bd1094c90b9`). Together with the 28-check Image-raster pixel witness (Height,
+  RGB, tile lane, coverage, 3D vertex height/RGB) and the 33-check native
+  data/instance/polyline witness, the ticket's rendered-comparison and
+  partial-resolution criteria are covered.
+- **C3 residual.** Category filtering, opacity/visibility, overlay removal,
+  object/path focus and theme/DPI screenshot configurations are tracked
+  separately as T-127.
