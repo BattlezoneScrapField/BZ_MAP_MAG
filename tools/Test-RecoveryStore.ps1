@@ -206,6 +206,69 @@ try {
     $listC2 = Invoke-Store @{ Action = 'List'; Store = $storeC; Json = $true }
     Assert-Store (@($listC2.snapshots).Count -eq 1) 'A failed Add left a snapshot manifest.'
 
+    # P0: a failed writer must never roll back a blob another writer adopted.
+    # Writer A publishes the first shared blob, then pauses. Writer B adopts that
+    # blob in a complete snapshot. Writer A resumes and fails on a blocked object
+    # path; B must stay independently recoverable.
+    $storeD = Join-Path $fixture 'store-rollback-blob'
+    $ready = Join-Path $fixture 'publish-ready'
+    $go = Join-Path $fixture 'publish-go'
+    $outA = Join-Path $fixture 'rollback-a.json'
+    $outB = Join-Path $fixture 'rollback-b.json'
+    $shaA = Get-Sha256Hex ([IO.File]::ReadAllBytes($embeddedA))
+    $blockedObject = Join-Path (Join-Path (Join-Path $storeD 'objects') $shaA.Substring(0, 2)) $shaA
+    $null = [IO.Directory]::CreateDirectory($blockedObject)
+    $cmdA = Join-Path $fixture 'run-writer-a.cmd'
+    [IO.File]::WriteAllLines($cmdA, @(
+        '@echo off',
+        ('set "BZMAG_RECOVERY_STORE_TEST_PUBLISH_READY=' + $ready + '"'),
+        ('set "BZMAG_RECOVERY_STORE_TEST_PUBLISH_GO=' + $go + '"'),
+        ('powershell -NoProfile -ExecutionPolicy Bypass -File "' + $storeTool + '" -Action Add -Store "' + $storeD + '" -Artifact "' + $embeddedA + '" -CanonicalValidator "' + $canonicalValidator + '" -Json > "' + $outA + '" 2> "' + $outA + '.err"')
+    ), [Text.Encoding]::ASCII)
+    $writerA = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $cmdA -WindowStyle Hidden -PassThru
+    $barrierDeadline = [DateTime]::UtcNow.AddSeconds(180)
+    while (-not (Test-Path -LiteralPath $ready -PathType Leaf) -and [DateTime]::UtcNow -lt $barrierDeadline -and -not $writerA.HasExited) {
+        Start-Sleep -Milliseconds 50
+    }
+    Assert-Store (Test-Path -LiteralPath $ready -PathType Leaf) 'Writer A never reached the publication barrier.'
+    $writerB = Start-Process -FilePath 'powershell' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $storeTool, '-Action', 'Add', '-Store', $storeD, '-Artifact', $embeddedB, '-CanonicalValidator', $canonicalValidator, '-Json') -WindowStyle Hidden -PassThru -RedirectStandardOutput $outB -RedirectStandardError ($outB + '.err')
+    $null = $writerB.WaitForExit(180000)
+    $textB = if (Test-Path -LiteralPath $outB) { Get-Content -LiteralPath $outB -Raw } else { '' }
+    Assert-Store ($textB -match 'artifactSha') 'Writer B could not publish a snapshot referencing the shared blob.'
+    $shaB = [string](($textB | ConvertFrom-Json).artifactSha)
+    [IO.File]::WriteAllText($go, 'GO', [Text.Encoding]::UTF8)
+    $null = $writerA.WaitForExit(180000)
+    Assert-Store ($writerA.ExitCode -ne 0) 'Writer A did not fail after the induced publication fault.'
+    $verifyD = Invoke-Store @{ Action = 'Verify'; Store = $storeD; Json = $true }
+    Assert-Store ($verifyD.ok -eq $true) 'Writer A rollback removed a concurrently adopted immutable blob.'
+    $bundleD = Join-Path $fixture 'bundle-rollback'
+    $exportD = Invoke-Store @{ Action = 'Export'; Store = $storeD; Artifact = $shaB; Destination = $bundleD; CanonicalValidator = $canonicalValidator; Json = $true }
+    Assert-Store ($exportD.schema -eq 'bzmag.recovery-bundle/2') 'Writer B could not export after writer A rollback.'
+    $storeE = Join-Path $fixture 'store-rollback-import'
+    $importD = Invoke-Store @{ Action = 'Import'; Store = $storeE; Bundle = $bundleD; CanonicalValidator = $canonicalValidator; Json = $true }
+    Assert-Store ($importD.existing -eq $false) 'Writer B bundle import did not publish a snapshot.'
+    $verifyE = Invoke-Store @{ Action = 'Verify'; Store = $storeE; Json = $true }
+    Assert-Store ($verifyE.ok -eq $true) 'Writer B bundle did not survive independent reconstruction.'
+
+    # P0: a failed writer must not remove the artifact object (or its blobs) it
+    # published. The manifest path is blocked, so writer A fails after object
+    # publication; the retained payload must let writer B retry and verify.
+    $storeF = Join-Path $fixture 'store-rollback-object'
+    $blockedManifest = Join-Path (Join-Path $storeF 'snapshots') ($shaA + '.json')
+    $null = [IO.Directory]::CreateDirectory($blockedManifest)
+    $objectRefused = $false
+    try { $null = & $storeTool -Action Add -Store $storeF -Artifact $embeddedA -CanonicalValidator $canonicalValidator -Json } catch { $objectRefused = $true }
+    Assert-Store $objectRefused 'Writer A did not fail at the blocked manifest path.'
+    $objectPathF = Join-Path (Join-Path (Join-Path $storeF 'objects') $shaA.Substring(0, 2)) $shaA
+    Assert-Store (Test-Path -LiteralPath $objectPathF -PathType Leaf) 'A failed writer removed its published artifact object.'
+    $blobsF = @(Get-ChildItem -LiteralPath (Join-Path $storeF 'blobs') -File -Recurse -Force -ErrorAction SilentlyContinue)
+    Assert-Store ($blobsF.Count -gt 0) 'A failed writer removed its published blobs.'
+    Remove-Item -LiteralPath $blockedManifest -Force
+    $retryF = Invoke-Store @{ Action = 'Add'; Store = $storeF; Artifact = $embeddedA; CanonicalValidator = $canonicalValidator; Json = $true }
+    Assert-Store ($retryF.existing -eq $false) 'Writer B retry reused no retained payload.'
+    $verifyF = Invoke-Store @{ Action = 'Verify'; Store = $storeF; Json = $true }
+    Assert-Store ($verifyF.ok -eq $true) 'Retained payloads did not produce an independently verifiable snapshot.'
+
     # Corrupt one blob: Verify must report it and GcPlan must not call it removable.
     $blobFile = @(Get-ChildItem -LiteralPath (Join-Path $storeA 'blobs') -File -Recurse | Select-Object -First 1)
     Assert-Store ($blobFile.Count -eq 1) 'The store has no blobs to corrupt.'

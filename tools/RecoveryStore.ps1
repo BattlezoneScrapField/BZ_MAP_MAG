@@ -128,6 +128,21 @@ function Publish-ImmutableFile([string] $StagePath, [string] $FinalPath, [string
     return $true
 }
 
+# Deterministic publication interleaving hook. Production never sets these
+# variables; a witness pauses the first blob publication so an independent
+# writer can adopt the published payload before this attempt continues.
+function Wait-StorePublicationBarrier {
+    $ready = [Environment]::GetEnvironmentVariable('BZMAG_RECOVERY_STORE_TEST_PUBLISH_READY')
+    if (-not $ready) { return }
+    [IO.File]::WriteAllText($ready, 'READY', [Text.Encoding]::UTF8)
+    $go = [Environment]::GetEnvironmentVariable('BZMAG_RECOVERY_STORE_TEST_PUBLISH_GO')
+    if (-not $go) { return }
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    while (-not (Test-Path -LiteralPath $go) -and [DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 25
+    }
+}
+
 function Test-CanonicalRecovery([string] $Path) {
     if (-not $CanonicalValidator) { return $null }
     $executable = (Resolve-Path -LiteralPath $CanonicalValidator).Path
@@ -220,6 +235,7 @@ function Get-ArtifactSnapshot([string] $ArtifactPath) {
 
 function Publish-Snapshot([string] $Root, [object] $Snapshot) {
     $created = [System.Collections.Generic.List[string]]::new()
+    $barrierUsed = $false
     $stageRoot = Join-Path (Join-Path $Root 'staging') ('add-' + [guid]::NewGuid().ToString('N'))
     $null = [IO.Directory]::CreateDirectory($stageRoot)
     try {
@@ -228,7 +244,13 @@ function Publish-Snapshot([string] $Root, [object] $Snapshot) {
             $blobStage = Join-Path $stageRoot ('blob-' + $member.sha256)
             [IO.File]::WriteAllBytes($blobStage, $member.bytes)
             $final = Get-BlobPath $Root $member.sha256
-            if (Publish-ImmutableFile $blobStage $final $member.sha256 'Blob') { $created.Add($final) }
+            if (Publish-ImmutableFile $blobStage $final $member.sha256 'Blob') {
+                $created.Add($final)
+                if (-not $barrierUsed) {
+                    $barrierUsed = $true
+                    Wait-StorePublicationBarrier
+                }
+            }
         }
         $objectStage = Join-Path $stageRoot 'object'
         Copy-Item -LiteralPath $Snapshot.artifactPath -Destination $objectStage -Force
@@ -268,15 +290,12 @@ function Publish-Snapshot([string] $Root, [object] $Snapshot) {
         }
         $created.Add($manifestPath)
         return [ordered]@{ snapshot = $manifestPath; artifactSha = $Snapshot.artifactSha; created = @($created); existing = $false }
-    } catch {
-        # Roll back only the paths this attempt created; an existing object or blob
-        # from another writer is never removed.
-        for ($index = $created.Count - 1; $index -ge 0; $index--) {
-            $path = $created[$index]
-            if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
-        }
-        throw
     } finally {
+        # Publication is append-only. Blobs, objects and manifests are public
+        # immutable payloads once they exist, and another writer may already
+        # reference one this attempt created; a failed attempt must never remove
+        # them. Only the private staging directory belongs to this attempt.
+        # Orphans stay until the separately controlled reference-aware GC.
         if (Test-Path -LiteralPath $stageRoot) { Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
