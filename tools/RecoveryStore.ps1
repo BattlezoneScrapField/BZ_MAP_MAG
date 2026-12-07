@@ -64,6 +64,55 @@ function Get-StorePaths([string] $Root) {
     }
 }
 
+function Test-ReservedComponentName([string] $Name) {
+    if (-not (Test-LeafName $Name)) { return $false }
+    if ($Name -ne $Name.TrimEnd('.', ' ')) { return $false }
+    $stem = $Name.Split('.')[0].ToUpperInvariant()
+    if ($stem -eq 'CON' -or $stem -eq 'PRN' -or $stem -eq 'AUX' -or $stem -eq 'NUL') { return $false }
+    if ($stem -match '^(COM|LPT)[1-9]$') { return $false }
+    return $true
+}
+
+# Every component and relevant ancestor must be a real directory reached
+# without a reparse substitution. The store refuses an uncertain path instead
+# of traversing or deleting through it.
+function Assert-StoreContainment([string] $Root) {
+    $full = [IO.Path]::GetFullPath($Root)
+    $ancestor = Split-Path -Parent $full
+    while (-not [string]::IsNullOrEmpty($ancestor)) {
+        if (Test-Path -LiteralPath $ancestor) {
+            if (-not (Test-Path -LiteralPath $ancestor -PathType Container)) { throw "Store ancestor is not a directory: $ancestor" }
+            if (Test-ReparseEntry $ancestor) { throw "Store ancestor is a reparse point: $ancestor" }
+        }
+        $next = Split-Path -Parent $ancestor
+        if ($next -eq $ancestor) { break }
+        $ancestor = $next
+    }
+    $paths = Get-StorePaths $full
+    $expected = @('objects', 'blobs', 'snapshots', 'retained', 'staging')
+    foreach ($name in $expected) {
+        $component = $paths[$name]
+        if (-not (Test-Path -LiteralPath $component -PathType Container)) { throw "Store component is missing or not a directory: $name" }
+        if (Test-ReparseEntry $component) { throw "Store component is a reparse point: $name" }
+    }
+    foreach ($entry in @(Get-ChildItem -LiteralPath $full -Force -ErrorAction Stop)) {
+        if (-not (Test-ReservedComponentName $entry.Name)) { throw "Store root has an invalid entry name: $($entry.Name)" }
+        if ($expected -notcontains $entry.Name) { throw "Store root has an unexpected entry: $($entry.Name)" }
+        if (Test-ReparseEntry $entry.FullName) { throw "Store root entry is a reparse point: $($entry.Name)" }
+    }
+    foreach ($name in @('objects', 'blobs')) {
+        foreach ($shard in @(Get-ChildItem -LiteralPath $paths[$name] -Directory -Force -ErrorAction Stop)) {
+            if ($shard.Name -cnotmatch '^[0-9a-f]{2}$') { throw "Store $name has an unexpected directory: $($shard.Name)" }
+            if (Test-ReparseEntry $shard.FullName) { throw "Store $name shard is a reparse point: $($shard.Name)" }
+        }
+    }
+    foreach ($name in @('snapshots', 'retained', 'staging')) {
+        foreach ($entry in @(Get-ChildItem -LiteralPath $paths[$name] -Force -ErrorAction Stop)) {
+            if ($entry.PSIsContainer -and (Test-ReparseEntry $entry.FullName)) { throw "Store $name entry is a reparse point: $($entry.Name)" }
+        }
+    }
+}
+
 function Initialize-Store([string] $Root) {
     if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
         return $false
@@ -75,6 +124,7 @@ function Initialize-Store([string] $Root) {
             $null = [IO.Directory]::CreateDirectory($folder)
         }
     }
+    Assert-StoreContainment $Root
     return $true
 }
 

@@ -255,7 +255,8 @@ try {
     # publication; the retained payload must let writer B retry and verify.
     $storeF = Join-Path $fixture 'store-rollback-object'
     $blockedManifest = Join-Path (Join-Path $storeF 'snapshots') ($shaA + '.json')
-    $null = [IO.Directory]::CreateDirectory($blockedManifest)
+    $null = [IO.Directory]::CreateDirectory((Join-Path $storeF 'snapshots'))
+    [IO.File]::WriteAllText($blockedManifest, ('{"artifactSha":"' + ('0' * 64) + '"}'), [Text.Encoding]::UTF8)
     $objectRefused = $false
     try { $null = & $storeTool -Action Add -Store $storeF -Artifact $embeddedA -CanonicalValidator $canonicalValidator -Json } catch { $objectRefused = $true }
     Assert-Store $objectRefused 'Writer A did not fail at the blocked manifest path.'
@@ -268,6 +269,54 @@ try {
     Assert-Store ($retryF.existing -eq $false) 'Writer B retry reused no retained payload.'
     $verifyF = Invoke-Store @{ Action = 'Verify'; Store = $storeF; Json = $true }
     Assert-Store ($verifyF.ok -eq $true) 'Retained payloads did not produce an independently verifiable snapshot.'
+
+    # T-134: every component and relevant ancestor is physical. A junction,
+    # foreign root entry or shard reparse refuses the store and never damages
+    # the external target.
+    $storeG = Join-Path $fixture 'store-foreign'
+    $null = Invoke-Store @{ Action = 'Add'; Store = $storeG; Artifact = $embeddedA; CanonicalValidator = $canonicalValidator; Json = $true }
+    [IO.File]::WriteAllText((Join-Path $storeG 'foreign.txt'), 'foreign', [Text.Encoding]::UTF8)
+    $foreignRefused = $false
+    try { $null = Invoke-Store @{ Action = 'List'; Store = $storeG; Json = $true } } catch { $foreignRefused = $true }
+    Assert-Store $foreignRefused 'A foreign store-root entry was not refused.'
+
+    $sentinel = Join-Path $fixture 'sentinel'
+    $null = [IO.Directory]::CreateDirectory($sentinel)
+    $sentinelFile = Join-Path $sentinel 'keep.txt'
+    [IO.File]::WriteAllText($sentinelFile, 'sentinel', [Text.Encoding]::UTF8)
+
+    $storeH = Join-Path $fixture 'store-junction-blobs'
+    $null = Invoke-Store @{ Action = 'Add'; Store = $storeH; Artifact = $embeddedA; CanonicalValidator = $canonicalValidator; Json = $true }
+    Remove-Item -LiteralPath (Join-Path $storeH 'blobs') -Recurse -Force
+    $null = New-Item -ItemType Junction -Path (Join-Path $storeH 'blobs') -Target $sentinel
+    $junctionRefused = $false
+    try { $null = Invoke-Store @{ Action = 'List'; Store = $storeH; Json = $true } } catch { $junctionRefused = $true }
+    Assert-Store $junctionRefused 'A junctioned blobs component was not refused.'
+    Assert-Store (Test-Path -LiteralPath $sentinelFile) 'Refusing a junctioned component removed the external sentinel.'
+
+    $realParent = Join-Path $fixture 'real-parent'
+    $null = [IO.Directory]::CreateDirectory($realParent)
+    $null = Invoke-Store @{ Action = 'Add'; Store = (Join-Path $realParent 'store'); Artifact = $embeddedA; CanonicalValidator = $canonicalValidator; Json = $true }
+    $linkedParent = Join-Path $fixture 'linked-parent'
+    $null = New-Item -ItemType Junction -Path $linkedParent -Target $realParent
+    $ancestorRefused = $false
+    try { $null = Invoke-Store @{ Action = 'List'; Store = (Join-Path $linkedParent 'store'); Json = $true } } catch { $ancestorRefused = $true }
+    Assert-Store $ancestorRefused 'A store reached through a junctioned ancestor was not refused.'
+
+    $storeI = Join-Path $fixture 'store-junction-shard'
+    $null = Invoke-Store @{ Action = 'Add'; Store = $storeI; Artifact = $embeddedA; CanonicalValidator = $canonicalValidator; Json = $true }
+    $shard = @(Get-ChildItem -LiteralPath (Join-Path $storeI 'blobs') -Directory -Force)[0]
+    $shardName = $shard.Name
+    $shardTarget = Join-Path $fixture ('shard-target-' + $shardName)
+    $null = [IO.Directory]::CreateDirectory($shardTarget)
+    $shardSentinel = Join-Path $shardTarget 'keep.txt'
+    [IO.File]::WriteAllText($shardSentinel, 'sentinel', [Text.Encoding]::UTF8)
+    Remove-Item -LiteralPath $shard.FullName -Recurse -Force
+    $null = New-Item -ItemType Junction -Path $shard.FullName -Target $shardTarget
+    $shardRefused = $false
+    try { $null = Invoke-Store @{ Action = 'List'; Store = $storeI; Json = $true } } catch { $shardRefused = $true }
+    Assert-Store $shardRefused 'A junctioned blob shard was not refused.'
+    Assert-Store (Test-Path -LiteralPath $shardSentinel) 'Refusing a junctioned shard removed the external sentinel.'
 
     # Corrupt one blob: Verify must report it and GcPlan must not call it removable.
     $blobFile = @(Get-ChildItem -LiteralPath (Join-Path $storeA 'blobs') -File -Recurse | Select-Object -First 1)
