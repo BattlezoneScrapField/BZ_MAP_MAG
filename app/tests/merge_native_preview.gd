@@ -154,6 +154,19 @@ func run() -> void:
 	top._resolve_markers()
 	check(top._marker_world[marker_index].distance_to(external_transform.origin) < 0.001, "object preview: the external marker position is used")
 	check(points_equal(Array((external_preview["paths"] as Dictionary)[path_id]), external_points), "path preview: the external path sequence is used")
+	editor.scene_view.apply_merge_preview(external_preview)
+	var preview_path_mesh = editor.scene_view.merge_path_mesh.mesh
+	check(preview_path_mesh != null, "3D path preview: the composed path mesh exists")
+	var expected_point: Vector3 = editor.scene_view.path_point_world(external_points[0])
+	var found_point := false
+	if preview_path_mesh != null:
+		for surface in (preview_path_mesh as ImmediateMesh).get_surface_count():
+			var arrays: Array = (preview_path_mesh as ImmediateMesh).surface_get_arrays(surface)
+			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			for vertex in vertices:
+				if Vector2(vertex.x, vertex.z).distance_to(Vector2(expected_point.x, expected_point.z)) < 0.05:
+					found_point = true
+	check(found_point, "3D path preview: the external path point is rendered")
 
 	var local_preview := SemanticMerge.compose_visual(dialog.plan, {object_key: "local", path_key: "local"})
 	top.apply_merge_preview(local_preview)
@@ -177,6 +190,8 @@ func run() -> void:
 	check(fake.transform.origin.distance_to(local_transform.origin) < 0.001, "3D object preview: clearing restores the committed instance")
 
 	top.apply_merge_preview({})
+	editor.scene_view.apply_merge_preview({})
+	check(editor.scene_view.merge_path_mesh.mesh == null, "3D path preview: clearing removes the paths")
 	top._markers_valid = false
 	top._resolve_markers()
 	check(top._marker_world[marker_index].distance_to(local_transform.origin) < 0.001, "preview: clearing restores the committed marker")

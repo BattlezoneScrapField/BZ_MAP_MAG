@@ -77,6 +77,7 @@ var env_preview_enabled := false
 var _last_valid_fog := {}
 var marker := MeshInstance3D.new()
 var path_mesh := MeshInstance3D.new()
+var merge_path_mesh := MeshInstance3D.new()
 var object_models := NativeModels.new()
 var object_cursor := MeshInstance3D.new()
 var object_selection_outline := MeshInstance3D.new()
@@ -191,6 +192,8 @@ func _ready() -> void:
 	mask_selection_marker.hide()
 	world.add_child(mask_selection_marker)
 	world.add_child(path_mesh)
+	world.add_child(merge_path_mesh)
+	merge_path_mesh.hide()
 	world.add_child(object_models)
 	world.add_child(object_cursor)
 	_selection_outline_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -332,6 +335,7 @@ var _preview_models_changed := false
 func apply_merge_preview(preview: Dictionary) -> void:
 	merge_preview = preview.duplicate(true) if not preview.is_empty() else {}
 	_apply_preview_instances()
+	_apply_preview_paths()
 	_request_surface_rebuild()
 
 
@@ -798,13 +802,47 @@ func _cached_indices(nx: int, nz: int) -> PackedInt32Array:
 
 func point_world(point: Vector2) -> Vector3:
 	var terrain := document.package.terrain
+	var heights := terrain.heights
+	var preview_active := not merge_preview.is_empty() and bool(merge_preview.get("active", false))
+	if preview_active:
+		var preview_heights: Variant = merge_preview.get("heights", null)
+		if preview_heights is PackedFloat32Array and (preview_heights as PackedFloat32Array).size() == heights.size():
+			heights = preview_heights
 	var sample := point.clamp(Vector2.ZERO, Vector2(terrain.dimensions - Vector2i.ONE))
 	var lo := Vector2i(sample)
 	var hi := (lo + Vector2i.ONE).min(terrain.dimensions - Vector2i.ONE)
 	var row := terrain.dimensions.x
-	var top := lerpf(terrain.heights[lo.y * row + lo.x], terrain.heights[lo.y * row + hi.x], sample.x - lo.x)
-	var bottom := lerpf(terrain.heights[hi.y * row + lo.x], terrain.heights[hi.y * row + hi.x], sample.x - lo.x)
+	var top := lerpf(heights[lo.y * row + lo.x], heights[lo.y * row + hi.x], sample.x - lo.x)
+	var bottom := lerpf(heights[hi.y * row + lo.x], heights[hi.y * row + hi.x], sample.x - lo.x)
 	return Vector3((point.x + terrain.origin.x) * terrain.SPACING, lerpf(top, bottom, sample.y - lo.y), (point.y + terrain.origin.y) * terrain.SPACING)
+
+
+## Composed native path sequences as 3D polylines, independent of the document.
+func _apply_preview_paths() -> void:
+	merge_path_mesh.mesh = null
+	merge_path_mesh.hide()
+	if merge_preview.is_empty() or not bool(merge_preview.get("active", false)):
+		return
+	var preview_paths: Variant = merge_preview.get("paths", null)
+	if not preview_paths is Dictionary or (preview_paths as Dictionary).is_empty():
+		return
+	var mesh := ImmediateMesh.new()
+	var ink := StandardMaterial3D.new()
+	ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ink.albedo_color = palette.get("accentTeal", Color(0.4, 0.8, 0.85))
+	for raw_id in (preview_paths as Dictionary).keys():
+		var points: Variant = (preview_paths as Dictionary)[raw_id]
+		if not (points is Array or points is PackedVector2Array) or points.size() < 2:
+			continue
+		var world_points := PackedVector3Array()
+		for point in points:
+			world_points.append(path_point_world(point))
+		mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP, ink)
+		for point in world_points:
+			mesh.surface_add_vertex(point)
+		mesh.surface_end()
+	merge_path_mesh.mesh = mesh
+	merge_path_mesh.show()
 
 
 func build_chunk(start: Vector2i, step_override: int = 0) -> void:

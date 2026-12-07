@@ -5478,3 +5478,20 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   Run `bzmag-accept-7c53f7d1078d4430a139d53c57f37054`, master log SHA-256
   `1EB136A3F2295DC650884D7B3221A558BCD4983384EAF4E4E33E2BA291CB4F3B`;
   release pointer `build/releases/d20a94f-38838e1ea056-clean-0cce943fd595`.
+
+### T-122 — 3D composed path polylines (2026-12-07)
+
+- **Paths.** The terrain view builds a dedicated 3D polyline mesh from the
+  composed path sequences in the preview, following the composed height for the
+  vertical position; clearing removes it. The document and its path table are
+  untouched.
+- **Witness.** `merge_native_preview.gd` grows to **33 PASS / FAILURES: 0** (log
+  SHA-256
+  `2ed77c1f53c08a867988fe198a6e960869027f50ce254baac70753523244d297`): the
+  composed path mesh exists, contains the external path point, and disappears
+  on clear. The pixel witness (26 PASS) and the 264-check merge UI oracle
+  remain green (merge UI log SHA-256
+  `dd403d1906ec286f6fbb2556fb6fb6a30b4d1b904ad50f4625959ede5d24cb87`).
+- **Open scope.** 3D RGB/material shader composition, procedural-layer
+  composition, theme/DPI screenshot witnesses and the full C3 matrix remain
+  open under T-122.
