@@ -5726,3 +5726,24 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   New witnesses cover a foreign root entry, a junctioned `blobs` component, a
   store reached through a junctioned ancestor, and a junctioned blob shard; the
   external sentinels remain untouched.
+
+### T-135 — Verify-Store proves full manifest and artifact correspondence (2026-12-07)
+
+- **Defect.** `Verify-Store` checked the artifact digest and the blobs that the
+  manifest still listed. A manifest with no members dictionary, an altered
+  source or classification, a wrong filename, or a member digest that
+  contradicted the artifact object could still report `ok=true`.
+- **Fix.** Verification now requires the exact store schema, `<artifactSha>.json`
+  filename, safe artifact name, complete classification, supported storage
+  class, canonical sidecar directory, a non-empty member dictionary, and exact
+  member correspondence with the artifact object's baseline (names, digests,
+  sizes, dependencies and complete class). Missing, unexpected or contradictory
+  members are problems.
+- **RED.** The pre-fix script fails the new control at `A manifest with no
+  members dictionary verified ok.` (exit 1).
+- **GREEN.** `tools/Test-RecoveryStore.ps1` reports **PASS: 54 recovery store
+  checks** (log SHA-256
+  `2f504f4c1b28d601028554ec5a26041a49b026778499800ed203eaba38a82553`).
+  Tampered copies cover a removed members dictionary, altered source, altered
+  classification, wrong filename and a contradictory member digest; the
+  untouched source store still verifies cleanly.
