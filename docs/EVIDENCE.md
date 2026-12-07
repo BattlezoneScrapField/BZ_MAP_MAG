@@ -4980,3 +4980,30 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   cache entry and reported no restriction (timing log SHA-256
   `d260a211394c5880cbdcde97b5202d2b8af3cbe58bb91d74503b0e1818139213`). The
   canonical offline validation result was unchanged.
+
+### T-121 — clean RELEASE recertification (2026-12-07)
+
+- **Command.** `powershell -NoProfile -ExecutionPolicy Bypass -File
+  tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000` on
+  clean `71d7194bcefb805efa0fa4f7b043987857953bc2`.
+- **Verdict.** `READY_FOR_RELEASE`, exit 0, **31 PASS**, 0 FAIL, 0 TIMEOUT,
+  0 BLOCKED, 2 reason-coded GAME skips (real BZCC opt-in not requested). Wall
+  time 25 m 23 s, summed stage time 1518.7 s.
+- **Artifact.** `71d7194-057c821bffa1-clean-c76f215240f5`; source digest
+  `057c821bffa1bcaf4c0bc0d44f0390d65d48850c3e1e354ad84bea44a42aca0d`,
+  artifact digest `c76f215240f508f3b91af91dfa54b178d35a2ae802e35bcaa78a9f55f70f93aa`,
+  PCK `da7e1c3416ad1eb48c6e66a5010490e57dad4d1ee42cf393b8ec25b51354478c`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `88cf9aefd1fd47cfc0b34cc7810f1bea99c94853b415dd7f58e414dfc73c73c3`.
+  Run `bzmag-accept-f3ddbb8a58dc4866ac8b50cc90fbd2b5`, master log SHA-256
+  `E11E4C735340F9656B5D6CEF44891E5617CA36019C6365855EE007BCB02F9319`;
+  release pointer `build/releases/71d7194-057c821bffa1-clean-c76f215240f5`.
+- **Coverage of this increment.** The canonical run includes the recovery
+  conflict oracle (A9 fixtures), the merge UI Recheck witnesses (C1), the
+  bounded-Workshop authority oracle with an inherited env override (D1), the
+  concurrent cache-publication witness, and the packaged `-ValidateOnly`
+  admission through the current build manifest.
+- **Performance note.** `playtest-assets` completed in 373.1 s with the
+  test-only install-identity reuse (previously the repeated enumeration was
+  ~4.7 s per validation). The canonical stage bound stays 480 s; the FAST
+  objective is still 2-3 minutes and remains an open performance obligation.
