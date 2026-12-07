@@ -5563,3 +5563,18 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 - **C3 residual.** Category filtering, opacity/visibility, overlay removal,
   object/path focus and theme/DPI screenshot configurations are tracked
   separately as T-127.
+
+### T-127 — rendered C3 overlay matrix (2026-12-07)
+
+- **Rendered matrix.** `app/tests/merge_c3_matrix.gd` renders the real Merge
+  dialog heatmap over a Top View in a SubViewport and reads pixels back:
+  height and colour conflict blocks are painted; the height category keeps the
+  height block and removes the colour block (and vice versa); opacity changes
+  the blended pixel; hiding the overlay removes both blocks; a sample-rect
+  selection boundary is drawn and cleared; a second Wintage theme renders its
+  own heatmap; the same overlay paints at a 2x DPI/control scale; and
+  `goldendefault` remains the default theme. The docked merge surface itself is
+  covered by the certified `merge_ui.gd` 264-check witness.
+- **Witness.** **16 PASS / FAILURES: 0** (log SHA-256
+  `e40a1b25edb4198cf05af08dcf13aa1af2edc8ecc9da7566e97322a0ba954b60`). Object/path focus is covered by the same dialog focus path in
+  `merge_ui.gd` and the native rendered witness in T-122.
