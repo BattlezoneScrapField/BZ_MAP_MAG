@@ -5251,3 +5251,23 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   Add producing one valid snapshot, and a loader-rejected artifact refused with
   no manifest. The fixture is a real writer artifact; the canonical validator is
   the packaged application.
+
+### T-124 — clean RELEASE recertification with the isolated store (2026-12-07)
+
+- **Command.** The canonical runner on HEAD
+  `d2864ce30eeb88da2809a5e60dfb3a3a6399b37c`.
+- **Verdict.** `READY_FOR_RELEASE`, exit 0, **31 PASS**, 0 FAIL, 0 TIMEOUT,
+  0 BLOCKED, 2 reason-coded GAME skips. Wall time 28 m 20 s, summed stage time
+  1697.0 s. `playtest-assets` 307.4 s, `t82-view-mode-rebuild` 19.6 s under a
+  loaded host.
+- **Artifact.** `d2864ce-03c91b6c0e94-clean-fd9616eb2fe0`; the packaged
+  artifact is byte-identical to the prior release (the store tools are outside
+  the packaged source/helpers), source digest
+  `03c91b6c0e945b907e53cdca7a9dc7795a5474e24d83a23081f8d596ad26e9ae`,
+  artifact digest `fd9616eb2fe0d688eb619e41e9e12e9c841020584e9aaf84bc277a91c262495e`,
+  PCK `c2aa6dfe6cd29b4a70e20043d8843f8461dea76175e9fc6deef134b8f0caf9cc`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `eef0c10cba15a8c369c454ad03c2fe9d3e9c2f3c3bd6cda3c9ac99a2240930be`.
+  Run `bzmag-accept-5dddb75bcd4744989a665da7d74b7983`, master log SHA-256
+  `B3575B492A8556DEEA8AE75CC143F4B6A41353D860B5EA55CF21D878158C8EE2`;
+  release pointer `build/releases/d2864ce-03c91b6c0e94-clean-fd9616eb2fe0`.
