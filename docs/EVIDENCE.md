@@ -5295,3 +5295,26 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 - **Open scope.** Object/path composed rendering, the 3D viewport preview,
   procedural-layer composition, theme/DPI screenshot witnesses and the full C3
   graphical evidence matrix remain open under T-122.
+
+### T-122 — clean RELEASE recertification with the composed preview (2026-12-07)
+
+- **Command.** The canonical runner on HEAD
+  `da97f5a846248bd55a0ce2c19772ce88ce19046b`.
+- **Verdict.** `READY_FOR_RELEASE`, exit 0, **31 PASS**, 0 FAIL, 0 TIMEOUT,
+  0 BLOCKED, 2 reason-coded GAME skips. Wall time 34 m 24 s, summed stage time
+  2061.7 s. `t82-view-mode-rebuild` 23.1 s, `merge-ui` 262.6 s,
+  `playtest-assets` 347.9 s under a loaded host.
+- **Artifact.** `da97f5a-975fba3673ad-clean-5a3371202cf3`; source digest
+  `975fba3673adbca70a612a4e4cb70108318b47b29da3f597638db8d72bffd056`,
+  artifact digest `5a3371202cf36995027ab3560b968cb998ec2e86f70f55673bd60855a07ed13e`,
+  PCK `3e76bb1a7caa1ca884ded2ae6042a4e8969f5f40e65d5e797a1acfaf2f189274`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `eef0c10cba15a8c369c454ad03c2fe9d3e9c2f3c3bd6cda3c9ac99a2240930be`.
+  Run `bzmag-accept-4d08451699494ed288396f070a57509a`, master log SHA-256
+  `49E04D4EA50F9C351EEE4411B56BF7F357ED4FE367B94F60E22426F765D9032C`;
+  release pointer `build/releases/da97f5a-975fba3673ad-clean-5a3371202cf3`.
+- **Regression note.** The first composed-preview run reproduced a real frame
+  regression in `t82-view-mode-rebuild` (per-pixel Variant checks in the Top
+  View raster). Hoisting the override state out of the loop restored the stage
+  to 23.1 s / FAILURES 0; an intermediate 747 ms frame was host contention from
+  the external SAIPEN audit, not the preview path.
