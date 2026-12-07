@@ -318,6 +318,60 @@ try {
     Assert-Store $shardRefused 'A junctioned blob shard was not refused.'
     Assert-Store (Test-Path -LiteralPath $shardSentinel) 'Refusing a junctioned shard removed the external sentinel.'
 
+    # T-135: Verify-Store must prove full manifest correspondence, not only the
+    # hashes of the members a damaged manifest still lists.
+    $storeT = Join-Path $fixture 'store-tamper-no-members'
+    Copy-Item -LiteralPath $storeA -Destination $storeT -Recurse -Force
+    $manifestT = Join-Path (Join-Path $storeT 'snapshots') ($shaA + '.json')
+    $recordT = Get-Content -LiteralPath $manifestT -Raw -Encoding UTF8 | ConvertFrom-Json
+    $recordT.PSObject.Properties.Remove('members')
+    [IO.File]::WriteAllText($manifestT, ($recordT | ConvertTo-Json -Depth 10), [Text.Encoding]::UTF8)
+    $verifyT = Invoke-Store @{ Action = 'Verify'; Store = $storeT; Json = $true }
+    Assert-Store ($verifyT.ok -eq $false) 'A manifest with no members dictionary verified ok.'
+    Assert-Store (@($verifyT.problems | Where-Object { $_.problem -like '*no members dictionary*' }).Count -ge 1) 'The missing members dictionary was not reported.'
+
+    $storeT = Join-Path $fixture 'store-tamper-source'
+    Copy-Item -LiteralPath $storeA -Destination $storeT -Recurse -Force
+    $manifestT = Join-Path (Join-Path $storeT 'snapshots') ($shaA + '.json')
+    $recordT = Get-Content -LiteralPath $manifestT -Raw -Encoding UTF8 | ConvertFrom-Json
+    $recordT.source = 'C:\not-the-source\map.bzn'
+    [IO.File]::WriteAllText($manifestT, ($recordT | ConvertTo-Json -Depth 10), [Text.Encoding]::UTF8)
+    $verifyT = Invoke-Store @{ Action = 'Verify'; Store = $storeT; Json = $true }
+    Assert-Store ($verifyT.ok -eq $false) 'An altered manifest source verified ok.'
+    Assert-Store (@($verifyT.problems | Where-Object { $_.problem -like '*source identity*' }).Count -ge 1) 'The altered source was not reported.'
+
+    $storeT = Join-Path $fixture 'store-tamper-class'
+    Copy-Item -LiteralPath $storeA -Destination $storeT -Recurse -Force
+    $manifestT = Join-Path (Join-Path $storeT 'snapshots') ($shaA + '.json')
+    $recordT = Get-Content -LiteralPath $manifestT -Raw -Encoding UTF8 | ConvertFrom-Json
+    $recordT.classification = 'PARTIAL'
+    [IO.File]::WriteAllText($manifestT, ($recordT | ConvertTo-Json -Depth 10), [Text.Encoding]::UTF8)
+    $verifyT = Invoke-Store @{ Action = 'Verify'; Store = $storeT; Json = $true }
+    Assert-Store ($verifyT.ok -eq $false) 'An altered manifest classification verified ok.'
+
+    $storeT = Join-Path $fixture 'store-tamper-filename'
+    Copy-Item -LiteralPath $storeA -Destination $storeT -Recurse -Force
+    $manifestT = Join-Path (Join-Path $storeT 'snapshots') ($shaA + '.json')
+    Rename-Item -LiteralPath $manifestT -NewName ('wrong-' + $shaA + '.json')
+    $verifyT = Invoke-Store @{ Action = 'Verify'; Store = $storeT; Json = $true }
+    Assert-Store ($verifyT.ok -eq $false) 'A manifest with the wrong filename verified ok.'
+    Assert-Store (@($verifyT.problems | Where-Object { $_.problem -like '*filename*' }).Count -ge 1) 'The wrong manifest filename was not reported.'
+
+    $storeT = Join-Path $fixture 'store-tamper-member-digest'
+    Copy-Item -LiteralPath $storeA -Destination $storeT -Recurse -Force
+    $manifestT = Join-Path (Join-Path $storeT 'snapshots') ($shaA + '.json')
+    $recordT = Get-Content -LiteralPath $manifestT -Raw -Encoding UTF8 | ConvertFrom-Json
+    $firstMember = @($recordT.members.PSObject.Properties)[0]
+    $firstMember.Value.sha256 = ('0' * 64)
+    [IO.File]::WriteAllText($manifestT, ($recordT | ConvertTo-Json -Depth 10), [Text.Encoding]::UTF8)
+    $verifyT = Invoke-Store @{ Action = 'Verify'; Store = $storeT; Json = $true }
+    Assert-Store ($verifyT.ok -eq $false) 'A manifest member digest contradicting the artifact verified ok.'
+    Assert-Store (@($verifyT.problems | Where-Object { $_.problem -like '*disagrees with the artifact object*' }).Count -ge 1) 'The contradictory member digest was not reported.'
+
+    # The untouched store still verifies cleanly.
+    $verifyA2 = Invoke-Store @{ Action = 'Verify'; Store = $storeA; Json = $true }
+    Assert-Store ($verifyA2.ok -eq $true) 'Manifest tampering in copied stores affected the source store.'
+
     # Corrupt one blob: Verify must report it and GcPlan must not call it removable.
     $blobFile = @(Get-ChildItem -LiteralPath (Join-Path $storeA 'blobs') -File -Recurse | Select-Object -First 1)
     Assert-Store ($blobFile.Count -eq 1) 'The store has no blobs to corrupt.'

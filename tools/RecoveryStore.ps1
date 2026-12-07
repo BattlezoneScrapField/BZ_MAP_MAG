@@ -394,11 +394,13 @@ function Publish-Snapshot([string] $Root, [object] $Snapshot) {
 
 function Get-Snapshots([string] $Root) {
     $snapshots = @()
-    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $Root 'snapshots') -File -Filter '*.json' -ErrorAction SilentlyContinue | Sort-Object Name)) {
+    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $Root 'snapshots') -File -Force -ErrorAction SilentlyContinue | Sort-Object Name)) {
         try {
             $record = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
             $snapshots += [pscustomobject]@{
                 path = $file.FullName
+                manifestName = $file.Name
+                schema = [string]$record.schema
                 artifactSha = [string]$record.artifactSha
                 artifactName = [string]$record.artifactName
                 source = [string]$record.source
@@ -410,7 +412,7 @@ function Get-Snapshots([string] $Root) {
                 retained = (Test-Path -LiteralPath (Get-RetainPath $Root ([string]$record.artifactSha)) -PathType Leaf)
             }
         } catch {
-            $snapshots += [pscustomobject]@{ path = $file.FullName; artifactSha = ''; artifactName = $file.Name; source = ''; classification = 'UNREADABLE'; storage = ''; blobDir = ''; members = $null; dependencies = @(); retained = $false }
+            $snapshots += [pscustomobject]@{ path = $file.FullName; manifestName = $file.Name; schema = ''; artifactSha = ''; artifactName = $file.Name; source = ''; classification = 'UNREADABLE'; storage = ''; blobDir = ''; members = $null; dependencies = @(); retained = $false }
         }
     }
     return $snapshots
@@ -424,16 +426,52 @@ function Verify-Store([string] $Root) {
             $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'manifest is unreadable or has no valid artifact digest' })
             continue
         }
+        if ($snapshot.schema -cne 'bzmag.recovery-store-snapshot/1') {
+            $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = "manifest schema is not the expected store schema: $($snapshot.schema)" })
+        }
+        if ($snapshot.manifestName -cne ($snapshot.artifactSha + '.json')) {
+            $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'manifest filename does not match its artifact digest' })
+        }
+        if (-not (Test-LeafName $snapshot.artifactName)) {
+            $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'artifact name is empty or unsafe' })
+        }
+        if ($snapshot.classification -cnotlike 'COMPLETE*') {
+            $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = "manifest classification is not a complete recovery: $($snapshot.classification)" })
+        }
+        if ($snapshot.storage -ne 'embedded' -and $snapshot.storage -ne 'sidecar') {
+            $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = "manifest storage class is unsupported: $($snapshot.storage)" })
+        } elseif ($snapshot.storage -eq 'sidecar') {
+            if (-not (Test-LeafName $snapshot.blobDir)) {
+                $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'sidecar blob directory is empty or unsafe' })
+            }
+        } elseif (-not [string]::IsNullOrEmpty($snapshot.blobDir)) {
+            $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'embedded manifest declares a sidecar blob directory' })
+        }
+        $actualMembers = @()
+        if ($null -eq $snapshot.members) {
+            $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'manifest has no members dictionary' })
+        } else {
+            $actualMembers = @($snapshot.members.PSObject.Properties)
+            if ($actualMembers.Count -eq 0) {
+                $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'manifest members dictionary is empty' })
+            }
+        }
         $objectPath = Get-ObjectPath $Root $snapshot.artifactSha
+        $objectReadable = $false
         if (-not (Test-Path -LiteralPath $objectPath -PathType Leaf)) {
             $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'artifact object is missing' })
         } elseif ((Get-FileSha256 $objectPath) -ne $snapshot.artifactSha) {
             $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'artifact object does not hash to its name' })
+        } else {
+            $objectReadable = $true
         }
         if ($null -ne $snapshot.members) {
-            foreach ($property in @($snapshot.members.PSObject.Properties)) {
+            foreach ($property in $actualMembers) {
                 $digest = [string]$property.Value.sha256
                 $size = Get-Int64OrMinusOne $property.Value.size
+                if (-not (Test-LeafName ([string]$property.Name))) {
+                    $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = "member name is unsafe: $($property.Name)" })
+                }
                 $blobPath = Get-BlobPath $Root $digest
                 if (-not (Test-Sha256 $digest) -or $size -le 0) {
                     $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = "member $($property.Name) has an invalid digest or size" })
@@ -451,6 +489,67 @@ function Verify-Store([string] $Root) {
                     $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = "blob $digest does not hash to its name" })
                 }
             }
+        }
+        if (-not $objectReadable) { continue }
+        try {
+            $artifact = Get-Content -LiteralPath $objectPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $baseline = $artifact.baseline
+            if ($null -eq $baseline) {
+                $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'artifact object has no baseline record' })
+                continue
+            }
+            if ([string]$baseline.storage -cne $snapshot.storage) {
+                $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'manifest storage class disagrees with the artifact object' })
+            }
+            if ($snapshot.storage -eq 'sidecar') {
+                if ([string]$baseline.blobDir -cne $snapshot.blobDir) {
+                    $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'manifest blob directory disagrees with the artifact object' })
+                }
+            } elseif (-not [string]::IsNullOrEmpty([string]$baseline.blobDir)) {
+                $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'artifact object declares a sidecar directory for embedded storage' })
+            }
+            if ([string]$artifact.source -cne $snapshot.source) {
+                $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'manifest source identity disagrees with the artifact object' })
+            }
+            $expectedMembers = @($baseline.members.PSObject.Properties)
+            if ($expectedMembers.Count -eq 0) {
+                $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'artifact object declares no baseline members' })
+            }
+            $expectedByName = @{}
+            foreach ($property in $expectedMembers) { $expectedByName[[string]$property.Name] = $property.Value }
+            $actualByName = @{}
+            foreach ($property in $actualMembers) { $actualByName[[string]$property.Name] = $property.Value }
+            foreach ($name in $expectedByName.Keys) {
+                if (-not $actualByName.ContainsKey($name)) {
+                    $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = "manifest is missing member $name" })
+                    continue
+                }
+                $expectedDigest = [string]$expectedByName[$name].sha256
+                $actualDigest = [string]$actualByName[$name].sha256
+                $expectedSize = Get-Int64OrMinusOne $expectedByName[$name].size
+                $actualSize = Get-Int64OrMinusOne $actualByName[$name].size
+                if ($expectedDigest -cne $actualDigest -or $expectedSize -ne $actualSize) {
+                    $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = "manifest member $name disagrees with the artifact object" })
+                }
+            }
+            foreach ($name in $actualByName.Keys) {
+                if (-not $expectedByName.ContainsKey($name)) {
+                    $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = "manifest member $name is not declared by the artifact object" })
+                }
+            }
+            $excluded = @($baseline.excluded | ForEach-Object { [string]$_ })
+            $dependencies = @($snapshot.dependencies | ForEach-Object { [string]$_ })
+            $expectedDeps = @($excluded | Sort-Object)
+            $actualDeps = @($dependencies | Sort-Object)
+            if (($expectedDeps -join '|') -cne ($actualDeps -join '|')) {
+                $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'manifest dependency list disagrees with the artifact object' })
+            }
+            $expectedClass = if ($excluded.Count -eq 0) { 'COMPLETE_INDEPENDENT' } else { 'COMPLETE_EDIT_STATE_WITH_EXTERNAL_DEPENDENCIES' }
+            if ($snapshot.classification -cne $expectedClass) {
+                $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = 'manifest classification is not the exact complete class for its dependencies' })
+            }
+        } catch {
+            $problems.Add([pscustomobject]@{ snapshot = $snapshot.artifactName; problem = ('artifact object is unreadable: ' + $_.Exception.Message) })
         }
     }
     return [ordered]@{
