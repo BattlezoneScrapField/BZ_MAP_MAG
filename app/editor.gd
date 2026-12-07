@@ -4453,6 +4453,8 @@ func _on_merge_overlay_reset(status: Dictionary) -> void:
 		top.apply_merge_overlay(status)
 		if status.is_empty():
 			top.apply_merge_preview({})
+			if scene_view != null:
+				scene_view.apply_merge_preview({})
 
 
 func _on_merge_overlay_delta(delta: Dictionary) -> void:
@@ -4473,6 +4475,8 @@ func _on_merge_overlay_settings(settings: Dictionary) -> void:
 func _on_merge_composed_preview(preview: Dictionary) -> void:
 	if top != null:
 		top.apply_merge_preview(preview)
+	if scene_view != null:
+		scene_view.apply_merge_preview(preview)
 
 
 ## The dialog asks for one viewport rectangle; the drag is handled by the same

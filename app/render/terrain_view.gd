@@ -321,6 +321,16 @@ func drain_surface_rebuild() -> void:
 		guard += 1
 
 
+## Composed merge preview for the 3D surface. Height and (in the colour preview
+## mode) RGB overrides are read at mesh-build time; the document is untouched.
+var merge_preview := {}
+
+
+func apply_merge_preview(preview: Dictionary) -> void:
+	merge_preview = preview.duplicate(true) if not preview.is_empty() else {}
+	_request_surface_rebuild()
+
+
 func wire_build_active() -> bool:
 	return _wire_build_cursor < _wire_build_queue.size()
 
@@ -748,6 +758,13 @@ func point_world(point: Vector2) -> Vector3:
 func build_chunk(start: Vector2i, step_override: int = 0) -> void:
 	var terrain := document.package.terrain
 	var heights := terrain.heights
+	var preview_active := not merge_preview.is_empty() and bool(merge_preview.get("active", false))
+	var preview_colors: Variant = null
+	if preview_active:
+		var preview_heights: Variant = merge_preview.get("heights", null)
+		if preview_heights is PackedFloat32Array and (preview_heights as PackedFloat32Array).size() == heights.size():
+			heights = preview_heights
+		preview_colors = merge_preview.get("colors", null)
 	var row := terrain.dimensions.x
 	var max_coord := terrain.dimensions - Vector2i.ONE
 	var max_x := max_coord.x
@@ -829,7 +846,10 @@ func build_chunk(start: Vector2i, step_override: int = 0) -> void:
 				var tt := slot / 15.0
 				colors[index] = Color(br + dr * tt, bg + dg * tt, bb + db * tt)
 			elif color_preview:
-				colors[index] = terrain.color_at(x, z)
+				var colour := terrain.color_at(x, z)
+				if preview_colors is PackedInt32Array and (z * row + x) < (preview_colors as PackedInt32Array).size():
+					colour = Terrain.word_color(int((preview_colors as PackedInt32Array)[z * row + x]))
+				colors[index] = colour
 			else:
 				var ct := 0.25 + 0.69 * clampf((py - min_h) * inv_amplitude, 0.0, 1.0)
 				colors[index] = Color(br + dr * ct, bg + dg * ct, bb + db * ct)

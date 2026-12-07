@@ -5403,3 +5403,23 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   Run `bzmag-accept-6736e38e1fff4bbabeb5f54abfed3489`, master log SHA-256
   `B0F53CB22A24CB5A1700F8E724C90A90616693B59F9CA5C46372E38FDB1D3B55`;
   release pointer `build/releases/48ab7c8-dd3160a9382f-clean-e9c2150543d8`.
+
+### T-122 — composed 3D surface preview (2026-12-07)
+
+- **3D height preview.** `TerrainView.merge_preview` is read at mesh-build time:
+  chunk vertices use the composed Height array (and, when the colour preview
+  mode is active, the composed RGB array). Applying a preview rebuilds the
+  surface chunks; clearing restores the committed mesh. The document, its edit
+  journal and its bytes are untouched. The editor forwards every composed
+  preview to both the Top View and the 3D terrain view and clears both when the
+  merge closes or the document changes.
+- **Witness.** `merge_preview_pixels.gd` grows to **26 PASS / FAILURES: 0** (log
+  SHA-256
+  `891ea36cfdc8d0c948d47700306a823cb1d66d65bcecc42d3c54ca0f6edbc65a`): the
+  external decision produces the exact external height at the known mesh
+  vertex, the local decision the local height, and clearing restores the
+  committed vertex. The 264-check merge UI oracle remains green (log SHA-256
+  `01ce145512861a923a6ad7b994fe65fec7046b0ca5684c6cb457e7546ae9e624`).
+- **Open scope.** 3D RGB/material shader composition, procedural-layer
+  composition, 3D object/path instances, theme/DPI screenshot witnesses and the
+  full C3 matrix remain open under T-122.

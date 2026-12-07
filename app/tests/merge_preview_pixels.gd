@@ -149,6 +149,23 @@ func run() -> void:
 	var local_height_pixel: Color = top._tile_images[Vector2i.ZERO].get_pixel(2, 2)
 	check(committed_height_pixel.is_equal_approx(local_height_pixel), "height preview: clearing matches the committed local state")
 	check(not external_height_pixel.is_equal_approx(local_height_pixel), "height preview: an external decision changes the rendered pixel")
+	# The 3D surface mesh consumes the same composed heights.
+	var terrain_view = editor.scene_view
+	var columns := int(terrain_view.CHUNK) + 1
+	var vertex_index := 4 * columns + 4
+	terrain_view.apply_merge_preview(height_preview)
+	terrain_view.build_chunk(Vector2i.ZERO, 1)
+	var external_vertices: PackedVector3Array = (terrain_view.meshes[Vector2i.ZERO].mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	check(external_vertices.size() > vertex_index, "3D height preview: the vertex exists")
+	check(absf(external_vertices[vertex_index].y - external_height) < 0.001, "3D height preview: external vertex height is exact")
+	terrain_view.apply_merge_preview(SemanticMerge.compose_visual(dialog.plan, height_decisions_local))
+	terrain_view.build_chunk(Vector2i.ZERO, 1)
+	var local_vertices: PackedVector3Array = (terrain_view.meshes[Vector2i.ZERO].mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	check(absf(local_vertices[vertex_index].y - local_height) < 0.001, "3D height preview: local vertex height is exact")
+	terrain_view.apply_merge_preview({})
+	terrain_view.build_chunk(Vector2i.ZERO, 1)
+	var committed_vertices: PackedVector3Array = (terrain_view.meshes[Vector2i.ZERO].mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	check(absf(committed_vertices[vertex_index].y - local_height) < 0.001, "3D height preview: clearing restores the committed vertex")
 
 	# Colour: exact RGB pixel per decision.
 	top.preview_layer = Terrain.Layer.COLOR
