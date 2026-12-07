@@ -627,12 +627,41 @@ function Get-BzmagValidatorCacheHmacKey() {
             $protected = [IO.File]::ReadAllBytes($path)
             $key = [Security.Cryptography.ProtectedData]::Unprotect($protected, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
         } else {
-            $key = New-Object byte[] 32
+            # First-time creation is a race: two processes must not replace each
+            # other's key, or the losing process publishes entries that are
+            # permanently misses. Create exclusively; a loser loads the winner's
+            # key (with a short bounded wait for the winner to finish writing).
+            # Test-only widening of the first-creation race.
+            $delayText = [Environment]::GetEnvironmentVariable('BZMAG_VALIDATOR_TEST_KEY_CREATE_DELAY_MS')
+            if ($delayText -and $delayText -match '^[0-9]+$' -and [int]$delayText -gt 0) {
+                Start-Sleep -Milliseconds ([int]$delayText)
+            }
+            $candidate = New-Object byte[] 32
             $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-            try { $rng.GetBytes($key) } finally { $rng.Dispose() }
-            $protected = [Security.Cryptography.ProtectedData]::Protect($key, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+            try { $rng.GetBytes($candidate) } finally { $rng.Dispose() }
+            $protectedCandidate = [Security.Cryptography.ProtectedData]::Protect($candidate, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
             $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $path))
-            [IO.File]::WriteAllBytes($path, $protected)
+            $created = $false
+            try {
+                $stream = [IO.File]::Open($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+                try { $stream.Write($protectedCandidate, 0, $protectedCandidate.Length) } finally { $stream.Dispose() }
+                $created = $true
+            } catch {
+                # Another process won the race.
+            }
+            if ($created) {
+                $key = $candidate
+            } else {
+                $key = $null
+                for ($attempt = 0; $attempt -lt 40 -and $null -eq $key; $attempt++) {
+                    try {
+                        $protected = [IO.File]::ReadAllBytes($path)
+                        $key = [Security.Cryptography.ProtectedData]::Unprotect($protected, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+                    } catch {
+                        Start-Sleep -Milliseconds 50
+                    }
+                }
+            }
         }
         $script:BzmagValidatorCacheHmacKey = $key
     } catch {

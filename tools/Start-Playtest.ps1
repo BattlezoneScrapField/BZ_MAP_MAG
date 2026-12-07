@@ -306,6 +306,21 @@ function Write-BzmagValidationTiming([string] $Mode, [string] $Mission, [long] $
     } catch {}
 }
 
+# Deterministic test hook; production never sets these variables. It suspends
+# after validation and before the subject-coherence recheck so a witness can
+# change a dependency in that exact window.
+function Invoke-BzmagValidatorPublishBarrier() {
+    $ready = [Environment]::GetEnvironmentVariable('BZMAG_VALIDATOR_TEST_BEFORE_PUBLISH_READY')
+    if (-not $ready) { return }
+    [IO.File]::WriteAllText($ready, 'READY', [Text.Encoding]::UTF8)
+    $go = [Environment]::GetEnvironmentVariable('BZMAG_VALIDATOR_TEST_BEFORE_PUBLISH_GO')
+    if (-not $go) { return }
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    while (-not (Test-Path -LiteralPath $go) -and [DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 25
+    }
+}
+
 function Write-BzmagValidatorCacheEntry([string] $CacheFile, [string] $SubjectKey, [object] $Response) {
     if (-not $CacheFile) { return }
     try {
@@ -556,7 +571,21 @@ function Get-ValidatedPackage([string] $MissionPath) {
             throw "Playtest package validator failed. $detail"
         }
         $parsed = Get-Content -LiteralPath $response -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($cacheFile) { Write-BzmagValidatorCacheEntry $cacheFile $subjectKey $parsed }
+        if ($cacheFile) {
+            Invoke-BzmagValidatorPublishBarrier
+            # Publish only when the exact subject that was validated still has
+            # the same identity now. A dependency that changed after the key was
+            # constructed or during validation makes this result uncached; the
+            # caller keeps a real validation and no stale authoritative entry.
+            # Start/end equality is the bounded contract: a transient change that
+            # reverts before this recheck is not observable.
+            $coherent = Get-BzmagValidatorSubject $MissionPath $validator $validatorIdentity $appDigestForCache $importDigestForCache $subjectArgs
+            if (-not $coherent.complete -or [string]$coherent.key -ne $subjectKey) {
+                Write-BzmagValidationTiming 'cache-stale-subject' $MissionPath $validationWatch.ElapsedMilliseconds $subjectKey.Substring(0, 8)
+            } else {
+                Write-BzmagValidatorCacheEntry $cacheFile $subjectKey $parsed
+            }
+        }
         Write-BzmagValidationTiming 'process' $MissionPath $validationWatch.ElapsedMilliseconds
         return $parsed
     } finally {

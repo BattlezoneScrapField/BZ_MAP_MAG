@@ -5068,3 +5068,32 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   near its commit limit; the final run used the same source and passed once
   memory was available. No verification was weakened and the stage bound was
   not raised.
+
+### T-123 — coherent validator cache publication and key races (2026-12-07)
+
+- **Coherent publication.** After a real validator process returns, the
+  launcher recomputes the exact subject identity before publishing. It writes an
+  authoritative entry only when the subject is complete and its key still equals
+  the key constructed before validation; a dependency changed after key
+  construction or during validation leaves the result uncached and records
+  `cache-stale-subject`. Start/end equality is the bounded contract: a transient
+  change that reverts before the recheck is not observable.
+- **First-key race.** First-time HMAC key creation now opens the key path with
+  `CreateNew`; the winner writes the DPAPI-protected key, and a loser loads the
+  winner's key with a bounded retry instead of overwriting it. A shared cache no
+  longer risks an entry keyed by a key that the surviving file does not hold.
+  A test-only delay widens the creation race; production never sets it.
+- **Key replacement and absence.** Deleting or replacing the key file makes old
+  entries misses under the new key; validation still succeeds, the key is
+  recreated atomically, and the entry is republished. An unreadable key leaves
+  cache publication disabled rather than trusting an unkeyed record.
+- **Witness.** `tools/Test-ValidatorCacheConsistency.ps1` **12 checks PASS**
+  (log SHA-256
+  `f693c6c769a98b7dc0fdd781177f179b9eb1121671754112ee8767da7b94c1b5`): a
+  mission sidecar changed at the pre-publication barrier publishes no entry, the
+  coherent revalidation publishes exactly one and then hits, two concurrent
+  first-key validations leave one readable key and one hit-able entry, and key
+  replacement forces revalidation. `Test-PlaytestAssets.ps1` still passes
+  end-to-end with the coherent recheck.
+- **Scope.** The canonical stage inventory and the 480 s bound are unchanged;
+  the new oracle is a focused standalone witness.
