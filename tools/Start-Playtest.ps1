@@ -24,6 +24,11 @@ param(
     # environment variable is not an authorization; only this explicit switch
     # turns the controlled-fixture route on.
     [switch] $AllowBoundedWorkshopForTest,
+    # Test-harness only: reuse the install-wide dependency identity (game tree,
+    # bounded Workshop stamps, converter tools) within one PowerShell process.
+    # Mission files and cache decisions are never cached. Production does not
+    # pass this switch and always enumerates the current install.
+    [switch] $SharedDependencyIdentity,
     # Test-harness only: a directory served by one headless validator process
     # (--validate-playtest-service). Each call writes one request and waits for
     # its own response. Production callers never pass this; the canonical
@@ -182,47 +187,75 @@ function Get-BzmagValidatorSubject([string] $MissionPath, [string] $ValidatorPat
     if ($budgetText -and $budgetText -match '^[0-9]+$' -and [int64]$budgetText -gt 0) {
         $budget = [int64]$budgetText
     }
-    if ($Game) {
-        try {
-            Add-BzmagShallowListing $parts $Game 'game'
-            Add-BzmagShallowListing $parts (Join-Path $Game 'Missions') 'gameMissions'
-            Add-BzmagShallowListing $parts (Join-Path $Game 'mods') 'gameMods'
-            Add-BzmagShallowListing $parts (Join-Path $Game 'VRV') 'gameVrv'
-        } catch {
-            $parts.Add("game|enumeration-failed")
-            $reasons.Add("Game dependency enumeration failed: $($_.Exception.Message)")
-        }
-        # Nested mod/Mission/VRV dependencies: ODF/PAK/INI/CFG/AIP content across
-        # the whole install, not only the immediate child listing.
-        $gameDeps = Add-BzmagDependencyTree $parts $Game 'gameDeps' $budget
-        if (-not $gameDeps.complete) { $reasons.Add($gameDeps.reason) }
-        $ws = [IO.Path]::GetFullPath((Join-Path $Game '../../workshop/content/624970'))
-        if (Test-Path -LiteralPath $ws -PathType Container) {
-            if ($AllowBoundedWorkshopForTest) {
-                foreach ($item in @(Get-ChildItem -LiteralPath $ws -Directory | Sort-Object Name)) {
-                    $parts.Add("wsItem:$($item.Name):$($item.LastWriteTimeUtc.Ticks)")
-                    foreach ($ini in @(Get-ChildItem -LiteralPath $item.FullName -File -Filter '*.ini' -ErrorAction SilentlyContinue)) {
-                        $parts.Add("wsIni:$($item.Name)/$($ini.Name)=$((Get-BzmagFileSha256 $ini.FullName).ToLowerInvariant())")
-                    }
-                    # The Steam workshop on this host is ~45 GB and ~100k dependency
-                    # files. Full content hashing per validation is not economical;
-                    # the item stamp, directory name and INI hashes remain the
-                    # bounded identity. This opt-in is for a controlled fixture.
-                }
-            } else {
-                # Item directory timestamps are not complete content identity for a
-                # relevant nested ODF/PAK. Without a resolved dependency closure,
-                # the subject cannot acquire authoritative cache authority.
-                $parts.Add("ws|bounded-untrusted")
-                $reasons.Add("Workshop dependency completeness is bounded by item names, directory timestamps and INI hashes; authoritative cache is restricted.")
-            }
+    $converterRoot = if ($Converter) { $Converter } elseif ($VrvSource) { $VrvSource } else { '' }
+    # Test-harness only: the install-wide dependency identity (game tree,
+    # bounded Workshop stamps, converter tools) is immutable for the duration
+    # of one oracle process, but a cache-adversarial oracle validates the same
+    # install many times. Reuse that slice within this process; mission-specific
+    # files and every cache decision are never cached. Production passes no
+    # switch and always enumerates fresh.
+    $installKey = ''
+    $cachedInstall = $null
+    if ($SharedDependencyIdentity) {
+        $installKey = "game=$Game|converter=$converterRoot|budget=$budget|bounded=$([bool]$AllowBoundedWorkshopForTest)"
+        if ($null -eq $global:BzmagSharedDependencyCache) { $global:BzmagSharedDependencyCache = @{} }
+        if ($global:BzmagSharedDependencyCache.ContainsKey($installKey)) {
+            $cachedInstall = $global:BzmagSharedDependencyCache[$installKey]
         }
     }
-    $converterRoot = if ($Converter) { $Converter } elseif ($VrvSource) { $VrvSource } else { '' }
-    if ($converterRoot -and (Test-Path -LiteralPath $converterRoot -PathType Container)) {
-        $toolsDir = Join-Path $converterRoot 'tools'
-        $converterDeps = Add-BzmagDependencyTree $parts $toolsDir 'converterTools' $budget
-        if (-not $converterDeps.complete) { $reasons.Add($converterDeps.reason) }
+    if ($null -ne $cachedInstall) {
+        foreach ($part in @($cachedInstall.parts)) { $parts.Add([string]$part) }
+        foreach ($reason in @($cachedInstall.reasons)) { $reasons.Add([string]$reason) }
+    } else {
+        $installPartStart = $parts.Count
+        $installReasonStart = $reasons.Count
+        if ($Game) {
+            try {
+                Add-BzmagShallowListing $parts $Game 'game'
+                Add-BzmagShallowListing $parts (Join-Path $Game 'Missions') 'gameMissions'
+                Add-BzmagShallowListing $parts (Join-Path $Game 'mods') 'gameMods'
+                Add-BzmagShallowListing $parts (Join-Path $Game 'VRV') 'gameVrv'
+            } catch {
+                $parts.Add("game|enumeration-failed")
+                $reasons.Add("Game dependency enumeration failed: $($_.Exception.Message)")
+            }
+            # Nested mod/Mission/VRV dependencies: ODF/PAK/INI/CFG/AIP content across
+            # the whole install, not only the immediate child listing.
+            $gameDeps = Add-BzmagDependencyTree $parts $Game 'gameDeps' $budget
+            if (-not $gameDeps.complete) { $reasons.Add($gameDeps.reason) }
+            $ws = [IO.Path]::GetFullPath((Join-Path $Game '../../workshop/content/624970'))
+            if (Test-Path -LiteralPath $ws -PathType Container) {
+                if ($AllowBoundedWorkshopForTest) {
+                    foreach ($item in @(Get-ChildItem -LiteralPath $ws -Directory | Sort-Object Name)) {
+                        $parts.Add("wsItem:$($item.Name):$($item.LastWriteTimeUtc.Ticks)")
+                        foreach ($ini in @(Get-ChildItem -LiteralPath $item.FullName -File -Filter '*.ini' -ErrorAction SilentlyContinue)) {
+                            $parts.Add("wsIni:$($item.Name)/$($ini.Name)=$((Get-BzmagFileSha256 $ini.FullName).ToLowerInvariant())")
+                        }
+                        # The Steam workshop on this host is ~45 GB and ~100k dependency
+                        # files. Full content hashing per validation is not economical;
+                        # the item stamp, directory name and INI hashes remain the
+                        # bounded identity. This opt-in is for a controlled fixture.
+                    }
+                } else {
+                    # Item directory timestamps are not complete content identity for a
+                    # relevant nested ODF/PAK. Without a resolved dependency closure,
+                    # the subject cannot acquire authoritative cache authority.
+                    $parts.Add("ws|bounded-untrusted")
+                    $reasons.Add("Workshop dependency completeness is bounded by item names, directory timestamps and INI hashes; authoritative cache is restricted.")
+                }
+            }
+        }
+        if ($converterRoot -and (Test-Path -LiteralPath $converterRoot -PathType Container)) {
+            $toolsDir = Join-Path $converterRoot 'tools'
+            $converterDeps = Add-BzmagDependencyTree $parts $toolsDir 'converterTools' $budget
+            if (-not $converterDeps.complete) { $reasons.Add($converterDeps.reason) }
+        }
+        if ($SharedDependencyIdentity) {
+            $global:BzmagSharedDependencyCache[$installKey] = @{
+                parts = $parts.GetRange($installPartStart, $parts.Count - $installPartStart).ToArray()
+                reasons = $reasons.GetRange($installReasonStart, $reasons.Count - $installReasonStart).ToArray()
+            }
+        }
     }
     if ($AssetProfile) {
         $profilePath = if (Test-Path -LiteralPath $AssetProfile -PathType Leaf) { $AssetProfile } else { '' }

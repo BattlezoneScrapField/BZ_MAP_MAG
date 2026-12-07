@@ -118,7 +118,7 @@ if (-not (Test-Path -LiteralPath $serviceReady -PathType Leaf)) {
     $detail = if (Test-Path -LiteralPath $serviceLog) { (Get-Content -LiteralPath $serviceLog -Tail 8) -join ' ' } else { '' }
     throw "The isolated validator service did not become ready. $detail"
 }
-$common = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $validatorCache; ValidatorService = $serviceDir; AllowBoundedWorkshopForTest = $true }
+$common = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $validatorCache; ValidatorService = $serviceDir; AllowBoundedWorkshopForTest = $true; SharedDependencyIdentity = $true }
 $source = Join-Path $repo 'map_references/Brave Lil Toaster/braveliltoaster.bzn'
 $stock = & $launcher @common -Mission $source -ValidateOnly
 # A malformed service request must receive a published error response; the
@@ -286,7 +286,7 @@ if ($stock.ScriptCheck -ne 'resolved' -or (Split-Path -Leaf $stock.MissionDll) -
 # assumptions stay inside the harness.
 $serviceEntries = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json').Count
 if ($serviceEntries -ne 0) { throw 'The isolated validator service wrote a production cache entry.' }
-$cacheCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $validatorCache; AllowBoundedWorkshopForTest = $true }
+$cacheCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $validatorCache; AllowBoundedWorkshopForTest = $true; SharedDependencyIdentity = $true }
 $cacheSeed = & $launcher @cacheCommon -Mission $source -ValidateOnly
 if ($cacheSeed.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
     throw 'The single-process cache seed disagreed with the service result.'
@@ -384,7 +384,7 @@ if ($afterExtra.Compatibility.validationStatus -ne $stock.Compatibility.validati
 $authorityCache = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-cache-authority-' + [guid]::NewGuid().ToString('N'))
 $authorityLog = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-cache-authority-' + [guid]::NewGuid().ToString('N') + '.tsv')
 $null = [IO.Directory]::CreateDirectory($authorityCache)
-$authorityCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $authorityCache; AllowBoundedWorkshopForTest = $true }
+$authorityCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $authorityCache; AllowBoundedWorkshopForTest = $true; SharedDependencyIdentity = $true }
 $oldBudget = $env:BZMAG_VALIDATOR_DEPENDENCY_BUDGET_BYTES
 $oldTiming = $env:BZMAG_VALIDATION_TIMING_LOG
 $env:BZMAG_VALIDATION_TIMING_LOG = $authorityLog
@@ -507,7 +507,7 @@ try {
     # A stray inherited override must not grant production authority.
     $env:BZMAG_VALIDATOR_CACHE_ALLOW_BOUNDED_WORKSHOP = '1'
     $env:BZMAG_VALIDATION_TIMING_LOG = $wsLog
-    $wsCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $wsCache }
+    $wsCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $wsCache; SharedDependencyIdentity = $true }
     $wsRestricted = & $launcher @wsCommon -Mission $source -ValidateOnly
     $wsEntries = @(Get-ChildItem -LiteralPath $wsCache -File -Filter '*.json').Count
     if ($wsEntries -ne 0) { throw 'A bounded workshop subject published an authoritative cache entry.' }
