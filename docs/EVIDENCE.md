@@ -5318,3 +5318,29 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   View raster). Hoisting the override state out of the loop restored the stage
   to 23.1 s / FAILURES 0; an intermediate 747 ms frame was host contention from
   the external SAIPEN audit, not the preview path.
+
+### T-122 — composed native object/path preview (2026-12-07)
+
+- **Composition.** `SemanticMerge.compose_visual` now also publishes the merged
+  native object transforms and path sequences. Per-field external decisions
+  replace only the position or orientation component; a path decision replaces
+  the whole external point sequence. Deletion conflicts are not previewed yet.
+- **Rendering.** The Top View overlays preview object markers at the composed
+  transforms (even when normal object markers are hidden) and draws the
+  composed path sequences, without mutating the document. Clearing the preview
+  restores the committed marker world.
+- **Witness.** New `app/tests/merge_native_preview.gd` reports **15 PASS /
+  FAILURES: 0** (log SHA-256
+  `8d34fba140b6dc2826c00a8404db0f78cb7fabb02b53e9caec94d5c9aca9db1e`): an
+  external BZN object move and path rewrite produce the conflict keys; the
+  external decision moves the preview marker to the external transform and uses
+  the external path points; the local decision uses the committed local state;
+  clearing restores the committed marker; the native record, path and edit
+  revision are unchanged.
+- **Regressions.** `merge_preview_pixels.gd` 22 PASS (log SHA-256
+  `a7dc69bcf5cad385e6b64bd0e0e9d1fcf26f7615d6855bbb279ff1dffa4f9717`) and
+  `merge_ui.gd` 264 PASS (log SHA-256
+  `3208e5beede7c0259d8fc64abd0006cd9fd4c8ebabf456d2c45cba6c39a69532`).
+- **Open scope.** Deletion-conflict previews, the 3D viewport, procedural-layer
+  composition, theme/DPI screenshot witnesses and the full C3 graphical matrix
+  remain open under T-122.

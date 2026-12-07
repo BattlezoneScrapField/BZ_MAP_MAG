@@ -142,6 +142,8 @@ func apply_merge_overlay(status: Dictionary) -> void:
 ## the committed document rendering. A preview never mutates the document.
 func apply_merge_preview(preview: Dictionary) -> void:
 	merge_preview = preview.duplicate(true) if not preview.is_empty() else {}
+	_markers_valid = false
+	queue_redraw()
 	if document != null:
 		_request_surface_rebuild()
 
@@ -284,6 +286,15 @@ func _resolve_markers() -> void:
 		_marker_world[index] = document.object_position(index)
 		_marker_pool_ref[index] = document.object_pool_reference(index)
 		_marker_pool_hint[index] = 1 if "pool" in document.object_odf(index).to_lower() else 0
+	if not merge_preview.is_empty() and bool(merge_preview.get("active", false)):
+		var preview_objects: Variant = merge_preview.get("objects", null)
+		if preview_objects is Dictionary:
+			var merged_objects: Dictionary = preview_objects
+			for index in count:
+				var pid := int(document.package.objects[index].get("flag8", 0))
+				if merged_objects.has(pid):
+					var transform := merged_objects[pid] as Transform3D
+					_marker_world[index] = transform.origin
 	_markers_valid = true
 
 
@@ -576,6 +587,23 @@ func _draw() -> void:
 			if path_overlay["type"] == 2:
 				points.append(points[0])
 			draw_polyline(points, palette["borderHighlight"], 1.0)
+	if not merge_preview.is_empty() and bool(merge_preview.get("active", false)):
+		var preview_objects: Variant = merge_preview.get("objects", null)
+		if preview_objects is Dictionary:
+			for raw_pid in (preview_objects as Dictionary).keys():
+				var transform := (preview_objects as Dictionary)[raw_pid] as Transform3D
+				var marker := path_point_pixel(Vector2(transform.origin.x, transform.origin.z))
+				if rect.has_point(marker):
+					draw_circle(marker, 5.0, palette["accentTeal"], false, 2.0)
+					draw_circle(marker, 2.0, palette["accentTeal"])
+		var preview_paths: Variant = merge_preview.get("paths", null)
+		if preview_paths is Dictionary:
+			for raw_id in (preview_paths as Dictionary).keys():
+				var points := PackedVector2Array()
+				for point: Vector2 in (preview_paths as Dictionary)[raw_id]:
+					points.append(path_point_pixel(point))
+				if points.size() > 1:
+					draw_polyline(points, palette["accentTeal"], 2.0)
 	# The brush footprint lives in the cursor overlay (see top_cursor.gd) so pointer
 	# motion never repaints the tiles or the object markers.
 

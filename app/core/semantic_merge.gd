@@ -1483,7 +1483,52 @@ static func compose_visual(plan: Dictionary, decisions: Dictionary) -> Dictionar
 			if index >= 0 and index < external_bytes.size() and index < merged_bytes.size():
 				merged_bytes[index] = external_bytes[index]
 				weights[lane_index] = merged_bytes
-	return {"active": true, "heights": heights, "colors": colours, "tiles": tiles, "weights": weights}
+	# Native object transforms and path sequences: the merged tables already
+	# compose one-sided changes; an explicit external field decision replaces
+	# only that field. Deletion conflicts are not rasterized here.
+	var objects := {}
+	var object_merged: Dictionary = plan.get("objectMerged", {})
+	for raw_pid in object_merged.keys():
+		objects[int(raw_pid)] = object_merged[raw_pid]
+	var object_external: Dictionary = plan.get("objectExternal", {})
+	for raw_key in plan.get("objectConflicts", []):
+		var text := String(raw_key)
+		var colon := text.find(":")
+		if colon < 0:
+			continue
+		var pid := int(text.substr(1, colon - 1))
+		var field := text.substr(colon + 1)
+		if String(decisions.get(raw_key, "")) != "external":
+			continue
+		var foreign_value: Variant = object_external.get(pid, null)
+		if not foreign_value is Transform3D:
+			continue
+		var foreign := foreign_value as Transform3D
+		var current := objects.get(pid, foreign) as Transform3D
+		if field == "position":
+			current.origin = foreign.origin
+		elif field == "orientation":
+			current.basis = foreign.basis
+		else:
+			continue
+		objects[pid] = current
+	var paths := {}
+	var path_merged: Dictionary = plan.get("pathMerged", {})
+	for raw_id in path_merged.keys():
+		paths[int(raw_id)] = path_merged[raw_id]
+	var path_external: Dictionary = plan.get("pathExternal", {})
+	for raw_key in plan.get("pathConflicts", []):
+		var text := String(raw_key)
+		var colon := text.find(":")
+		if colon < 0:
+			continue
+		var path_id := int(text.substr(1, colon - 1))
+		if String(decisions.get(raw_key, "")) != "external":
+			continue
+		var foreign_points: Variant = path_external.get(path_id, null)
+		if foreign_points is Array or foreign_points is PackedVector2Array:
+			paths[path_id] = foreign_points
+	return {"active": true, "heights": heights, "colors": colours, "tiles": tiles, "weights": weights, "objects": objects, "paths": paths}
 
 
 ## Applies a previously previewed merge as one undoable document transaction.
