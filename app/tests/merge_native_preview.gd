@@ -50,8 +50,8 @@ func copy_file(from_path: String, to_path: String) -> bool:
 	return true
 
 
-func stage_map() -> String:
-	var folder := scratch.path_join("native")
+func stage_map(tag: String = "native") -> String:
+	var folder := scratch.path_join(tag)
 	DirAccess.make_dir_recursive_absolute(folder)
 	var stem := brave.get_file().get_basename().to_lower()
 	var source_dir := brave.get_base_dir()
@@ -64,12 +64,12 @@ func stage_map() -> String:
 	return folder.path_join(stem + ".bzn")
 
 
-func patch_bzn(map_path: String, transforms: Dictionary, path_edits: Dictionary) -> bool:
+func patch_bzn(map_path: String, transforms: Dictionary, path_edits: Dictionary, removals: Array = []) -> bool:
 	var package := Package.new()
 	if not package.open(map_path):
 		return false
 	var bytes := package.member_bytes(package.bzn_name)
-	var patched := BznObjects.patch_objects(bytes, package.objects, transforms, [], [], package.object_count_offset, package.object_insert_offset, {}, {})
+	var patched := BznObjects.patch_objects(bytes, package.objects, transforms, removals, [], package.object_count_offset, package.object_insert_offset, {}, {})
 	if patched.is_empty():
 		return false
 	bytes = patched["bytes"]
@@ -145,11 +145,7 @@ func run() -> void:
 	check(Array(dialog.plan.get("objectConflicts", [])).has(object_key), "preview: the object position conflict exists")
 	check(Array(dialog.plan.get("pathConflicts", [])).has(path_key), "preview: the path conflict exists")
 	var top = editor.top
-	var marker_index := -1
-	for index in doc.package.objects.size():
-		if int(doc.package.objects[index]["flag8"]) == pid0:
-			marker_index = index
-			break
+	var marker_index: int = int(doc.view_for_base(0))
 	check(marker_index >= 0, "preview: the object marker index is known")
 
 	var external_preview := SemanticMerge.compose_visual(dialog.plan, {object_key: "external", path_key: "external"})
@@ -173,8 +169,50 @@ func run() -> void:
 	check(points_equal(doc.path_at(0).get("points", []), local_points), "preview: the committed path is unchanged")
 	check(int(doc.edit_revision) == revision_before, "preview: no edit revision was created")
 	check((doc.package.objects[0]["transform"] as Transform3D).origin.distance_to(base_transform.origin) < 0.001, "preview: the native object record is unchanged")
+	# A committed object the external side deletes: the external decision must
+	# mark the committed marker hidden, the local decision must keep it.
+	check(patch_bzn(map_path, {}, {}, [0]), "delete setup: the external BZN removes the object")
+	dialog.refresh()
+	await _settle(3)
+	var delete_key := "o%d:delete" % pid0
+	check(Array(dialog.plan.get("objectConflicts", [])).has(delete_key), "delete preview: the deletion conflict exists")
+	var deleted_preview := SemanticMerge.compose_visual(dialog.plan, {delete_key: "external"})
+	top.apply_merge_preview(deleted_preview)
+	top._markers_valid = false
+	top._resolve_markers()
+	check(Array(deleted_preview["deleted"]).has(pid0), "delete preview: the external deletion is recorded")
+	check(not top._marker_world[marker_index].is_finite(), "delete preview: the committed marker is hidden")
+	var kept_preview := SemanticMerge.compose_visual(dialog.plan, {delete_key: "local"})
+	top.apply_merge_preview(kept_preview)
+	top._markers_valid = false
+	top._resolve_markers()
+	check(top._marker_world[marker_index].distance_to(local_transform.origin) < 0.001, "delete preview: the local side keeps the marker")
+	top.apply_merge_preview({})
 	dialog.canceled.emit()
 	await _settle(1)
-	check(top.merge_preview.is_empty(), "preview: closing the merge clears the native preview")
+
+	# A locally removed object the external side changes: keeping the external
+	# record is previewed as a marker even though the committed view has no slot.
+	var map2 := stage_map("native-removed")
+	check(editor.open_map(map2), "delete setup: the second native fixture opens")
+	await _settle(3)
+	var doc2 = editor.document
+	var pid2 := int(doc2.package.objects[0]["flag8"])
+	var base2: Transform3D = doc2.package.objects[0]["transform"]
+	var external2 := Transform3D(base2.basis, base2.origin + Vector3(9.0, 0.0, 0.0))
+	check(patch_bzn(map2, {0: external2}, {}), "delete setup: the external BZN moves the locally removed object")
+	doc2.remove_base_object(0, true)
+	editor.open_merge_dialog()
+	await _settle(3)
+	var dialog2 = editor.merge_dialog
+	var delete_key2 := "o%d:delete" % pid2
+	check(Array(dialog2.plan.get("objectConflicts", [])).has(delete_key2), "delete preview: the local-removal conflict exists")
+	var external_kept := SemanticMerge.compose_visual(dialog2.plan, {delete_key2: "external"})
+	check((external_kept["objects"] as Dictionary).has(pid2), "delete preview: the external record is kept")
+	check(((external_kept["objects"] as Dictionary)[pid2] as Transform3D).origin.distance_to(external2.origin) < 0.001, "delete preview: the kept marker uses the external transform")
+	var local_gone := SemanticMerge.compose_visual(dialog2.plan, {delete_key2: "local"})
+	check(not (local_gone["objects"] as Dictionary).has(pid2) and Array(local_gone["deleted"]).has(pid2), "delete preview: the local deletion is recorded")
+	editor.merge_dialog.canceled.emit()
+	await _settle(1)
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

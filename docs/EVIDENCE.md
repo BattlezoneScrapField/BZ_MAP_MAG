@@ -5362,3 +5362,26 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   Run `bzmag-accept-f3a468a6b02a44b8b146732e07946364`, master log SHA-256
   `B63FE40D8B2A5DF1A8515A3427EB8CF01D2F1FAA185CE83EC2A96AFECB3FA439`;
   release pointer `build/releases/f241b92-434590f25cf1-clean-9d5e696525e4`.
+
+### T-122 — deletion-conflict preview and marker identity mapping (2026-12-07)
+
+- **Deletion decisions.** `compose_visual` now applies `o<pid>:delete`
+  decisions: the chosen side's deletion erases the object from the preview and
+  records the pid in `deleted`; keeping the surviving side uses the external
+  record when present (the local record for the external-deletion/local-keep
+  case that commit refuses). The Top View hides a preview-deleted committed
+  marker with a non-finite sentinel and skips it in the draw pass.
+- **Marker identity fix.** Preview marker overrides now map base object indices
+  to effective view indices with `view_for_base` instead of assuming index
+  equality, which was wrong once the document had local removals. This is a
+  correctness fix independent of the preview choice.
+- **Witness.** `merge_native_preview.gd` now reports **25 PASS / FAILURES: 0**
+  (log SHA-256
+  `a6f7f21ff80d48950699eac6ea20f844865e7b591432e24b53d6cf92aef9cbef`):
+  an externally deleted committed object is hidden for the external decision
+  and kept at the local transform for the local decision; a locally removed
+  object that the external side moves is previewed as a kept external marker
+  (external decision) or a recorded local deletion. The pixel witness and the
+  264-check merge UI oracle remain green (FAILURES: 0).
+- **Open scope.** 3D viewport preview, procedural-layer composition, theme/DPI
+  screenshot witnesses and the full C3 matrix remain open under T-122.

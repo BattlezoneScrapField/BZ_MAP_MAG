@@ -1512,6 +1512,26 @@ static func compose_visual(plan: Dictionary, decisions: Dictionary) -> Dictionar
 		else:
 			continue
 		objects[pid] = current
+	var deleted: Array = []
+	var local_deleted: Dictionary = plan.get("objectLocalDeleted", {})
+	var external_deleted: Dictionary = plan.get("objectExternalDeleted", {})
+	var object_local: Dictionary = plan.get("objectLocal", {})
+	for raw_key in plan.get("objectConflicts", []):
+		var text := String(raw_key)
+		if not text.ends_with(":delete"):
+			continue
+		var pid := int(text.substr(1, text.length() - 8))
+		var decision := String(decisions.get(raw_key, ""))
+		if decision != "local" and decision != "external":
+			continue
+		var chosen_deleted: bool = local_deleted.has(pid) if decision == "local" else external_deleted.has(pid)
+		if chosen_deleted:
+			objects.erase(pid)
+			deleted.append(pid)
+		else:
+			var keep: Variant = object_external.get(pid, object_local.get(pid, null))
+			if keep is Transform3D:
+				objects[pid] = keep
 	var paths := {}
 	var path_merged: Dictionary = plan.get("pathMerged", {})
 	for raw_id in path_merged.keys():
@@ -1528,7 +1548,7 @@ static func compose_visual(plan: Dictionary, decisions: Dictionary) -> Dictionar
 		var foreign_points: Variant = path_external.get(path_id, null)
 		if foreign_points is Array or foreign_points is PackedVector2Array:
 			paths[path_id] = foreign_points
-	return {"active": true, "heights": heights, "colors": colours, "tiles": tiles, "weights": weights, "objects": objects, "paths": paths}
+	return {"active": true, "heights": heights, "colors": colours, "tiles": tiles, "weights": weights, "objects": objects, "paths": paths, "deleted": deleted}
 
 
 ## Applies a previously previewed merge as one undoable document transaction.

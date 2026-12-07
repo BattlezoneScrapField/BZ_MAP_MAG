@@ -288,13 +288,23 @@ func _resolve_markers() -> void:
 		_marker_pool_hint[index] = 1 if "pool" in document.object_odf(index).to_lower() else 0
 	if not merge_preview.is_empty() and bool(merge_preview.get("active", false)):
 		var preview_objects: Variant = merge_preview.get("objects", null)
-		if preview_objects is Dictionary:
-			var merged_objects: Dictionary = preview_objects
-			for index in count:
-				var pid := int(document.package.objects[index].get("flag8", 0))
-				if merged_objects.has(pid):
-					var transform := merged_objects[pid] as Transform3D
-					_marker_world[index] = transform.origin
+		var preview_deleted: Variant = merge_preview.get("deleted", null)
+		if preview_objects is Dictionary or preview_deleted is Array:
+			var merged_objects: Dictionary = preview_objects if preview_objects is Dictionary else {}
+			var view_of_pid := {}
+			for base in document.package.objects.size():
+				var pid := int(document.package.objects[base].get("flag8", 0))
+				view_of_pid[pid] = document.view_for_base(base)
+			for raw_pid in merged_objects.keys():
+				var view := int(view_of_pid.get(int(raw_pid), -1))
+				if view >= 0 and view < _marker_world.size():
+					var transform := merged_objects[raw_pid] as Transform3D
+					_marker_world[view] = transform.origin
+			if preview_deleted is Array:
+				for raw_pid in preview_deleted:
+					var view := int(view_of_pid.get(int(raw_pid), -1))
+					if view >= 0 and view < _marker_world.size():
+						_marker_world[view] = Vector3.INF
 	_markers_valid = true
 
 
@@ -550,6 +560,8 @@ func _draw() -> void:
 		for index in _marker_world.size():
 			var selected: bool = sel_set.has(index)
 			var world := (_marker_world[index] + group_delta) if (selected and object_preview.is_finite()) else _marker_world[index]
+			if not world.is_finite():
+				continue
 			var pixel := path_point_pixel(Vector2(world.x, world.z))
 			if rect.has_point(pixel):
 				var pool := pools.has(_marker_pool_ref[index]) or _marker_pool_hint[index] == 1
