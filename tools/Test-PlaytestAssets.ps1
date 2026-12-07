@@ -570,6 +570,33 @@ if ($largeEntriesAfter -le $largeEntriesBefore) {
 # leave truncated JSON at the final path or a live stage file. The reader must
 # treat both as a cache miss and revalidate; a fresh stage must survive a
 # concurrent writer's orphan reaping; an old orphan is reaped.
+#
+# The subject key includes the host dependency identity (game tree, bounded
+# Workshop stamps, app/import digests), which may legitimately change during
+# this long stage. Ask the timing log which key this exact subject used now,
+# then bind the fixture to that entry instead of guessing the newest file.
+$repairLog = Join-Path $root 'cache-repair-timing.tsv'
+Remove-Item -LiteralPath $repairLog -Force -ErrorAction SilentlyContinue
+$oldRepairTiming = $env:BZMAG_VALIDATION_TIMING_LOG
+try {
+    $env:BZMAG_VALIDATION_TIMING_LOG = $repairLog
+    $null = & $launcher @cacheCommon -Mission $source -ValidateOnly
+} finally {
+    if ($null -ne $oldRepairTiming) { $env:BZMAG_VALIDATION_TIMING_LOG = $oldRepairTiming } else { Remove-Item Env:BZMAG_VALIDATION_TIMING_LOG -ErrorAction SilentlyContinue }
+}
+$repairPrefix = ''
+if (Test-Path -LiteralPath $repairLog -PathType Leaf) {
+    foreach ($line in @(Get-Content -LiteralPath $repairLog -Encoding UTF8)) {
+        $columns = $line -split "`t"
+        if ($columns.Count -ge 5 -and ($columns[1] -eq 'key' -or $columns[1] -eq 'cache-hit') -and $columns[4] -match '^[0-9a-f]{8}$') {
+            $repairPrefix = $columns[4]
+        }
+    }
+}
+if (-not $repairPrefix) { throw 'The repair refresh reported no subject key; cache authority changed unexpectedly.' }
+$repairEntry = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter ($repairPrefix + '*.json'))
+if ($repairEntry.Count -ne 1) { throw "The repair subject prefix matched $($repairEntry.Count) cache entries." }
+$firstCacheEntry = $repairEntry[0].FullName
 $stockKey = [IO.Path]::GetFileNameWithoutExtension($firstCacheEntry)
 $freshStage = Join-Path $validatorCache ($stockKey + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
 [IO.File]::WriteAllText($freshStage, '{"schema":"bzmag.validator-result-cache/1","subjectKey":"' + $stockKey + '","response":{"compat', [Text.Encoding]::UTF8)
