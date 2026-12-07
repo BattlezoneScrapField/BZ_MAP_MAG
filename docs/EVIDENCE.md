@@ -5043,3 +5043,28 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 - **Scope.** The canonical validator is the packaged application; the focused
   bundle oracle therefore requires a built distribution and the Godot template
   oracle. The canonical stage inventory and its 480 s bound are unchanged.
+
+### T-121 — final clean RELEASE with canonical recovery authority (2026-12-07)
+
+- **Command.** `powershell -NoProfile -ExecutionPolicy Bypass -File
+  tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000` on
+  HEAD `701f6f2867590e1b582bc084bfe632306819cddd` (application source equal to
+  the built `93df8b8` subject).
+- **Verdict.** `READY_FOR_RELEASE`, exit 0, **31 PASS**, 0 FAIL, 0 TIMEOUT,
+  0 BLOCKED, 2 reason-coded GAME skips. Wall time 28 m 36 s, summed stage time
+  1714.7 s. This supersedes the `71d7194` certificate; the earlier run exposed
+  the canonical-authority gap and host-load sensitivity, both now resolved.
+- **Artifact.** `93df8b8-03c91b6c0e94-clean-760ebf9c96d6`; source digest
+  `03c91b6c0e945b907e53cdca7a9dc7795a5474e24d83a23081f8d596ad26e9ae`,
+  artifact digest `760ebf9c96d684689c3dcf32309ceadac1ea87529ef4558a5a41d561e6ebd02e`,
+  PCK `c2aa6dfe6cd29b4a70e20043d8843f8461dea76175e9fc6deef134b8f0caf9cc`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `88cf9aefd1fd47cfc0b34cc7810f1bea99c94853b415dd7f58e414dfc73c73c3`.
+  Run `bzmag-accept-46a9f1ec00354c4baf264ba98460e73e`, master log SHA-256
+  `4AFD01F75E9D531AD5977F675EE9A4F4E74A595025B49BA795D27F49A4EC00D9`;
+  release pointer `build/releases/93df8b8-03c91b6c0e94-clean-760ebf9c96d6`.
+- **Host-load note.** Two earlier attempts failed in `semantic-merge`/`object-merge`
+  with allocation errors while unrelated projects' test suites held the machine
+  near its commit limit; the final run used the same source and passed once
+  memory was available. No verification was weakened and the stage bound was
+  not raised.
