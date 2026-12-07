@@ -5747,3 +5747,26 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   Tampered copies cover a removed members dictionary, altered source, altered
   classification, wrong filename and a contradictory member digest; the
   untouched source store still verifies cleanly.
+
+### T-136 — GcPlan counts only genuinely recoverable complete snapshots (2026-12-07)
+
+- **Defect.** `GcPlan` grouped every manifest by source and ranked the group by
+  manifest modification time. A corrupt or unreadable manifest could consume a
+  complete-recovery `Keep` slot and outrank a loadable state. The orphan scan
+  also claimed blobs collectible while manifest enumeration was incomplete or a
+  publication was in flight.
+- **Fix.** `Test-SnapshotRecoverable` requires the exact manifest, matching
+  artifact object, every declared blob verified, and a baseline that agrees with
+  the manifest. Only recoverable snapshots enter the retention groups; an
+  explicit retain marker protects even an incomplete snapshot.
+  `enumerationComplete` is false when any snapshot is not recoverable or
+  `staging` is non-empty, and orphan claims are suppressed in that state.
+  `inFlightPublications` is reported. The plan remains non-destructive.
+- **RED.** The pre-fix script failed the new control at `A clean store reported
+  incomplete GC enumeration.` (exit 1).
+- **GREEN.** `tools/Test-RecoveryStore.ps1` reports **PASS: 66 recovery store
+  checks** (log SHA-256
+  `16bda7bc87af32055b11bd337ebeb97c7141d14406381a1a43d15fa8c57bfac0`).
+  A corrupt newest manifest no longer consumes the slot; the newest genuinely
+  loadable complete recovery stays protected; a retained corrupt snapshot is
+  never a candidate; an in-flight staging publication suppresses orphan claims.
