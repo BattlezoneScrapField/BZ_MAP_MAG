@@ -5706,3 +5706,23 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   same-path validator replacement, and positive JSON paired with exit status 1;
   in each case the fixed retention path keeps the last genuinely loadable
   older recovery.
+
+### T-134 — recovery store containment is physical at every component and ancestor (2026-12-07)
+
+- **Defect.** `tools/RecoveryStore.ps1` checked only the store root for reparse
+  status. Existing `objects`, `blobs`, `snapshots`, `retained` and `staging`
+  components, their shard directories, foreign root entries and junctioned
+  ancestors were not independently validated.
+- **Fix.** `Assert-StoreContainment` now refuses a reparse point on any relevant
+  ancestor or required component, a foreign or reserved-name root entry, a
+  non-hex shard directory, and a reparse entry under `snapshots`, `retained` or
+  `staging`. It refuses before any traversal or deletion; external targets are
+  never reached.
+- **RED.** A disposable copy with only the containment call removed failed at
+  `A foreign store-root entry was not refused.` (exit 1).
+- **GREEN.** `tools/Test-RecoveryStore.ps1` reports **PASS: 44 recovery store
+  checks** (log SHA-256
+  `f78ef50c2b86f6e430fe3877482d75900fc87c82f5c39a21fbc48a72f514c51f`).
+  New witnesses cover a foreign root entry, a junctioned `blobs` component, a
+  store reached through a junctioned ancestor, and a junctioned blob shard; the
+  external sentinels remain untouched.
