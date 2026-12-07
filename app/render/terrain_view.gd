@@ -850,11 +850,13 @@ func build_chunk(start: Vector2i, step_override: int = 0) -> void:
 	var heights := terrain.heights
 	var preview_active := not merge_preview.is_empty() and bool(merge_preview.get("active", false))
 	var preview_colors: Variant = null
+	var preview_rgb := false
 	if preview_active:
 		var preview_heights: Variant = merge_preview.get("heights", null)
 		if preview_heights is PackedFloat32Array and (preview_heights as PackedFloat32Array).size() == heights.size():
 			heights = preview_heights
 		preview_colors = merge_preview.get("colors", null)
+		preview_rgb = preview_colors is PackedInt32Array and (preview_colors as PackedInt32Array).size() == heights.size()
 	var row := terrain.dimensions.x
 	var max_coord := terrain.dimensions - Vector2i.ONE
 	var max_x := max_coord.x
@@ -891,7 +893,7 @@ func build_chunk(start: Vector2i, step_override: int = 0) -> void:
 	var amplitude := maxf(0.1, terrain.max_height - terrain.min_height)
 	var inv_amplitude := 1.0 / amplitude
 	var need_seam := (left_step > step) or (right_step > step) or (top_step > step) or (bottom_step > step)
-	var color_preview := graph_preview_layer == Terrain.Layer.COLOR or (graph_preview_layer < 0 and use_vertex_colors)
+	var color_preview := graph_preview_layer == Terrain.Layer.COLOR or (graph_preview_layer < 0 and use_vertex_colors) or preview_rgb
 	var tile_preview := graph_preview_layer == Terrain.Layer.TILES
 	var base_col: Color = palette["surface"]
 	var hi_col: Color = palette["textPrimary"]

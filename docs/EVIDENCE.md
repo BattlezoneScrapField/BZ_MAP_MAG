@@ -5513,3 +5513,18 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   Run `bzmag-accept-a7f9103acd074ad99cf2107980851d42`, master log SHA-256
   `0EB76548B97AEAF57DE8D65A720F400839F465DEABDDD36D07484AFE3A5E5DA8`;
   release pointer `build/releases/febd152-9dd01597172e-clean-e47ee036c3b8`.
+
+### T-122 — 3D composed RGB preview (2026-12-07)
+
+- **RGB.** While a composed preview is active, the 3D terrain build uses the
+  preview's vertex colours (the existing colour-preview mode) and the composed
+  height for shading. Clearing restores the normal material mode. The document
+  is untouched.
+- **Witness.** `merge_preview_pixels.gd` now reports **28 PASS / FAILURES: 0**
+  (log SHA-256
+  `8fc304eda52d8c4f1b5f54b706227fdfaa419b3809c519c8ce084755fcd6ae55`): the external decision produces the exact external RGB at the
+  known mesh vertex and the local decision the local RGB. The merge UI oracle
+  remains green (FAILURES: 0).
+- **Open scope.** 3D material/tile/coverage shader composition, procedural-layer
+  composition, theme/DPI screenshot witnesses and the full C3 matrix remain
+  open under T-122.

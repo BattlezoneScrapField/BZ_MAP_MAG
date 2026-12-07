@@ -178,6 +178,17 @@ func run() -> void:
 	var local_colour_pixel: Color = top._tile_images[Vector2i.ZERO].get_pixel(1, 1)
 	check(external_colour_pixel.is_equal_approx(Terrain.word_color(external_colour)), "colour preview: external pixel is exact")
 	check(local_colour_pixel.is_equal_approx(Terrain.word_color(local_colour)), "colour preview: local pixel is exact")
+	# The 3D surface uses the composed vertex colours while the preview is active.
+	var colour_vertex := 2 * columns + 2
+	terrain_view.apply_merge_preview(SemanticMerge.compose_visual(dialog.plan, {colour_key: "external"}))
+	terrain_view.build_chunk(Vector2i.ZERO, 1)
+	var external_mesh_colors: PackedColorArray = (terrain_view.meshes[Vector2i.ZERO].mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+	check(external_mesh_colors.size() > colour_vertex and external_mesh_colors[colour_vertex].is_equal_approx(Terrain.word_color(external_colour)), "3D colour preview: external vertex colour is exact")
+	terrain_view.apply_merge_preview(SemanticMerge.compose_visual(dialog.plan, {colour_key: "local"}))
+	terrain_view.build_chunk(Vector2i.ZERO, 1)
+	var local_mesh_colors: PackedColorArray = (terrain_view.meshes[Vector2i.ZERO].mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+	check(local_mesh_colors[colour_vertex].is_equal_approx(Terrain.word_color(local_colour)), "3D colour preview: local vertex colour is exact")
+	terrain_view.apply_merge_preview({})
 
 	# Tile lane: exact palette lerp for the decided nibble.
 	top.preview_layer = Terrain.Layer.TILES
