@@ -5680,3 +5680,29 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   its snapshot independently, and that a retry reuses the retained payloads.
   Fixture `V:\_TEMP_\bzmag-recovery-store-3e85b0fe92c1437a9dc162fac8dc6892`
   (removed by the oracle's own cleanup).
+
+### T-133 — canonical recovery cache follows exact content and the validator subject (2026-12-07)
+
+- **Defect.** Both standalone recovery tools cached a canonical-loader verdict
+  under `pathname|length|mtime|validator-pathname`. A same-length,
+  timestamp-preserving rewrite of `stateFingerprint`, a sidecar blob swap, or a
+  same-path validator replacement could reuse an older positive verdict. The
+  wrapper also trusted any parseable JSON even when the validator process exited
+  non-zero.
+- **Fix.** `Get-CanonicalSubjectKey` hashes the artifact bytes, every declared
+  sidecar payload, the validator executable and its companion `.pck`. The
+  verdict is reused only for that exact subject. A non-zero validator exit is
+  refused before the JSON is accepted, and the refusal is not cached.
+- **RED.** The current 109-check oracle run against the pre-fix
+  `HEAD:tools/RecoveryBundle.ps1` failed at `A same-length
+  timestamp-preserving tamper reused the positive canonical verdict.` (exit 1).
+- **GREEN.** `tools/Test-RecoveryBundle.ps1` reports **PASS: 109 recovery
+  bundle, retention and import checks** (log SHA-256
+  `091daae5c42e08ad93aa8dc81813da1c966005bf0c13a245b544d85ed2846406`).
+  `tools/Test-RecoveryStore.ps1` reports **PASS: 38 recovery store checks**
+  (log SHA-256
+  `488ed3c73acd4275f2a051ca940102f5f193fa8885e90b7dfd2e60983159f397`).
+  New checks cover the same-size fingerprint tamper, sidecar blob replacement,
+  same-path validator replacement, and positive JSON paired with exit status 1;
+  in each case the fixed retention path keeps the last genuinely loadable
+  older recovery.
