@@ -112,7 +112,18 @@ function Publish-ImmutableFile([string] $StagePath, [string] $FinalPath, [string
         return $false
     }
     if (Test-Path -LiteralPath $FinalPath) { throw "$What path is not a file: $FinalPath" }
-    [IO.File]::Move($StagePath, $FinalPath)
+    try {
+        [IO.File]::Move($StagePath, $FinalPath)
+    } catch {
+        # A concurrent Add may have published the identical immutable bytes
+        # between the existence check and this move. Reuse only a matching file.
+        if (Test-Path -LiteralPath $FinalPath -PathType Leaf) {
+            if ((Get-FileSha256 $FinalPath) -ne $ExpectedSha) { throw "$What exists with a different hash: $FinalPath" }
+            Remove-Item -LiteralPath $StagePath -Force -ErrorAction SilentlyContinue
+            return $false
+        }
+        throw
+    }
     if ((Get-FileSha256 $FinalPath) -ne $ExpectedSha) { throw "$What publication did not reproduce its bytes: $FinalPath" }
     return $true
 }
