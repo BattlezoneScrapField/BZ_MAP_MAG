@@ -5796,3 +5796,28 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 - **GREEN.** `tools/Test-RecoveryBundle.ps1` reports **PASS: 116 recovery
   bundle, retention and import checks** (log SHA-256
   `0e8b108f1c817f69a9ba73d33efb7728a02231306ba3b0f02fe411a0c77fa310`).
+
+### T-144 — reserved-name CON artifact removed and guarded (2026-12-07)
+
+- **Finding.** The repository root contained an untracked entry named `CON`, a
+  regular 24-byte file (`ARG1=[%~1] ARG2=[%~2] \r\n`, attributes `0x2020`, not a
+  reparse point). Win32 device-name parsing makes ordinary `cmd`, PowerShell and
+  .NET Framework paths unsafe or unusable for it.
+- **Origin.** The file existed before the Night Shift 12 archive (mtime
+  2026-12-07 22:15). No tracked or working-tree script, launcher file or
+  protocol file contains the literal. The content is consistent with a one-off
+  command-line echo whose redirect targeted `CON`; the exact producer is not
+  recoverable, so only the confirmed artifact was removed.
+- **Removal.** Inspection and deletion used Python's extended-length
+  `\\?\` path: `lstat` confirmed a regular non-reparse file, then `os.remove`
+  deleted it without opening the console device. A follow-up `os.path.exists`
+  is false; `git status` is clean.
+- **Prevention.** `tools/Test-RunHygiene.ps1` now enumerates root entry names
+  through `[IO.Directory]::GetFileSystemEntries` and fails on `CON`, `PRN`,
+  `AUX`, `NUL`, `COM1-9` and `LPT1-9` stems without opening them.
+- **GREEN.** Hygiene reports **PASS** with the reserved-root-name check (log
+  SHA-256
+  `1df1a3f4f94d1767897a52e06862ddfbd15f64cd461ac3489487deced55e3b3d`).
+- **RED.** Recreating `CON` through the extended path made hygiene fail with
+  `Repository root contains a reserved Windows device name: CON` (exit 1); the
+  probe was removed by the same safe path.
