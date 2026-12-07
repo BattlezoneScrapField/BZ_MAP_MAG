@@ -5657,3 +5657,26 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
   helpers `eef0c10cba15a8c369c454ad03c2fe9d3e9c2f3c3bd6cda3c9ac99a2240930be`.
   Run `bzmag-accept-702f3529cde245c79d80421aa095af59`.
+
+### T-132 — failed-writer rollback preserves publicly adopted immutable payloads (2026-12-07)
+
+- **Defect.** `tools/RecoveryStore.ps1` `Publish-Snapshot` recorded every blob,
+  object and manifest it created and its catch block deleted all of them on a
+  later failure. A concurrently published snapshot that had adopted one of those
+  immutable payloads then became unverifiable and unexportable.
+- **Fix.** Publication is now append-only: blobs and objects are never removed by
+  a failed attempt, only the private `staging` directory is cleaned, and
+  orphaned payloads remain for the separately controlled reference-aware GC.
+  The store keeps the existing idempotent concurrent-Add behaviour.
+- **RED.** A disposable copy of the same script with only the legacy catch block
+  restored, driven by the new deterministic two-process barrier, failed at
+  `Writer A rollback removed a concurrently adopted immutable blob.` (exit 1).
+  The witness pauses writer A after its first published blob, lets writer B
+  publish a complete snapshot adopting it, then resumes A into an induced object
+  publication fault.
+- **GREEN.** `tools/Test-RecoveryStore.ps1` reports **PASS: 38 recovery store
+  checks** on the fixed tree. The new checks also prove a failed writer keeps
+  its published artifact object and blobs, that writer B exports and imports
+  its snapshot independently, and that a retry reuses the retained payloads.
+  Fixture `V:\_TEMP_\bzmag-recovery-store-3e85b0fe92c1437a9dc162fac8dc6892`
+  (removed by the oracle's own cleanup).
