@@ -62,7 +62,7 @@ func _run_recovery_validation(args: PackedStringArray) -> void:
 		return
 	output.store_string(JSON.stringify(result))
 	output.close()
-	get_tree().quit(0)
+	get_tree().quit(0 if opened else 1)
 
 
 func _parse_validation_options(args: PackedStringArray, start: int) -> Dictionary:

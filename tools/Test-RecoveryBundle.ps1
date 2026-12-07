@@ -38,6 +38,21 @@ function Assert-Bundle([bool] $Condition, [string] $Message) {
     if (-not $Condition) { throw $Message }
 }
 
+# The validation mode is also a process contract: an invalid artifact must not
+# leave a zero exit status that a caller could read as success.
+$invalidArtifact = Join-Path $fixture 'invalid-recovery.art'
+[IO.File]::WriteAllText($invalidArtifact, 'not-a-recovery-artifact', [Text.Encoding]::UTF8)
+$invalidResult = Join-Path $fixture 'invalid-recovery.json'
+$invalidProcess = Start-Process -FilePath $canonicalValidator -ArgumentList ('--headless -- --validate-recovery "{0}" "{1}"' -f $invalidArtifact, $invalidResult) -WindowStyle Hidden -PassThru
+if (-not $invalidProcess.WaitForExit(60000)) {
+    $invalidProcess.Kill()
+    $invalidProcess.WaitForExit()
+    throw 'Invalid recovery validation timed out.'
+}
+Assert-Bundle ($invalidProcess.ExitCode -ne 0) 'Invalid recovery validation exited 0.'
+$invalidValue = Get-Content -LiteralPath $invalidResult -Raw -Encoding UTF8 | ConvertFrom-Json
+Assert-Bundle (-not [bool]$invalidValue.ok) 'Invalid recovery validation reported ok.'
+
 function Get-FileSha256Test([string] $Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
