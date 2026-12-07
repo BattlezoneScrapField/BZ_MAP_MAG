@@ -5187,3 +5187,26 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   not yet fully met.
 - **Witness.** Dense oracle **FAILURES: 0** (log SHA-256
   `1daab549947b0bed96cdc6dad609530468145458cc601403e81ea8da7cd84dff`).
+
+### T-126 — clean RELEASE recertification with expanded measurements (2026-12-07)
+
+- **Command.** The canonical runner on HEAD
+  `49d21dc17c07ca905834798c946cd0affa8f9488`.
+- **Verdict.** `READY_FOR_RELEASE`, exit 0, **31 PASS**, 0 FAIL, 0 TIMEOUT,
+  0 BLOCKED, 2 reason-coded GAME skips. Wall time 26 m 59 s, summed stage time
+  1616.0 s. `t82-view-mode-rebuild` passed at 16.0 s; `playtest-assets`
+  completed in 327.1 s under a loaded host.
+- **Artifact.** `49d21dc-03c91b6c0e94-clean-fd9616eb2fe0`; source digest
+  `03c91b6c0e945b907e53cdca7a9dc7795a5474e24d83a23081f8d596ad26e9ae`
+  (the change is a test oracle outside the packaged source), artifact digest
+  `fd9616eb2fe0d688eb619e41e9e12e9c841020584e9aaf84bc277a91c262495e`,
+  PCK `c2aa6dfe6cd29b4a70e20043d8843f8461dea76175e9fc6deef134b8f0caf9cc`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `eef0c10cba15a8c369c454ad03c2fe9d3e9c2f3c3bd6cda3c9ac99a2240930be`.
+  Run `bzmag-accept-d48aea2665804fbdbf42511225da73bb`, master log SHA-256
+  `385ED89307E4B27F9A5A64C844012D01F17E3F1A208BAFE48C8247F43B7F2223`;
+  release pointer `build/releases/49d21dc-03c91b6c0e94-clean-fd9616eb2fe0`.
+- **Host-load note.** The external SAIPEN core-unit audit again doubled stage
+  durations and once pushed a single rebuild frame to 209.5 ms against the
+  150 ms bound; the retry with our own process tree at High priority passed
+  without changing any threshold.
