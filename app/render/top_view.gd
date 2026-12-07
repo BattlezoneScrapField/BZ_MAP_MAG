@@ -380,13 +380,33 @@ func update_tile(start: Vector2i) -> void:
 	var terrain := document.package.terrain
 	var heights := terrain.heights
 	var preview_active := not merge_preview.is_empty() and bool(merge_preview.get("active", false))
+	var colors_override := PackedInt32Array()
+	var tiles_override := []
+	var weight_overrides := []
+	var coverage_bytes := PackedByteArray()
+	var has_colors := false
+	var has_tiles := false
 	if preview_active:
 		var preview_heights: Variant = merge_preview.get("heights", null)
 		if preview_heights is PackedFloat32Array and (preview_heights as PackedFloat32Array).size() == heights.size():
 			heights = preview_heights
-	var preview_colors: Variant = merge_preview.get("colors", null) if preview_active else null
-	var preview_tiles: Variant = merge_preview.get("tiles", null) if preview_active else null
-	var preview_weights: Variant = merge_preview.get("weights", null) if preview_active else null
+		var preview_colors: Variant = merge_preview.get("colors", null)
+		if preview_colors is PackedInt32Array:
+			colors_override = preview_colors
+			has_colors = colors_override.size() == heights.size()
+		var preview_tiles: Variant = merge_preview.get("tiles", null)
+		if preview_tiles is Array:
+			tiles_override = preview_tiles
+			has_tiles = true
+		var preview_weights: Variant = merge_preview.get("weights", null)
+		if preview_weights is Array:
+			weight_overrides = preview_weights
+			if preview_layer >= 2 and preview_layer <= 4:
+				var lane_index := preview_layer - 2
+				if lane_index < weight_overrides.size():
+					var lane_value: Variant = weight_overrides[lane_index]
+					if lane_value is PackedByteArray:
+						coverage_bytes = lane_value
 	var row := terrain.dimensions.x
 	var span := (terrain.dimensions - start).min(Vector2i(TILE, TILE))
 	var size := span / STRIDE
@@ -421,26 +441,22 @@ func update_tile(start: Vector2i) -> void:
 				continue
 			if preview_layer == Terrain.Layer.COLOR:
 				var colour := terrain.color_at(x, z)
-				if preview_colors is PackedInt32Array and (z0 + x) < (preview_colors as PackedInt32Array).size():
-					colour = Terrain.word_color(int((preview_colors as PackedInt32Array)[z0 + x]))
+				if has_colors and (z0 + x) < colors_override.size():
+					colour = Terrain.word_color(int(colors_override[z0 + x]))
 				image.set_pixel(i, j, colour)
 				continue
 			if preview_layer == Terrain.Layer.TILES:
 				var block := terrain.block_at(Vector2i(x, z))
 				var word: int = terrain.material_value(Terrain.Layer.TILES, block)
-				if preview_tiles is Array and block < (preview_tiles as Array).size():
-					word = int((preview_tiles as Array)[block])
+				if has_tiles and block < tiles_override.size():
+					word = int(tiles_override[block])
 				var slot := (word >> (preview_tile_lane * 4)) & 15
 				image.set_pixel(i, j, surf_col.lerp(hi_col, slot / 15.0))
 				continue
 			if preview_layer >= 2 and preview_layer <= 4:
 				var coverage_value: int = terrain.material_value(preview_layer, z0 + x)
-				if preview_weights is Array:
-					var lane_index := preview_layer - 2
-					if lane_index < (preview_weights as Array).size():
-						var lane_bytes: Variant = (preview_weights as Array)[lane_index]
-						if lane_bytes is PackedByteArray and (z0 + x) < (lane_bytes as PackedByteArray).size():
-							coverage_value = int((lane_bytes as PackedByteArray)[z0 + x])
+				if not coverage_bytes.is_empty() and (z0 + x) < coverage_bytes.size():
+					coverage_value = int(coverage_bytes[z0 + x])
 				var coverage := coverage_value / 255.0
 				image.set_pixel(i, j, bg_col.lerp(hi_col, coverage))
 				continue
