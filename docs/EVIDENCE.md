@@ -5097,3 +5097,26 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   end-to-end with the coherent recheck.
 - **Scope.** The canonical stage inventory and the 480 s bound are unchanged;
   the new oracle is a focused standalone witness.
+
+### T-123 — clean RELEASE recertification with coherent cache publication (2026-12-07)
+
+- **Command.** The canonical runner on HEAD
+  `d45fd4f1248ea6f13f092362b149cea1ff638a50`.
+- **Verdict.** `READY_FOR_RELEASE`, exit 0, **31 PASS**, 0 FAIL, 0 TIMEOUT,
+  0 BLOCKED, 2 reason-coded GAME skips. Wall time 25 m 06 s, summed stage time
+  1500.2 s. This supersedes the `701f6f2` certificate.
+- **Artifact.** `d45fd4f-03c91b6c0e94-clean-ad47156e8bd4`; source digest
+  `03c91b6c0e945b907e53cdca7a9dc7795a5474e24d83a23081f8d596ad26e9ae`
+  (application source unchanged by D2), artifact digest
+  `ad47156e8bd42c4468b2ca4c7e53f8f2e889b0822863e65394a6dbbd45d65a16`,
+  PCK `c2aa6dfe6cd29b4a70e20043d8843f8461dea76175e9fc6deef134b8f0caf9cc`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `a69c0bcddfb9e77bc056395831348b01d1beb395de698cdc4cfbd908b5bb25d5`.
+  Run `bzmag-accept-ac28f3f46b3f4f5ebab5f31597634392`, master log SHA-256
+  `23D425190AFEB0CDC5EEA7990CC571F96FCB03883AFF9611B2F3402FC7BCDD8A`;
+  release pointer `build/releases/d45fd4f-03c91b6c0e94-clean-ad47156e8bd4`.
+- **Host-load note.** The external SAIPEN core-unit audit and other projects'
+  tests intermittently doubled stage durations; two runs timed out in
+  `merge-ui`/`draft-safety` with no code change. The final run used the same
+  build at AboveNormal priority and passed with the canonical stage bounds
+  unchanged. No verification was weakened.
