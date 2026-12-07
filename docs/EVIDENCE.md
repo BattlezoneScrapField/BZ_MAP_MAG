@@ -5138,3 +5138,25 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   concurrency publication witnesses remain. This advances the FAST-stage
   performance objective without weakening verification; the strict 2-3 minute
   goal is not yet fully met.
+
+### T-126 — clean RELEASE recertification with service-backed cache (2026-12-07)
+
+- **Command.** The canonical runner on HEAD
+  `8ef5bf28e182d4fe963636a7f3fc0fe38a19c9c7`.
+- **Verdict.** `READY_FOR_RELEASE`, exit 0, **31 PASS**, 0 FAIL, 0 TIMEOUT,
+  0 BLOCKED, 2 reason-coded GAME skips. Wall time 28 m 11 s, summed stage time
+  1688.9 s. `playtest-assets` completed in **228.0 s**, down from 372.6 s on the
+  same host before the service-backed client cache.
+- **Artifact.** `8ef5bf2-03c91b6c0e94-clean-fd9616eb2fe0`; source digest
+  `03c91b6c0e945b907e53cdca7a9dc7795a5474e24d83a23081f8d596ad26e9ae`
+  (application source unchanged), artifact digest
+  `fd9616eb2fe0d688eb619e41e9e12e9c841020584e9aaf84bc277a91c262495e`,
+  PCK `c2aa6dfe6cd29b4a70e20043d8843f8461dea76175e9fc6deef134b8f0caf9cc`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `eef0c10cba15a8c369c454ad03c2fe9d3e9c2f3c3bd6cda3c9ac99a2240930be`.
+  Run `bzmag-accept-dded9ec6126a465796261ace968b087d`, master log SHA-256
+  `40717CDC021F9D84DDC5025015BE0D70A33E2C1A45B36FE676264FC2AD1DA31C`;
+  release pointer `build/releases/8ef5bf2-03c91b6c0e94-clean-fd9616eb2fe0`.
+- **Remaining performance work.** The strict FAST 2-3 minute objective is not yet
+  met; dense-conflict/object-path memory, undo growth, closure memory and GPU
+  resource measurements remain open under T-126.
