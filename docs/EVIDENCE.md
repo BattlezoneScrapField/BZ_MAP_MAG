@@ -5637,3 +5637,23 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `BZ_MAP_MAG.exe` exits **1** with the same JSON (transcript SHA-256
   `10ee29f126582afe88e18b4991c700308465c6f09cf1a8b68cd24af818c4b6d4`),
   establishing the red-to-green transition.
+
+### RELEASE recertification for the audit fixes (2026-12-07)
+
+- **Certificate.** Canonical `-Level RELEASE -WithGpu` acceptance at HEAD
+  `4084af1fa512f66dd06cabdde2eeb24beb462ba9`, dirty=false, GPU=true:
+  **VERDICT=READY_FOR_RELEASE**, exit 0, **31 PASS**, 0 FAIL, 0 TIMEOUT,
+  0 BLOCKED, 2 reason-coded GAME skips. Summed stage time 1724.2 s,
+  `playtest-assets` 282.9 s (the T-128 2-3 minute objective remains
+  operator-blocked). Acceptance output SHA-256
+  `c60f19a1e0c5198421ded276c88d4de34182440c601530290e2fe5c9d618472e`;
+  master log SHA-256
+  `3A9C2B883CF97DA1332FC8650CC05F854E1812677989743CC979803CEECF918F`.
+- **Artifact.** `16043c2-20fcce0c5c42-clean-6be2e624b357`; packaged source
+  digest `20fcce0c5c4272ccfa1584eaa8670c7bb6adf3a9f1409798644a7ef3df794461`
+  (identical at HEAD because T-129's change is test-only), artifact digest
+  `6be2e624b357122d66ddc7f9332fba2517ebd87b8cfac46708894bf8332b023b`,
+  PCK `fe5ba7e11b97250269d50e163f0da99305018b772d33888343a8384039e8e902`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `eef0c10cba15a8c369c454ad03c2fe9d3e9c2f3c3bd6cda3c9ac99a2240930be`.
+  Run `bzmag-accept-702f3529cde245c79d80421aa095af59`.
