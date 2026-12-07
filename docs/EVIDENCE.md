@@ -5344,3 +5344,21 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 - **Open scope.** Deletion-conflict previews, the 3D viewport, procedural-layer
   composition, theme/DPI screenshot witnesses and the full C3 graphical matrix
   remain open under T-122.
+
+### T-122 — clean RELEASE recertification with native preview (2026-12-07)
+
+- **Command.** The canonical runner on HEAD
+  `f241b92e4054bffe0ca5564061a904ec8b87e291`.
+- **Verdict.** `READY_FOR_RELEASE`, exit 0, **31 PASS**, 0 FAIL, 0 TIMEOUT,
+  0 BLOCKED, 2 reason-coded GAME skips. Wall time 34 m 32 s, summed stage time
+  2010.4 s. `t82-view-mode-rebuild` 29.3 s, `merge-ui` 275.1 s,
+  `playtest-assets` 363.9 s under a loaded host.
+- **Artifact.** `f241b92-434590f25cf1-clean-9d5e696525e4`; source digest
+  `434590f25cf17066df4b82bc85a1a234433ca2b1a567ce4da6972f1d52f93e64`,
+  artifact digest `9d5e696525e4cd6decdf843cd80aea976ccbc9cb90f2b6e80ce38cf79841ed4c`,
+  PCK `e80a78374649a2c62dd71bc6037eaaf9bf2bc900e9ef713f4dee36bbf4897fa0`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `eef0c10cba15a8c369c454ad03c2fe9d3e9c2f3c3bd6cda3c9ac99a2240930be`.
+  Run `bzmag-accept-f3a468a6b02a44b8b146732e07946364`, master log SHA-256
+  `B63FE40D8B2A5DF1A8515A3427EB8CF01D2F1FAA185CE83EC2A96AFECB3FA439`;
+  release pointer `build/releases/f241b92-434590f25cf1-clean-9d5e696525e4`.
