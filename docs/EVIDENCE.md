@@ -5120,3 +5120,21 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `merge-ui`/`draft-safety` with no code change. The final run used the same
   build at AboveNormal priority and passed with the canonical stage bounds
   unchanged. No verification was weakened.
+
+### T-126 — service-backed client cache authority for the playtest oracle (2026-12-07)
+
+- **Profile.** The playtest-assets stage was dominated by repeated cold Godot
+  validator process starts (~7.5 s each) for cache-adversarial sections, not by
+  the dependency identity (already reused per process) or Workshop hashing.
+- **Change.** `Start-Playtest.ps1` gains a test-only `-ServiceCacheAuthority`
+  switch. With it, the client computes the subject key, checks and repairs the
+  cache, sends a miss to the isolated validator service, then performs the same
+  post-validation coherence recheck and publication. The service still never
+  reads or writes the cache; authority and publication remain client-side.
+  Production never combines the service with cache authority.
+- **Result.** `Test-PlaytestAssets.ps1` passes end-to-end in **252.3 s** on the
+  same host where the single-process matrix took 372.6 s (log SHA-256
+  `7d31e847ae91390c9de8ddd35a5dfb1b07d55fa995e39084f52ae12332734aa0`), while the T-119 production-entrypoint witnesses and the
+  concurrency publication witnesses remain. This advances the FAST-stage
+  performance objective without weakening verification; the strict 2-3 minute
+  goal is not yet fully met.

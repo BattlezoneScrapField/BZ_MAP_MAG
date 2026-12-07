@@ -286,7 +286,7 @@ if ($stock.ScriptCheck -ne 'resolved' -or (Split-Path -Leaf $stock.MissionDll) -
 # assumptions stay inside the harness.
 $serviceEntries = @(Get-ChildItem -LiteralPath $validatorCache -File -Filter '*.json').Count
 if ($serviceEntries -ne 0) { throw 'The isolated validator service wrote a production cache entry.' }
-$cacheCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $validatorCache; AllowBoundedWorkshopForTest = $true; SharedDependencyIdentity = $true }
+$cacheCommon = @{ Game = $Game; Godot = $Godot; VrvSource = $VrvSource; ValidatorCache = $validatorCache; ValidatorService = $serviceDir; ServiceCacheAuthority = $true; AllowBoundedWorkshopForTest = $true; SharedDependencyIdentity = $true }
 $cacheSeed = & $launcher @cacheCommon -Mission $source -ValidateOnly
 if ($cacheSeed.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
     throw 'The single-process cache seed disagreed with the service result.'
@@ -624,16 +624,14 @@ if (Test-Path -LiteralPath $staleStage) {
 # complete entry or a miss, never a partial result.
 $concurrentCache = [IO.Directory]::CreateDirectory((Join-Path $root ('cache-concurrent-' + [guid]::NewGuid().ToString('N')))).FullName
 $jobScript = {
-    param($LaunchScript, $GameDir, $GodotExe, $VrvDir, $MissionPath, $CacheDir)
-    # The child must carry the explicit controlled-fixture switch: an inherited
-    # environment variable alone no longer grants bounded Workshop authority.
-    # Two cold validators contend on the same host dependency enumeration, so
-    # this cache-publication witness gets its own bound; the production
-    # single-request allowance stays at the launcher default.
-    & $LaunchScript -Game $GameDir -Godot $GodotExe -VrvSource $VrvDir -Mission $MissionPath -ValidatorCache $CacheDir -ValidateOnly -AllowBoundedWorkshopForTest -ValidatorTimeoutMs 240000
+    param($LaunchScript, $GameDir, $GodotExe, $VrvDir, $MissionPath, $CacheDir, $ServiceDir)
+    # The child must carry the explicit controlled-fixture switches. Both
+    # clients key and publish themselves; the shared service only validates.
+    # The production single-request allowance stays at the launcher default.
+    & $LaunchScript -Game $GameDir -Godot $GodotExe -VrvSource $VrvDir -Mission $MissionPath -ValidatorCache $CacheDir -ValidatorService $ServiceDir -ServiceCacheAuthority -ValidateOnly -AllowBoundedWorkshopForTest -ValidatorTimeoutMs 240000
 }
-$jobA = Start-Job -ScriptBlock $jobScript -ArgumentList $launcher, $Game, $Godot, $VrvSource, $source, $concurrentCache
-$jobB = Start-Job -ScriptBlock $jobScript -ArgumentList $launcher, $Game, $Godot, $VrvSource, $source, $concurrentCache
+$jobA = Start-Job -ScriptBlock $jobScript -ArgumentList $launcher, $Game, $Godot, $VrvSource, $source, $concurrentCache, $serviceDir
+$jobB = Start-Job -ScriptBlock $jobScript -ArgumentList $launcher, $Game, $Godot, $VrvSource, $source, $concurrentCache, $serviceDir
 try {
     $null = Wait-Job -Job $jobA, $jobB -Timeout 300
     if ($jobA.State -ne 'Completed' -or $jobB.State -ne 'Completed') {

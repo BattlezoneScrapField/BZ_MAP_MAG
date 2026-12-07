@@ -29,6 +29,11 @@ param(
     # Mission files and cache decisions are never cached. Production does not
     # pass this switch and always enumerates the current install.
     [switch] $SharedDependencyIdentity,
+    # Test-harness only. Allows the client to own subject-key construction,
+    # coherence checking and cache publication while the isolated validator
+    # service performs the validation. The service itself never reads or writes
+    # the cache. Production never combines the service with cache authority.
+    [switch] $ServiceCacheAuthority,
     # Test-harness only: a directory served by one headless validator process
     # (--validate-playtest-service). Each call writes one request and waits for
     # its own response. Production callers never pass this; the canonical
@@ -422,7 +427,7 @@ function Get-ValidatedPackage([string] $MissionPath) {
         # The isolated service is a fixed-installation harness: its responses
         # never read or write the production validator cache, so a result made
         # under weaker freshness assumptions cannot acquire cache authority.
-        if ($ValidatorCache -and -not $NoValidatorCache -and -not $ValidatorService) {
+        if ($ValidatorCache -and -not $NoValidatorCache -and (-not $ValidatorService -or $ServiceCacheAuthority)) {
             $keyWatch = [Diagnostics.Stopwatch]::StartNew()
             # Completeness is established BEFORE any cache read or publication.
             # The subject result owns the restriction, so one request cannot leak
@@ -554,6 +559,17 @@ function Get-ValidatedPackage([string] $MissionPath) {
                 $schemaFiles = if ($null -ne $parsed -and $null -ne $parsed.files) { @($parsed.files.PSObject.Properties).Count } else { -1 }
                 $schemaError = if ($null -ne $parsed -and ($parsed.PSObject.Properties.Name -contains 'error')) { [string]$parsed.error } else { '' }
                 throw ("Unexpected validator service response schema; keys=[{0}] route=[{1}] files={2} error=[{3}] (request {4})." -f $schemaKeys, $schemaRoute, $schemaFiles, $schemaError, $requestPath)
+            }
+            if ($cacheFile) {
+                Invoke-BzmagValidatorPublishBarrier
+                # The service is read-only for the cache; the client publishes
+                # only when the exact subject it keyed still matches now.
+                $coherent = Get-BzmagValidatorSubject $MissionPath $validator $validatorIdentity $appDigestForCache $importDigestForCache $subjectArgs
+                if (-not $coherent.complete -or [string]$coherent.key -ne $subjectKey) {
+                    Write-BzmagValidationTiming 'cache-stale-subject' $MissionPath $validationWatch.ElapsedMilliseconds $subjectKey.Substring(0, 8)
+                } else {
+                    Write-BzmagValidatorCacheEntry $cacheFile $subjectKey $parsed
+                }
             }
             Remove-Item -LiteralPath $requestPath,$responsePath -Force -ErrorAction SilentlyContinue
             Write-BzmagValidationTiming 'service' $MissionPath $validationWatch.ElapsedMilliseconds ('service ' + $responsePath)
