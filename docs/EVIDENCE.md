@@ -5160,3 +5160,30 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 - **Remaining performance work.** The strict FAST 2-3 minute objective is not yet
   met; dense-conflict/object-path memory, undo growth, closure memory and GPU
   resource measurements remain open under T-126.
+
+### T-126 — dense mixed merge and closure measurements (2026-12-07)
+
+- **Dense mixed fixture.** `app/tests/merge_memory.gd dense` creates a 512 m
+  flat native map, then conflicts 676 height samples, 501 RGB samples, 52 tile
+  nibbles and 440 coverage samples against a rewritten external TER; every
+  conflict is decided local and committed. Measured: static peak
+  **110.4 MiB**, process peak RSS **181.8 MiB**, preview **108 ms**, commit
+  **142 ms**. Earlier one-edit grid cases measured 183/183/375 MiB at
+  512²/1024²/2048² with 164/723/2927 ms previews and 253/808/3696 ms commits.
+- **Repeated merges.** Three undo + re-preview + commit cycles keep process peak
+  RSS at **181.8 MiB** and static peak at 110.4 MiB; no growth between cycles.
+- **Undo history.** 500 height edits then 500 undos move current RSS
+  121.1 -> 121.2 -> 121.4 MiB; the history does not accumulate unboundedly at
+  this scale.
+- **Closure.** Releasing an 8 MiB Brave document moves current RSS
+  121.4 -> 121.6 MiB; the allocator retains peak pages, so this is the honest
+  process state after release, not a promise of returning to baseline.
+- **Object/path memory.** The certified stage records give object-merge
+  (native object/path conflicts) **92.6 MB** peak working set, merge-ui
+  **106.5 MB**, semantic-merge **95.3 MB** and draft-safety **115.3 MB**.
+- **Not yet measured.** Actual GPU resource residency, live Blend brush uploads,
+  first visually updated frame and main-thread stalls require a GPU/interactive
+  witness and remain open under T-126. The strict FAST 2-3 minute objective is
+  not yet fully met.
+- **Witness.** Dense oracle **FAILURES: 0** (log SHA-256
+  `1daab549947b0bed96cdc6dad609530468145458cc601403e81ea8da7cd84dff`).
