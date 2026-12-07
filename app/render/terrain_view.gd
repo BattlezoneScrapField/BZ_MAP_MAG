@@ -324,11 +324,63 @@ func drain_surface_rebuild() -> void:
 ## Composed merge preview for the 3D surface. Height and (in the colour preview
 ## mode) RGB overrides are read at mesh-build time; the document is untouched.
 var merge_preview := {}
+var _preview_object_views := {}
+var _preview_models_was_visible := true
+var _preview_models_changed := false
 
 
 func apply_merge_preview(preview: Dictionary) -> void:
 	merge_preview = preview.duplicate(true) if not preview.is_empty() else {}
+	_apply_preview_instances()
 	_request_surface_rebuild()
+
+
+func _restore_preview_instances() -> void:
+	for view in _preview_object_views.keys():
+		if object_models.instances.has(view):
+			var instance: MeshInstance3D = object_models.instances[view]
+			if is_instance_valid(instance):
+				instance.visible = true
+				object_models.set_instance_transform(int(view), document.object_transform(int(view)))
+	_preview_object_views.clear()
+	if _preview_models_changed:
+		object_models.visible = _preview_models_was_visible
+		_preview_models_changed = false
+
+
+## Native model instances follow the composed object decisions. The document and
+## its transforms are untouched; clearing restores the committed instances.
+func _apply_preview_instances() -> void:
+	_restore_preview_instances()
+	if merge_preview.is_empty() or not bool(merge_preview.get("active", false)):
+		return
+	var preview_objects: Variant = merge_preview.get("objects", null)
+	var preview_deleted: Variant = merge_preview.get("deleted", null)
+	if not preview_objects is Dictionary and not preview_deleted is Array:
+		return
+	if object_models.instances.is_empty():
+		return
+	_preview_models_was_visible = object_models.visible
+	_preview_models_changed = true
+	object_models.visible = true
+	var view_of_pid := {}
+	for base in document.package.objects.size():
+		var pid := int(document.package.objects[base].get("flag8", 0))
+		view_of_pid[pid] = document.view_for_base(base)
+	if preview_objects is Dictionary:
+		for raw_pid in (preview_objects as Dictionary).keys():
+			var view := int(view_of_pid.get(int(raw_pid), -1))
+			if view >= 0 and object_models.instances.has(view):
+				object_models.set_instance_transform(view, (preview_objects as Dictionary)[raw_pid] as Transform3D)
+				_preview_object_views[view] = true
+	if preview_deleted is Array:
+		for raw_pid in preview_deleted:
+			var view := int(view_of_pid.get(int(raw_pid), -1))
+			if view >= 0 and object_models.instances.has(view):
+				var instance: MeshInstance3D = object_models.instances[view]
+				if is_instance_valid(instance):
+					instance.visible = false
+					_preview_object_views[view] = true
 
 
 func wire_build_active() -> bool:

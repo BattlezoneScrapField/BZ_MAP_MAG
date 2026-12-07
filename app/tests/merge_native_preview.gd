@@ -162,6 +162,20 @@ func run() -> void:
 	check(top._marker_world[marker_index].distance_to(local_transform.origin) < 0.001, "object preview: the local marker position is used")
 	check(points_equal(Array((local_preview["paths"] as Dictionary)[path_id]), local_points), "path preview: the local path sequence is used")
 
+	# 3D native model instances follow the same decisions.
+	var models = editor.scene_view.object_models
+	var fake = MeshInstance3D.new()
+	fake.set_meta("native_scale", 1.0)
+	models.add_child(fake)
+	models.instances[marker_index] = fake
+	models.show()
+	editor.scene_view.apply_merge_preview(external_preview)
+	check(fake.transform.origin.distance_to(external_transform.origin) < 0.001, "3D object preview: the external instance transform is used")
+	editor.scene_view.apply_merge_preview(local_preview)
+	check(fake.transform.origin.distance_to(local_transform.origin) < 0.001, "3D object preview: the local instance transform is used")
+	editor.scene_view.apply_merge_preview({})
+	check(fake.transform.origin.distance_to(local_transform.origin) < 0.001, "3D object preview: clearing restores the committed instance")
+
 	top.apply_merge_preview({})
 	top._markers_valid = false
 	top._resolve_markers()
@@ -187,6 +201,11 @@ func run() -> void:
 	top._markers_valid = false
 	top._resolve_markers()
 	check(top._marker_world[marker_index].distance_to(local_transform.origin) < 0.001, "delete preview: the local side keeps the marker")
+	editor.scene_view.apply_merge_preview(deleted_preview)
+	check(not fake.visible, "3D delete preview: the external deletion hides the instance")
+	editor.scene_view.apply_merge_preview(kept_preview)
+	check(fake.visible and fake.transform.origin.distance_to(local_transform.origin) < 0.001, "3D delete preview: the local side keeps the instance")
+	editor.scene_view.apply_merge_preview({})
 	top.apply_merge_preview({})
 	dialog.canceled.emit()
 	await _settle(1)

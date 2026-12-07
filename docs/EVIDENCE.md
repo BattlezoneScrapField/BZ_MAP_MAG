@@ -5441,3 +5441,22 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   Run `bzmag-accept-e01e2da6866149eaa4b8e60bcd07264c`, master log SHA-256
   `0D44E7B519DADBCA2D4BF1FED22B568B98A43EF153CEA367BFDFEF954E668358`;
   release pointer `build/releases/1a5513f-2afda1d80190-clean-5b3ae6ed99b7`.
+
+### T-122 — 3D native instance preview (2026-12-07)
+
+- **Instances.** The 3D native model instances follow the composed object
+  decisions: an external/local position or orientation moves the instance, a
+  chosen deletion hides it, and clearing restores the committed transform and
+  visibility. The document and its authoring state are untouched; the model
+  container is shown only while the preview is active.
+- **Witness.** `merge_native_preview.gd` grows to **30 PASS / FAILURES: 0** (log
+  SHA-256
+  `b98688ab773b379158a7beb61e54e0f90224e02ed5f5c77f2aec414724da9c47`): a real
+  model instance follows the external and local object decisions and returns to
+  the committed transform on clear; the external deletion hides it and the
+  local side restores it. The pixel witness (26 PASS) and the 264-check merge UI
+  oracle remain green (merge UI log SHA-256
+  `7f14439bd2aca8c37cf4dc234da01863c783ed6a67980938cb33d22d7b16f2b1`).
+- **Open scope.** 3D RGB/material shader composition, procedural-layer
+  composition, 3D path polylines, theme/DPI screenshot witnesses and the full
+  C3 matrix remain open under T-122.
