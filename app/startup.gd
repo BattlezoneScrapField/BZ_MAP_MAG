@@ -3,6 +3,7 @@ extends Node
 const PlaytestValidation := preload("res://bridge/playtest_validation.gd")
 const AssetIndex := preload("res://core/asset_index.gd")
 const ModRegistry := preload("res://core/mod_registry.gd")
+const RecoveryDocument := preload("res://core/map_document.gd")
 
 
 func _ready() -> void:
@@ -13,6 +14,9 @@ func _ready() -> void:
 			if icon_img != null and not icon_img.is_empty():
 				DisplayServer.set_icon(icon_img)
 	var args := OS.get_cmdline_user_args()
+	if not args.is_empty() and args[0] == "--validate-recovery":
+		_run_recovery_validation(args)
+		return
 	if not args.is_empty() and args[0] == "--validate-playtest-service":
 		_run_validation_service(args)
 		return
@@ -30,6 +34,35 @@ func _ready() -> void:
 	output.store_string(JSON.stringify(PlaytestValidation.validate(args[1], options)))
 	output.close()
 	get_tree().quit()
+
+
+## Canonical recovery authority for the standalone retention and bundle tools.
+## It opens the artifact through the same MapDocument loader a user relies on,
+## so payload, identity, manifest, declared classification, state fingerprint
+## and state reproduction all receive the canonical decision. Read-only.
+func _run_recovery_validation(args: PackedStringArray) -> void:
+	if args.size() < 3:
+		get_tree().quit(2)
+		return
+	var artifact := String(args[1])
+	var output_path := String(args[2])
+	var document := RecoveryDocument.new()
+	var opened := document.open(artifact)
+	var result := {
+		"schema": "bzmag.recovery-validation/1",
+		"ok": opened,
+		"classification": String(document.recovery_classification),
+		"baseline": String(document.recovery_baseline),
+		"dependencies": document.recovery_dependencies,
+		"error": String(document.error),
+	}
+	var output := FileAccess.open(output_path, FileAccess.WRITE)
+	if output == null:
+		get_tree().quit(2)
+		return
+	output.store_string(JSON.stringify(result))
+	output.close()
+	get_tree().quit(0)
 
 
 func _parse_validation_options(args: PackedStringArray, start: int) -> Dictionary:

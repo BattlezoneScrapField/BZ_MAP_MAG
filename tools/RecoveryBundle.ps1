@@ -4,6 +4,11 @@ param(
     [string] $Artifact,
     [string] $Destination,
     [string] $Bundle,
+    # The packaged application's canonical recovery validator. Retention and
+    # bundle operations refuse to certify a complete recovery without it,
+    # because the editor's state-fingerprint and declaration checks live there.
+    [string] $CanonicalValidator,
+    [int] $CanonicalTimeoutMs = 120000,
     [string] $Directory,
     [int] $Keep = 3,
     [switch] $Apply,
@@ -117,6 +122,43 @@ function Test-ActiveWriterLock([string] $ArtifactPath) {
         return $true
     }
     return $age -lt 5
+}
+
+# The standalone tools do not reimplement the editor's state-fingerprint and
+# declaration checks. A supplied packaged validator opens the artifact through
+# the canonical loader, which is the authority for complete recoverability.
+# Without one, complete artifacts are preserved rather than guessed eligible.
+function Test-CanonicalRecovery([string] $Path) {
+    if (-not $CanonicalValidator) { return $null }
+    $executable = (Resolve-Path -LiteralPath $CanonicalValidator).Path
+    $item = Get-Item -LiteralPath $Path -Force
+    $cacheKey = $item.FullName.ToLowerInvariant() + '|' + $item.Length + '|' + $item.LastWriteTimeUtc.Ticks + '|' + $executable.ToLowerInvariant()
+    if ($null -eq $global:BzmagCanonicalRecoveryCache) { $global:BzmagCanonicalRecoveryCache = @{} }
+    if ($global:BzmagCanonicalRecoveryCache.ContainsKey($cacheKey)) {
+        return $global:BzmagCanonicalRecoveryCache[$cacheKey]
+    }
+    $resultPath = [IO.Path]::GetTempFileName()
+    try {
+        $argumentLine = '--headless -- --validate-recovery "{0}" "{1}"' -f $Path, $resultPath
+        $process = Start-Process -FilePath $executable -ArgumentList $argumentLine -WindowStyle Hidden -PassThru
+        if (-not $process.WaitForExit([Math]::Max(5000, $CanonicalTimeoutMs))) {
+            $process.Kill()
+            $process.WaitForExit()
+            throw 'Canonical recovery validation timed out.'
+        }
+        if (-not (Test-Path -LiteralPath $resultPath -PathType Leaf)) {
+            throw 'Canonical recovery validation produced no result.'
+        }
+        $text = Get-Content -LiteralPath $resultPath -Raw -Encoding UTF8
+        if ([string]::IsNullOrWhiteSpace($text)) {
+            throw 'Canonical recovery validation produced an empty result.'
+        }
+        $value = ($text | ConvertFrom-Json)
+        $global:BzmagCanonicalRecoveryCache[$cacheKey] = $value
+        return $value
+    } finally {
+        Remove-Item -LiteralPath $resultPath -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Add-JsonEscapedString([Text.StringBuilder] $Builder, [string] $Value) {
@@ -467,13 +509,46 @@ function Get-RecoveryValidation([string] $Path) {
             $result.reason = 'Recovery baseline identity does not match its contents.'
             return $result
         }
-        $result.classification = if ($excluded.Count -eq 0) {
+        $declaredClass = [string]$record.recoveryClassification
+        $expectedClass = if ($excluded.Count -eq 0) { 'COMPLETE_INDEPENDENT' } else { 'COMPLETE_EDIT_STATE_WITH_EXTERNAL_DEPENDENCIES' }
+        if (-not [string]::IsNullOrEmpty($declaredClass) -and $declaredClass -cne $expectedClass) {
+            $result.reason = 'Recovery snapshot classification disagrees with its baseline.'
+            return $result
+        }
+        $computedClass = if ($excluded.Count -eq 0) {
             'COMPLETE_INDEPENDENT'
         } else {
             'COMPLETE_EDIT_STATE_WITH_EXTERNAL_DEPENDENCIES'
         }
+        $result.classification = $computedClass
         $result.dependencies = @($excluded | ForEach-Object { [string]$_ })
         $result.memberDigests = $memberDigests
+        if ($CanonicalValidator) {
+            try {
+                $canonical = Test-CanonicalRecovery $Path
+            } catch {
+                $result.classification = 'FAILED'
+                $result.reason = $_.Exception.Message
+                return $result
+            }
+            if ($null -eq $canonical -or $canonical.ok -ne $true) {
+                $detail = if ($null -ne $canonical -and $canonical.error) { [string]$canonical.error } else { 'the canonical loader refused the artifact' }
+                $result.classification = 'FAILED'
+                $result.reason = 'Canonical recovery validation refused the artifact: ' + $detail
+                return $result
+            }
+            $canonicalClass = [string]$canonical.classification
+            if ($canonicalClass -cne $computedClass) {
+                $result.classification = 'FAILED'
+                $result.reason = "Canonical recovery classification '$canonicalClass' disagrees with the baseline '$computedClass'."
+                return $result
+            }
+        } else {
+            # Fail closed: without the canonical loader the state fingerprint and
+            # the loader's own declaration checks cannot be verified here.
+            $result.reason = 'Canonical recovery validation is required; complete artifacts are preserved until a packaged validator is supplied.'
+            return $result
+        }
         $result.eligible = $true
         return $result
     } catch {
@@ -726,6 +801,8 @@ function Export-Bundle {
     $null = [IO.Directory]::CreateDirectory($stage)
     $publishedArtifact = $null
     $publishedBlobDir = $null
+    $artifactPublished = $false
+    $blobDirPublished = $false
     try {
         $artifactLeaf = Split-Path -Leaf $artifactPath
         $stageArtifact = Join-Path $stage $artifactLeaf
@@ -755,11 +832,14 @@ function Export-Bundle {
             }
         }
         $publishedArtifact = Join-Path $destinationPath $artifactLeaf
-        Move-Item -LiteralPath $stageArtifact -Destination $publishedArtifact
+        if (Test-Path -LiteralPath $publishedArtifact) { throw "Destination artifact already exists: $artifactLeaf" }
+        [IO.File]::Move($stageArtifact, $publishedArtifact)
+        $artifactPublished = $true
         if ($storage -eq 'sidecar') {
             $publishedBlobDir = Join-Path $destinationPath $blobDir
             if (Test-Path -LiteralPath $publishedBlobDir) { throw "Destination blob folder already exists: $blobDir" }
-            Move-Item -LiteralPath (Join-Path $stage $blobDir) -Destination $publishedBlobDir
+            [IO.Directory]::Move((Join-Path $stage $blobDir), $publishedBlobDir)
+            $blobDirPublished = $true
         }
         if ((Get-FileSha256 $publishedArtifact) -ne $artifactHash) {
             throw 'Published artifact does not reproduce its source bytes.'
@@ -777,7 +857,9 @@ function Export-Bundle {
         if ($storage -eq 'sidecar') { $manifest.blobDir = $blobDir }
         $temporaryManifest = Join-Path $destinationPath 'bundle.json.tmp'
         [IO.File]::WriteAllText($temporaryManifest, ($manifest | ConvertTo-Json -Depth 8), [Text.Encoding]::UTF8)
-        Move-Item -LiteralPath $temporaryManifest -Destination (Join-Path $destinationPath 'bundle.json')
+        $finalManifest = Join-Path $destinationPath 'bundle.json'
+        if (Test-Path -LiteralPath $finalManifest) { throw 'Destination manifest already exists.' }
+        [IO.File]::Move($temporaryManifest, $finalManifest)
         return $manifest
     } catch {
         foreach ($temporary in @(
@@ -786,11 +868,18 @@ function Export-Bundle {
         )) {
             if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
         }
-        if ($null -ne $publishedArtifact -and (Test-Path -LiteralPath $publishedArtifact)) {
-            Remove-Item -LiteralPath $publishedArtifact -Force -ErrorAction SilentlyContinue
+        if ($artifactPublished -and (Test-Path -LiteralPath $publishedArtifact -PathType Leaf)) {
+            if ((Get-FileSha256 $publishedArtifact) -eq $artifactHash) {
+                Remove-Item -LiteralPath $publishedArtifact -Force -ErrorAction SilentlyContinue
+            }
         }
-        if ($null -ne $publishedBlobDir -and (Test-Path -LiteralPath $publishedBlobDir -PathType Container)) {
-            Remove-Item -LiteralPath $publishedBlobDir -Recurse -Force -ErrorAction SilentlyContinue
+        if ($blobDirPublished -and (Test-Path -LiteralPath $publishedBlobDir -PathType Container)) {
+            $expected = @($blobs | ForEach-Object { [string]$_.sha256 })
+            $foreign = $false
+            foreach ($entry in @(Get-ChildItem -LiteralPath $publishedBlobDir -Force -ErrorAction SilentlyContinue)) {
+                if ($entry.PSIsContainer -or $expected -notcontains $entry.Name) { $foreign = $true }
+            }
+            if (-not $foreign) { Remove-Item -LiteralPath $publishedBlobDir -Recurse -Force -ErrorAction SilentlyContinue }
         }
         if ($createdDestination -and (Test-Path -LiteralPath $destinationPath)) {
             $left = @(Get-ChildItem -LiteralPath $destinationPath -Force -ErrorAction SilentlyContinue)
@@ -896,6 +985,8 @@ function Import-Bundle {
     $null = [IO.Directory]::CreateDirectory($stage)
     $publishedArtifact = $null
     $publishedBlobDir = $null
+    $artifactPublished = $false
+    $blobDirPublished = $false
     try {
         $stageArtifact = Join-Path $stage $artifactName
         Copy-Item -LiteralPath $artifactPath -Destination $stageArtifact -Force
@@ -912,10 +1003,14 @@ function Import-Bundle {
             }
         }
         $publishedArtifact = Join-Path $destinationPath $artifactName
-        Move-Item -LiteralPath $stageArtifact -Destination $publishedArtifact
+        if (Test-Path -LiteralPath $publishedArtifact) { throw "Destination artifact already exists: $artifactName" }
+        [IO.File]::Move($stageArtifact, $publishedArtifact)
+        $artifactPublished = $true
         if ($storage -eq 'sidecar') {
             $publishedBlobDir = Join-Path $destinationPath $blobDir
-            Move-Item -LiteralPath (Join-Path $stage $blobDir) -Destination $publishedBlobDir
+            if (Test-Path -LiteralPath $publishedBlobDir) { throw "Destination blob folder already exists: $blobDir" }
+            [IO.Directory]::Move((Join-Path $stage $blobDir), $publishedBlobDir)
+            $blobDirPublished = $true
         }
         $imported = Get-RecoveryValidation $publishedArtifact
         if (-not $imported.eligible) {
@@ -930,11 +1025,18 @@ function Import-Bundle {
             destination = $destinationPath
         }
     } catch {
-        if ($null -ne $publishedArtifact -and (Test-Path -LiteralPath $publishedArtifact)) {
-            Remove-Item -LiteralPath $publishedArtifact -Force -ErrorAction SilentlyContinue
+        if ($artifactPublished -and (Test-Path -LiteralPath $publishedArtifact -PathType Leaf)) {
+            if ((Get-FileSha256 $publishedArtifact) -eq $artifactHash) {
+                Remove-Item -LiteralPath $publishedArtifact -Force -ErrorAction SilentlyContinue
+            }
         }
-        if ($null -ne $publishedBlobDir -and (Test-Path -LiteralPath $publishedBlobDir -PathType Container)) {
-            Remove-Item -LiteralPath $publishedBlobDir -Recurse -Force -ErrorAction SilentlyContinue
+        if ($blobDirPublished -and (Test-Path -LiteralPath $publishedBlobDir -PathType Container)) {
+            $expected = @($manifestBlobs.Keys | ForEach-Object { [string]$_ })
+            $foreign = $false
+            foreach ($entry in @(Get-ChildItem -LiteralPath $publishedBlobDir -Force -ErrorAction SilentlyContinue)) {
+                if ($entry.PSIsContainer -or $expected -notcontains $entry.Name) { $foreign = $true }
+            }
+            if (-not $foreign) { Remove-Item -LiteralPath $publishedBlobDir -Recurse -Force -ErrorAction SilentlyContinue }
         }
         if ($createdDestination -and (Test-Path -LiteralPath $destinationPath)) {
             $left = @(Get-ChildItem -LiteralPath $destinationPath -Force -ErrorAction SilentlyContinue)

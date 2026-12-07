@@ -3,6 +3,14 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $tool = Join-Path $PSScriptRoot 'RecoveryBundle.ps1'
+$repo = Split-Path -Parent $PSScriptRoot
+# Complete-recovery certification uses the canonical packaged loader. Build the
+# distribution first (tools/Build-Desktop.ps1 -ToRoot) so this oracle exercises
+# the same state-fingerprint and declaration checks a user relies on.
+$canonicalValidator = Join-Path $repo 'BZ_MAP_MAG.exe'
+if (-not (Test-Path -LiteralPath $canonicalValidator -PathType Leaf)) {
+    throw 'Missing BZ_MAP_MAG.exe; build the distribution first with tools/Build-Desktop.ps1 -ToRoot.'
+}
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-recovery-bundle-' + [guid]::NewGuid().ToString('N'))
 $null = [IO.Directory]::CreateDirectory($fixture)
 $checks = 0
@@ -84,11 +92,14 @@ function New-RecoveryArtifact {
     param(
         [Parameter(Mandatory)] [string] $Directory,
         [Parameter(Mandatory)] [string] $Name,
-        [string] $Source = 'C:/maps/example/a.bzn',
+        [string] $Source = '',
         [string] $Kind = 'embedded',
         [string[]] $External = @(),
         [datetime] $Time = [DateTime]::UtcNow
     )
+    if ([string]::IsNullOrEmpty($Source)) {
+        $Source = Join-Path $Directory 'source/a.bzn'
+    }
     $memberContent = [ordered]@{
         'a.ter' = [Text.Encoding]::UTF8.GetBytes('terrain-member-bytes-for-recovery-tests')
         'b.bzn' = [Text.Encoding]::UTF8.GetBytes('mission-member-bytes')
@@ -108,7 +119,11 @@ function New-RecoveryArtifact {
         $memberRecord[$memberName] = $entry
     }
     foreach ($externalName in $External) {
-        $original[$externalName] = ('7' * 64)
+        $externalBytes = [Text.Encoding]::UTF8.GetBytes('external fixture bytes for ' + $externalName)
+        $externalPath = Join-Path (Split-Path -Parent $Source) $externalName
+        $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $externalPath))
+        [IO.File]::WriteAllBytes($externalPath, $externalBytes)
+        $original[$externalName] = Get-Sha256Hex $externalBytes
     }
     $artifactPath = Join-Path $Directory $Name
     $blobDir = ''
@@ -178,6 +193,7 @@ function Convert-ArgumentListToParameters([string[]] $Arguments) {
             $parameters[$name] = $true
         }
     }
+    $parameters['CanonicalValidator'] = $script:canonicalValidator
     return $parameters
 }
 
@@ -264,6 +280,45 @@ try {
     $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune5, '-Keep', '1', '-Json')
     Assert-Bundle (@($plan.candidates).Count -eq 0) 'A corrupt COMPLETE claim displaced the real complete recovery.'
 
+    # The canonical loader is the authority: a newer artifact whose state
+    # fingerprint or declared classification does not match must never consume
+    # the protection of the loadable complete recovery.
+    $pruneFingerprint = Join-Path $fixture 'prune-fingerprint'
+    $null = [IO.Directory]::CreateDirectory($pruneFingerprint)
+    $fpNew = New-RecoveryArtifact -Directory $pruneFingerprint -Name 'recovery-fp-new.bzmag' -Time $base
+    $fpRecord = Get-Content -LiteralPath $fpNew -Raw -Encoding UTF8 | ConvertFrom-Json
+    $fpRecord | Add-Member -NotePropertyName stateFingerprint -NotePropertyValue ('0' * 64)
+    [IO.File]::WriteAllText($fpNew, ($fpRecord | ConvertTo-Json -Depth 10), [Text.Encoding]::UTF8)
+    (Get-Item -LiteralPath $fpNew).LastWriteTimeUtc = $base
+    $fpOld = New-RecoveryArtifact -Directory $pruneFingerprint -Name 'recovery-fp-old.bzmag' -Time $base.AddMinutes(-10)
+    $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $pruneFingerprint, '-Keep', '1', '-Json')
+    $fpRow = @($plan.artifacts | Where-Object { $_.name -eq 'recovery-fp-new.bzmag' })[0]
+    Assert-Bundle (-not $fpRow.eligible) 'A tampered state fingerprint stayed eligible for retention.'
+    Assert-Bundle ((String($fpRow.reason)).Contains('Canonical')) 'The canonical refusal reason was not reported.'
+    Assert-Bundle (@($plan.candidates).Count -eq 0) 'A loader-rejected newer artifact displaced the loadable complete recovery.'
+    $applied = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $pruneFingerprint, '-Keep', '1', '-Apply', '-Confirm', '-Json')
+    Assert-Bundle (Test-Path -LiteralPath $fpOld) 'Apply removed the loadable complete recovery in favour of a rejected artifact.'
+
+    $pruneClass = Join-Path $fixture 'prune-declared-class'
+    $null = [IO.Directory]::CreateDirectory($pruneClass)
+    $classBad = New-RecoveryArtifact -Directory $pruneClass -Name 'recovery-class-bad.bzmag' -Time $base
+    $classRecord = Get-Content -LiteralPath $classBad -Raw -Encoding UTF8 | ConvertFrom-Json
+    $classRecord.recoveryClassification = 'PARTIAL'
+    [IO.File]::WriteAllText($classBad, ($classRecord | ConvertTo-Json -Depth 10), [Text.Encoding]::UTF8)
+    (Get-Item -LiteralPath $classBad).LastWriteTimeUtc = $base
+    $classGood = New-RecoveryArtifact -Directory $pruneClass -Name 'recovery-class-good.bzmag' -Time $base.AddMinutes(-10)
+    $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $pruneClass, '-Keep', '1', '-Json')
+    $classRow = @($plan.artifacts | Where-Object { $_.name -eq 'recovery-class-bad.bzmag' })[0]
+    Assert-Bundle (-not $classRow.eligible) 'A declared classification that disagrees with its baseline stayed eligible.'
+    Assert-Bundle (@($plan.candidates).Count -eq 0) 'A declaration-mismatched artifact displaced the loadable complete recovery.'
+
+    # Without the canonical loader, complete artifacts fail closed and are kept.
+    $directInvocation = & $tool -Action Prune -Directory $pruneClass -Keep 1 -Json | ConvertFrom-Json
+    $directRow = @($directInvocation.artifacts | Where-Object { $_.name -eq 'recovery-class-good.bzmag' })[0]
+    Assert-Bundle (-not $directRow.eligible) 'A complete artifact was eligible without canonical recovery validation.'
+    Assert-Bundle ((String($directRow.reason)).Contains('Canonical recovery validation is required')) 'The fail-closed reason was not reported.'
+    Assert-Bundle (@($directInvocation.candidates).Count -eq 0) 'A no-validator plan produced a complete-recovery candidate.'
+
     # Manual projects with recovery-like names and missing source identities.
     $prune6 = Join-Path $fixture 'prune-manual'
     $null = [IO.Directory]::CreateDirectory($prune6)
@@ -278,10 +333,10 @@ try {
     # Multiple document identities get one complete allowance each.
     $prune7 = Join-Path $fixture 'prune-identities'
     $null = [IO.Directory]::CreateDirectory($prune7)
-    $aNew = New-RecoveryArtifact -Directory $prune7 -Name 'recovery-a-new.bzmag' -Source 'C:/maps/a/a.bzn' -Time $base
-    $aOld = New-RecoveryArtifact -Directory $prune7 -Name 'recovery-a-old.bzmag' -Source 'C:/maps/a/a.bzn' -Time $base.AddMinutes(-10)
-    $bNew = New-RecoveryArtifact -Directory $prune7 -Name 'recovery-b-new.bzmag' -Source 'C:/maps/b/b.bzn' -Time $base.AddMinutes(-1)
-    $bOld = New-RecoveryArtifact -Directory $prune7 -Name 'recovery-b-old.bzmag' -Source 'C:/maps/b/b.bzn' -Time $base.AddMinutes(-11)
+    $aNew = New-RecoveryArtifact -Directory $prune7 -Name 'recovery-a-new.bzmag' -Source (Join-Path $prune7 'a/a.bzn') -Time $base
+    $aOld = New-RecoveryArtifact -Directory $prune7 -Name 'recovery-a-old.bzmag' -Source (Join-Path $prune7 'a/a.bzn') -Time $base.AddMinutes(-10)
+    $bNew = New-RecoveryArtifact -Directory $prune7 -Name 'recovery-b-new.bzmag' -Source (Join-Path $prune7 'b/b.bzn') -Time $base.AddMinutes(-1)
+    $bOld = New-RecoveryArtifact -Directory $prune7 -Name 'recovery-b-old.bzmag' -Source (Join-Path $prune7 'b/b.bzn') -Time $base.AddMinutes(-11)
     $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $prune7, '-Keep', '1', '-Json')
     $candidateNames = @($plan.candidates | ForEach-Object { $_.name }) | Sort-Object
     Assert-Bundle (($candidateNames -join ',') -eq 'recovery-a-old.bzmag,recovery-b-old.bzmag') 'Per-document retention did not keep exactly the newest complete recovery for each source.'
