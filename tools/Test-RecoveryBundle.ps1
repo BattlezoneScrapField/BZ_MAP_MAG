@@ -548,6 +548,74 @@ try {
     Assert-Bundle (Test-Path -LiteralPath $pOld) 'An artifact replaced after planning was deleted under the stale plan.'
     Assert-Bundle (@($applied.skipped | Where-Object { $_ -like 'recovery-p-old.bzmag*' }).Count -ge 1) ('The replacement was not reported as skipped: ' + (@($applied.skipped) -join ' | '))
 
+    # A same-size, timestamp-preserving replacement after the fresh review must
+    # not be deleted: length and mtime alone are not content identity.
+    $prune12 = Join-Path $fixture 'prune-delete-identity'
+    $null = [IO.Directory]::CreateDirectory($prune12)
+    $iNew = New-RecoveryArtifact -Directory $prune12 -Name 'recovery-i-new.bzmag' -Time $base
+    $iOld = New-RecoveryArtifact -Directory $prune12 -Name 'recovery-i-old.bzmag' -Time $base.AddMinutes(-10)
+    $iReady = Join-Path $fixture 'prune12-ready.txt'
+    $iGo = Join-Path $fixture 'prune12-go.txt'
+    $iOut = Join-Path $fixture 'prune12-out.json'
+    $env:BZMAG_RECOVERY_TEST_PRUNE_DELETE_READY = $iReady
+    $env:BZMAG_RECOVERY_TEST_PRUNE_DELETE_GO = $iGo
+    try {
+        $process = Start-Process -FilePath 'powershell' -ArgumentList @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tool,
+            '-Action', 'Prune', '-Directory', $prune12, '-Keep', '1', '-Apply', '-Confirm', '-Json',
+            '-CanonicalValidator', $script:canonicalValidator
+        ) -PassThru -WindowStyle Hidden -RedirectStandardOutput $iOut -RedirectStandardError ($iOut + '.err')
+        $deadline = [DateTime]::UtcNow.AddSeconds(90)
+        while (-not (Test-Path -LiteralPath $iReady) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 25 }
+        Assert-Bundle (Test-Path -LiteralPath $iReady) 'The prune never reached the delete barrier.'
+        $iItem = Get-Item -LiteralPath $iOld -Force
+        $iLength = [int64]$iItem.Length
+        $iStamp = $iItem.LastWriteTimeUtc
+        $iBytes = [IO.File]::ReadAllBytes($iOld)
+        $iBytes[0] = $iBytes[0] -bxor 0x5a
+        [IO.File]::WriteAllBytes($iOld, $iBytes)
+        (Get-Item -LiteralPath $iOld -Force).LastWriteTimeUtc = $iStamp
+        Assert-Bundle ([int64](Get-Item -LiteralPath $iOld).Length -eq $iLength) 'The replacement changed the artifact length.'
+        [IO.File]::WriteAllText($iGo, 'GO', [Text.Encoding]::UTF8)
+        $null = $process.WaitForExit(120000)
+    } finally {
+        Remove-Item Env:BZMAG_RECOVERY_TEST_PRUNE_DELETE_READY -ErrorAction SilentlyContinue
+        Remove-Item Env:BZMAG_RECOVERY_TEST_PRUNE_DELETE_GO -ErrorAction SilentlyContinue
+    }
+    $iApplied = Get-Content -LiteralPath $iOut -Raw | ConvertFrom-Json
+    Assert-Bundle (Test-Path -LiteralPath $iOld) 'A same-size same-timestamp replacement was deleted after the fresh review.'
+    Assert-Bundle (@($iApplied.skipped | Where-Object { $_ -like 'recovery-i-old.bzmag: artifact content changed*' }).Count -eq 1) 'The content replacement was not reported as skipped.'
+
+    # A retain marker added after the fresh review must also win.
+    $prune13 = Join-Path $fixture 'prune-delete-retain'
+    $null = [IO.Directory]::CreateDirectory($prune13)
+    $jNew = New-RecoveryArtifact -Directory $prune13 -Name 'recovery-j-new.bzmag' -Time $base
+    $jOld = New-RecoveryArtifact -Directory $prune13 -Name 'recovery-j-old.bzmag' -Time $base.AddMinutes(-10)
+    $jReady = Join-Path $fixture 'prune13-ready.txt'
+    $jGo = Join-Path $fixture 'prune13-go.txt'
+    $jOut = Join-Path $fixture 'prune13-out.json'
+    $env:BZMAG_RECOVERY_TEST_PRUNE_DELETE_READY = $jReady
+    $env:BZMAG_RECOVERY_TEST_PRUNE_DELETE_GO = $jGo
+    try {
+        $process = Start-Process -FilePath 'powershell' -ArgumentList @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tool,
+            '-Action', 'Prune', '-Directory', $prune13, '-Keep', '1', '-Apply', '-Confirm', '-Json',
+            '-CanonicalValidator', $script:canonicalValidator
+        ) -PassThru -WindowStyle Hidden -RedirectStandardOutput $jOut -RedirectStandardError ($jOut + '.err')
+        $deadline = [DateTime]::UtcNow.AddSeconds(90)
+        while (-not (Test-Path -LiteralPath $jReady) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 25 }
+        Assert-Bundle (Test-Path -LiteralPath $jReady) 'The prune never reached the delete barrier for the retain witness.'
+        [IO.File]::WriteAllText(($jOld + '.retain'), 'retain', [Text.Encoding]::UTF8)
+        [IO.File]::WriteAllText($jGo, 'GO', [Text.Encoding]::UTF8)
+        $null = $process.WaitForExit(120000)
+    } finally {
+        Remove-Item Env:BZMAG_RECOVERY_TEST_PRUNE_DELETE_READY -ErrorAction SilentlyContinue
+        Remove-Item Env:BZMAG_RECOVERY_TEST_PRUNE_DELETE_GO -ErrorAction SilentlyContinue
+    }
+    $jApplied = Get-Content -LiteralPath $jOut -Raw | ConvertFrom-Json
+    Assert-Bundle (Test-Path -LiteralPath $jOld) 'A retain marker added after the fresh review was ignored.'
+    Assert-Bundle (@($jApplied.skipped | Where-Object { $_ -like 'recovery-j-old.bzmag: retained after planning*' }).Count -eq 1) 'The late retain marker was not reported as skipped.'
+
     # A failed deletion is reported and never endangers the newest recovery.
     $prune11 = Join-Path $fixture 'prune-failed-delete'
     $null = [IO.Directory]::CreateDirectory($prune11)

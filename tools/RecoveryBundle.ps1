@@ -633,6 +633,7 @@ function Get-RetentionPlan([string] $Root, [int] $Keep) {
             protected = $false
             reason = ''
             length = [int64]$artifact.Length
+            sha256 = Get-FileSha256 $artifact.FullName
             modifiedUtc = $artifact.LastWriteTimeUtc.ToString('o')
             sortUtc = $artifact.LastWriteTimeUtc
             blobDir = $validation.blobDir
@@ -741,6 +742,33 @@ function Prune-Artifacts {
             }
             if ($freshRow.length -ne $candidate.length -or $freshRow.modifiedUtc -cne $candidate.modifiedUtc) {
                 $skipped.Add($candidate.name + ': artifact changed after planning')
+                continue
+            }
+            # Deterministic test hook: production never sets these variables. It
+            # suspends after the fresh review and before the final identity check
+            # so a witness can replace or retain the artifact in that window.
+            $deleteReady = [Environment]::GetEnvironmentVariable('BZMAG_RECOVERY_TEST_PRUNE_DELETE_READY')
+            if ($deleteReady) {
+                [IO.File]::WriteAllText($deleteReady, 'READY', [Text.Encoding]::UTF8)
+                $deleteGo = [Environment]::GetEnvironmentVariable('BZMAG_RECOVERY_TEST_PRUNE_DELETE_GO')
+                if ($deleteGo) {
+                    $deleteDeadline = [DateTime]::UtcNow.AddSeconds(30)
+                    while (-not (Test-Path -LiteralPath $deleteGo) -and [DateTime]::UtcNow -lt $deleteDeadline) {
+                        Start-Sleep -Milliseconds 25
+                    }
+                }
+            }
+            $currentSha = Get-FileSha256 $candidate.path
+            if ($currentSha -cne $candidate.sha256 -or $currentSha -cne $freshRow.sha256) {
+                $skipped.Add($candidate.name + ': artifact content changed after planning')
+                continue
+            }
+            if (Test-Path -LiteralPath ($candidate.path + '.retain')) {
+                $skipped.Add($candidate.name + ': retained after planning')
+                continue
+            }
+            if (Test-ActiveWriterLock $candidate.path) {
+                $skipped.Add($candidate.name + ': active writer after planning')
                 continue
             }
             $item = Get-Item -LiteralPath $candidate.path -Force
