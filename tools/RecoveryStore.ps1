@@ -143,11 +143,50 @@ function Wait-StorePublicationBarrier {
     }
 }
 
+# The cache key is the exact validation subject, not pathname metadata: the
+# artifact bytes, every sidecar payload the artifact declares, and the canonical
+# validator binary itself. A same-length, timestamp-preserving rewrite therefore
+# misses, and a replaced validator cannot inherit an older positive verdict.
+function Get-CanonicalSubjectKey([string] $Path, [string] $Executable) {
+    $parts = [System.Collections.Generic.List[string]]::new()
+    $parts.Add((Get-FileSha256 $Path))
+    try {
+        $record = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($null -ne $record -and $null -ne $record.baseline -and [string]$record.baseline.storage -eq 'sidecar') {
+            $blobDir = [string]$record.baseline.blobDir
+            if (-not (Test-LeafName $blobDir)) {
+                $parts.Add('unsafe-blob-dir')
+            } else {
+                $artifactDir = Split-Path -Parent $Path
+                foreach ($property in @($record.baseline.members.PSObject.Properties)) {
+                    $digest = [string]$property.Value.sha256
+                    if (-not (Test-Sha256 $digest)) { $parts.Add('invalid-member:' + [string]$property.Name); continue }
+                    $blobPath = Join-Path (Join-Path $artifactDir $blobDir) $digest
+                    if (Test-Path -LiteralPath $blobPath -PathType Leaf) {
+                        $parts.Add($digest + '=' + (Get-FileSha256 $blobPath))
+                    } else {
+                        $parts.Add($digest + '=missing')
+                    }
+                }
+            }
+        }
+    } catch {
+        $parts.Add('unreadable-metadata')
+    }
+    $parts.Add('validator=' + (Get-FileSha256 $Executable))
+    $companion = [IO.Path]::ChangeExtension($Executable, '.pck')
+    if (Test-Path -LiteralPath $companion -PathType Leaf) {
+        $parts.Add('pck=' + (Get-FileSha256 $companion))
+    } else {
+        $parts.Add('pck=absent')
+    }
+    return [string]::Join('|', $parts)
+}
+
 function Test-CanonicalRecovery([string] $Path) {
     if (-not $CanonicalValidator) { return $null }
     $executable = (Resolve-Path -LiteralPath $CanonicalValidator).Path
-    $item = Get-Item -LiteralPath $Path -Force
-    $key = $item.FullName.ToLowerInvariant() + '|' + $item.Length + '|' + $item.LastWriteTimeUtc.Ticks + '|' + $executable.ToLowerInvariant()
+    $key = Get-CanonicalSubjectKey $Path $executable
     if ($null -eq $global:BzmagStoreCanonicalCache) { $global:BzmagStoreCanonicalCache = @{} }
     if ($global:BzmagStoreCanonicalCache.ContainsKey($key)) { return $global:BzmagStoreCanonicalCache[$key] }
     $resultPath = [IO.Path]::GetTempFileName()
@@ -162,6 +201,9 @@ function Test-CanonicalRecovery([string] $Path) {
         if (-not (Test-Path -LiteralPath $resultPath -PathType Leaf)) { throw 'Canonical recovery validation produced no result.' }
         $text = Get-Content -LiteralPath $resultPath -Raw -Encoding UTF8
         if ([string]::IsNullOrWhiteSpace($text)) { throw 'Canonical recovery validation produced an empty result.' }
+        if ($process.ExitCode -ne 0) {
+            throw ("Canonical recovery validation exited with status {0}." -f $process.ExitCode)
+        }
         $value = ($text | ConvertFrom-Json)
         $global:BzmagStoreCanonicalCache[$key] = $value
         return $value

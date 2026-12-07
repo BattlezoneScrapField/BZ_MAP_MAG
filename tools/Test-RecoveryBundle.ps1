@@ -332,6 +332,105 @@ try {
     $applied = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $pruneFingerprint, '-Keep', '1', '-Apply', '-Confirm', '-Json')
     Assert-Bundle (Test-Path -LiteralPath $fpOld) 'Apply removed the loadable complete recovery in favour of a rejected artifact.'
 
+    # T-133: canonical authority must follow exact content and the actual
+    # validator subject. Each pair of plans below runs in this same process, so
+    # the loader cache is live across the rewrite / replacement.
+    $sameSize = Join-Path $fixture 'prune-fingerprint-same-size'
+    $null = [IO.Directory]::CreateDirectory($sameSize)
+    $sameNew = New-RecoveryArtifact -Directory $sameSize -Name 'recovery-same-new.bzmag' -Time $base
+    $sameOld = New-RecoveryArtifact -Directory $sameSize -Name 'recovery-same-old.bzmag' -Time $base.AddMinutes(-10)
+    $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $sameSize, '-Keep', '1', '-Json')
+    Assert-Bundle (@($plan.artifacts | Where-Object { $_.name -eq 'recovery-same-new.bzmag' -and $_.eligible }).Count -eq 1) 'The baseline complete artifact was not eligible before the same-size tamper.'
+    $sameItem = Get-Item -LiteralPath $sameNew -Force
+    $sameLength = [int64]$sameItem.Length
+    $sameStamp = $sameItem.LastWriteTimeUtc
+    $latin1 = [Text.Encoding]::GetEncoding(28591)
+    $sameText = $latin1.GetString([IO.File]::ReadAllBytes($sameNew))
+    $fingerprint = [regex]::Match($sameText, '(?i)"stateFingerprint"\s*:\s*"([0-9a-f]{64})"')
+    Assert-Bundle ($fingerprint.Success) 'The recovery artifact has no stateFingerprint to tamper.'
+    $originalFingerprint = $fingerprint.Groups[1].Value
+    $changedFingerprint = $(if ($originalFingerprint[0] -eq '0') { '1' } else { '0' }) + $originalFingerprint.Substring(1)
+    $sameTampered = $sameText.Substring(0, $fingerprint.Groups[1].Index) + $changedFingerprint + $sameText.Substring($fingerprint.Groups[1].Index + 64)
+    [IO.File]::WriteAllBytes($sameNew, $latin1.GetBytes($sameTampered))
+    (Get-Item -LiteralPath $sameNew -Force).LastWriteTimeUtc = $sameStamp
+    Assert-Bundle ([int64](Get-Item -LiteralPath $sameNew).Length -eq $sameLength) 'The tamper changed the artifact length.'
+    $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $sameSize, '-Keep', '1', '-Json')
+    $sameRow = @($plan.artifacts | Where-Object { $_.name -eq 'recovery-same-new.bzmag' })[0]
+    Assert-Bundle (-not $sameRow.eligible) 'A same-length timestamp-preserving tamper reused the positive canonical verdict.'
+    Assert-Bundle (@($plan.candidates).Count -eq 0) 'A stale positive verdict displaced the last loadable recovery.'
+    $null = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $sameSize, '-Keep', '1', '-Apply', '-Confirm', '-Json')
+    Assert-Bundle (Test-Path -LiteralPath $sameOld) 'Apply removed the last genuinely loadable recovery after a same-size tamper.'
+
+    $sideSize = Join-Path $fixture 'prune-sidecar-same-size'
+    $null = [IO.Directory]::CreateDirectory($sideSize)
+    $sideNew = New-RecoveryArtifact -Directory $sideSize -Name 'recovery-side-new.bzmag' -Kind 'sidecar' -Time $base
+    $sideOld = New-RecoveryArtifact -Directory $sideSize -Name 'recovery-side-old.bzmag' -Kind 'sidecar' -Time $base.AddMinutes(-10)
+    $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $sideSize, '-Keep', '1', '-Json')
+    Assert-Bundle (@($plan.artifacts | Where-Object { $_.name -eq 'recovery-side-new.bzmag' -and $_.eligible }).Count -eq 1) 'The baseline sidecar artifact was not eligible before the blob replacement.'
+    $sideBlob = @(Get-ChildItem -LiteralPath (Join-Path $sideSize 'recovery-side-new.bzmag.blobs') -File)[0]
+    $sideStamp = (Get-Item -LiteralPath $sideBlob.FullName -Force).LastWriteTimeUtc
+    $sideBytes = [IO.File]::ReadAllBytes($sideBlob.FullName)
+    $sideBytes[0] = $sideBytes[0] -bxor 0x5a
+    [IO.File]::WriteAllBytes($sideBlob.FullName, $sideBytes)
+    (Get-Item -LiteralPath $sideBlob.FullName -Force).LastWriteTimeUtc = $sideStamp
+    $plan = Invoke-ToolJson -Arguments @('-Action', 'Prune', '-Directory', $sideSize, '-Keep', '1', '-Json')
+    $sideRow = @($plan.artifacts | Where-Object { $_.name -eq 'recovery-side-new.bzmag' })[0]
+    Assert-Bundle (-not $sideRow.eligible) 'A sidecar blob replacement reused the positive canonical verdict.'
+    Assert-Bundle (@($plan.candidates).Count -eq 0) 'A stale sidecar verdict displaced the last loadable recovery.'
+
+    $valDir = Join-Path $fixture 'prune-validator-replaced'
+    $null = [IO.Directory]::CreateDirectory($valDir)
+    $valNew = New-RecoveryArtifact -Directory $valDir -Name 'recovery-val-new.bzmag' -Time $base
+    $valOld = New-RecoveryArtifact -Directory $valDir -Name 'recovery-val-old.bzmag' -Time $base.AddMinutes(-10)
+    $validatorCopy = Join-Path $fixture 'canonical-validator-copy.exe'
+    Copy-Item -LiteralPath $canonicalValidator -Destination $validatorCopy -Force
+    Copy-Item -LiteralPath ([IO.Path]::ChangeExtension($canonicalValidator, '.pck')) -Destination ([IO.Path]::ChangeExtension($validatorCopy, '.pck')) -Force
+    $validatorItem = Get-Item -LiteralPath $validatorCopy -Force
+    $validatorStamp = $validatorItem.LastWriteTimeUtc
+    $plan = (& $tool -Action Prune -Directory $valDir -Keep 1 -CanonicalValidator $validatorCopy -Json | ConvertFrom-Json)
+    Assert-Bundle (@($plan.artifacts | Where-Object { $_.name -eq 'recovery-val-new.bzmag' -and $_.eligible }).Count -eq 1) 'The baseline validator copy did not certify the artifact.'
+    $openDeadline = [DateTime]::UtcNow.AddSeconds(30)
+    while ($true) {
+        try {
+            $stream = [IO.File]::Open($validatorCopy, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            break
+        } catch {
+            if ([DateTime]::UtcNow -ge $openDeadline) { throw }
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    try {
+        $headerBytes = New-Object byte[] 4
+        $null = $stream.Seek(0x3c, [IO.SeekOrigin]::Begin)
+        if ($stream.Read($headerBytes, 0, 4) -ne 4) { throw 'The validator copy has no PE offset.' }
+        $peOffset = [BitConverter]::ToInt32($headerBytes, 0)
+        if ($peOffset -le 0 -or $peOffset -ge ([int64]$validatorItem.Length - 4)) { throw 'The validator copy PE offset is invalid.' }
+        $null = $stream.Seek([int64]$peOffset, [IO.SeekOrigin]::Begin)
+        $stream.Write([byte[]](0, 0, 0, 0), 0, 4)
+    } finally { $stream.Close() }
+    (Get-Item -LiteralPath $validatorCopy -Force).LastWriteTimeUtc = $validatorStamp
+    $plan = (& $tool -Action Prune -Directory $valDir -Keep 1 -CanonicalValidator $validatorCopy -Json | ConvertFrom-Json)
+    $valRow = @($plan.artifacts | Where-Object { $_.name -eq 'recovery-val-new.bzmag' })[0]
+    Assert-Bundle (-not $valRow.eligible) 'A same-path validator replacement reused the positive canonical verdict.'
+    Assert-Bundle (@($plan.candidates).Count -eq 0) 'A stale validator verdict displaced the last loadable recovery.'
+
+    # A positive JSON answer paired with a non-zero validator status is not a
+    # verdict the retention path may trust.
+    $fakeValidator = Join-Path $fixture 'fake-canonical-validator.cmd'
+    [IO.File]::WriteAllLines($fakeValidator, @(
+        '@echo off',
+        '> "%~5" echo {"ok":true,"classification":"COMPLETE_INDEPENDENT","dependencies":[]}',
+        'exit /b 1'
+    ), [Text.Encoding]::ASCII)
+    $fakeDir = Join-Path $fixture 'prune-fake-validator'
+    $null = [IO.Directory]::CreateDirectory($fakeDir)
+    $fakeArtifact = New-RecoveryArtifact -Directory $fakeDir -Name 'recovery-fake-validated.bzmag' -Time $base
+    $plan = (& $tool -Action Prune -Directory $fakeDir -Keep 1 -CanonicalValidator $fakeValidator -Json | ConvertFrom-Json)
+    $fakeRow = @($plan.artifacts | Where-Object { $_.name -eq 'recovery-fake-validated.bzmag' })[0]
+    Assert-Bundle (-not $fakeRow.eligible) 'A positive JSON answer with a non-zero validator exit was trusted.'
+    Assert-Bundle (([string]$fakeRow.reason).Contains('status 1')) 'The non-zero validator status was not reported.'
+    Assert-Bundle (@($plan.candidates).Count -eq 0) 'The fake-validator artifact became a retention candidate.'
+
     $pruneClass = Join-Path $fixture 'prune-declared-class'
     $null = [IO.Directory]::CreateDirectory($pruneClass)
     $classBad = New-RecoveryArtifact -Directory $pruneClass -Name 'recovery-class-bad.bzmag' -Time $base
