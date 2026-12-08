@@ -6007,7 +6007,53 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   clear, and full-map parity for committed heights, coverage, RGB and texture
   IDs (`FAILURES: 0`, 287 PASS; log SHA-256
   `b72aed48203ccb7273afce94188dedff3f2ec2cbd05532f3d9f1992e9eb4e6b6`).
-- **Still open.** T-138 remains open for procedural-layer composition and the
-  full object/path/native export matrix. This app change postdates the d15c9ee
-  RELEASE certificate, so a final recertification is due after the remaining
-  product delta.
+- **Procedural layers.** The merge never flattens the local procedural stack;
+  the oracle adds a layer before the coverage merge and proves the layer stack
+  and UIDs are unchanged after the commit, so procedural sculpt/shape/colour
+  deltas compose over the merged base.
+
+### T-138 — Integrated Merge Workspace verification matrix (2026-12-08)
+
+- **Four-way surface.** Original, Local, External and Composed are exact plan
+  surfaces; eight checks prove labels, exact side arrays, the four-item selector
+  and mode switching.
+- **3D composition.** Composed height/RGB follow the existing chunk build; tile
+  IDs and coverage follow the material textures, with native drawn-lane masks
+  preserved and the committed document restored when the preview clears.
+- **Parity.** Full-map bulk comparisons prove committed heights, RGB, coverage
+  and texture IDs equal the composed preview. `merge-ui` is green at 289 PASS
+  (log SHA-256
+  `9bd3874f9df91e948e8d7f16c3bc1195031f87d47541e3a6a39ba54ce0ccc611`).
+- **Product matrix.** `object-merge` covers one-sided and conflicting deletion,
+  transform orientation/scale, path sequences, undo/redo, save/reopen and
+  native export/reimport; `semantic-merge` cases 15b/15c cover the safe
+  cross-channel material refusal; merge-ui covers partial resolutions,
+  unresolved previews, stale retirement, cancel and document replacement.
+- **Final certificate.** T-149 rebuilt
+  `d545ee1-20ed7f62c921-clean-79a6319ef7e6` (source digest
+  `20ed7f62c9217bb601ecce3c26aa795adaceeceab31461571abbd57fdd97f077`,
+  artifact digest
+  `79a6319ef7e636d2be6b79b2216cf3841c7fa2acc33b5cda45dfd959bc537bc6`,
+  PCK `d3b3e257631082fb6cc73f4d82fc12f6bc8a64d794b6e1ac673a6c78424f8977`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`).
+  Canonical RELEASE at sourceRevision `d545ee1`, dirty=false, GPU=true:
+  **READY_FOR_RELEASE**, exit 0, **31 PASS**, 0 FAIL, 0 TIMEOUT, 0 BLOCKED,
+  2 permitted GAME skips. Summed duration 1215.5 s, `playtest-assets`
+  195.03 s. Run `V:\_TEMP_\bzmag-accept-98ea1414077f4447945559341d3dd8d5`;
+  master log SHA-256
+  `22684A099C7496F50FB83FEC29868AA685BB8CCD711C23AFA7122C7204F6DE33`.
+  Stage evidence: merge-ui PASS
+  `e2620668d7801567a018ac73dca7506bc78e82e976d664acb8cc2cbf0241ae17`,
+  semantic-merge PASS
+  `c025f0aaf839158a94fe5913140df0ec1c4527002819e3f8d26146db0c1b3815`,
+  object-merge PASS
+  `4879c47fed3708abc30093b8d85bea029fcb11b4f958fc3fa1b87f198994faec`.
+- **Host contention note.** The first recertification attempt measured a
+  207.0 ms rebuild frame against the 150.0 ms bound while a stray validator
+  service from an interrupted run was still alive. The same stage standalone
+  measures 27.2 ms; after stopping that stray process the clean rerun passed
+  `t82-view-mode-rebuild` in 11.4 s (log
+  `4e0e2916c8d7299029ab5c1415e92451f625e813b0edb78694a5d142b987983a`).
+  No threshold was changed.
+- **Native runtime.** `nativeVerification.requested=false`,
+  status `NOT_REQUESTED`; no BZCC process was launched.
