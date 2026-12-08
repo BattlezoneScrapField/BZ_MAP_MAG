@@ -293,6 +293,15 @@ func _request_surface_rebuild() -> void:
 	_refresh_process()
 
 
+func _request_surface_rebuild_chunks(chunks: Dictionary) -> void:
+	_surface_rebuild_queue.clear()
+	_surface_rebuild_cursor = 0
+	for start in meshes.keys():
+		if chunks.has(start):
+			_surface_rebuild_queue.append(start as Vector2i)
+	_refresh_process()
+
+
 func _cancel_surface_rebuild() -> void:
 	_surface_rebuild_queue.clear()
 	_surface_rebuild_cursor = 0
@@ -408,12 +417,47 @@ func _merge_preview_material_dirty(previous: Dictionary, current: Dictionary) ->
 	return {"samples": samples, "samples_dirty": samples_dirty, "blocks": blocks, "blocks_dirty": blocks_dirty}
 
 
+## Chunk starts whose composed height or RGB actually changed. A decision that
+## only touches one conflict sample rebuilds one chunk instead of the whole map;
+## object/path-only previews rebuild no surface at all.
+func _merge_preview_surface_chunks(previous: Dictionary, current: Dictionary) -> Dictionary:
+	if previous.is_empty() or current.is_empty():
+		return {"full": true, "chunks": {}}
+	if String(previous.get("viewMode", "")) != String(current.get("viewMode", "")):
+		return {"full": true, "chunks": {}}
+	var dims := document.package.terrain.dimensions
+	var old_heights: PackedFloat32Array = previous.get("heights", PackedFloat32Array())
+	var new_heights: PackedFloat32Array = current.get("heights", PackedFloat32Array())
+	var old_colors: PackedInt32Array = previous.get("colors", PackedInt32Array())
+	var new_colors: PackedInt32Array = current.get("colors", PackedInt32Array())
+	if old_heights.size() != new_heights.size() or old_colors.size() != new_colors.size():
+		return {"full": true, "chunks": {}}
+	var chunks := {}
+	if old_heights != new_heights:
+		for index in new_heights.size():
+			if old_heights[index] != new_heights[index]:
+				var x := index % dims.x
+				var y := int(index / dims.x)
+				chunks[Vector2i((x / CHUNK) * CHUNK, (y / CHUNK) * CHUNK)] = true
+	if old_colors != new_colors:
+		for index in new_colors.size():
+			if old_colors[index] != new_colors[index]:
+				var x := index % dims.x
+				var y := int(index / dims.x)
+				chunks[Vector2i((x / CHUNK) * CHUNK, (y / CHUNK) * CHUNK)] = true
+	return {"full": false, "chunks": chunks}
+
+
 func apply_merge_preview(preview: Dictionary) -> void:
 	var previous_preview := merge_preview
 	merge_preview = preview.duplicate(true) if not preview.is_empty() else {}
 	_apply_preview_instances()
 	_apply_preview_paths()
-	_request_surface_rebuild()
+	var surface := _merge_preview_surface_chunks(previous_preview, merge_preview)
+	if bool(surface["full"]):
+		_request_surface_rebuild()
+	elif not (surface["chunks"] as Dictionary).is_empty():
+		_request_surface_rebuild_chunks(surface["chunks"])
 	# The 3D material reads tile IDs and coverage from its own textures; they
 	# must follow the same composed/original/local/external arrays as the
 	# surface and Top View. Refresh only the rectangle that actually changed so
