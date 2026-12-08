@@ -6148,3 +6148,30 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `CDCAF68D8676F1DE486D927D6720EBFC5871B59218F1B51B79C3EB54505627AB`.
 - **Native runtime.** `nativeVerification.requested=false`,
   status `NOT_REQUESTED`; no BZCC process was launched.
+
+### T-140 — measured GPU, changed-frame and scale evidence (2026-12-08)
+
+- **Wiring.** `res://tests/gpu_merge_metrics.gd` is now a PERFORMANCE stage in
+  `Test-Acceptance.ps1` (GUI/PERFORMANCE/RELEASE, GPU-effective). The stage
+  inventory is 32 required synthetic stages / 34 known identities; the
+  acceptance-verdict matrix passes with the updated counts.
+- **Renderer evidence.** Measured on the Brave fixture at 1280x720 with the
+  RTX 3060: draw calls 784, primitives 404298, render objects 1705,
+  `MEMORY_STATIC` 207.6 MiB, renderer video 35.3 MiB, texture 11.9 MiB,
+  buffer 23.5 MiB; indicative FPS stays labelled indicative. Preview main-thread
+  processing 0.9 ms, first **changed rendered frame** 39.0 ms (viewport digest
+  differs), 60-frame max stall 14.4 ms.
+- **Blend evidence.** A height-smooth dab genuinely changes the selected height
+  and uploads in 106.6 ms; a coverage-tab/lane Blend dab genuinely changes the
+  selected coverage values and uploads in 19.1 ms. The old 5000 ms liveness
+  bounds are replaced by 500 ms measured targets for the interactive witnesses.
+- **Scale matrix (composition, explicitly not GPU rendering).** Synthetic
+  complete plans: 512² 0.4–0.6 ms, 1024² 1.4–1.8 ms, 2048² 6.7–7.2 ms, 512²
+  dense (512 conflicts) 0.6 ms, and 20 repeated compositions ≤ 0.6 ms; budgets
+  500/1000/2000 ms replace the loose 5000 ms floor. GPU rendering remains
+  measured on the available fixture; the 512/1024/2048 entries measure the
+  composed preview pipeline without inventing native maps.
+- **Logs.** `gpu_merge_metrics` FAILURES: 0 (verify log
+  `c1af34da30d6aa1d81b62f4266f819496e65849ef85c521b648af0223c390814`,
+  independent re-run
+  `8d292da908feaf1e18f2350f6b77b636ef87002e02ee5e81a845b93d786c8b0b`).
