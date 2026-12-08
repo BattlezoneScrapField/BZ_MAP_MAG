@@ -5988,3 +5988,26 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `DC37B064FFE4566D20862AACE0F2FC355EE95AA4CEFA2C1ACE8B932F23081B85`.
 - **Native runtime.** `nativeVerification.requested=false`,
   status `NOT_REQUESTED`; no BZCC process was launched.
+
+### T-138 increment — four-way comparison, 3D material composition and parity (2026-12-08)
+
+- **Four-way surface.** `SemanticMerge.compose_visual` accepts
+  `composed|original|local|external`; side views are the exact plan arrays with
+  that side's deleted objects removed. The merge dialog exposes a four-item
+  selector beside the Composed toggle; selecting a side re-emits the preview
+  without changing decisions or document state.
+- **3D material composition.** `TerrainView.refresh_material` now reads the
+  preview's tile words, coverage lane and RGB arrays when a preview is active,
+  preserving the native drawn-layer mask. `apply_merge_preview` refreshes the
+  full material texture set and clearing restores the committed document. The
+  texture setup now publishes the `weights` map that the material and the
+  refresh path already require.
+- **Parity.** `res://tests/merge_ui.gd` proves all eight comparison checks, the
+  3D coverage texture following the composed and Local surfaces, restoration on
+  clear, and full-map parity for committed heights, coverage, RGB and texture
+  IDs (`FAILURES: 0`, 287 PASS; log SHA-256
+  `b72aed48203ccb7273afce94188dedff3f2ec2cbd05532f3d9f1992e9eb4e6b6`).
+- **Still open.** T-138 remains open for procedural-layer composition and the
+  full object/path/native export matrix. This app change postdates the d15c9ee
+  RELEASE certificate, so a final recertification is due after the remaining
+  product delta.
