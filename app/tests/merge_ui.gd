@@ -385,6 +385,85 @@ func run() -> void:
 	check(not dialog.decisions.has(a), "recheck: restoring the value still invalidates the decision made for the changed value")
 	dialog._decide_all("local")
 	check(not dialog.get_ok_button().disabled, "recheck: the final decision enables Apply")
+
+	# --- T-139: exact signature identity --------------------------------------
+	# Adjacent float32 values must not collapse through display formatting.
+	var adjacent := 1.0 + 1.1920928955078125e-07
+	var sig_plan := {
+		"ok": true, "documentId": 7, "terrainName": "synthetic",
+		"terrainDimensions": Vector2i(8, 8), "terrainOrigin": Vector2i.ZERO,
+		"baselineHeights": [1.0], "localHeights": [adjacent], "externalHeights": [1.0],
+	}
+	var sig_a: String = dialog._decision_signature(sig_plan, 0)
+	sig_plan["localHeights"] = [1.0 + 2.384185791015625e-07]
+	var sig_b: String = dialog._decision_signature(sig_plan, 0)
+	check(sig_a != sig_b, "signature: adjacent float32 heights have distinct identities")
+
+	# A reused pointer id with a changed native record is not the same object.
+	var obj_plan := {
+		"ok": true, "documentId": 7, "terrainName": "synthetic",
+		"terrainDimensions": Vector2i(8, 8), "terrainOrigin": Vector2i.ZERO,
+		"objectBaseline": {7: Transform3D.IDENTITY},
+		"objectLocal": {7: Transform3D.IDENTITY},
+		"objectExternal": {7: Transform3D.IDENTITY},
+		"objectBaselineIdentity": {7: "aa"},
+		"objectLocalIdentity": {7: "aa"},
+		"objectExternalIdentity": {7: "aa"},
+	}
+	var obj_a: String = dialog._decision_signature(obj_plan, "o7:position")
+	obj_plan["objectBaselineIdentity"] = {7: "bb"}
+	var obj_b: String = dialog._decision_signature(obj_plan, "o7:position")
+	check(obj_a != obj_b, "signature: changed object record identity with an unchanged transform is distinct")
+	obj_plan["objectBaselineIdentity"] = {7: "aa"}
+	var obj_c: String = dialog._decision_signature(obj_plan, "o8:position")
+	check(obj_a != obj_c, "signature: a different native pointer id is a distinct conflict identity")
+
+	# Path names are path metadata; the same points under another name are not
+	# the same decision.
+	var path_plan := {
+		"ok": true, "documentId": 7, "terrainName": "synthetic",
+		"terrainDimensions": Vector2i(8, 8), "terrainOrigin": Vector2i.ZERO,
+		"pathBaseline": {3: PackedVector2Array([Vector2(0, 0), Vector2(1, 1)])},
+		"pathLocal": {3: PackedVector2Array([Vector2(0, 0), Vector2(1, 2)])},
+		"pathExternal": {3: PackedVector2Array([Vector2(0, 0), Vector2(1, 3)])},
+		"pathNames": {3: "road"},
+	}
+	var path_a: String = dialog._decision_signature(path_plan, "p3:points")
+	path_plan["pathNames"] = {3: "rail"}
+	var path_b: String = dialog._decision_signature(path_plan, "p3:points")
+	check(path_a != path_b, "signature: path metadata changes invalidate a points decision")
+
+	# The same lane nibble under changed cross-lane material context is not the
+	# same conflict.
+	var tile_plan := {
+		"ok": true, "documentId": 7, "terrainName": "synthetic",
+		"terrainDimensions": Vector2i(8, 8), "terrainOrigin": Vector2i.ZERO,
+		"tileBaseline": [0x11111111], "tileLocal": [0x11111112], "tileExternal": [0x11111113],
+	}
+	var tile_a: String = dialog._decision_signature(tile_plan, "t0:0")
+	tile_plan["tileBaseline"] = [0x11111211]
+	var tile_b: String = dialog._decision_signature(tile_plan, "t0:0")
+	check(tile_a != tile_b, "signature: cross-lane material context is part of a tile identity")
+
+	var weight_plan := {
+		"ok": true, "documentId": 7, "terrainName": "synthetic",
+		"terrainDimensions": Vector2i(8, 8), "terrainOrigin": Vector2i.ZERO,
+		"weightBaseline": [PackedByteArray([1, 2]), PackedByteArray([3, 4]), PackedByteArray([5, 6]), PackedByteArray([7, 8])],
+		"weightLocal": [PackedByteArray([1, 2]), PackedByteArray([3, 5]), PackedByteArray([5, 6]), PackedByteArray([7, 8])],
+		"weightExternal": [PackedByteArray([1, 2]), PackedByteArray([3, 6]), PackedByteArray([5, 6]), PackedByteArray([7, 8])],
+	}
+	var weight_a: String = dialog._decision_signature(weight_plan, "a1:0")
+	weight_plan["weightBaseline"] = [PackedByteArray([1, 2]), PackedByteArray([3, 4]), PackedByteArray([5, 6]), PackedByteArray([9, 8])]
+	var weight_b: String = dialog._decision_signature(weight_plan, "a1:0")
+	check(weight_a != weight_b, "signature: another coverage lane at the same sample is relevant context")
+
+	var replay_started := Time.get_ticks_msec()
+	var replay_sink := ""
+	for replay_index in 2000:
+		replay_sink = dialog._decision_signature(tile_plan, "t0:0")
+	var replay_elapsed := Time.get_ticks_msec() - replay_started
+	check(replay_elapsed < 2000, "signature: 2000 dense replays stay bounded (%.0f ms)" % replay_elapsed)
+	check(not replay_sink.is_empty(), "signature: dense replay produced an identity")
 	dialog.confirmed.emit()
 	await _settle(2)
 	check(doc.package.terrain.heights[a] == local2, "conflict: the local decision is applied")

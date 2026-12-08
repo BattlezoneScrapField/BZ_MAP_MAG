@@ -639,6 +639,9 @@ static func _object_path_merge_scope(document: Object, package: Object, external
 	var object_local := {}
 	var object_external := {}
 	var object_merged := {}
+	var object_baseline_identity := {}
+	var object_local_identity := {}
+	var object_external_identity := {}
 	var object_local_deleted := {}
 	var object_external_deleted := {}
 	var object_merged_deleted := {}
@@ -663,12 +666,14 @@ static func _object_path_merge_scope(document: Object, package: Object, external
 		var external_removed := not has_external
 		var external_protected_changed := false
 		object_baseline[pid] = base_transform
+		object_baseline_identity[pid] = _sha256_bytes(base_record)
 		object_base_index[pid] = int(base_info["index"])
 		object_odf[pid] = String(base_entry.get("odf", ""))
 		if local_removed:
 			object_local_deleted[pid] = true
 		else:
 			object_local[pid] = local_transform
+			object_local_identity[pid] = _sha256_bytes(base_record)
 		if has_external:
 			var external_info: Dictionary = external_by[pid]
 			var external_entry: Dictionary = external_info["entry"]
@@ -677,6 +682,7 @@ static func _object_path_merge_scope(document: Object, package: Object, external
 			var external_record := _object_record_outside_transform(external_entry, external_bytes)
 			if external_record.is_empty():
 				return {"ok": false, "error": "External native object %d has no readable record boundary." % pid}
+			object_external_identity[pid] = _sha256_bytes(external_record)
 			external_protected_changed = external_record != base_record
 			if external_protected_changed and not local_removed:
 				return {"ok": false, "error": "External object %d (%s) changed a field outside the supported position/orientation fields; that native field is outside the merge scope." % [pid, String(base_entry.get("odf", ""))]}
@@ -803,6 +809,9 @@ static func _object_path_merge_scope(document: Object, package: Object, external
 	result["objectLocal"] = object_local
 	result["objectExternal"] = object_external
 	result["objectMerged"] = object_merged
+	result["objectBaselineIdentity"] = object_baseline_identity
+	result["objectLocalIdentity"] = object_local_identity
+	result["objectExternalIdentity"] = object_external_identity
 	result["objectLocalDeleted"] = object_local_deleted
 	result["objectExternalDeleted"] = object_external_deleted
 	result["objectMergedDeleted"] = object_merged_deleted

@@ -752,6 +752,12 @@ func _key_sample_index(key: Variant) -> int:
 ## and the baseline/local/external values. Native object/path keys carry the
 ## pointer identity, so a reordered table cannot reuse a decision merely because
 ## a sample index matches.
+## Exact binary identity for one signature component. Display formatting can
+## collapse adjacent float32 values; the Variant byte encoding cannot.
+static func _exact_signature_value(value: Variant) -> String:
+	return var_to_bytes(value).hex_encode()
+
+
 func _decision_signature(plan_data: Dictionary, key: Variant) -> String:
 	if plan_data.is_empty() or not bool(plan_data.get("ok", false)):
 		return ""
@@ -769,7 +775,8 @@ func _decision_signature(plan_data: Dictionary, key: Variant) -> String:
 			var external: Array = plan_data.get("externalHeights", [])
 			if index < 0 or index >= baseline.size() or index >= local.size() or index >= external.size():
 				return ""
-			parts.append("h:%d|%s|%s|%s" % [index, var_to_str(baseline[index]), var_to_str(local[index]), var_to_str(external[index])])
+			parts.append("h:%d|%s|%s|%s" % [index,
+				_exact_signature_value(baseline[index]), _exact_signature_value(local[index]), _exact_signature_value(external[index])])
 		"colour":
 			var index := int(String(key).substr(2))
 			var baseline: Array = plan_data.get("baselineColors", [])
@@ -777,7 +784,8 @@ func _decision_signature(plan_data: Dictionary, key: Variant) -> String:
 			var external: Array = plan_data.get("externalColors", [])
 			if index < 0 or index >= baseline.size() or index >= local.size() or index >= external.size():
 				return ""
-			parts.append("c:%d|%s|%s|%s" % [index, var_to_str(baseline[index]), var_to_str(local[index]), var_to_str(external[index])])
+			parts.append("c:%d|%s|%s|%s" % [index,
+				_exact_signature_value(baseline[index]), _exact_signature_value(local[index]), _exact_signature_value(external[index])])
 		"tile":
 			var text := String(key)
 			var colon := text.find(":")
@@ -789,10 +797,13 @@ func _decision_signature(plan_data: Dictionary, key: Variant) -> String:
 			if block < 0 or block >= baseline.size() or block >= local.size() or block >= external.size():
 				return ""
 			var shift := lane * 4
-			parts.append("t:%d:%d|%d|%d|%d" % [lane, block,
+			# The full block word is the relevant material context: the same lane
+			# nibble under a changed cross-lane pairing is not the same conflict.
+			parts.append("t:%d:%d|%d|%d|%d|w:%d|%d|%d" % [lane, block,
 				(int(baseline[block]) >> shift) & 15,
 				(int(local[block]) >> shift) & 15,
-				(int(external[block]) >> shift) & 15])
+				(int(external[block]) >> shift) & 15,
+				int(baseline[block]), int(local[block]), int(external[block])])
 		"weight":
 			var text := String(key)
 			var colon := text.find(":")
@@ -809,8 +820,16 @@ func _decision_signature(plan_data: Dictionary, key: Variant) -> String:
 			var external_bytes: PackedByteArray = external[lane_index]
 			if index < 0 or index >= baseline_bytes.size() or index >= local_bytes.size() or index >= external_bytes.size():
 				return ""
-			parts.append("a:%d:%d|%d|%d|%d" % [lane, index,
-				int(baseline_bytes[index]), int(local_bytes[index]), int(external_bytes[index])])
+			var cross_lane := PackedStringArray()
+			var lane_count := mini(baseline.size(), mini(local.size(), external.size()))
+			for other_lane in lane_count:
+				var other_base: PackedByteArray = baseline[other_lane]
+				var other_local: PackedByteArray = local[other_lane]
+				var other_external: PackedByteArray = external[other_lane]
+				if index < other_base.size() and index < other_local.size() and index < other_external.size():
+					cross_lane.append("%d/%d/%d" % [int(other_base[index]), int(other_local[index]), int(other_external[index])])
+			parts.append("a:%d:%d|%d|%d|%d|ctx:%s" % [lane, index,
+				int(baseline_bytes[index]), int(local_bytes[index]), int(external_bytes[index]), "|".join(cross_lane)])
 		"object", "object_delete", "object_position", "object_orientation":
 			var text := String(key)
 			var suffix := ""
@@ -828,9 +847,18 @@ func _decision_signature(plan_data: Dictionary, key: Variant) -> String:
 			var external: Dictionary = plan_data.get("objectExternal", {})
 			var local_deleted: Dictionary = plan_data.get("objectLocalDeleted", {})
 			var external_deleted: Dictionary = plan_data.get("objectExternalDeleted", {})
-			parts.append("o:%d:%s|%s|%s|%s|%s|%s" % [pid, suffix,
-				var_to_str(baseline.get(pid)), var_to_str(local.get(pid)), var_to_str(external.get(pid)),
-				var_to_str(local_deleted.get(pid, false)), var_to_str(external_deleted.get(pid, false))])
+			var baseline_identity: Dictionary = plan_data.get("objectBaselineIdentity", {})
+			var local_identity: Dictionary = plan_data.get("objectLocalIdentity", {})
+			var external_identity: Dictionary = plan_data.get("objectExternalIdentity", {})
+			var local_label: Dictionary = plan_data.get("objectLabelLocal", {})
+			var local_odf: Dictionary = plan_data.get("objectOdfLocal", {})
+			var additions: Dictionary = plan_data.get("objectAdditionTemplates", {})
+			parts.append("o:%d:%s|%s|%s|%s|%s|%s|id:%s|%s|%s|ll:%s|lo:%s|ad:%s" % [pid, suffix,
+				_exact_signature_value(baseline.get(pid)), _exact_signature_value(local.get(pid)), _exact_signature_value(external.get(pid)),
+				_exact_signature_value(local_deleted.get(pid, false)), _exact_signature_value(external_deleted.get(pid, false)),
+				String(baseline_identity.get(pid, "")), String(local_identity.get(pid, "")), String(external_identity.get(pid, "")),
+				_exact_signature_value(local_label.get(pid, null)), _exact_signature_value(local_odf.get(pid, null)),
+				_exact_signature_value(additions.get(pid, null))])
 		"path":
 			var path_id := _native_pid(String(key), ":points")
 			if path_id < 0:
@@ -838,8 +866,10 @@ func _decision_signature(plan_data: Dictionary, key: Variant) -> String:
 			var baseline: Dictionary = plan_data.get("pathBaseline", {})
 			var local: Dictionary = plan_data.get("pathLocal", {})
 			var external: Dictionary = plan_data.get("pathExternal", {})
-			parts.append("p:%d|%s|%s|%s" % [path_id,
-				var_to_str(baseline.get(path_id)), var_to_str(local.get(path_id)), var_to_str(external.get(path_id))])
+			var names: Dictionary = plan_data.get("pathNames", {})
+			parts.append("p:%d|%s|%s|%s|n:%s" % [path_id,
+				_exact_signature_value(baseline.get(path_id)), _exact_signature_value(local.get(path_id)),
+				_exact_signature_value(external.get(path_id)), String(names.get(path_id, ""))])
 		_:
 			return ""
 	return "|".join(parts)
