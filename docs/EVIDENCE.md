@@ -6175,3 +6175,29 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `c1af34da30d6aa1d81b62f4266f819496e65849ef85c521b648af0223c390814`,
   independent re-run
   `8d292da908feaf1e18f2350f6b77b636ef87002e02ee5e81a845b93d786c8b0b`).
+
+### T-152 — RELEASE recertification with the GPU evidence stage (2026-12-08)
+
+- **Subject.** T-140 added the `gpu-merge-metrics` PERFORMANCE stage and updated
+  the verdict inventory to 32 required / 34 known stages. Clean distribution:
+  `beaf929-ab5c750ddc3b-clean-e30a8686d8fb`, source digest
+  `ab5c750ddc3b2e4204bacb4fb5ae406393fb7812a06377bc166b505f4553fc03`,
+  artifact digest
+  `e30a8686d8fb68044f103da6a8bca69ee789b041700a40049928e6e42e8bfa08`,
+  PCK `da5537364d1ee7bbf44991935e1fd44b6a6b6442edfea8e4769455a5ed6e357f`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `eef0c10cba15a8c369c454ad03c2fe9d3e9c2f3c3bd6cda3c9ac99a2240930be`.
+- **Certificate.** Canonical RELEASE at sourceRevision `beaf929`,
+  `gitDirty=false`, GPU=true: **READY_FOR_RELEASE**, exit 0, **32 PASS**,
+  0 FAIL, 0 TIMEOUT, 0 BLOCKED, 2 permitted GAME skips. `gpu-merge-metrics`
+  PASS in 16.0 s (log SHA-256
+  `e03d1eb208c4b3bd68eb9bf17001950b399b61350bb7f04cffc86c4f8469f4de`).
+  Summed duration 1646.4 s, `playtest-assets` 199.11 s. Run
+  `V:\_TEMP_\bzmag-accept-843e5392151d4dc9b27702e7785e045c`; master log
+  SHA-256
+  `F9D8895537672BBA595A425E761B82F47DFF4D34DCAE33300D9AF36FBB8DBC25`.
+- **Host contention note.** A first attempt timed out `draft-safety` at 300 s
+  under repeated acceptance load; standalone it runs in 124 s. The clean rerun
+  passed; no threshold or witness changed.
+- **Native runtime.** `nativeVerification.requested=false`,
+  status `NOT_REQUESTED`; no BZCC process was launched.
