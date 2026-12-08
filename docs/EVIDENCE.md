@@ -6104,3 +6104,27 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `948ECA57DECD922CBD02FA92D1CEE8F9F23560A5D34D21236F5A0D1B96634D34`.
 - **Native runtime.** `nativeVerification.requested=false`,
   status `NOT_REQUESTED`; no BZCC process was launched.
+
+### T-146 — complete FAST wall time reduced with every witness retained (2026-12-08)
+
+- **Engineering decision.** Keep every mandatory FAST witness and the existing
+  isolated validator service, process-tree startup/teardown and
+  ownership-safe cleanup. Cut the dominant avoidable cost: `apply_merge_preview`
+  now computes the set of chunks whose composed height/RGB actually differs
+  and rebuilds only those; object/path-only previews rebuild no surface, while
+  first, cleared and mode-changed previews still take the full path.
+- **Complete FAST time (all stages, not Playtest Assets alone).** Before:
+  **1084.8 s** (17 FAST PASS stages, T-150 report). After: **1004.2 s** (17
+  FAST PASS stages, run
+  `V:\_TEMP_\bzmag-accept-16b63eae04b94fb18d3fa2e3fffbc311`, master log
+  SHA-256
+  `89F5E99E2B2762A6DC9594AEA390ADF134C517F4583452A410CF895C1F85A581`).
+  Reduction **80.6 s (7.4%)** with the same stage inventory and no removed or
+  weakened witness.
+- **Stage deltas.** `merge-ui` 200.5 s → 161.8 s and `semantic-merge`
+  165.6 s → 129.3 s; `playtest-assets` is recorded separately at 293.37 s in
+  this run (256.41 s before, host variance), so it is not counted as a
+  performance gain. The 2–3 minute Playtest Assets objective and T-128's
+  operator decision remain open and are not claimed as met.
+- **Oracle.** `merge-ui` stays green at 289 PASS (log SHA-256
+  `ad36b6ed26e4326726c590257699d6f3947eed6d775ceb3febe8dc3a3964b7ff`).
