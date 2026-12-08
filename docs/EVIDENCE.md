@@ -5964,3 +5964,27 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   subjects after the later autosave-discovery change.
 - **No new serializer.** Unsupported native classes remain refused; no serializer
   was invented for the PAK interior.
+
+### T-148 — RELEASE recertification after autosave discovery (2026-12-08)
+
+- **Subject.** T-142 changed `app/editor.gd` and `app/core/autosave_store.gd`
+  after the 3671224 certificate. A clean distribution was built from
+  sourceRevision `d15c9eeb52217aab9caf34b5e3538f667f8561c2`:
+  `d15c9ee-916edd2ae0a9-clean-5d200ab6a2ea`, source digest
+  `916edd2ae0a9b9f57fcf43299da0bdfb164648c67a3d80465660b29b58e23395`,
+  artifact digest
+  `5d200ab6a2ea92c7354c7c88ffe05e34fd31bd03c96fad7d7a4dde01c1ae26d7`,
+  PCK `641c9f0ea7eaf6c11605d83e2387b39ea6759df1ccc0d9394fed41c0221d3f1d`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `eef0c10cba15a8c369c454ad03c2fe9d3e9c2f3c3bd6cda3c9ac99a2240930be`.
+- **Certificate.** Canonical
+  `Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000` at
+  sourceRevision `d15c9ee`, `gitDirty=false`, GPU=true:
+  **VERDICT=READY_FOR_RELEASE**, exit 0, **31 PASS**, 0 FAIL, 0 TIMEOUT,
+  0 BLOCKED, 2 permitted reason-coded GAME skips. Summed stage duration
+  1119.8 s, `playtest-assets` 172.55 s. Run
+  `V:\_TEMP_\bzmag-accept-fca6ba0cddc945848a7c4fcfadb5cc6d`; master log
+  SHA-256
+  `DC37B064FFE4566D20862AACE0F2FC355EE95AA4CEFA2C1ACE8B932F23081B85`.
+- **Native runtime.** `nativeVerification.requested=false`,
+  status `NOT_REQUESTED`; no BZCC process was launched.
