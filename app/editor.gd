@@ -4743,7 +4743,7 @@ func poll_objects() -> void:
 				textures_panel.set_available_textures(avail_list)
 			scene_view.tile_material = tile_worker.material(result, document.package.terrain)
 		if scene_view.tile_material:
-			scene_view.tile_maps = {"slots": result["slots"], "colors": result["colors"]}
+			scene_view.tile_maps = {"slots": result["slots"], "colors": result["colors"], "weights": result["weights"]}
 			scene_view.show_textures(true)
 			report("Loaded %d native texture slots. Terrain repeat is approximate." % result["loaded"])
 		else:

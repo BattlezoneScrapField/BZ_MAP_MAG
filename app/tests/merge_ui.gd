@@ -351,6 +351,25 @@ func run() -> void:
 	dialog._decide_all("local")
 	check(dialog.decisions.size() == 1 and not dialog.get_ok_button().disabled, "conflict: a bulk local decision enables Apply")
 
+	# --- T-138: Original / Local / External / Composed comparison surfaces ---
+	var compare_plan: Dictionary = dialog.plan
+	var original_view := SemanticMerge.compose_visual(compare_plan, {}, "original")
+	var local_view := SemanticMerge.compose_visual(compare_plan, {}, "local")
+	var external_view := SemanticMerge.compose_visual(compare_plan, {}, "external")
+	var composed_view := SemanticMerge.compose_visual(compare_plan, {}, "composed")
+	check(String(original_view.get("viewMode", "")) == "original", "comparison: the original surface is labelled")
+	check(original_view.get("heights") == compare_plan.get("baselineHeights"), "comparison: original heights are the exact baseline samples")
+	check(local_view.get("heights") == compare_plan.get("localHeights"), "comparison: local heights are the exact local samples")
+	check(external_view.get("heights") == compare_plan.get("externalHeights"), "comparison: external heights are the exact external samples")
+	check(String(composed_view.get("viewMode", "")) == "composed", "comparison: the composed surface is labelled")
+	check(dialog.comparison_option.item_count == 4, "comparison: the selector exposes all four surfaces")
+	dialog.comparison_option.select(2)
+	dialog.comparison_option.item_selected.emit(2)
+	check(String(dialog.comparison_mode) == "local", "comparison: selecting Local changes the preview mode")
+	dialog.comparison_option.select(0)
+	dialog.comparison_option.item_selected.emit(0)
+	check(String(dialog.comparison_mode) == "composed", "comparison: selecting Composed restores the merged surface")
+
 	# --- Recheck keeps exactly the decisions whose conflict is unchanged ------
 	var recheck_new := 3 + 3 * dimensions.x
 	var recheck_new_original := original2[recheck_new]
@@ -1073,10 +1092,70 @@ func run() -> void:
 	check(String(dialog.decisions.get("a1:%d" % m4a, "")) == "local" and not dialog.get_ok_button().disabled, "material: a local coverage decision enables Apply")
 	check(int(dialog.material_block_local.get(0, 0)) == 1 and int(dialog.material_block_totals.get(0, 0)) == 1,
 		"material: the coverage decision updates the material block delta")
+	# The 3D material texture must follow the same composed coverage, not the
+	# document's committed value. The fixture has no native texture slots, so
+	# provide the same texture contract with empty images; the composition code
+	# under test is identical.
+	var scene = editor.scene_view
+	if scene.tile_material == null:
+		var material := ShaderMaterial.new()
+		material.shader = load("res://render/terrain_surface.gdshader") as Shader
+		var tile_dims: Vector2i = doc.package.terrain.dimensions
+		var block_dims := Vector2i(maxi(tile_dims.x / Terrain.BLOCK, 1), maxi(tile_dims.y / Terrain.BLOCK, 1))
+		var slots_image := Image.create(block_dims.x, block_dims.y, false, Image.FORMAT_RGBA8)
+		var weights_image_init := Image.create(tile_dims.x, tile_dims.y, false, Image.FORMAT_RGB8)
+		var tints_image := Image.create(tile_dims.x, tile_dims.y, false, Image.FORMAT_RGB8)
+		material.set_shader_parameter("tile_slots", ImageTexture.create_from_image(slots_image))
+		material.set_shader_parameter("weights", ImageTexture.create_from_image(weights_image_init))
+		material.set_shader_parameter("tints", ImageTexture.create_from_image(tints_image))
+		scene.tile_material = material
+		scene.tile_maps = {"slots": slots_image, "colors": tints_image, "weights": weights_image_init}
+	var material_preview := SemanticMerge.compose_visual(dialog.plan, dialog.decisions)
+	editor.scene_view.apply_merge_preview(material_preview)
+	var material_dims: Vector2i = doc.package.terrain.dimensions
+	var material_x: int = m4a % material_dims.x
+	var material_y: int = int(m4a / material_dims.x)
+	var weights_image: Image = editor.scene_view.tile_maps["weights"]
+	var preview_lane: PackedByteArray = material_preview["weights"][0]
+	check(is_equal_approx(weights_image.get_pixel(material_x, material_y).r, float(preview_lane[m4a]) / 255.0),
+		"material: the 3D coverage texture follows the composed decision")
+	editor.scene_view.apply_merge_preview(SemanticMerge.compose_visual(dialog.plan, dialog.decisions, "local"))
+	var local_lane: PackedByteArray = dialog.plan["weightLocal"][0]
+	check(is_equal_approx(weights_image.get_pixel(material_x, material_y).r, float(local_lane[m4a]) / 255.0),
+		"material: the Local comparison shows the local coverage in 3D")
+	editor.scene_view.apply_merge_preview({})
+	check(is_equal_approx(weights_image.get_pixel(material_x, material_y).r, float(doc.package.terrain.material_value(2, m4a)) / 255.0),
+		"material: clearing the preview restores the committed 3D coverage")
 	dialog.confirmed.emit()
 	await _settle(2)
 	check(doc.package.terrain.material_value(2, m4a) == local4m, "material: the local coverage choice is applied")
 	check(doc.package.terrain.material_value(2, m4b) == 222, "material: the independent external coverage is applied")
+	# Preview/commit parity for the channels this plan composed.
+	var parity_heights: PackedFloat32Array = material_preview["heights"]
+	check(doc.package.terrain.heights == parity_heights, "parity: committed heights equal the composed preview")
+	var parity_weights: Array = material_preview["weights"]
+	var parity_lane: PackedByteArray = parity_weights[0]
+	var coverage_parity := true
+	for sample in doc.package.terrain.heights.size():
+		if int(doc.package.terrain.material_value(2, sample)) != int(parity_lane[sample]):
+			coverage_parity = false
+			break
+	check(coverage_parity, "parity: committed coverage equals the composed preview")
+	var parity_colors: PackedInt32Array = material_preview["colors"]
+	var colour_parity := true
+	for sample in doc.package.terrain.heights.size():
+		if int(doc.package.terrain.material_value(1, sample)) != int(parity_colors[sample]):
+			colour_parity = false
+			break
+	check(colour_parity, "parity: committed RGB equals the composed preview")
+	var parity_tiles: Array = material_preview["tiles"]
+	var tile_parity := true
+	if not parity_tiles.is_empty():
+		for block in doc.package.terrain.block_offsets.size() - 1:
+			if int(doc.package.terrain.source_material_value(Terrain.Layer.TILES, block)) != int(parity_tiles[block]):
+				tile_parity = false
+				break
+	check(tile_parity, "parity: committed texture IDs equal the composed preview")
 
 
 	# --- Object/path conflicts reach the production category and viewport ------

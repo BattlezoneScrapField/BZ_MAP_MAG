@@ -144,6 +144,8 @@ var merge_overlay_visible := true
 var merge_overlay_opacity := 0.45
 var merge_overlay_toggle := CheckBox.new()
 var composed_toggle := CheckBox.new()
+var comparison_option := OptionButton.new()
+var comparison_mode := "composed"
 var merge_overlay_opacity_slider := HSlider.new()
 var ok_button := Button.new()
 var cancel_button := Button.new()
@@ -257,6 +259,14 @@ func _ready() -> void:
 	composed_toggle.button_pressed = true
 	composed_toggle.toggled.connect(_on_composed_visibility)
 	selection.add_child(composed_toggle)
+	comparison_option.add_item("Composed", 0)
+	comparison_option.add_item("Original", 1)
+	comparison_option.add_item("Local", 2)
+	comparison_option.add_item("External", 3)
+	comparison_option.select(0)
+	comparison_option.tooltip_text = "Four-way comparison: Original, Local, External or the decision-composed result. The preview never changes the document or its native bytes."
+	comparison_option.item_selected.connect(_on_comparison_changed)
+	selection.add_child(comparison_option)
 	selection_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	selection_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	selection.add_child(selection_label)
@@ -1889,6 +1899,19 @@ func _on_composed_visibility(on: bool) -> void:
 		composed_preview.emit({})
 
 
+func _on_comparison_changed(index: int) -> void:
+	match index:
+		1:
+			comparison_mode = "original"
+		2:
+			comparison_mode = "local"
+		3:
+			comparison_mode = "external"
+		_:
+			comparison_mode = "composed"
+	_queue_composed_preview()
+
+
 ## Coalesces decision bursts into one composed array build per deferred frame.
 func _queue_composed_preview() -> void:
 	if _composed_queued:
@@ -1902,7 +1925,7 @@ func _emit_composed_preview() -> void:
 	if not is_inside_tree() or not composed_toggle.button_pressed or document == null or plan.is_empty() or not bool(plan.get("ok", false)):
 		composed_preview.emit({})
 		return
-	composed_preview.emit(SemanticMerge.compose_visual(plan, decisions))
+	composed_preview.emit(SemanticMerge.compose_visual(plan, decisions, comparison_mode))
 
 
 func _on_overlay_opacity(value: float) -> void:

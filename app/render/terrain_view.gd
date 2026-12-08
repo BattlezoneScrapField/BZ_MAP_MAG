@@ -337,6 +337,15 @@ func apply_merge_preview(preview: Dictionary) -> void:
 	_apply_preview_instances()
 	_apply_preview_paths()
 	_request_surface_rebuild()
+	# The 3D material reads tile IDs and coverage from its own textures; they
+	# must follow the same composed/original/local/external arrays as the
+	# surface and Top View, or the preview would show stale material.
+	if document != null and not tile_maps.is_empty():
+		var full := Rect2i(Vector2i.ZERO, document.package.terrain.dimensions)
+		refresh_material(full, Terrain.Layer.TILES)
+		refresh_material(full, Terrain.Layer.COLOR)
+		for material_layer in [2, 3, 4]:
+			refresh_material(full, material_layer)
 
 
 func _restore_preview_instances() -> void:
@@ -1420,37 +1429,73 @@ func set_object_selection_outline(views: Array[int], drag_delta: Vector3 = Vecto
 	object_selection_outline.visible = drew
 
 
+func _preview_slot_color(terrain, block: int, word: int) -> Color:
+	var native: Color = terrain.slot_color(block)
+	var composed := Color8(word & 15, (word >> 4) & 15, (word >> 8) & 15, (word >> 12) & 15)
+	# The native drawn-layer word marks unused lanes as 255; keep that mask so
+	# a composed nibble never invents a lane the map does not draw.
+	if native.g8 == 255: composed.g8 = 255
+	if native.b8 == 255: composed.b8 = 255
+	if native.a8 == 255: composed.a8 = 255
+	return composed
+
+
 func refresh_material(region: Rect2i, layer: int) -> void:
 	if layer == graph_preview_layer or (layer == Terrain.Layer.COLOR and use_vertex_colors):
 		refresh(region)
 	if tile_material == null or tile_maps.is_empty():
 		return
 	var terrain := document.package.terrain
+	var preview_active := not merge_preview.is_empty() and bool(merge_preview.get("active", false))
 	if layer == Terrain.Layer.TILES:
 		var slots: Image = tile_maps["slots"]
+		var preview_tiles: Variant = merge_preview.get("tiles", null) if preview_active else null
 		var start := region.position / Terrain.BLOCK
 		var last := (region.end - Vector2i.ONE) / Terrain.BLOCK
 		for y in range(start.y, last.y + 1):
 			for x in range(start.x, last.x + 1):
-				slots.set_pixel(x, y, terrain.slot_color(y * slots.get_width() + x))
+				var block := y * slots.get_width() + x
+				var color: Color
+				if preview_tiles is Array and block < (preview_tiles as Array).size():
+					color = _preview_slot_color(terrain, block, int((preview_tiles as Array)[block]))
+				else:
+					color = terrain.slot_color(block)
+				slots.set_pixel(x, y, color)
 		var texture: ImageTexture = tile_material.get_shader_parameter("tile_slots")
 		texture.update(slots)
 	elif layer >= 2 and layer <= 4:
 		var weights: Image = tile_maps["weights"]
 		var channel := layer - 2
+		var lane := layer - 2
+		var preview_weights: Variant = merge_preview.get("weights", null) if preview_active else null
+		var preview_lane := PackedByteArray()
+		var use_preview := false
+		if preview_weights is Array and lane < (preview_weights as Array).size():
+			var candidate: Variant = (preview_weights as Array)[lane]
+			if candidate is PackedByteArray:
+				preview_lane = candidate
+				use_preview = true
 		for y in range(region.position.y, region.end.y):
 			for x in range(region.position.x, region.end.x):
 				var index := y * terrain.dimensions.x + x
+				var value := float(terrain.material_value(layer, index))
+				if use_preview and index < preview_lane.size():
+					value = float(preview_lane[index])
 				var pixel := weights.get_pixel(x, y)
-				pixel[channel] = float(terrain.material_value(layer, index)) / 255.0
+				pixel[channel] = value / 255.0
 				weights.set_pixel(x, y, pixel)
 		var weight_texture: ImageTexture = tile_material.get_shader_parameter("weights")
 		weight_texture.update(weights)
 	else:
 		var colors: Image = tile_maps["colors"]
+		var preview_colors: Variant = merge_preview.get("colors", null) if preview_active else null
 		for y in range(region.position.y, region.end.y):
 			for x in range(region.position.x, region.end.x):
-				colors.set_pixel(x, y, terrain.color_at(x, y))
+				var index := y * terrain.dimensions.x + x
+				if preview_colors is PackedInt32Array and index < (preview_colors as PackedInt32Array).size():
+					colors.set_pixel(x, y, Terrain.word_color(int((preview_colors as PackedInt32Array)[index])))
+				else:
+					colors.set_pixel(x, y, terrain.color_at(x, y))
 		var texture: ImageTexture = tile_material.get_shader_parameter("tints")
 		texture.update(colors)
 

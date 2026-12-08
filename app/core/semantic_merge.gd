@@ -1452,9 +1452,66 @@ static func _candidate_native_problem(captured: Dictionary, bzn_name: String, ve
 ## conflict units; the document, its edit journal and its native bytes are never
 ## touched. Object/path decisions are not rasterized here (the Top View draws
 ## native markers separately); this covers Height, RGB, tile and coverage.
-static func compose_visual(plan: Dictionary, decisions: Dictionary) -> Dictionary:
+## One side of the four-way comparison. The document and its native bytes are
+## never touched; these are the exact plan arrays for Original, Local or
+## External, with that side's deleted objects removed.
+static func _compose_side(plan: Dictionary, mode: String) -> Dictionary:
+	var heights := PackedFloat32Array()
+	var colours := PackedInt32Array()
+	var tiles: Array = []
+	var weights: Array = []
+	var objects: Dictionary = {}
+	var paths: Dictionary = {}
+	var deleted: Array = []
+	match mode:
+		"original":
+			heights = (plan.get("baselineHeights", PackedFloat32Array()) as PackedFloat32Array).duplicate()
+			colours = (plan.get("baselineColors", PackedInt32Array()) as PackedInt32Array).duplicate()
+			tiles = (plan.get("tileBaseline", []) as Array).duplicate()
+			weights = (plan.get("weightBaseline", []) as Array).duplicate(true)
+			objects = (plan.get("objectBaseline", {}) as Dictionary).duplicate()
+			paths = (plan.get("pathBaseline", {}) as Dictionary).duplicate(true)
+		"local":
+			heights = (plan.get("localHeights", PackedFloat32Array()) as PackedFloat32Array).duplicate()
+			colours = (plan.get("localColors", PackedInt32Array()) as PackedInt32Array).duplicate()
+			tiles = (plan.get("tileLocal", []) as Array).duplicate()
+			weights = (plan.get("weightLocal", []) as Array).duplicate(true)
+			objects = (plan.get("objectLocal", {}) as Dictionary).duplicate()
+			paths = (plan.get("pathLocal", {}) as Dictionary).duplicate(true)
+		"external":
+			heights = (plan.get("externalHeights", PackedFloat32Array()) as PackedFloat32Array).duplicate()
+			colours = (plan.get("externalColors", PackedInt32Array()) as PackedInt32Array).duplicate()
+			tiles = (plan.get("tileExternal", []) as Array).duplicate()
+			weights = (plan.get("weightExternal", []) as Array).duplicate(true)
+			objects = (plan.get("objectExternal", {}) as Dictionary).duplicate()
+			paths = (plan.get("pathExternal", {}) as Dictionary).duplicate(true)
+		_:
+			return {}
+	if mode != "original":
+		var deleted_map: Dictionary = plan.get("objectLocalDeleted" if mode == "local" else "objectExternalDeleted", {})
+		for raw_pid in deleted_map.keys():
+			var pid := int(raw_pid)
+			objects.erase(pid)
+			deleted.append(pid)
+	return {
+		"active": true,
+		"heights": heights,
+		"colors": colours,
+		"tiles": tiles,
+		"weights": weights,
+		"objects": objects,
+		"paths": paths,
+		"deleted": deleted,
+		"viewMode": mode,
+	}
+
+
+static func compose_visual(plan: Dictionary, decisions: Dictionary, view_mode: String = "composed") -> Dictionary:
 	if plan.is_empty() or not bool(plan.get("ok", false)):
 		return {}
+	var mode := String(view_mode).to_lower()
+	if mode == "original" or mode == "local" or mode == "external":
+		return _compose_side(plan, mode)
 	var heights: PackedFloat32Array = (plan.get("merged", PackedFloat32Array()) as PackedFloat32Array).duplicate()
 	var external_heights: PackedFloat32Array = plan.get("externalHeights", PackedFloat32Array())
 	for raw_key in plan.get("conflicts", []):
@@ -1557,7 +1614,7 @@ static func compose_visual(plan: Dictionary, decisions: Dictionary) -> Dictionar
 		var foreign_points: Variant = path_external.get(path_id, null)
 		if foreign_points is Array or foreign_points is PackedVector2Array:
 			paths[path_id] = foreign_points
-	return {"active": true, "heights": heights, "colors": colours, "tiles": tiles, "weights": weights, "objects": objects, "paths": paths, "deleted": deleted}
+	return {"active": true, "heights": heights, "colors": colours, "tiles": tiles, "weights": weights, "objects": objects, "paths": paths, "deleted": deleted, "viewMode": "composed"}
 
 
 ## Applies a previously previewed merge as one undoable document transaction.
