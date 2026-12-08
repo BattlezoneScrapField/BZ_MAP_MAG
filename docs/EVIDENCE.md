@@ -6057,3 +6057,26 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   No threshold was changed.
 - **Native runtime.** `nativeVerification.requested=false`,
   status `NOT_REQUESTED`; no BZCC process was launched.
+
+### T-142 — autosave slots are complete portable recovery artifacts (2026-12-08)
+
+- **Engineering decision.** Autosave slots are published as recovery artifacts
+  (schema 2 with `recovery: true`), not project snapshots. The writer gained an
+  explicit `allow_stage_name` mode for the final `slot-*` leaf; the store stages
+  it under a private `.bzmag-*` folder and moves the sidecar `.blobs` directory
+  before the artifact, so a crash never publishes an artifact whose blobs are
+  still private. Prune removes the sidecar named by the deleted slot, and the
+  sweeper removes abandoned staging folders and unreferenced sidecars only while
+  every surviving slot is readable. The source-revision refusal is preserved.
+- **Verification.** `Test-AutosaveStore.ps1` reports **FAILURES: 0** with the
+  new source-free restore check, the crash/prune/stray checks, and a real
+  portable bundle round-trip through `RecoveryBundle.ps1` and the packaged
+  validator: `PASS: portable autosave bundle
+  slot-0000000011-...` in both runs (verify log SHA-256
+  `85e4cd564b21c5c9222680c39bf4ea68eb1c152fe305561f3c261f7bdb56382a`,
+  independent re-run `2fc0f0af3908fd8eb058e6f0bf16341288cfb72117311d9252e763d54c1b80c7`).
+- **Source-free restore.** After deleting the entire source package folder, the
+  newest published slot re-opens with every current edit, proving the recovery
+  baseline is embedded/sidecar-contained rather than dependent on the live map.
+- **Subject.** This app change postdates the d545ee1 certificate; a final
+  RELEASE recertification is required for the new source digest.
