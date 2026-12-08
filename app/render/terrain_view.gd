@@ -327,25 +327,116 @@ func drain_surface_rebuild() -> void:
 ## Composed merge preview for the 3D surface. Height and (in the colour preview
 ## mode) RGB overrides are read at mesh-build time; the document is untouched.
 var merge_preview := {}
+var _material_preview_active := false
 var _preview_object_views := {}
 var _preview_models_was_visible := true
 var _preview_models_changed := false
 
 
+## Rectangle actually changed between two preview emissions. Packed-array
+## equality is a fast native comparison, so a height-only decision burst does
+## no material work at all.
+func _merge_preview_material_dirty(previous: Dictionary, current: Dictionary) -> Dictionary:
+	var dims := document.package.terrain.dimensions
+	var full := Rect2i(Vector2i.ZERO, dims)
+	var full_result := {"samples": full, "samples_dirty": true, "blocks": full, "blocks_dirty": true}
+	if previous.is_empty() or current.is_empty():
+		return full_result
+	if String(previous.get("viewMode", "")) != String(current.get("viewMode", "")):
+		return full_result
+	var min_x := dims.x
+	var min_y := dims.y
+	var max_x := -1
+	var max_y := -1
+	var samples_dirty := false
+	var old_colors: PackedInt32Array = previous.get("colors", PackedInt32Array())
+	var new_colors: PackedInt32Array = current.get("colors", PackedInt32Array())
+	if old_colors.size() != new_colors.size():
+		return full_result
+	if old_colors != new_colors:
+		samples_dirty = true
+		for index in new_colors.size():
+			if old_colors[index] != new_colors[index]:
+				var x := index % dims.x
+				var y := int(index / dims.x)
+				min_x = mini(min_x, x)
+				max_x = maxi(max_x, x)
+				min_y = mini(min_y, y)
+				max_y = maxi(max_y, y)
+	var old_weights: Array = previous.get("weights", [])
+	var new_weights: Array = current.get("weights", [])
+	if old_weights.size() != new_weights.size():
+		return full_result
+	for lane in old_weights.size():
+		var old_lane: PackedByteArray = old_weights[lane]
+		var new_lane: PackedByteArray = new_weights[lane]
+		if old_lane.size() != new_lane.size():
+			return full_result
+		if old_lane == new_lane:
+			continue
+		samples_dirty = true
+		for index in new_lane.size():
+			if old_lane[index] != new_lane[index]:
+				var x := index % dims.x
+				var y := int(index / dims.x)
+				min_x = mini(min_x, x)
+				max_x = maxi(max_x, x)
+				min_y = mini(min_y, y)
+				max_y = maxi(max_y, y)
+	var block_min_x := dims.x
+	var block_min_y := dims.y
+	var block_max_x := -1
+	var block_max_y := -1
+	var blocks_dirty := false
+	var old_tiles: Array = previous.get("tiles", [])
+	var new_tiles: Array = current.get("tiles", [])
+	if old_tiles.size() != new_tiles.size():
+		return full_result
+	if old_tiles != new_tiles:
+		blocks_dirty = true
+		var columns := maxi(dims.x / Terrain.BLOCK, 1)
+		for block in new_tiles.size():
+			if int(old_tiles[block]) != int(new_tiles[block]):
+				var bx := block % columns
+				var by := int(block / columns)
+				block_min_x = mini(block_min_x, bx * Terrain.BLOCK)
+				block_max_x = maxi(block_max_x, bx * Terrain.BLOCK + Terrain.BLOCK - 1)
+				block_min_y = mini(block_min_y, by * Terrain.BLOCK)
+				block_max_y = maxi(block_max_y, by * Terrain.BLOCK + Terrain.BLOCK - 1)
+	var samples := full if not samples_dirty else Rect2i(Vector2i(min_x, min_y), Vector2i(max_x - min_x + 1, max_y - min_y + 1))
+	var blocks := full if not blocks_dirty else Rect2i(Vector2i(block_min_x, block_min_y), Vector2i(block_max_x - block_min_x + 1, block_max_y - block_min_y + 1))
+	return {"samples": samples, "samples_dirty": samples_dirty, "blocks": blocks, "blocks_dirty": blocks_dirty}
+
+
 func apply_merge_preview(preview: Dictionary) -> void:
+	var previous_preview := merge_preview
 	merge_preview = preview.duplicate(true) if not preview.is_empty() else {}
 	_apply_preview_instances()
 	_apply_preview_paths()
 	_request_surface_rebuild()
 	# The 3D material reads tile IDs and coverage from its own textures; they
 	# must follow the same composed/original/local/external arrays as the
-	# surface and Top View, or the preview would show stale material.
+	# surface and Top View. Refresh only the rectangle that actually changed so
+	# a decision burst does not re-upload the whole map.
 	if document != null and not tile_maps.is_empty():
-		var full := Rect2i(Vector2i.ZERO, document.package.terrain.dimensions)
-		refresh_material(full, Terrain.Layer.TILES)
-		refresh_material(full, Terrain.Layer.COLOR)
-		for material_layer in [2, 3, 4]:
-			refresh_material(full, material_layer)
+		if bool(merge_preview.get("materialChanged", false)):
+			var dirty := _merge_preview_material_dirty(previous_preview, merge_preview)
+			if bool(dirty["samples_dirty"]):
+				refresh_material(dirty["samples"], Terrain.Layer.COLOR)
+				for material_layer in [2, 3, 4]:
+					refresh_material(dirty["samples"], material_layer)
+			if bool(dirty["blocks_dirty"]):
+				refresh_material(dirty["blocks"], Terrain.Layer.TILES)
+			_material_preview_active = true
+		elif _material_preview_active:
+			# The new preview carries the document's material; restore every
+			# texture once and stop paying for material work on later edits.
+			var full := Rect2i(Vector2i.ZERO, document.package.terrain.dimensions)
+			refresh_material(full, Terrain.Layer.TILES)
+			refresh_material(full, Terrain.Layer.COLOR)
+			for material_layer in [2, 3, 4]:
+				refresh_material(full, material_layer)
+			_material_preview_active = false
 
 
 func _restore_preview_instances() -> void:

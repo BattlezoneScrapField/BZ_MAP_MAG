@@ -1114,6 +1114,7 @@ func run() -> void:
 		scene.tile_material = material
 		scene.tile_maps = {"slots": slots_image, "colors": tints_image, "weights": weights_image_init}
 	var material_preview := SemanticMerge.compose_visual(dialog.plan, dialog.decisions)
+	editor.scene_view.apply_merge_preview({})
 	editor.scene_view.apply_merge_preview(material_preview)
 	var material_dims: Vector2i = doc.package.terrain.dimensions
 	var material_x: int = m4a % material_dims.x

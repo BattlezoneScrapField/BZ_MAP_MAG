@@ -1493,6 +1493,21 @@ static func _compose_side(plan: Dictionary, mode: String) -> Dictionary:
 			var pid := int(raw_pid)
 			objects.erase(pid)
 			deleted.append(pid)
+	var material_changed := false
+	if mode != "original":
+		var baseline_tiles: Array = plan.get("tileBaseline", [])
+		if not tiles.is_empty() and tiles != baseline_tiles:
+			material_changed = true
+		var baseline_colors: PackedInt32Array = plan.get("baselineColors", PackedInt32Array())
+		if colours != baseline_colors:
+			material_changed = true
+		var baseline_weights: Array = plan.get("weightBaseline", [])
+		for lane in weights.size():
+			var lane_bytes: PackedByteArray = weights[lane]
+			if lane_bytes.is_empty():
+				continue
+			if lane < baseline_weights.size() and lane_bytes != (baseline_weights[lane] as PackedByteArray):
+				material_changed = true
 	return {
 		"active": true,
 		"heights": heights,
@@ -1503,6 +1518,7 @@ static func _compose_side(plan: Dictionary, mode: String) -> Dictionary:
 		"paths": paths,
 		"deleted": deleted,
 		"viewMode": mode,
+		"materialChanged": material_changed,
 	}
 
 
@@ -1614,7 +1630,21 @@ static func compose_visual(plan: Dictionary, decisions: Dictionary, view_mode: S
 		var foreign_points: Variant = path_external.get(path_id, null)
 		if foreign_points is Array or foreign_points is PackedVector2Array:
 			paths[path_id] = foreign_points
-	return {"active": true, "heights": heights, "colors": colours, "tiles": tiles, "weights": weights, "objects": objects, "paths": paths, "deleted": deleted, "viewMode": "composed"}
+	var material_changed := false
+	var baseline_tiles: Array = plan.get("tileBaseline", [])
+	if not tiles.is_empty() and tiles != baseline_tiles:
+		material_changed = true
+	var baseline_colors: PackedInt32Array = plan.get("baselineColors", PackedInt32Array())
+	if colours != baseline_colors:
+		material_changed = true
+	var baseline_weights: Array = plan.get("weightBaseline", [])
+	for lane in weights.size():
+		var lane_bytes: PackedByteArray = weights[lane]
+		if lane_bytes.is_empty():
+			continue
+		if lane < baseline_weights.size() and lane_bytes != (baseline_weights[lane] as PackedByteArray):
+			material_changed = true
+	return {"active": true, "heights": heights, "colors": colours, "tiles": tiles, "weights": weights, "objects": objects, "paths": paths, "deleted": deleted, "viewMode": "composed", "materialChanged": material_changed}
 
 
 ## Applies a previously previewed merge as one undoable document transaction.
