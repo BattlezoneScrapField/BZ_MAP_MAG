@@ -6128,3 +6128,23 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   operator decision remain open and are not claimed as met.
 - **Oracle.** `merge-ui` stays green at 289 PASS (log SHA-256
   `ad36b6ed26e4326726c590257699d6f3947eed6d775ceb3febe8dc3a3964b7ff`).
+
+### T-151 — RELEASE recertification after chunk-scoped preview rebuild (2026-12-08)
+
+- **Subject.** T-146 changed `app/render/terrain_view.gd`. Clean distribution:
+  `fa66f43-ab5c750ddc3b-clean-e30a8686d8fb`, source digest
+  `ab5c750ddc3b2e4204bacb4fb5ae406393fb7812a06377bc166b505f4553fc03`,
+  artifact digest
+  `e30a8686d8fb68044f103da6a8bca69ee789b041700a40049928e6e42e8bfa08`,
+  PCK `da5537364d1ee7bbf44991935e1fd44b6a6b6442edfea8e4769455a5ed6e357f`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `eef0c10cba15a8c369c454ad03c2fe9d3e9c2f3c3bd6cda3c9ac99a2240930be`.
+- **Certificate.** Canonical RELEASE at sourceRevision `fa66f43`,
+  `gitDirty=false`, GPU=true: **READY_FOR_RELEASE**, exit 0, **31 PASS**,
+  0 FAIL, 0 TIMEOUT, 0 BLOCKED, 2 permitted GAME skips. Summed duration
+  1936.1 s (loaded host; merge-ui 371.6 s, playtest-assets 307.0 s), run
+  `V:\_TEMP_\bzmag-accept-564c038d39554a22987bb8a0efe21d02`; master log
+  SHA-256
+  `CDCAF68D8676F1DE486D927D6720EBFC5871B59218F1B51B79C3EB54505627AB`.
+- **Native runtime.** `nativeVerification.requested=false`,
+  status `NOT_REQUESTED`; no BZCC process was launched.
