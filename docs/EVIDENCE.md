@@ -5851,3 +5851,26 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 - **Native runtime.** `nativeVerification.requested=false`,
   status `NOT_REQUESTED`; `game-playtest` and `tile-texture-playtest` are the
   two reason-coded skips. No BZCC process was launched.
+
+### T-139 — Recheck signatures use exact native identity (2026-12-08)
+
+- **Defect.** `_decision_signature` serialized values through `var_to_str` and
+  bound object conflicts to the pointer id and transform only. A reused pointer
+  id with a changed native record outside the authored transform, a renamed
+  path, or the same lane nibble under changed cross-lane material context could
+  preserve a stale decision.
+- **Fix.** Signature components now use the exact Variant byte encoding.
+  `SemanticMerge` publishes SHA-256 identities for the baseline, local and
+  external object record outside the authored transform; the signature binds
+  those identities, local label/ODF/addition state, path names, the full tile
+  block word and the cross-lane coverage bytes at the conflict sample. The
+  existing pointer id, deletion flags and terrain/document identity remain.
+- **RED.** Running the current oracle against `HEAD`'s pre-fix
+  `merge_dialog.gd` failed exactly four new checks: changed object record
+  identity, path metadata, tile cross-lane context and weight cross-lane
+  context (`FAILURES: 4`). The float32-adjacent and different-pointer-id checks
+  passed both versions; `var_to_str` did distinguish the tested adjacent values,
+  so exact bytes are a hardening rather than a demonstrated collision there.
+- **GREEN.** `res://tests/merge_ui.gd` reports **FAILURES: 0** with all eight
+  new signature checks, including 2000 dense replays in 24 ms (log SHA-256
+  `ebc1e854b0c41cc85d8f265632015a35b15264f8fb8beeb90fbf332d587dce25`).
