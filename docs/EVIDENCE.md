@@ -5899,3 +5899,27 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `C90C5A2B459D309304F7A7128099DD8460F599851F726863F70909AA4C574FC0`.
 - **Native runtime.** `nativeVerification.requested=false`,
   status `NOT_REQUESTED`; no BZCC process was launched.
+
+### T-143 — measured resource admission instead of a fixed worker cap (2026-12-08)
+
+- **Finding.** The repository serialized checkout, build, publication and game
+  slot ownership, but had no measured RAM/commit/CPU/GPU/storage admission gate.
+  Concurrent focused work was therefore either over-serialized by convention or
+  started without a budget.
+- **Implementation.** `tools/Resource-Admission.ps1` measures free physical RAM,
+  commit headroom, total CPU load, free storage, GPU adapters, checkout and
+  game-slot ownership, and the publication journal. `Get-BzmagResourceAdmission`
+  applies a caller-supplied measured policy: read-only consumers may run
+  concurrently; write consumers additionally require free checkout, game-slot
+  and publication ownership and fail closed on unknown ownership. The tool never
+  starts, stops, lowers or raises another process.
+- **GREEN.** `tools/Test-ResourceAdmission.ps1` reports **PASS: 27 resource
+  admission checks** (log SHA-256
+  `33c16a350b46c3f0c0042e60e6e646c98f4290db4ef024983c34a1d3d33ea9df`).
+  The oracle covers every deficient measurement, GPU policy, foreign checkout and
+  game-slot writes, unknown ownership, pending publication, concurrent read-only
+  probes, a foreign lock holder serializing writes, release and re-admission, and
+  an unrelated sentinel process that remains alive.
+- **Subject.** Tools-only change; `BZ_MAP_MAG.exe`/`.pck` and `app/` are
+  unchanged since the 3671224 RELEASE certificate, so no full RELEASE re-run was
+  performed for this test-infrastructure increment.
