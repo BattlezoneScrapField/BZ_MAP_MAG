@@ -5923,3 +5923,22 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 - **Subject.** Tools-only change; `BZ_MAP_MAG.exe`/`.pck` and `app/` are
   unchanged since the 3671224 RELEASE certificate, so no full RELEASE re-run was
   performed for this test-infrastructure increment.
+
+### T-142 — autosave discovery hardening and the remaining store-format gap (2026-12-08)
+
+- **Increment.** `AutoSaveStore.discover` now re-opens every candidate slot and
+  returns only slots that actually load; `recover_autosaves` uses that list and
+  reports "No recoverable autosaves" instead of offering a corrupt slot. The
+  autosave oracle adds a valid-looking but truncated slot and proves discovery
+  excludes it while keeping the verified newest slot. `FAILURES: 0`
+  (log SHA-256
+  `8510ef7303b1d8db5719fc51550d3a6a69e5fe395ae2061ca7db19a57e76f19d`).
+- **Remaining gap.** Autosave slots are ordinary project snapshots (schema 1),
+  not recovery artifacts. `Document.open` therefore needs the live source folder,
+  and a focused source-free restore witness failed with
+  `Couldn't open directory .../proj-a`; the content-addressed bundle tool also
+  rejects these slots because they are not COMPLETE recovery artifacts. Closing
+  T-142 requires publishing recovery-artifact slots (`save_recovery_snapshot`)
+  with slot naming, sidecar blob-directory and retention semantics, without
+  migrating or deleting existing user autosaves. That redesign is parked as a
+  ticket-scope blocker, not claimed as done.
