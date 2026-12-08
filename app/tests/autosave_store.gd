@@ -151,7 +151,18 @@ func run() -> void:
 	check(second_recovery.open(Store.latest(other_project)) and second_recovery.edits.size() == other.edits.size(),
 		"the second identity recovers its own edits")
 
-	# 10. Files that merely look like autosaves are never managed.
+	# 10. Discovery never offers a corrupt slot that merely matches the name.
+	var corrupt_name := "slot-0000000001-20990101T000000Z-ffffffffffffffffffffffffffffffff.bzmag"
+	var corrupt_path := project.path_join(corrupt_name)
+	var corrupt := FileAccess.open(corrupt_path, FileAccess.WRITE)
+	corrupt.store_string("{\"schema\": 1, \"source\": \"")
+	corrupt.close()
+	var discovered := Store.discover(project)
+	check(discovered.has(Store.latest(project)), "discovery lists the verified newest slot")
+	check(not discovered.has(corrupt_path), "discovery excludes a corrupt slot with a valid-looking name")
+	DirAccess.remove_absolute(corrupt_path)
+
+	# 10b. Files that merely look like autosaves are never managed.
 	var stray_path := project.path_join(brave_path.get_file().get_basename() + "-autosave-1.bzmag")
 	var stray := FileAccess.open(stray_path, FileAccess.WRITE)
 	stray.store_string("user data that must never be touched")
@@ -182,6 +193,7 @@ func run() -> void:
 	for name in snapshot:
 		check(final_members.get(name, PackedByteArray()) == snapshot[name],
 			"package member " + name + " stayed byte-identical through every autosave")
+
 	finish()
 
 

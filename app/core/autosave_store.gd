@@ -80,6 +80,18 @@ static func latest(directory: String) -> String:
 	return "" if found.is_empty() else found[found.size() - 1]
 
 
+## Slots that actually re-open as a project. Discovery must never offer a
+## corrupt or truncated slot as a recovery candidate; a full re-open is the same
+## authority publication already applies to its verified stage.
+static func discover(directory: String) -> PackedStringArray:
+	var valid: PackedStringArray = []
+	for slot in slots(directory):
+		var probe := Document.new()
+		if probe.open(slot):
+			valid.push_back(slot)
+	return valid
+
+
 static func manifest_path(directory: String) -> String:
 	return directory.path_join(MANIFEST)
 

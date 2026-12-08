@@ -5786,12 +5786,12 @@ func recover_autosaves() -> void:
 				projects.push_back(root.path_join(name))
 	var found := 0
 	for project in projects:
-		for slot in AutoSaveStore.slots(project):
+		for slot in AutoSaveStore.discover(project):
 			var item := recover_list.add_item("%s · %s" % [project.get_file(), slot.get_file()])
 			recover_list.set_item_metadata(item, slot)
 			found += 1
 	if found == 0:
-		report("No autosaves found under " + root + ".")
+		report("No recoverable autosaves found under " + root + ".")
 		return
 	recover_dialog.dialog_text = "Open an autosave project file. A matching Node Graph draft is recovered separately. Unsaved changes are confirmed first."
 	recover_list.select(found - 1)
