@@ -5874,3 +5874,28 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 - **GREEN.** `res://tests/merge_ui.gd` reports **FAILURES: 0** with all eight
   new signature checks, including 2000 dense replays in 24 ms (log SHA-256
   `ebc1e854b0c41cc85d8f265632015a35b15264f8fb8beeb90fbf332d587dce25`).
+
+### T-147 — RELEASE recertification after exact Recheck signatures (2026-12-08)
+
+- **Subject.** T-139 changed `app/ui/merge_dialog.gd` and
+  `app/core/semantic_merge.gd`, so the 84b7c03 certificate no longer covered the
+  packaged subject. A clean distribution was built from sourceRevision
+  `367122424efd5ab5fe5803b52f55e2e51a0243fd`:
+  `3671224-97e04d3700fb-clean-91a2d7ceb17d`, source digest
+  `97e04d3700fbc04bf9be0fbf5d5d9775fe475f297239903e751b3a5c19537fef`,
+  artifact digest
+  `91a2d7ceb17defd9e386f29481dedd1118a08bcc6a594b0dc7a020681fa99fac`,
+  PCK `49de45f94fad4d454c844b24159b90ab8bf6e158101698ce03b831bf20e7bcbd`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `eef0c10cba15a8c369c454ad03c2fe9d3e9c2f3c3bd6cda3c9ac99a2240930be`.
+- **Certificate.** Canonical
+  `Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000` at
+  sourceRevision `3671224`, `gitDirty=false`, GPU=true:
+  **VERDICT=READY_FOR_RELEASE**, exit 0, **31 PASS**, 0 FAIL, 0 TIMEOUT,
+  0 BLOCKED, 2 permitted reason-coded GAME skips. Summed stage duration
+  1553.0 s, `playtest-assets` 256.25 s. Run
+  `V:\_TEMP_\bzmag-accept-fbf72d6abb694c1fb360a28a88fe8f60`; master log
+  SHA-256
+  `C90C5A2B459D309304F7A7128099DD8460F599851F726863F70909AA4C574FC0`.
+- **Native runtime.** `nativeVerification.requested=false`,
+  status `NOT_REQUESTED`; no BZCC process was launched.
