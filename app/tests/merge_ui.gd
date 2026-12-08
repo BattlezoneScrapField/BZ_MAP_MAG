@@ -1139,26 +1139,31 @@ func run() -> void:
 	check(doc.package.terrain.heights == parity_heights, "parity: committed heights equal the composed preview")
 	var parity_weights: Array = material_preview["weights"]
 	var parity_lane: PackedByteArray = parity_weights[0]
-	var coverage_parity := true
-	for sample in doc.package.terrain.heights.size():
-		if int(doc.package.terrain.material_value(2, sample)) != int(parity_lane[sample]):
-			coverage_parity = false
-			break
-	check(coverage_parity, "parity: committed coverage equals the composed preview")
+	var committed_lane := SemanticMerge._fill_weight_lane(doc.package.terrain, 2)
+	var coverage_edits: Dictionary = doc.package.terrain.material_changes(2)
+	for raw_index in coverage_edits:
+		var edit_index := int(raw_index)
+		if edit_index >= 0 and edit_index < committed_lane.size():
+			committed_lane[edit_index] = int(coverage_edits[raw_index]) & 255
+	check(committed_lane == parity_lane, "parity: committed coverage equals the composed preview")
 	var parity_colors: PackedInt32Array = material_preview["colors"]
-	var colour_parity := true
-	for sample in doc.package.terrain.heights.size():
-		if int(doc.package.terrain.material_value(1, sample)) != int(parity_colors[sample]):
-			colour_parity = false
-			break
-	check(colour_parity, "parity: committed RGB equals the composed preview")
+	var committed_colors := PackedInt32Array()
+	committed_colors.resize(doc.package.terrain.heights.size())
+	SemanticMerge._fill_layer_samples(doc.package.terrain, Terrain.Layer.COLOR, committed_colors,
+		doc.package.terrain.dimensions, doc.package.terrain.block_offsets.size() - 1,
+		maxi(doc.package.terrain.dimensions.x / Terrain.BLOCK, 1))
+	check(committed_colors == parity_colors, "parity: committed RGB equals the composed preview")
 	var parity_tiles: Array = material_preview["tiles"]
+	var committed_tiles := SemanticMerge._block_words(doc.package.terrain)
 	var tile_parity := true
 	if not parity_tiles.is_empty():
-		for block in doc.package.terrain.block_offsets.size() - 1:
-			if int(doc.package.terrain.source_material_value(Terrain.Layer.TILES, block)) != int(parity_tiles[block]):
-				tile_parity = false
-				break
+		if committed_tiles.size() != parity_tiles.size():
+			tile_parity = false
+		else:
+			for block in committed_tiles.size():
+				if committed_tiles[block] != int(parity_tiles[block]):
+					tile_parity = false
+					break
 	check(tile_parity, "parity: committed texture IDs equal the composed preview")
 	check(JSON.stringify(doc.layers) == procedural_layers_before,
 		"parity: procedural layers stay local deltas and are not flattened by the merge")
