@@ -76,17 +76,17 @@ func run() -> void:
 
 	# 4. A crash leaves an unpublished verified stage; the next publish sweeps it.
 	var stale := 0
-	for name in DirAccess.get_files_at(project):
-		if name.begins_with("stage-"):
+	for name in DirAccess.get_directories_at(project):
+		if name.begins_with(Store.SAVE_STAGE_DIR):
 			stale += 1
-	check(stale == 1, "the injected crash leaves exactly one abandoned stage file")
+	check(stale == 1, "the injected crash leaves exactly one abandoned staging folder")
 	var after_crash: String = store.publish(document, root, 3)
 	check(not after_crash.is_empty(), "publishing after a crash succeeds")
 	stale = 0
-	for name in DirAccess.get_files_at(project):
-		if name.begins_with("stage-"):
+	for name in DirAccess.get_directories_at(project):
+		if name.begins_with(Store.SAVE_STAGE_DIR):
 			stale += 1
-	check(stale == 0, "the next publish sweeps the abandoned stage files")
+	check(stale == 0, "the next publish sweeps the abandoned staging folders")
 
 	# 5. Prune failures never block a publish and never endanger the newest slot.
 	store.failure = "prune"
@@ -194,7 +194,24 @@ func run() -> void:
 		check(final_members.get(name, PackedByteArray()) == snapshot[name],
 			"package member " + name + " stayed byte-identical through every autosave")
 
+	# 13. The published slot is a complete recovery artifact: it restores after
+	# the original source package is gone, not merely from the same live folder.
+	var orphan_slot := restart.latest(project)
+	remove_tree(family)
+	var orphan := Document.new()
+	check(not orphan_slot.is_empty() and orphan.open(orphan_slot) and orphan.edits.size() == document.edits.size(),
+		"a published slot restores without the original source package")
 	finish()
+
+
+func remove_tree(path: String) -> void:
+	var directory := DirAccess.open(path)
+	if directory != null:
+		for name in directory.get_files():
+			DirAccess.remove_absolute(path.path_join(name))
+		for name in directory.get_directories():
+			remove_tree(path.path_join(name))
+	DirAccess.remove_absolute(path)
 
 
 func record_members(folder: String) -> Dictionary:

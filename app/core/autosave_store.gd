@@ -127,6 +127,12 @@ func publish(document: Document, base_root: String, keep: int, draft: Dictionary
 	if keep < 1:
 		error = "The autosave slot count must be at least one."
 		return ""
+	# A recovery artifact can embed the baseline, but the live document must
+	# still describe the revision it was opened against; otherwise autosave
+	# would silently mix two source revisions.
+	if not document.package.check_sources():
+		error = "Source changed since the document was opened. " + document.package.error
+		return ""
 	var directory := project_dir(base_root, document.package.source_path)
 	if DirAccess.make_dir_recursive_absolute(directory) != OK:
 		error = "Could not create the autosave folder " + directory
@@ -136,9 +142,19 @@ func publish(document: Document, base_root: String, keep: int, draft: Dictionary
 	if failure == "write":
 		error = "Injected write failure: the project record could not be written."
 		return ""
-	var stage := directory.path_join("%s%s.bzmag" % [STAGE_PREFIX, writer.nonce()])
-	if not writer.save_project(document, stage):
-		error = "The autosave record could not be written. " + writer.error
+	var target_leaf := "%s%010d-%s-%s.bzmag" % [SLOT_PREFIX, next_sequence(directory), timestamp_name(), writer.nonce()]
+	var target := directory.path_join(target_leaf)
+	var stage_dir := directory.path_join(SAVE_STAGE_DIR + writer.nonce())
+	if DirAccess.make_dir_recursive_absolute(stage_dir) != OK:
+		error = "Could not create the autosave staging folder."
+		return ""
+	var stage := stage_dir.path_join(target_leaf)
+	# The slot is a complete recovery artifact, not a project snapshot: its
+	# embedded/sidecar baseline restores without the original source folder and
+	# the content-addressed bundle tool accepts it.
+	if not writer.save_recovery_snapshot(document, stage, document.package.files, {}, true):
+		error = "The autosave recovery record could not be written. " + writer.error
+		_remove_tree(stage_dir)
 		return ""
 	if failure == "corrupt":
 		# A partial record on disk: the verification below must catch it.
@@ -146,12 +162,12 @@ func publish(document: Document, base_root: String, keep: int, draft: Dictionary
 		partial.store_string("{\"schema\": 1, \"source\": \"")
 		partial.close()
 	if failure == "verify":
-		DirAccess.remove_absolute(stage)
+		_remove_tree(stage_dir)
 		error = "The staged autosave did not re-open as a valid project."
 		return ""
 	var probe := Document.new()
 	if not probe.open(stage):
-		DirAccess.remove_absolute(stage)
+		_remove_tree(stage_dir)
 		error = "The staged autosave did not re-open as a valid project. " + probe.error
 		return ""
 	if failure == "crash":
@@ -159,7 +175,6 @@ func publish(document: Document, base_root: String, keep: int, draft: Dictionary
 		# verified stage stays, the previous newest slot is untouched.
 		error = "Injected crash before publication."
 		return ""
-	var target := directory.path_join("%s%010d-%s-%s.bzmag" % [SLOT_PREFIX, next_sequence(directory), timestamp_name(), writer.nonce()])
 	var draft_target := target + DRAFT_SUFFIX
 	if not draft.is_empty():
 		# The staged slot has the exact bytes that will be renamed into place;
@@ -167,13 +182,26 @@ func publish(document: Document, base_root: String, keep: int, draft: Dictionary
 		# recovery for a different committed slot.
 		var slot_sha := FileAccess.get_sha256(stage)
 		if not publish_draft(draft, document, draft_target, slot_sha):
-			DirAccess.remove_absolute(stage)
+			_remove_tree(stage_dir)
 			DirAccess.remove_absolute(draft_target)
+			return ""
+	var stage_blob := stage + ".blobs"
+	var target_blob := target + ".blobs"
+	if DirAccess.dir_exists_absolute(stage_blob):
+		# Blobs publish before the artifact: an adopted artifact never names a
+		# blob directory that is still private staging.
+		if DirAccess.rename_absolute(stage_blob, target_blob) != OK:
+			_remove_tree(stage_dir)
+			DirAccess.remove_absolute(draft_target)
+			error = "The autosave sidecar could not be published to " + target_blob
 			return ""
 	if failure == "publish" or DirAccess.rename_absolute(stage, target) != OK:
 		DirAccess.remove_absolute(draft_target)
+		_remove_tree(target_blob)
+		_remove_tree(stage_dir)
 		error = "The autosave could not be published to " + target
 		return ""
+	_remove_tree(stage_dir)
 	write_manifest(document, directory, keep)
 	prune(directory, keep)
 	return target
@@ -299,10 +327,60 @@ func prune(directory: String, keep: int) -> void:
 			continue
 		# Remove the committed slot FIRST. A failed removal then leaves a
 		# complete recovery pair (slot + sidecar) rather than an orphan slot.
+		var blob_dir := _slot_blob_dir(found[index])
 		if DirAccess.remove_absolute(found[index]) != OK:
 			error = "An old autosave slot could not be removed: " + found[index]
 			continue
 		DirAccess.remove_absolute(found[index] + DRAFT_SUFFIX)
+		if not blob_dir.is_empty() and _all_slots_readable(directory):
+			var referenced := false
+			for other in slots(directory):
+				if _slot_blob_dir(other) == blob_dir:
+					referenced = true
+					break
+			if not referenced:
+				_remove_tree(directory.path_join(blob_dir))
+
+
+static func _remove_tree(path: String) -> void:
+	var handle := DirAccess.open(path)
+	if handle == null:
+		DirAccess.remove_absolute(path)
+		return
+	for name in handle.get_files():
+		DirAccess.remove_absolute(path.path_join(name))
+	for name in handle.get_directories():
+		_remove_tree(path.path_join(name))
+	DirAccess.remove_absolute(path)
+
+
+## The sidecar directory a recovery slot names, if any. Empty for an embedded
+## baseline or an unreadable slot.
+static func _slot_blob_dir(slot: String) -> String:
+	var text := FileAccess.get_file_as_string(slot)
+	if text.is_empty() or text.length() > 64 * 1024 * 1024:
+		return ""
+	var parsed: Variant = JSON.parse_string(text)
+	if not parsed is Dictionary:
+		return ""
+	var baseline: Variant = (parsed as Dictionary).get("baseline", null)
+	if not baseline is Dictionary:
+		return ""
+	var blob_dir := String((baseline as Dictionary).get("blobDir", ""))
+	if blob_dir.is_empty() or blob_dir != blob_dir.get_file() or not blob_dir.ends_with(".blobs"):
+		return ""
+	return blob_dir
+
+
+static func _all_slots_readable(directory: String) -> bool:
+	for slot in slots(directory):
+		var text := FileAccess.get_file_as_string(slot)
+		if text.is_empty():
+			return false
+		var parsed: Variant = JSON.parse_string(text)
+		if not parsed is Dictionary:
+			return false
+	return true
 
 
 ## Removes abandoned stage files and interrupted save staging folders so a
@@ -316,4 +394,19 @@ func sweep_abandoned_stages(directory: String) -> void:
 			handle.remove(name)
 	for name in handle.get_directories():
 		if name.begins_with(SAVE_STAGE_DIR):
-			handle.remove(name)
+			_remove_tree(directory.path_join(name))
+	# A crash after the blob move but before the artifact rename leaves an
+	# unreferenced .blobs directory. Collect it only while every surviving slot
+	# is readable, so a corrupt slot's sidecar is never guessed away.
+	if _all_slots_readable(directory):
+		var referenced := {}
+		for slot in slots(directory):
+			var blob_dir := _slot_blob_dir(slot)
+			if not blob_dir.is_empty():
+				referenced[blob_dir] = true
+		var orphan_handle := DirAccess.open(directory)
+		if orphan_handle != null:
+			for name in orphan_handle.get_directories():
+				if not name.ends_with(".blobs") or referenced.has(name):
+					continue
+				_remove_tree(directory.path_join(name))

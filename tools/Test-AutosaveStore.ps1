@@ -31,3 +31,26 @@ Complete-BzmagRunRecord $record $log $passed
 if (-not $passed) {
     throw "Autosave store failure-injection test failed. See $log"
 }
+
+# T-142: the production slot is a complete recovery artifact and therefore a
+# portable bundle, not only an in-place store entry. Export and re-import it.
+$validator = Join-Path $repo 'BZ_MAP_MAG.exe'
+if (Test-Path -LiteralPath $validator -PathType Leaf) {
+    $slot = @(Get-ChildItem -LiteralPath (Join-Path $scratch 'autosaves') -Recurse -File -Filter 'slot-*.bzmag' -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
+    if ($slot.Count -ne 1) { throw 'The autosave oracle published no slot to bundle.' }
+    $slotHash = (Get-FileHash -LiteralPath $slot[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $bundle = Join-Path $scratch 'bundle'
+    $export = (& (Join-Path $PSScriptRoot 'RecoveryBundle.ps1') -Action Export -Artifact $slot[0].FullName -Destination $bundle -CanonicalValidator $validator -Json | ConvertFrom-Json)
+    if ([string]$export.artifactSha256 -ne $slotHash) { throw 'The exported autosave bundle did not carry the slot digest.' }
+    $restore = Join-Path $scratch 'restored'
+    $null = & (Join-Path $PSScriptRoot 'RecoveryBundle.ps1') -Action Import -Bundle $bundle -Destination $restore -CanonicalValidator $validator -Json
+    $restored = Join-Path $restore $slot[0].Name
+    if (-not (Test-Path -LiteralPath $restored -PathType Leaf)) { throw 'The imported autosave bundle did not publish the slot.' }
+    if ((Get-FileHash -LiteralPath $restored -Algorithm SHA256).Hash.ToLowerInvariant() -ne $slotHash) {
+        throw 'The imported autosave slot does not reproduce the exported bytes.'
+    }
+    Write-Output ('PASS: portable autosave bundle ' + $slot[0].Name)
+} else {
+    Write-Output 'SKIP: portable autosave bundle (BZ_MAP_MAG.exe is not built)'
+}

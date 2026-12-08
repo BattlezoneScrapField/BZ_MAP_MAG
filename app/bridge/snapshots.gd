@@ -534,15 +534,15 @@ func _test_barrier(name: String) -> void:
 ## requiring unchanged source files; it is NOT an ordinary native export. An
 ## uncommitted Node Graph draft is part of that editor state: without it a
 ## reload would silently drop the only copy of the user's graph work.
-func save_recovery_snapshot(document: Document, target: String, observed_files: Dictionary, studio_draft: Dictionary = {}) -> bool:
-	return save_project_record(document, target, true, observed_files, studio_draft)
+func save_recovery_snapshot(document: Document, target: String, observed_files: Dictionary, studio_draft: Dictionary = {}, allow_stage_name: bool = false) -> bool:
+	return save_project_record(document, target, true, observed_files, studio_draft, allow_stage_name)
 
 
 ## Target-scoped publication. One writer owns a target path at a time; a stale
 ## owner whose process is gone is reclaimed. The body keeps immutable sidecar
 ## blobs on any failed artifact rename, so a concurrent adopter can never lose
 ## the bytes another recovery references.
-func save_project_record(document: Document, target: String, recovery: bool, observed_files: Dictionary = {}, studio_draft: Dictionary = {}) -> bool:
+func save_project_record(document: Document, target: String, recovery: bool, observed_files: Dictionary = {}, studio_draft: Dictionary = {}, allow_stage_name: bool = false) -> bool:
 	recovery_classification = ""
 	recovery_reason = ""
 	recovery_dependencies = []
@@ -551,7 +551,9 @@ func save_project_record(document: Document, target: String, recovery: bool, obs
 	if not target.is_absolute_path() or target.get_extension().to_lower() != "bzmag":
 		return fail("Choose a new .bzmag file in an existing folder.")
 	if recovery:
-		if not target.get_file().to_lower().begins_with("recovery-"):
+		var leaf := target.get_file().to_lower()
+		var allowed := leaf.begins_with("recovery-") or (allow_stage_name and leaf.begins_with("slot-"))
+		if not allowed:
 			return fail("A recovery snapshot must be named recovery-*.bzmag.")
 	elif not document.package.check_sources():
 		return fail(document.package.error)
