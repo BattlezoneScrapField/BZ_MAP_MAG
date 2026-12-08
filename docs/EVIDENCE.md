@@ -5821,3 +5821,33 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 - **RED.** Recreating `CON` through the extended path made hygiene fail with
   `Repository root contains a reserved Windows device name: CON` (exit 1); the
   probe was removed by the same safe path.
+
+### T-145 — integrated RELEASE re-certification at 84b7c03 (2026-12-08)
+
+- **Subject equivalence.** `BZ_MAP_MAG.exe` is
+  `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b` and
+  `BZ_MAP_MAG.pck` is
+  `fe5ba7e11b97250269d50e163f0da99305018b772d33888343a8384039e8e902`, matching
+  the prior `4084af1` certificate. `git diff 4084af1..HEAD -- app` is empty;
+  the delta since the certificate is confined to `tools/`, `docs/handoffs/` and
+  `docs/EVIDENCE.md`. The acceptance therefore re-ran the same packaged
+  artifact and all synthetic stages against the integrated test-tool subject.
+- **Certificate.** Canonical
+  `Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000` at
+  `sourceRevision 84b7c033b3efafb9986c73be4502742a93118826`,
+  `gitDirty=false`, GPU=true: **VERDICT=READY_FOR_RELEASE**, exit 0,
+  **31 PASS**, 0 FAIL, 0 TIMEOUT, 0 BLOCKED, 2 permitted reason-coded GAME
+  skips. Summed stage duration 1319.9 s, `playtest-assets` 237.2 s. Run
+  `V:\_TEMP_\bzmag-accept-db9c5aae08ed4332b6f7ac5d1d24b43d`; master log
+  SHA-256
+  `43BF6FCB647D42A430D7C30D57B561512AE06F74D8891524E1DA80961C404E44`.
+- **Artifact.** `16043c2-20fcce0c5c42-clean-6be2e624b357`; source digest
+  `20fcce0c5c4272ccfa1584eaa8670c7bb6adf3a9f1409798644a7ef3df794461`,
+  artifact digest
+  `6be2e624b357122d66ddc7f9332fba2517ebd87b8cfac46708894bf8332b023b`,
+  PCK `fe5ba7e11b97250269d50e163f0da99305018b772d33888343a8384039e8e902`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers (unchanged).
+- **Native runtime.** `nativeVerification.requested=false`,
+  status `NOT_REQUESTED`; `game-playtest` and `tile-texture-playtest` are the
+  two reason-coded skips. No BZCC process was launched.
