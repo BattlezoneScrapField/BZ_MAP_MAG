@@ -438,8 +438,15 @@ if ($runPerf) {
         if ($VrvSource -and (Test-Path -LiteralPath $VrvSource -PathType Container)) { $puArgs += $VrvSource }
         Invoke-GodotScriptStage 'perf-and-ui-battery' 'PERFORMANCE' 'res://tests/perf_and_ui_battery.gd' $puArgs $useGpuEffective 360000
     }
+    if (-not (Test-Path -LiteralPath $braveBzn -PathType Leaf)) {
+        Add-StageResult 'gpu-merge-metrics' 'PERFORMANCE' 'BLOCKED' -1 'res://tests/gpu_merge_metrics.gd' 0 '' 'Missing Brave fixture.'
+    } else {
+        $gmScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'gpu-metrics-scratch') -Force).FullName
+        Invoke-GodotScriptStage 'gpu-merge-metrics' 'PERFORMANCE' 'res://tests/gpu_merge_metrics.gd' @($braveBzn, $gmScratch) $useGpuEffective 300000
+    }
 } else {
     Add-StageResult 'perf-and-ui-battery' 'PERFORMANCE' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Omitted for level '$Level'; run with -Level GUI, PERFORMANCE or RELEASE."
+    Add-StageResult 'gpu-merge-metrics' 'PERFORMANCE' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Omitted for level '$Level'; run with -Level GUI, PERFORMANCE or RELEASE."
 }
 
 if ($runIntegration -or $runPerf) {
