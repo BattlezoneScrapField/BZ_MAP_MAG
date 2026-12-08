@@ -6080,3 +6080,27 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   baseline is embedded/sidecar-contained rather than dependent on the live map.
 - **Subject.** This app change postdates the d545ee1 certificate; a final
   RELEASE recertification is required for the new source digest.
+
+### T-150 — RELEASE recertification after portable autosave slots (2026-12-08)
+
+- **Subject.** T-142 changed `app/bridge/snapshots.gd` and
+  `app/core/autosave_store.gd`. A clean distribution was built from
+  sourceRevision `597b5d6724baf09675723a8a46143fafb5114499`:
+  `597b5d6-857d802d5448-clean-d582914bb5ad`, source digest
+  `857d802d5448ea0620894326f42dd0b55a8f4ab122ca40cacb21b43c8e0918c8`,
+  artifact digest
+  `d582914bb5ad511f07eb352d4cda0fab727406070c727f9cdc2b6f64d0e877e3`,
+  PCK `e9491fddecb5d743475e27095132b9c65cc6d49b05ab8eb5e308f4348868dc09`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `eef0c10cba15a8c369c454ad03c2fe9d3e9c2f3c3bd6cda3c9ac99a2240930be`.
+- **Certificate.** Canonical
+  `Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000` at
+  sourceRevision `597b5d6`, `gitDirty=false`, GPU=true:
+  **VERDICT=READY_FOR_RELEASE**, exit 0, **31 PASS**, 0 FAIL, 0 TIMEOUT,
+  0 BLOCKED, 2 permitted reason-coded GAME skips. Summed stage duration
+  1556.8 s, `playtest-assets` 256.41 s. Run
+  `V:\_TEMP_\bzmag-accept-fe2441a92bd7441f836d17d6b1ce6f49`; master log
+  SHA-256
+  `948ECA57DECD922CBD02FA92D1CEE8F9F23560A5D34D21236F5A0D1B96634D34`.
+- **Native runtime.** `nativeVerification.requested=false`,
+  status `NOT_REQUESTED`; no BZCC process was launched.
