@@ -5942,3 +5942,25 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   with slot naming, sidecar blob-directory and retention semantics, without
   migrating or deleting existing user autosaves. That redesign is parked as a
   ticket-scope blocker, not claimed as done.
+
+### T-141 — read-only PAK interior and native reference evidence (2026-12-08)
+
+- **Already implemented.** `app/core/asset_index.gd` parses the DOCP v2
+  directory table with full bounds/offset/name checks and reads both stored and
+  zlib-compressed entries in memory (`read_docp_pak_directory`,
+  `read_docp_pak_entry`). `app/core/mod_registry.gd` and
+  `tools/Playtest-Assets.ps1` resolve packed ODFs across Stock/VSR/VRV roots and
+  keep the per-version capability rows in `docs/COMPATIBILITY_MATRIX.md`.
+- **Evidence.** The 3671224 RELEASE ran the exact subjects: `compatibility-truth`
+  PASS (log `ab7ed5f368fbbcfab8988b3da61f90a03ed5109b225041027688da1858b9652f`),
+  including real installed `smtex.pak` stored and zlib entries plus PAK/loose
+  ODF override matrices; `object-merge` PASS (log
+  `4879c47fed3708abc30093b8d85bea029fcb11b4f958fc3fa1b87f198994faec`) for
+  supported insertion/deletion and path integrity; `merge-ui` PASS for the
+  merge workflow and native export/reimport. `git diff 3671224..HEAD --
+  app/core/asset_index.gd app/core/semantic_merge.gd app/formats
+  app/tests/compatibility_truth.gd app/tests/object_merge.gd
+  app/tests/merge_ui.gd` is empty, so the certificate still binds these
+  subjects after the later autosave-discovery change.
+- **No new serializer.** Unsupported native classes remain refused; no serializer
+  was invented for the PAK interior.
