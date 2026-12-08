@@ -1050,6 +1050,9 @@ func run() -> void:
 	doc.apply_materials(2, {m4a: local4m})
 	check(patch_weight_byte(map4m, 2, m4a, (base4m + 33) & 255), "setup: the external TER conflicts on the coverage sample")
 	check(patch_weight_byte(map4m, 2, m4b, 222), "setup: the external TER changes an independent coverage sample")
+	doc.add_procedural_layer()
+	var procedural_layers_before: String = JSON.stringify(doc.layers)
+	var procedural_uids_before: Array[int] = doc.layer_uids.duplicate()
 	editor.open_merge_dialog()
 	await _settle(2)
 	check(bool(dialog.plan.get("ok", false)) and int(dialog.plan.get("weightConflictCount", 0)) == 1, "material: the dialog preview reports one coverage conflict")
@@ -1156,6 +1159,10 @@ func run() -> void:
 				tile_parity = false
 				break
 	check(tile_parity, "parity: committed texture IDs equal the composed preview")
+	check(JSON.stringify(doc.layers) == procedural_layers_before,
+		"parity: procedural layers stay local deltas and are not flattened by the merge")
+	check(doc.layer_uids == procedural_uids_before,
+		"parity: procedural layer UIDs survive the merge")
 
 
 	# --- Object/path conflicts reach the production category and viewport ------
