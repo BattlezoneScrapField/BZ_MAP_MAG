@@ -22,6 +22,7 @@ $ErrorActionPreference = 'Stop'
 # for the duration of that command, so hash it once per invocation; a new
 # invocation starts with an empty table and re-hashes a replaced validator.
 $script:ValidatorSubjectHashCache = @{}
+$MaxBundleArtifactBytes = [int64](256 * 1024 * 1024)
 
 # Mirror of app/formats/recovery_state.gd. Retention and bundle eligibility are
 # decided by the same validation the loader performs: an artifact is complete
@@ -294,7 +295,7 @@ function Get-RecoveryValidation([string] $Path) {
     }
     try {
         $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
-        if ($item.Length -gt 256MB) {
+        if ($item.Length -gt $MaxBundleArtifactBytes) {
             $result.reason = 'Artifact exceeds the 256 MiB bound.'
             return $result
         }
@@ -995,12 +996,14 @@ function Import-Bundle {
     if (-not (Test-LeafName $artifactName)) { throw 'Bundle artifact name is unsafe.' }
     $artifactPath = Join-Path $bundleDir $artifactName
     if (-not (Test-Path -LiteralPath $artifactPath -PathType Leaf)) { throw 'Bundle artifact is missing.' }
+    if (Test-ReparseEntry $artifactPath) { throw 'Bundle artifact is a reparse point.' }
+    $artifactItem = Get-Item -LiteralPath $artifactPath -Force
+    if ($artifactItem.Length -gt $MaxBundleArtifactBytes) { throw 'Bundle artifact exceeds the 256 MiB bound.' }
     $artifactHash = [string]$manifest.artifactSha256
     if (-not (Test-Sha256 $artifactHash)) { throw 'Bundle manifest artifact digest is malformed.' }
     if ((Get-FileSha256 $artifactPath) -ne $artifactHash) {
         throw 'Bundle artifact hash disagrees with its manifest.'
     }
-    if (Test-ReparseEntry $artifactPath) { throw 'Bundle artifact is a reparse point.' }
     $storage = [string]$manifest.storage
     $allowed = @('bundle.json', $artifactName)
     $manifestBlobs = @{}

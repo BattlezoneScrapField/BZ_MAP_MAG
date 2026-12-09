@@ -769,6 +769,30 @@ try {
     Assert-Bundle (-not (Test-Path -LiteralPath (Join-Path $failedImportDir 'recovery-sidecar.bzmag'))) 'A failed import left an artifact in the destination.'
     Assert-Bundle (-not (Test-Path -LiteralPath (Join-Path $failedImportDir 'recovery-sidecar.bzmag.blobs'))) 'A failed import left blobs in the destination.'
 
+    # T-161: an oversized bundle artifact is refused before it is hashed.
+    $hugeBundle = Join-Path $fixture 'bundle-huge-artifact'
+    $null = [IO.Directory]::CreateDirectory($hugeBundle)
+    $hugeArtifact = Join-Path $hugeBundle 'recovery-huge.bzmag'
+    $hugeStream = [IO.File]::Open($hugeArtifact, [IO.FileMode]::Create)
+    try { $hugeStream.SetLength(300MB) } finally { $hugeStream.Close() }
+    $hugeManifest = [ordered]@{
+        schema = 'bzmag.recovery-bundle/2'
+        artifact = 'recovery-huge.bzmag'
+        artifactSha256 = ('a' * 64)
+        storage = 'embedded'
+        blobs = @()
+        classification = 'COMPLETE_INDEPENDENT'
+        selfContained = $true
+        dependencies = @()
+    }
+    [IO.File]::WriteAllText((Join-Path $hugeBundle 'bundle.json'), ($hugeManifest | ConvertTo-Json -Depth 6), [Text.Encoding]::UTF8)
+    $hugeRefused = $false
+    $hugeMessage = ''
+    try { $null = & $tool -Action Import -Bundle $hugeBundle -Destination (Join-Path $fixture 'import-huge') -Json } catch { $hugeRefused = $true; $hugeMessage = $_.Exception.Message }
+    Assert-Bundle $hugeRefused 'An oversized bundle artifact was not refused.'
+    Assert-Bundle ($hugeMessage -like '*bound*') ('The oversized bundle artifact was not refused by its bound: ' + $hugeMessage)
+    Remove-Item -LiteralPath $hugeArtifact -Force
+
     # T-155: a reserved device stem in a bundle artifact name is refused before
     # any path is joined or opened.
     $reservedBundle = Join-Path $fixture 'bundle-reserved-name'

@@ -6365,3 +6365,18 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `3C56734AE713F5A6D6E7064FCCBCE2423B1587AB2EC5E42E684E4A2792A9F861`.
 - **Native runtime.** `nativeVerification.requested=false`,
   status `NOT_REQUESTED`; no BZCC process was launched.
+
+### T-161 — bundle import bounds and reparse-checks before hashing (2026-12-09)
+
+- **Bug.** `RecoveryBundle.Import-Bundle` hashed the artifact before checking
+  whether it was a reparse point or within the 256 MiB validation bound. A
+  junction artifact or a multi-hundred-megabyte file was fully read before any
+  refusal, even though the validation path already had a bound.
+- **Fix.** The import now rejects a reparse artifact and an artifact above the
+  shared `MaxBundleArtifactBytes` (256 MiB) before `Get-FileSha256`; the
+  validation path uses the same constant.
+- **Verification.** `Test-RecoveryBundle.ps1` reports **PASS: 119 recovery
+  bundle, retention and import checks**; a 300 MB sparse artifact is refused by
+  the bound before hashing (log SHA-256
+  `f199afd5fd28a1eda15dd44213294a7155e6f209bc18a8e76cfeb538ed0e66d0`).
+  Tools-only change; no RELEASE rerun.
