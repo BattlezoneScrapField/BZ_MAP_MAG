@@ -343,6 +343,13 @@ func prune(directory: String, keep: int) -> void:
 
 
 static func _remove_tree(path: String) -> void:
+	# Unlink a reparse entry itself; never traverse into its target. A user or
+	# an unrelated tool can place a junction named like a staging folder, and
+	# recursive cleanup must not become an out-of-store deletion.
+	var parent := DirAccess.open(path.get_base_dir())
+	if parent != null and parent.is_link(path.get_file()):
+		DirAccess.remove_absolute(path)
+		return
 	var handle := DirAccess.open(path)
 	if handle == null:
 		DirAccess.remove_absolute(path)
@@ -396,17 +403,22 @@ func sweep_abandoned_stages(directory: String) -> void:
 		if name.begins_with(SAVE_STAGE_DIR):
 			_remove_tree(directory.path_join(name))
 	# A crash after the blob move but before the artifact rename leaves an
-	# unreferenced .blobs directory. Collect it only while every surviving slot
-	# is readable, so a corrupt slot's sidecar is never guessed away.
-	if _all_slots_readable(directory):
+	# unreferenced .blobs directory. Only a sidecar store can own one; embedded
+	# stores must not parse every (potentially huge) slot JSON on every save.
+	var orphan_handle := DirAccess.open(directory)
+	var has_blob_dirs := false
+	if orphan_handle != null:
+		for name in orphan_handle.get_directories():
+			if name.ends_with(".blobs"):
+				has_blob_dirs = true
+				break
+	if has_blob_dirs and _all_slots_readable(directory):
 		var referenced := {}
 		for slot in slots(directory):
 			var blob_dir := _slot_blob_dir(slot)
 			if not blob_dir.is_empty():
 				referenced[blob_dir] = true
-		var orphan_handle := DirAccess.open(directory)
-		if orphan_handle != null:
-			for name in orphan_handle.get_directories():
-				if not name.ends_with(".blobs") or referenced.has(name):
-					continue
-				_remove_tree(directory.path_join(name))
+		for name in orphan_handle.get_directories():
+			if not name.ends_with(".blobs") or referenced.has(name):
+				continue
+			_remove_tree(directory.path_join(name))

@@ -88,6 +88,26 @@ func run() -> void:
 			stale += 1
 	check(stale == 0, "the next publish sweeps the abandoned staging folders")
 
+	# 4b. A junction named like a staging folder is unlinked, never traversed.
+	if OS.get_name() == "Windows":
+		var sentinel_dir := scratch.path_join("junction-target")
+		DirAccess.make_dir_recursive_absolute(sentinel_dir)
+		var sentinel := FileAccess.open(sentinel_dir.path_join("keep.txt"), FileAccess.WRITE)
+		sentinel.store_string("sentinel")
+		sentinel.close()
+		var junction := project.path_join(Store.SAVE_STAGE_DIR + "evil")
+		var link_args: Array = ["/c", "mklink", "/J",
+			ProjectSettings.globalize_path(junction).replace("/", "\\"),
+			ProjectSettings.globalize_path(sentinel_dir).replace("/", "\\")]
+		var link_result: int = OS.execute("cmd.exe", link_args, [], true)
+		print("MEASURE junction link_result=", link_result)
+		if link_result == 0:
+			store.sweep_abandoned_stages(project)
+			check(FileAccess.file_exists(sentinel_dir.path_join("keep.txt")),
+				"sweeping a junctioned staging name leaves the external sentinel intact")
+			check(not DirAccess.open(project).is_link(Store.SAVE_STAGE_DIR + "evil"),
+				"the junction staging entry is unlinked without being followed")
+
 	# 5. Prune failures never block a publish and never endanger the newest slot.
 	store.failure = "prune"
 	document.begin_stroke()
