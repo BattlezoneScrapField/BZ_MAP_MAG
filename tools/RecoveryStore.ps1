@@ -45,6 +45,10 @@ function Get-Int64OrMinusOne([object] $Value) {
 function Test-LeafName([string] $Name) {
     if ([string]::IsNullOrEmpty($Name) -or $Name -ne [IO.Path]::GetFileName($Name)) { return $false }
     if ($Name.Contains('..') -or $Name.Contains('/') -or $Name.Contains('\') -or $Name.Contains(':')) { return $false }
+    if ($Name -ne $Name.TrimEnd('.', ' ')) { return $false }
+    $stem = $Name.Split('.')[0].ToUpperInvariant()
+    if ($stem -eq 'CON' -or $stem -eq 'PRN' -or $stem -eq 'AUX' -or $stem -eq 'NUL') { return $false }
+    if ($stem -match '^(COM|LPT)[1-9]$') { return $false }
     return $true
 }
 
@@ -266,13 +270,8 @@ function Get-ArtifactSnapshot([string] $ArtifactPath) {
     if (-not $CanonicalValidator) { throw 'Add/Import/Migrate require -CanonicalValidator with the packaged BZ_MAP_MAG.exe.' }
     $item = Get-Item -LiteralPath $ArtifactPath -Force
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The artifact is a reparse point.' }
-    $canonical = Test-CanonicalRecovery $item.FullName
-    if ($null -eq $canonical -or $canonical.ok -ne $true) {
-        $detail = if ($null -ne $canonical -and $canonical.error) { [string]$canonical.error } else { 'the canonical loader refused the artifact' }
-        throw ('The artifact is not a canonical complete recovery: ' + $detail)
-    }
-    $classification = [string]$canonical.classification
-    if (-not $classification.StartsWith('COMPLETE')) { throw "Only a complete recovery can enter the store; artifact is '$classification'." }
+    # Reject declared paths before the validator sees them: a crafted sidecar
+    # name must never become a device path inside the canonical loader.
     $record = Get-Content -LiteralPath $item.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($null -eq $record -or $null -eq $record.baseline) { throw 'The artifact has no baseline record.' }
     $baseline = $record.baseline
@@ -283,11 +282,19 @@ function Get-ArtifactSnapshot([string] $ArtifactPath) {
         $blobDir = [string]$baseline.blobDir
         if (-not (Test-LeafName $blobDir)) { throw 'The sidecar folder name is unsafe.' }
     }
+    $canonical = Test-CanonicalRecovery $item.FullName
+    if ($null -eq $canonical -or $canonical.ok -ne $true) {
+        $detail = if ($null -ne $canonical -and $canonical.error) { [string]$canonical.error } else { 'the canonical loader refused the artifact' }
+        throw ('The artifact is not a canonical complete recovery: ' + $detail)
+    }
+    $classification = [string]$canonical.classification
+    if (-not $classification.StartsWith('COMPLETE')) { throw "Only a complete recovery can enter the store; artifact is '$classification'." }
     $members = @()
     $memberRecord = [ordered]@{}
     $artifactDir = Split-Path -Parent $item.FullName
     foreach ($property in @($baseline.members.PSObject.Properties)) {
         $name = [string]$property.Name
+        if (-not (Test-LeafName $name)) { throw "Member name is unsafe: $name" }
         $entry = $property.Value
         $digest = [string]$entry.sha256
         $size = Get-Int64OrMinusOne $entry.size

@@ -280,10 +280,36 @@ static func _as_int(value: Variant) -> int:
 	return -1
 
 
-static func _valid_member_name(name: String) -> bool:
+static func _reserved_device_stem(name: String) -> bool:
+	var stem := name.get_basename().to_upper()
+	if stem == "CON" or stem == "PRN" or stem == "AUX" or stem == "NUL":
+		return true
+	if stem.length() == 4 and (stem.begins_with("COM") or stem.begins_with("LPT")):
+		var digit := stem.substr(3, 1)
+		if digit >= "1" and digit <= "9":
+			return true
+	return false
+
+
+## A single relative name that Windows itself will not reinterpret as a device,
+## a traversal or a normalized alias. Every recovery reader and writer uses this
+## before touching the filesystem.
+static func _valid_leaf_name(name: String) -> bool:
 	if name.is_empty() or name != name.get_file():
 		return false
+	if name == "." or name == "..":
+		return false
 	if name.contains("..") or name.contains("/") or name.contains("\\") or name.contains(":"):
+		return false
+	if name.ends_with(".") or name.ends_with(" "):
+		return false
+	if _reserved_device_stem(name):
+		return false
+	return true
+
+
+static func _valid_member_name(name: String) -> bool:
+	if not _valid_leaf_name(name):
 		return false
 	return EDIT_MEMBER_EXTENSIONS.has(name.get_extension().to_lower())
 
@@ -297,9 +323,7 @@ static func is_sha256(value: String) -> bool:
 
 
 static func safe_package_name(name: String) -> bool:
-	if name.is_empty() or name != name.get_file():
-		return false
-	if name.contains("..") or name.contains("/") or name.contains("\\") or name.contains(":"):
+	if not _valid_leaf_name(name):
 		return false
 	return not name.get_extension().is_empty()
 
@@ -308,11 +332,9 @@ static func safe_package_name(name: String) -> bool:
 ## own folder. Absolute forms, separators, traversal and empty names are refused
 ## before any filesystem operation.
 static func valid_blob_dir_name(name: String) -> bool:
-	if name.is_empty() or name.length() > 96 or name == "." or name == "..":
+	if name.length() > 96:
 		return false
-	if name != name.get_file() or name.contains("..") or name.contains("/") or name.contains("\\") or name.contains(":"):
-		return false
-	return true
+	return _valid_leaf_name(name)
 
 
 ## Strict correspondence between the recorded original identities and a COMPLETE

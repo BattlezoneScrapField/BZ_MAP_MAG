@@ -769,6 +769,23 @@ try {
     Assert-Bundle (-not (Test-Path -LiteralPath (Join-Path $failedImportDir 'recovery-sidecar.bzmag'))) 'A failed import left an artifact in the destination.'
     Assert-Bundle (-not (Test-Path -LiteralPath (Join-Path $failedImportDir 'recovery-sidecar.bzmag.blobs'))) 'A failed import left blobs in the destination.'
 
+    # T-155: a reserved device stem in a bundle artifact name is refused before
+    # any path is joined or opened.
+    $reservedBundle = Join-Path $fixture 'bundle-reserved-name'
+    $null = [IO.Directory]::CreateDirectory($reservedBundle)
+    $reservedManifest = [ordered]@{
+        schema = 'bzmag.recovery-bundle/2'
+        artifact = 'CON.bzmag'
+        artifactSha256 = ('a' * 64)
+        storage = 'embedded'
+        blobs = @()
+        classification = 'COMPLETE_INDEPENDENT'
+        selfContained = $true
+        dependencies = @()
+    }
+    [IO.File]::WriteAllText((Join-Path $reservedBundle 'bundle.json'), ($reservedManifest | ConvertTo-Json -Depth 6), [Text.Encoding]::UTF8)
+    Invoke-ToolExpectFailure -Arguments @('-Action', 'Import', '-Bundle', $reservedBundle, '-Destination', (Join-Path $fixture 'import-reserved'), '-Json') 'A reserved bundle artifact name'
+
     Write-Output ('PASS: {0} recovery bundle, retention and import checks ({1})' -f $checks, $fixture)
 } finally {
     if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction SilentlyContinue }

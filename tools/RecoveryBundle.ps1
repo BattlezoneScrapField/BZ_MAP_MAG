@@ -69,6 +69,10 @@ function Test-LeafName([string] $Name) {
     if ([string]::IsNullOrEmpty($Name)) { return $false }
     if ($Name -ne [IO.Path]::GetFileName($Name)) { return $false }
     if ($Name.Contains('..') -or $Name.Contains('/') -or $Name.Contains('\') -or $Name.Contains(':')) { return $false }
+    if ($Name -ne $Name.TrimEnd('.', ' ')) { return $false }
+    $stem = $Name.Split('.')[0].ToUpperInvariant()
+    if ($stem -eq 'CON' -or $stem -eq 'PRN' -or $stem -eq 'AUX' -or $stem -eq 'NUL') { return $false }
+    if ($stem -match '^(COM|LPT)[1-9]$') { return $false }
     return $true
 }
 

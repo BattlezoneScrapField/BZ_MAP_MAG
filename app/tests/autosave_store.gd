@@ -7,6 +7,7 @@ extends SceneTree
 
 const Document := preload("res://core/map_document.gd")
 const Store := preload("res://core/autosave_store.gd")
+const RecoveryState := preload("res://formats/recovery_state.gd")
 
 var failures := 0
 var brave_path := ""
@@ -18,6 +19,8 @@ func _initialize() -> void:
 
 
 func run() -> void:
+	check(not RecoveryState.valid_blob_dir_name("CON"), "a reserved device stem is not a valid sidecar name")
+	check(not RecoveryState.safe_package_name("COM1.bzn"), "a reserved device stem is not a safe package name")
 	var args := OS.get_cmdline_user_args()
 	if args.size() != 2:
 		printerr("Pass the Brave BZN fixture and a scratch directory.")

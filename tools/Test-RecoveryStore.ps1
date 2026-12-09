@@ -128,6 +128,20 @@ try {
     [IO.File]::AppendAllText($embeddedB, ' ')
     $sidecar = New-SidecarVariant $template (Join-Path $artifacts 'side.bzmag')
 
+    # T-155: a declared sidecar folder named like a Windows device must be
+    # refused before the canonical validator or any path operation sees it.
+    $reserved = Join-Path $artifacts 'reserved.bzmag'
+    Copy-Item -LiteralPath $sidecar -Destination $reserved -Force
+    $reservedRecord = Get-Content -LiteralPath $reserved -Raw -Encoding UTF8 | ConvertFrom-Json
+    $reservedRecord.baseline.blobDir = 'CON'
+    [IO.File]::WriteAllText($reserved, ($reservedRecord | ConvertTo-Json -Depth 20), [Text.Encoding]::UTF8)
+    $storeReserved = Join-Path $fixture 'store-reserved'
+    $reservedRefused = $false
+    try { $null = & $storeTool -Action Add -Store $storeReserved -Artifact $reserved -CanonicalValidator $canonicalValidator -Json } catch { $reservedRefused = $true }
+    Assert-Store $reservedRefused 'A reserved sidecar folder name was not refused.'
+    $reservedList = Invoke-Store @{ Action = 'List'; Store = $storeReserved; Json = $true }
+    Assert-Store (@($reservedList.snapshots).Count -eq 0) 'A reserved-name artifact left a snapshot.'
+
     $storeA = Join-Path $fixture 'store-a'
     $addA = Invoke-Store @{ Action = 'Add'; Store = $storeA; Artifact = $embeddedA; CanonicalValidator = $canonicalValidator; Json = $true }
     Assert-Store ([string]$addA.artifactSha -match '^[0-9a-f]{64}$') 'Add did not return the artifact digest.'
