@@ -6269,3 +6269,24 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `472d5254fce770dffffc4c54287551a6dbf980839f373a822e9e9a99bf59e37c`).
 - **Subject.** App and tool source changed; a final RELEASE recertification is
   due after this fix.
+
+### T-156 — RELEASE recertification after the reserved-name guard (2026-12-09)
+
+- **Subject.** T-155 changed `app/formats/recovery_state.gd`, the autosave test
+  and both recovery tools. Clean distribution:
+  `f29c567-ae76b177a9e6-clean-68867b720d2f`, source digest
+  `ae76b177a9e6eb39659dadd084e6eedcedc5aa82263c996c5e3ff012efdfb76e`,
+  artifact digest
+  `68867b720d2f4f26283c1a1854f3946e425bc886514c18aa5eadd099840b1827`,
+  PCK `e2bbe6c03606a67220645f99b7dc08f98409cae410947432280910aeb31e8756`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `eef0c10cba15a8c369c454ad03c2fe9d3e9c2f3c3bd6cda3c9ac99a2240930be`.
+- **Certificate.** Canonical RELEASE at sourceRevision `f29c567`,
+  `gitDirty=false`, GPU=true: **READY_FOR_RELEASE**, exit 0, **32 PASS**,
+  0 FAIL, 0 TIMEOUT, 0 BLOCKED, 2 permitted GAME skips. Summed duration
+  1338.9 s, `playtest-assets` 176.97 s. Run
+  `V:\_TEMP_\bzmag-accept-fc8bf75e3d78428a8946d3d6e3f4f804`; master log
+  SHA-256
+  `DE61F78CAA0C09B2B0E53424C8688213118520E3CCA3B63E56AC8574CB69089A`.
+- **Native runtime.** `nativeVerification.requested=false`,
+  status `NOT_REQUESTED`; no BZCC process was launched.
