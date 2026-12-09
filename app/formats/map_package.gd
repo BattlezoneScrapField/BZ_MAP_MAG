@@ -236,6 +236,33 @@ func _member_text(name: String) -> String:
 	return FileAccess.get_file_as_string(path)
 
 
+## Text of a member for reference scanning, preferring the authoritative bytes.
+## A recovered document embeds only the edit members; an external companion is
+## read from the live folder ONLY while its digest still matches the revision
+## the artifact recorded. A changed companion is a different revision and is
+## never adopted into the document's decisions.
+func member_reference_text(name: String) -> String:
+	if _baseline_mode and _baseline_members.has(name):
+		return (_baseline_members[name] as PackedByteArray).get_string_from_utf8()
+	if _observed_members.has(name):
+		return (_observed_members[name] as PackedByteArray).get_string_from_utf8()
+	var path := source_path.get_base_dir().path_join(name)
+	var handle := FileAccess.open(path, FileAccess.READ)
+	if handle == null or handle.get_length() > MAX_MEMBER_BYTES:
+		# A guard must not materialize a file that the package contract could
+		# never admit; an unreadable or oversized companion is unchanged by the
+		# document's edits and answers no reference.
+		if handle != null:
+			handle.close()
+		return ""
+	if _baseline_mode and files.get(name, "") != FileAccess.get_sha256(path):
+		handle.close()
+		return ""
+	var text := handle.get_as_text()
+	handle.close()
+	return text
+
+
 ## Shared decode path. `disk_mode` keeps the historical behavior of adding INF
 ## metadata companions found next to the map; a baseline load has no such
 ## companions and must not adopt live bytes into its identity.

@@ -4932,8 +4932,21 @@ func path_pointer_counts() -> Dictionary:
 	return native_path_ids
 
 
+## The BZN bytes this document actually describes. A recovered document owns
+## its baseline member; the live folder may be gone or may hold a different
+## revision, and a guard that re-read the folder would evaluate bytes the
+## edits never touched (an original folder that is gone made every removal
+## appear referenced by nothing and every reference invisible).
 func path_source_bytes() -> PackedByteArray:
-	return FileAccess.get_file_as_bytes(package.source_path.get_base_dir().path_join(package.bzn_name))
+	return package.member_bytes(package.bzn_name)
+
+
+func _member_reference_text(member: String) -> String:
+	# The package owns the authoritative revision of every member: an embedded
+	# baseline byte set for a recovered document, an observed byte set for the
+	# opened package, and the live file only while its digest still matches.
+	# Reading the folder here would evaluate bytes the edits never touched.
+	return package.member_reference_text(member)
 
 
 func can_remove_source_path(index: int) -> bool:
@@ -4951,7 +4964,7 @@ func can_remove_source_path(index: int) -> bool:
 		return fail("The BZN may refer to the name %s." % base["name"])
 	for member: String in package.files:
 		if member.get_extension().to_lower() in ["lua", "aip", "trn", "inf"]:
-			var content := FileAccess.get_file_as_string(package.source_path.get_base_dir().path_join(member))
+			var content := _member_reference_text(member)
 			if content.to_lower().contains(label):
 				return fail("%s may refer to %s." % [member, base["name"]])
 	return true
@@ -5065,7 +5078,7 @@ func path_is_mission_referenced(index: int) -> bool:
 		return true
 	for member: String in package.files:
 		if member.get_extension().to_lower() in ["lua", "aip", "trn", "inf"]:
-			var content := FileAccess.get_file_as_string(package.source_path.get_base_dir().path_join(member))
+			var content := _member_reference_text(member)
 			if content.to_lower().contains(label):
 				return true
 	return false

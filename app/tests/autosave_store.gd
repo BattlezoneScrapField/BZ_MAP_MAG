@@ -275,10 +275,27 @@ func run() -> void:
 	# 13. The published slot is a complete recovery artifact: it restores after
 	# the original source package is gone, not merely from the same live folder.
 	var orphan_slot := restart.latest(project)
+	# The path guards of a recovered document must evaluate the document's own
+	# embedded BZN, not the (now deleted) live folder. Capture the live answers
+	# first so a recovered document can be compared against them exactly.
+	var live_counts: Dictionary = document.path_pointer_counts()
+	var live_removable: Array[int] = []
+	for index in document.path_indices():
+		if document.can_remove_source_path(index):
+			live_removable.append(index)
 	remove_tree(family)
 	var orphan := Document.new()
 	check(not orphan_slot.is_empty() and orphan.open(orphan_slot) and orphan.edits.size() == document.edits.size(),
 		"a published slot restores without the original source package")
+	check(not live_counts.is_empty(), "the live document resolves its native path references")
+	check(orphan.path_pointer_counts() == live_counts,
+		"a recovered document counts the same native path references as the live one")
+	var orphan_removable: Array[int] = []
+	for index in orphan.path_indices():
+		if orphan.can_remove_source_path(index):
+			orphan_removable.append(index)
+	check(orphan_removable == live_removable,
+		"a recovered document allows exactly the same path removals as the live one (%d vs %d)" % [orphan_removable.size(), live_removable.size()])
 	finish()
 
 
