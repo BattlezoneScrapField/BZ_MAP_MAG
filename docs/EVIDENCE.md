@@ -6224,3 +6224,23 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `155f776f23337c1cc6d04c50d57e434b9aa4c5e63cc355d99aaa3dbe66cb5252`,
   direct junction run
   `1c554709dcffd7cf13da4d11c6a843f1aa26b0eb5f25cd4debcc3ac6d38ad084`.
+
+### T-154 — RELEASE recertification after the autosave reparse fix (2026-12-09)
+
+- **Subject.** T-153 changed `app/core/autosave_store.gd`. Clean distribution:
+  `657fc3d-0048be1f1d1c-clean-d9be15e9e402`, source digest
+  `0048be1f1d1ccbc5c284dee420472d9c3c54ae4fc49114a61369c1b38aff707d`,
+  artifact digest
+  `d9be15e9e402010a8e0410029e2f2eae944f4cd570c2bca5bb9044772fa1c14a`,
+  PCK `2868c38bf4e3d2b54bd4c8ad9f06f82c928df5395593f8603eb44debeefd1b9b`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `eef0c10cba15a8c369c454ad03c2fe9d3e9c2f3c3bd6cda3c9ac99a2240930be`.
+- **Certificate.** Canonical RELEASE at sourceRevision `657fc3d`,
+  `gitDirty=false`, GPU=true: **READY_FOR_RELEASE**, exit 0, **32 PASS**,
+  0 FAIL, 0 TIMEOUT, 0 BLOCKED, 2 permitted GAME skips. Summed duration
+  1470.1 s, `playtest-assets` 237.25 s. Run
+  `V:\_TEMP_\bzmag-accept-49df108baddf40809532d16e31acdabe`; master log
+  SHA-256
+  `A73FF9938DEA356B96A0F12D3A3EF0687E60F3B9350758A02D168B9FE9F2449C`.
+- **Native runtime.** `nativeVerification.requested=false`,
+  status `NOT_REQUESTED`; no BZCC process was launched.
