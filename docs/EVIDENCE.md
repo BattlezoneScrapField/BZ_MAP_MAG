@@ -6244,3 +6244,28 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `A73FF9938DEA356B96A0F12D3A3EF0687E60F3B9350758A02D168B9FE9F2449C`.
 - **Native runtime.** `nativeVerification.requested=false`,
   status `NOT_REQUESTED`; no BZCC process was launched.
+
+### T-155 — reserved Windows device stems in recovery artifact fields (2026-12-09)
+
+- **Bug.** `RecoveryState._valid_member_name`, `safe_package_name` and
+  `valid_blob_dir_name` accepted `CON`, `PRN`, `AUX`, `NUL`, `COM1-9` and
+  `LPT1-9` (also trailing dot/space aliases). The standalone PowerShell
+  `Test-LeafName` did the same, so a crafted artifact's `blobDir` could reach a
+  Windows device path before or during canonical validation.
+- **Fix.** A shared `_valid_leaf_name` in `RecoveryState` rejects reserved device
+  stems, trailing dot/space and the existing traversal forms; member/package/
+  sidecar name checks now use it. Both PowerShell tools reject the same names,
+  and `RecoveryStore.Get-ArtifactSnapshot` parses and validates `baseline.storage`,
+  `blobDir` and every member name **before** invoking the canonical validator.
+- **Verification.** `Test-RecoveryStore.ps1` **68 checks PASS** including a
+  sidecar artifact whose `blobDir` is `CON`: it is refused before any path
+  operation and leaves no snapshot (log SHA-256
+  `acaa6e21515f10d366b5702bf4ec0f298adf42d5ef4025ab57f26c2d3b1dec90`).
+  `Test-RecoveryBundle.ps1` **117 checks PASS** including a bundle whose
+  artifact name is `CON.bzmag` (log
+  `c51c30bd3d80e57e0a1160de075ede0a1fab2e25725de6edde7075cd956f7034`).
+  `Test-AutosaveStore.ps1` checks the GDScript guards directly (`FAILURES: 0`,
+  portable bundle PASS; log
+  `472d5254fce770dffffc4c54287551a6dbf980839f373a822e9e9a99bf59e37c`).
+- **Subject.** App and tool source changed; a final RELEASE recertification is
+  due after this fix.
