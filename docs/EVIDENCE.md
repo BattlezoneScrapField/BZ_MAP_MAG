@@ -6380,3 +6380,40 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   the bound before hashing (log SHA-256
   `f199afd5fd28a1eda15dd44213294a7155e6f209bc18a8e76cfeb538ed0e66d0`).
   Tools-only change; no RELEASE rerun.
+
+### T-162 — bound autosave slot reads and refuse an unlistable sequence (2026-12-09)
+
+- **Bug 1.** `_slot_blob_dir` and `_all_slots_readable` in
+  `app/core/autosave_store.gd` called `FileAccess.get_file_as_string(slot)` and
+  only afterwards compared the returned text against 64 MiB;
+  `_all_slots_readable` had no size check at all. A 300 MiB slot-shaped file
+  (matching the store's own slot pattern) was fully materialized on the
+  `discover`/`prune`/`sweep_abandoned_stages` paths before being discarded.
+  A headless Godot 4.7.2 probe measured one unbounded 300 MiB read at
+  **1499.0 MiB peak static memory** (`MEMORY_STATIC_MAX` delta).
+- **Fix 1.** New `_bounded_slot_text` checks the FILE LENGTH via a
+  `FileAccess` handle before any read and refuses empty or
+  `> MAX_SLOT_TEXT_BYTES` (64 MiB) records; both slot-parsing call sites use
+  it, so the bound is never applied after the read.
+- **Bug 2.** `publish` formatted the slot sequence `%010d` while
+  `SLOT_PATTERN` admits exactly ten digits. At sequence `9999999999` the next
+  publish wrote `slot-10000000000-...`, which `slots()`, `latest()`,
+  `prune()` and `discover()` all ignore: the newest backup became invisible
+  and was never pruned. A probe confirmed the generated name does not match
+  the pattern (`overflow_matches=false`), while the ten-digit maximum does.
+- **Fix 2.** `sequence_fits` refuses an out-of-range sequence before the
+  staging write, so the publish fails with a clear reason instead of orphaning
+  a slot; the sequence is computed once and reused for the target name.
+- **Verification.** `Test-AutosaveStore.ps1` at commit `acee9a0` reports
+  **FAILURES: 0** with the new checks (oversized slot refused without being
+  read, peak-growth bound, foreign cleanup untouched, sequence-overflow
+  refusal leaves the kept slots intact; log SHA-256
+  `b7e11b8126997c9f6c7dc6887344c1fc52ed6fb69e1e4519825be2b5aed3c76f`).
+  The RED control with the read-then-bound shape fails the peak-memory check
+  at 1350.0 MiB growth (log SHA-256
+  `e783aae9bfbc6b801f9113dd45c2ef57fdc7782ef01263703db393e381f3c88c`).
+  `Test-Acceptance.ps1 -Level FAST` at commit `acee9a0`: **PASS=17 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=17**, `VERDICT=PASS_PARTIAL`, exit 0 (master
+  log SHA-256
+  `5FC25BE8FF22A20FDC5A3C45E4F0DEACB0AF0B6EF9BECCF82763715F75DC7FC0`).
+
