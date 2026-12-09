@@ -239,8 +239,9 @@ func _member_text(name: String) -> String:
 ## Text of a member for reference scanning, preferring the authoritative bytes.
 ## A recovered document embeds only the edit members; an external companion is
 ## read from the live folder ONLY while its digest still matches the revision
-## the artifact recorded. A changed companion is a different revision and is
-## never adopted into the document's decisions.
+## the artifact recorded. A companion the artifact never recorded at all (the
+## baseline carries no .lua) is still read: ignoring it would let a rename drop
+## a mission reference the live document refuses to drop.
 func member_reference_text(name: String) -> String:
 	if _baseline_mode and _baseline_members.has(name):
 		return (_baseline_members[name] as PackedByteArray).get_string_from_utf8()
@@ -255,7 +256,7 @@ func member_reference_text(name: String) -> String:
 		if handle != null:
 			handle.close()
 		return ""
-	if _baseline_mode and files.get(name, "") != FileAccess.get_sha256(path):
+	if _baseline_mode and files.has(name) and files[name] != FileAccess.get_sha256(path):
 		handle.close()
 		return ""
 	var text := handle.get_as_text()

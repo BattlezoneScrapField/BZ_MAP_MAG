@@ -4945,8 +4945,28 @@ func _member_reference_text(member: String) -> String:
 	# The package owns the authoritative revision of every member: an embedded
 	# baseline byte set for a recovered document, an observed byte set for the
 	# opened package, and the live file only while its digest still matches.
-	# Reading the folder here would evaluate bytes the edits never touched.
+	# Reading the folder here would bypass those.
 	return package.member_reference_text(member)
+
+
+## Companion names a reference scan must consider. A recovered document's
+## `files` records only what its baseline embedded, so a live .lua/.aip beside
+## the original folder would otherwise never be scanned and a rename could drop
+## a mission reference the live document refuses to drop.
+func _reference_companion_names() -> PackedStringArray:
+	var names := PackedStringArray()
+	for member: String in package.files:
+		if member.get_extension().to_lower() in ["lua", "aip", "trn", "inf"] and not names.has(member):
+			names.push_back(member)
+	if package.is_baseline_mode():
+		var handle := DirAccess.open(package.source_path.get_base_dir())
+		if handle != null:
+			for name in handle.get_files():
+				if name.get_extension().to_lower() not in ["lua", "aip", "trn", "inf"]:
+					continue
+				if not names.has(name):
+					names.push_back(name)
+	return names
 
 
 func can_remove_source_path(index: int) -> bool:
@@ -4962,11 +4982,10 @@ func can_remove_source_path(index: int) -> bool:
 		return fail("The BZN may reference the native ID of %s." % base["name"])
 	if package.path_codec.has_name_reference(path_source_bytes(), label):
 		return fail("The BZN may refer to the name %s." % base["name"])
-	for member: String in package.files:
-		if member.get_extension().to_lower() in ["lua", "aip", "trn", "inf"]:
-			var content := _member_reference_text(member)
-			if content.to_lower().contains(label):
-				return fail("%s may refer to %s." % [member, base["name"]])
+	for member: String in _reference_companion_names():
+		var content := _member_reference_text(member)
+		if content.to_lower().contains(label):
+			return fail("%s may refer to %s." % [member, base["name"]])
 	return true
 
 
@@ -5076,11 +5095,10 @@ func path_is_mission_referenced(index: int) -> bool:
 		return true
 	if package.path_codec.has_name_reference(path_source_bytes(), label):
 		return true
-	for member: String in package.files:
-		if member.get_extension().to_lower() in ["lua", "aip", "trn", "inf"]:
-			var content := _member_reference_text(member)
-			if content.to_lower().contains(label):
-				return true
+	for member: String in _reference_companion_names():
+		var content := _member_reference_text(member)
+		if content.to_lower().contains(label):
+			return true
 	return false
 
 

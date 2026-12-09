@@ -272,6 +272,31 @@ func run() -> void:
 		check(final_members.get(name, PackedByteArray()) == snapshot[name],
 			"package member " + name + " stayed byte-identical through every autosave")
 
+	# 12b. A recovered document whose original folder still exists must see a
+	# live Lua reference the artifact never recorded (T-165). Ignoring an
+	# unrecorded companion would allow a rename the live document refuses.
+	var lua_path := family.path_join(brave_path.get_file().get_basename() + ".lua")
+	var lua := FileAccess.open(lua_path, FileAccess.WRITE)
+	lua.store_line("local patrol = '%s'" % String(document.source_path_at(1)["name"]))
+	lua.close()
+	var live_lua := Document.new()
+	check(live_lua.open(family.path_join(brave_path.get_file())), "open the live package with its Lua companion")
+	var lua_base := live_lua.source_path_at(1)
+	var live_lua_rename: bool = live_lua.edit_paths_batch([{"index": 1, "name": String(lua_base["name"]) + "_live", "points": lua_base["points"], "type": int(lua_base["type"])}])
+	check(not live_lua_rename and live_lua.error.contains("mission-referenced"),
+		"the live document refuses a Lua-referenced rename")
+	var lua_slot: String = store.publish(document, root, 3)
+	check(not lua_slot.is_empty(), "publish with the Lua companion present")
+	var recovered_lua := Document.new()
+	check(recovered_lua.open(lua_slot), "open the published slot while the folder still exists")
+	var recovered_lua_base := recovered_lua.source_path_at(1)
+	var recovered_lua_rename: bool = recovered_lua.edit_paths_batch([{"index": 1, "name": String(recovered_lua_base["name"]) + "_recovered", "points": recovered_lua_base["points"], "type": int(recovered_lua_base["type"])}])
+	check(recovered_lua.path_is_mission_referenced(1),
+		"a recovered document sees the live Lua reference the artifact never recorded")
+	check(not recovered_lua_rename and recovered_lua.error.contains("mission-referenced"),
+		"a recovered document refuses the same Lua-referenced rename as the live one")
+	DirAccess.remove_absolute(lua_path)
+
 	# 13. The published slot is a complete recovery artifact: it restores after
 	# the original source package is gone, not merely from the same live folder.
 	var orphan_slot := restart.latest(project)
