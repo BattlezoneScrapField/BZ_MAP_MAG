@@ -16,6 +16,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# A recovery artifact carries at most a 32 MiB embedded baseline; 64 MiB
+# covers its JSON envelope and sidecar metadata without an unbounded read.
+$MaxArtifactBytes = [int64](64 * 1024 * 1024)
+
 # Isolated, content-addressed recovery store. It never migrates, prunes or
 # modifies an existing user recovery folder; Migrate copies into the store and
 # leaves every source byte in place. Add/Import/Migrate require the packaged
@@ -239,6 +243,8 @@ function Get-CanonicalSubjectKey([string] $Path, [string] $Executable) {
 
 function Test-CanonicalRecovery([string] $Path) {
     if (-not $CanonicalValidator) { return $null }
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.Length -gt $MaxArtifactBytes) { throw 'Canonical recovery artifact exceeds the bounded size.' }
     $executable = (Resolve-Path -LiteralPath $CanonicalValidator).Path
     $key = Get-CanonicalSubjectKey $Path $executable
     if ($null -eq $global:BzmagStoreCanonicalCache) { $global:BzmagStoreCanonicalCache = @{} }
@@ -270,6 +276,7 @@ function Get-ArtifactSnapshot([string] $ArtifactPath) {
     if (-not $CanonicalValidator) { throw 'Add/Import/Migrate require -CanonicalValidator with the packaged BZ_MAP_MAG.exe.' }
     $item = Get-Item -LiteralPath $ArtifactPath -Force
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The artifact is a reparse point.' }
+    if ($item.Length -gt $MaxArtifactBytes) { throw 'The artifact exceeds the bounded artifact size.' }
     # Reject declared paths before the validator sees them: a crafted sidecar
     # name must never become a device path inside the canonical loader.
     $record = Get-Content -LiteralPath $item.FullName -Raw -Encoding UTF8 | ConvertFrom-Json

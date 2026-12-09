@@ -142,6 +142,15 @@ try {
     $reservedList = Invoke-Store @{ Action = 'List'; Store = $storeReserved; Json = $true }
     Assert-Store (@($reservedList.snapshots).Count -eq 0) 'A reserved-name artifact left a snapshot.'
 
+    # T-157: an oversized artifact is refused before any JSON read.
+    $huge = Join-Path $artifacts 'huge.bzmag'
+    $hugeStream = [IO.File]::Open($huge, [IO.FileMode]::Create)
+    try { $hugeStream.SetLength(70MB) } finally { $hugeStream.Close() }
+    $hugeRefused = $false
+    try { $null = & $storeTool -Action Add -Store $storeReserved -Artifact $huge -CanonicalValidator $canonicalValidator -Json } catch { $hugeRefused = $true }
+    Assert-Store $hugeRefused 'An oversized artifact was not refused before parsing.'
+    Remove-Item -LiteralPath $huge -Force
+
     $storeA = Join-Path $fixture 'store-a'
     $addA = Invoke-Store @{ Action = 'Add'; Store = $storeA; Artifact = $embeddedA; CanonicalValidator = $canonicalValidator; Json = $true }
     Assert-Store ([string]$addA.artifactSha -match '^[0-9a-f]{64}$') 'Add did not return the artifact digest.'

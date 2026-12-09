@@ -6290,3 +6290,21 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `DE61F78CAA0C09B2B0E53424C8688213118520E3CCA3B63E56AC8574CB69089A`.
 - **Native runtime.** `nativeVerification.requested=false`,
   status `NOT_REQUESTED`; no BZCC process was launched.
+
+### T-157 — bound recovery artifact size before JSON parsing (2026-12-09)
+
+- **Bug.** `RecoveryStore.Get-ArtifactSnapshot` read the whole artifact JSON in
+  its pre-validation preflight with no size limit, and
+  `Test-CanonicalRecovery` hashed/opened the artifact before any bound. A
+  crafted multi-hundred-megabyte artifact could exhaust memory before the
+  canonical loader or a bounded error was reached.
+- **Fix.** A 64 MiB artifact bound covers the largest possible embedded
+  baseline (32 MiB payload plus Base64/JSON envelope) and is checked before the
+  preflight read and before the canonical cache key. `RecoveryBundle` already
+  had a 256 MiB bound, so it was left unchanged.
+- **Verification.** `Test-RecoveryStore.ps1` reports **PASS: 69 recovery store
+  checks**; a 70 MB sparse artifact is refused before any JSON read and leaves
+  no snapshot (log SHA-256
+  `8b26322fcbf3277446268180b5f36e278ce6590ae2158101dd8c81bae33af5bd`).
+  Tools-only change: `app/` and the packaged artifact subject are unchanged, so
+  no RELEASE rerun was performed.
