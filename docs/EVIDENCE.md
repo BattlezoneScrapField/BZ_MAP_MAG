@@ -6470,3 +6470,36 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   log SHA-256
   `679BF89C49D329234A7872979D7B6D7371991361F27EB21F64098C869B4D384A`).
 
+### T-165 — recovered documents keep scanning live companions (2026-12-09)
+
+- **Bug (regression from T-163).** `member_reference_text` returned an empty
+  string for any member the recovery artifact neither embedded nor recorded,
+  and `open_members` records only the embedded baseline (bzn/ter/trn/inf/wat/
+  sky — never `.lua`). A recovered document opened while its original folder
+  still exists therefore saw no Lua content: `path_is_mission_referenced`
+  reported false and `edit_paths_batch` renamed a mission-referenced path the
+  live document refuses to rename. Probe: live document
+  `live_mission_ref=true live_rename_allowed=false` ("Cannot drop
+  mission-referenced path name 11Patrol1 in batch"), the same tree reopened
+  from its slot `baseline=true recovered_mission_ref=false
+  recovered_rename_allowed=true`.
+- **Fix.** `_reference_companion_names` unions the recorded package files with
+  the live folder's `lua/aip/trn/inf` leaves when the package is in baseline
+  mode, and both guards iterate it; `member_reference_text` keeps the
+  digest gate only for members the artifact actually recorded
+  (`files.has(name)`), reading an unrecorded companion bounded from the live
+  folder instead of treating it as absent.
+- **Verification.** `Test-AutosaveStore.ps1` **FAILURES: 0** with the
+  live/recovered Lua-reference parity checks (log SHA-256
+  `447bcfb3bd4f9fd8752b559fc024db7ffa0f37af40e5eee54543c1da93c1525d`). The
+  RED control with the T-163 shape fails exactly the two recovered checks
+  (`FAILURES: 2`; log SHA-256
+  `46b1a2a91376a998e4d2d78d61eb412dbdd82a1bb5d68d7a841b6ecfd57d52ea`).
+  `Test-Terrain.ps1` reports the three chained stages at **FAILURES: 0**
+  (log SHA-256
+  `b0ce040cc5ebdf55b545ef6ba3b23246e367b57633a2a764e137b29bf72a7d73`);
+  `Test-Acceptance.ps1 -Level FAST` at commit `e387126`: **PASS=17 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=17**, `VERDICT=PASS_PARTIAL`, exit 0 (master
+  log SHA-256
+  `1B1A64420B00DEFDE68A5013AE14295DB1EFE9F206E53DC2A7E2C839F9A2AE87`).
+
