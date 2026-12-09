@@ -4703,6 +4703,30 @@ func test_t67_mask_presets(fixture: String) -> void:
 	check(store.delete("color", "Soft Edge"), "t67 preset: delete")
 	check(store.list("color").is_empty(), "t67 preset: deleted preset leaves the library")
 
+	# T-164: a stray oversized record is refused by its FILE LENGTH before any
+	# read. A 300 MiB sparse file matching a preset's canonical name is never
+	# materialized by list()/record_identity(); the peak-memory delta keeps the
+	# read-then-check shape from passing silently.
+	var stray_dir := store.root.path_join("color")
+	DirAccess.make_dir_recursive_absolute(stray_dir)
+	var stray := stray_dir.path_join(Presets.filename("color", "Stray Oversized"))
+	var stray_handle := FileAccess.open(stray, FileAccess.WRITE)
+	stray_handle.seek(300 * 1024 * 1024)
+	stray_handle.store_8(0)
+	stray_handle.close()
+	var stray_length := FileAccess.open(stray, FileAccess.READ).get_length()
+	check(stray_length > Presets.MAX_PRESET_BYTES, "t67 preset: the oversized probe exceeds the preset bound")
+	var peak_before := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+	var stray_identity := store.record_identity("color", "Stray Oversized")
+	var stray_list := store.list("color")
+	var peak_after := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+	check(stray_identity["state"] == Presets.STATE_UNREADABLE and String(stray_identity["digest"]).is_empty(),
+		"t67 preset: an oversized record is unreadable, never digested")
+	check(stray_list.is_empty(), "t67 preset: an oversized record is not listed")
+	var stray_grew := (peak_after - peak_before) / 1048576.0
+	check(stray_grew < 64.0, "t67 preset: an oversized record is refused without being read (peak grew %.1f MiB)" % stray_grew)
+	DirAccess.remove_absolute(stray)
+
 	# Reopen in a new store instance: presets are reusable across sessions.
 	check(store.save("color", "Persistent", color_payload), "t67 preset: save for reopen")
 	var reopened_store := Presets.new()

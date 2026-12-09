@@ -134,6 +134,11 @@ func record_identity(domain: String, name: String) -> Dictionary:
 	if file == null:
 		return {"path": path, "digest": "", "exists": false, "state": STATE_UNREADABLE}
 	var length := file.get_length()
+	if length > MAX_PRESET_BYTES:
+		# The bound is on the FILE, before any read: a huge stray file in the
+		# preset folder must not be materialized just because the library lists it.
+		file.close()
+		return {"path": path, "digest": "", "exists": false, "state": STATE_UNREADABLE}
 	var bytes := file.get_buffer(length)
 	file.close()
 	if bytes.size() != length:
@@ -502,10 +507,20 @@ func _break_stale_lock(path: String) -> bool:
 
 
 func _read_preset(path: String) -> Dictionary:
-	if path.is_empty() or not FileAccess.file_exists(path):
+	if path.is_empty():
 		return {}
-	var bytes := FileAccess.get_file_as_bytes(path)
-	if bytes.is_empty() or bytes.size() > MAX_PRESET_BYTES:
+	var handle := FileAccess.open(path, FileAccess.READ)
+	if handle == null:
+		return {}
+	var length := handle.get_length()
+	if length <= 0 or length > MAX_PRESET_BYTES:
+		# Refuse by FILE LENGTH: a plain get_file_as_bytes would already have
+		# materialized a stray multi-hundred-megabyte record.
+		handle.close()
+		return {}
+	var bytes := handle.get_buffer(length)
+	handle.close()
+	if bytes.size() != length:
 		return {}
 	# JSON.new().parse keeps a stray or corrupt user file quiet: enumeration
 	# must report it, not spam the engine log on every listing.
