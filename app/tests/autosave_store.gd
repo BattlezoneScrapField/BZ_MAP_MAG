@@ -91,6 +91,24 @@ func run() -> void:
 			stale += 1
 	check(stale == 0, "the next publish sweeps the abandoned staging folders")
 
+	# 4a. Foreign directories that merely look like staging/sidecar names are
+	# not owned by cleanup.
+	var foreign_stage := project.path_join(Store.SAVE_STAGE_DIR + "user-notes")
+	DirAccess.make_dir_recursive_absolute(foreign_stage)
+	var foreign_stage_handle: FileAccess = FileAccess.open(foreign_stage.path_join("keep.txt"), FileAccess.WRITE)
+	foreign_stage_handle.store_string("user data")
+	foreign_stage_handle.close()
+	var foreign_blobs := project.path_join("user-notes.blobs")
+	DirAccess.make_dir_recursive_absolute(foreign_blobs)
+	var foreign_blob_handle: FileAccess = FileAccess.open(foreign_blobs.path_join("keep.txt"), FileAccess.WRITE)
+	foreign_blob_handle.store_string("user data")
+	foreign_blob_handle.close()
+	store.sweep_abandoned_stages(project)
+	check(FileAccess.file_exists(foreign_stage.path_join("keep.txt")),
+		"a foreign .bzmag-* directory is not deleted by staging cleanup")
+	check(FileAccess.file_exists(foreign_blobs.path_join("keep.txt")),
+		"a foreign .blobs directory is not deleted by orphan cleanup")
+
 	# 4b. A junction named like a staging folder is unlinked, never traversed.
 	if OS.get_name() == "Windows":
 		var sentinel_dir := scratch.path_join("junction-target")
@@ -98,7 +116,7 @@ func run() -> void:
 		var sentinel := FileAccess.open(sentinel_dir.path_join("keep.txt"), FileAccess.WRITE)
 		sentinel.store_string("sentinel")
 		sentinel.close()
-		var junction := project.path_join(Store.SAVE_STAGE_DIR + "evil")
+		var junction := project.path_join(Store.SAVE_STAGE_DIR + "0123456789abcdef0123456789abcdef")
 		var link_args: Array = ["/c", "mklink", "/J",
 			ProjectSettings.globalize_path(junction).replace("/", "\\"),
 			ProjectSettings.globalize_path(sentinel_dir).replace("/", "\\")]
@@ -108,7 +126,7 @@ func run() -> void:
 			store.sweep_abandoned_stages(project)
 			check(FileAccess.file_exists(sentinel_dir.path_join("keep.txt")),
 				"sweeping a junctioned staging name leaves the external sentinel intact")
-			check(not DirAccess.open(project).is_link(Store.SAVE_STAGE_DIR + "evil"),
+			check(not DirAccess.open(project).is_link(Store.SAVE_STAGE_DIR + "0123456789abcdef0123456789abcdef"),
 				"the junction staging entry is unlinked without being followed")
 
 	# 5. Prune failures never block a publish and never endanger the newest slot.

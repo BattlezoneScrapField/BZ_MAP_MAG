@@ -6325,3 +6325,23 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   same-timestamp validator replacement case (log
   `a0c000346f6d77c8aa08a0f3f16966655ebf2acd50137a5485440800cbdf6dbc`).
   Tools-only change; no RELEASE rerun.
+
+### T-159 — autosave cleanup owns only its exact generated names (2026-12-09)
+
+- **Bug.** `sweep_abandoned_stages` recursively deleted every directory starting
+  `.bzmag-`, and the orphan scan deleted every `.blobs` directory not referenced
+  by a readable slot. A user directory merely using those prefixes was destroyed
+  even though the store never created it.
+- **Fix.** A staging directory is owned only when its name is exactly
+  `.bzmag-<32 lowercase hex>` (the writer's nonce form). A `.blobs` sidecar is
+  owned only when it matches the full slot-name pattern, and `prune` additionally
+  requires it to equal the deleted slot leaf plus `.blobs`. Reparse entries are
+  still unlinked without traversal.
+- **Verification.** `Test-AutosaveStore.ps1`: **FAILURES: 0**, portable bundle
+  PASS (log
+  `ba74349da1fb06aee691a543fc1ef5e575fbc588e3af4f399f800fe9deea3f9f`).
+  The oracle creates foreign `.bzmag-user-notes/` and `user-notes.blobs/`
+  directories and proves both survive; the crash staging folder is still swept;
+  a junction with a valid 32-hex staging name is unlinked and its external
+  sentinel survives.
+- **Subject.** App source changed; a final RELEASE recertification is due.

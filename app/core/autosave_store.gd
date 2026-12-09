@@ -332,7 +332,12 @@ func prune(directory: String, keep: int) -> void:
 			error = "An old autosave slot could not be removed: " + found[index]
 			continue
 		DirAccess.remove_absolute(found[index] + DRAFT_SUFFIX)
-		if not blob_dir.is_empty() and _all_slots_readable(directory):
+		if (
+			not blob_dir.is_empty()
+			and _is_slot_blob_dir_name(blob_dir)
+			and blob_dir == (found[index].get_file() + ".blobs")
+			and _all_slots_readable(directory)
+		):
 			var referenced := false
 			for other in slots(directory):
 				if _slot_blob_dir(other) == blob_dir:
@@ -390,6 +395,34 @@ static func _all_slots_readable(directory: String) -> bool:
 	return true
 
 
+static func _is_hex32(value: String) -> bool:
+	if value.length() != 32:
+		return false
+	for index in 32:
+		var character := value[index]
+		if not ((character >= "0" and character <= "9") or (character >= "a" and character <= "f")):
+			return false
+	return true
+
+
+## Only the exact staging name this writer creates is owned by cleanup. A user
+## directory that merely starts with the same prefix is left untouched.
+static func _is_stage_dir_name(name: String) -> bool:
+	if not name.begins_with(SAVE_STAGE_DIR):
+		return false
+	return _is_hex32(name.substr(SAVE_STAGE_DIR.length()))
+
+
+static func _is_slot_blob_dir_name(name: String) -> bool:
+	if not name.ends_with(".blobs"):
+		return false
+	var slot_name := name.substr(0, name.length() - 6)
+	var pattern := RegEx.new()
+	if pattern.compile(SLOT_PATTERN) != OK:
+		return false
+	return pattern.search(slot_name) != null
+
+
 ## Removes abandoned stage files and interrupted save staging folders so a
 ## crashed publication cannot pollute the next one. Runs before the new write.
 func sweep_abandoned_stages(directory: String) -> void:
@@ -400,7 +433,7 @@ func sweep_abandoned_stages(directory: String) -> void:
 		if name.begins_with(STAGE_PREFIX) or name == MANIFEST_STAGE or name.ends_with(DRAFT_SUFFIX + ".stage"):
 			handle.remove(name)
 	for name in handle.get_directories():
-		if name.begins_with(SAVE_STAGE_DIR):
+		if _is_stage_dir_name(name):
 			_remove_tree(directory.path_join(name))
 	# A crash after the blob move but before the artifact rename leaves an
 	# unreferenced .blobs directory. Only a sidecar store can own one; embedded
@@ -409,7 +442,7 @@ func sweep_abandoned_stages(directory: String) -> void:
 	var has_blob_dirs := false
 	if orphan_handle != null:
 		for name in orphan_handle.get_directories():
-			if name.ends_with(".blobs"):
+			if _is_slot_blob_dir_name(name):
 				has_blob_dirs = true
 				break
 	if has_blob_dirs and _all_slots_readable(directory):
@@ -419,6 +452,6 @@ func sweep_abandoned_stages(directory: String) -> void:
 			if not blob_dir.is_empty():
 				referenced[blob_dir] = true
 		for name in orphan_handle.get_directories():
-			if not name.ends_with(".blobs") or referenced.has(name):
+			if not _is_slot_blob_dir_name(name) or referenced.has(name):
 				continue
 			_remove_tree(directory.path_join(name))
