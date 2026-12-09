@@ -111,6 +111,13 @@ static func next_sequence(directory: String) -> int:
 	return highest + 1
 
 
+## The sequence field is exactly ten digits in SLOT_PATTERN. A slot published
+## with an eleventh digit would be invisible to slots(), latest() and prune():
+## a backup nobody can find and nobody will ever clean up. Refuse instead.
+static func sequence_fits(sequence: int) -> bool:
+	return sequence >= 1 and sequence <= 9999999999
+
+
 ## Publishes one autosave. Returns the published slot path, or "" with a
 ## reason in error. The previous newest good slot is never removed before the
 ## new one is fully written, verified and renamed into place.
@@ -137,12 +144,16 @@ func publish(document: Document, base_root: String, keep: int, draft: Dictionary
 	if DirAccess.make_dir_recursive_absolute(directory) != OK:
 		error = "Could not create the autosave folder " + directory
 		return ""
+	var sequence := next_sequence(directory)
+	if not sequence_fits(sequence):
+		error = "The autosave sequence is exhausted; the newest slot was left untouched."
+		return ""
 	sweep_abandoned_stages(directory)
 	var writer := Snapshots.new()
 	if failure == "write":
 		error = "Injected write failure: the project record could not be written."
 		return ""
-	var target_leaf := "%s%010d-%s-%s.bzmag" % [SLOT_PREFIX, next_sequence(directory), timestamp_name(), writer.nonce()]
+	var target_leaf := "%s%010d-%s-%s.bzmag" % [SLOT_PREFIX, sequence, timestamp_name(), writer.nonce()]
 	var target := directory.path_join(target_leaf)
 	var stage_dir := directory.path_join(SAVE_STAGE_DIR + writer.nonce())
 	if DirAccess.make_dir_recursive_absolute(stage_dir) != OK:
@@ -366,11 +377,34 @@ static func _remove_tree(path: String) -> void:
 	DirAccess.remove_absolute(path)
 
 
+## The largest slot record this store can produce. Applied to the FILE LENGTH
+## before any read: a plain `get_file_as_string` would already have materialized
+## the whole file, so a bound checked only on the returned text is no bound at
+## all (a 300 MiB slot-shaped file cost 800 MiB of static memory).
+const MAX_SLOT_TEXT_BYTES := 64 * 1024 * 1024
+
+
+## The complete text of a slot, or "" when it cannot be a store record: absent,
+## unreadable, empty, or above MAX_SLOT_TEXT_BYTES. Every slot parse goes
+## through here, so the bound is never applied after the read.
+static func _bounded_slot_text(slot: String) -> String:
+	var handle := FileAccess.open(slot, FileAccess.READ)
+	if handle == null:
+		return ""
+	var length := handle.get_length()
+	if length <= 0 or length > MAX_SLOT_TEXT_BYTES:
+		handle.close()
+		return ""
+	var text := handle.get_as_text()
+	handle.close()
+	return text
+
+
 ## The sidecar directory a recovery slot names, if any. Empty for an embedded
 ## baseline or an unreadable slot.
 static func _slot_blob_dir(slot: String) -> String:
-	var text := FileAccess.get_file_as_string(slot)
-	if text.is_empty() or text.length() > 64 * 1024 * 1024:
+	var text := _bounded_slot_text(slot)
+	if text.is_empty():
 		return ""
 	var parsed: Variant = JSON.parse_string(text)
 	if not parsed is Dictionary:
@@ -386,7 +420,7 @@ static func _slot_blob_dir(slot: String) -> String:
 
 static func _all_slots_readable(directory: String) -> bool:
 	for slot in slots(directory):
-		var text := FileAccess.get_file_as_string(slot)
+		var text := _bounded_slot_text(slot)
 		if text.is_empty():
 			return false
 		var parsed: Variant = JSON.parse_string(text)

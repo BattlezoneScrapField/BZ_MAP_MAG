@@ -214,6 +214,43 @@ func run() -> void:
 	joker.close()
 	var managed := Store.slots(project)
 	check(not managed.has(stray_path), "an old-style autosave name is not managed")
+
+	# 10c. A slot-shaped file above the record bound is refused BEFORE it is
+	# read. Reading first and checking the returned text afterwards would have
+	# already materialized the file (a 300 MiB record measured 1499 MiB of PEAK
+	# static memory), so the oracle measures peak memory: a delta sampled before
+	# and after the call would miss a temporary that is already freed.
+	var oversized := project.path_join("slot-0000000002-20990101T000000Z-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.bzmag")
+	var big := FileAccess.open(oversized, FileAccess.WRITE)
+	big.seek(300 * 1024 * 1024)
+	big.store_8(0)
+	big.close()
+	var big_length := FileAccess.open(oversized, FileAccess.READ).get_length()
+	check(big_length > Store.MAX_SLOT_TEXT_BYTES, "the oversized probe exceeds the slot record bound")
+	var peak_before := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+	check(Store._slot_blob_dir(oversized) == "", "an oversized slot names no sidecar instead of being fully read")
+	check(not Store._all_slots_readable(project), "an oversized slot is never counted as a readable slot")
+	var peak_after := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+	var grew := (peak_after - peak_before) / 1048576.0
+	check(grew < 256.0, "the oversized slot is refused without reading it (peak static memory grew %.1f MiB)" % grew)
+	store.sweep_abandoned_stages(project)
+	check(FileAccess.file_exists(oversized), "cleanup leaves an oversized slot-shaped file to its owner")
+	DirAccess.remove_absolute(oversized)
+
+	# 10d. The sequence field is ten digits; an eleventh would publish a slot
+	# the store's own listing pattern cannot see, so the publish refuses.
+	check(Store.sequence_fits(9999999999), "the largest ten-digit sequence is accepted")
+	check(not Store.sequence_fits(10000000000), "an eleven-digit sequence is refused, never published")
+	var overflow := project.path_join("slot-9999999999-20990101T000000Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bzmag")
+	var overflow_file := FileAccess.open(overflow, FileAccess.WRITE)
+	overflow_file.store_string("{}")
+	overflow_file.close()
+	var refused_overflow: String = store.publish(document, root, 3)
+	check(refused_overflow.is_empty() and store.error.contains("sequence is exhausted"),
+		"an exhausted sequence refuses the publish instead of orphaning a slot: " + store.error)
+	DirAccess.remove_absolute(overflow)
+	check(Store.slots(project).size() == 3, "the refused overflow publish did not disturb the kept slots")
+
 	document.begin_stroke()
 	document.dab(Vector2(500.0, 400.0), 24, 10)
 	document.end_stroke()
