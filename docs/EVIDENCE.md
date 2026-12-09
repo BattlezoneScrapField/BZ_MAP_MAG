@@ -6445,3 +6445,28 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   exit 0 (log SHA-256
   `9441321b05a703d1a37555ed5cc86ef97ef75b696e1169f7e29562c2280b6570`).
 
+### T-164 — bound the mask preset file before reading it (2026-12-09)
+
+- **Bug.** `MaskPresets.record_identity` read the whole preset with
+  `get_buffer(length)` before any bound, and `_read_preset` called
+  `get_file_as_bytes` and only afterwards compared against `MAX_PRESET_BYTES`
+  (8 MiB). A stray multi-hundred-megabyte file in the preset folder was fully
+  materialized by mere enumeration (`list()`, `_library_count()`), the same
+  defect class T-162 fixed in the autosave store.
+- **Fix.** `record_identity` refuses a file above `MAX_PRESET_BYTES` from the
+  open handle length as `STATE_UNREADABLE` with no digest read, and
+  `_read_preset` opens the file, refuses absent/empty/oversized records by
+  length, and verifies `get_buffer` returned the whole file. Valid presets are
+  unchanged.
+- **Verification.** The draft-safety oracle **FAILURES: 0** with a 300 MiB
+  sparse record that must be unreadable without being digested, must not be
+  listed, and whose peak memory growth stays under 64 MiB (log SHA-256
+  `e512e84fc7ccbfac68d64a8add28b0c1b429f81a1c15cedfac706be1d9cdfb2b`). The RED
+  control with the read-then-check shape fails both checks
+  (`FAILURES: 2`, peak grew **557.7 MiB**; log SHA-256
+  `708be6d2e823a6e6020ef3e516d37c1a277fd0ec98ca384435f7fa938628e674`).
+  `Test-Acceptance.ps1 -Level FAST` at commit `319b70a`: **PASS=17 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=17**, `VERDICT=PASS_PARTIAL`, exit 0 (master
+  log SHA-256
+  `679BF89C49D329234A7872979D7B6D7371991361F27EB21F64098C869B4D384A`).
+
