@@ -6201,3 +6201,26 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   passed; no threshold or witness changed.
 - **Native runtime.** `nativeVerification.requested=false`,
   status `NOT_REQUESTED`; no BZCC process was launched.
+
+### T-153 — autosave cleanup must not traverse reparse points (2026-12-09)
+
+- **Bug.** `AutosaveStore._remove_tree` opened the target directory and
+  recursively deleted its contents. A junction named like a staging folder
+  (`.bzmag-*`) or a sidecar (`.blobs`) was therefore traversed into its target,
+  turning store cleanup into an out-of-store deletion.
+- **Fix.** `_remove_tree` now asks the parent `DirAccess` whether the entry is a
+  link and unlinks the reparse entry itself without opening it. The sweep and
+  prune paths use that helper.
+- **Bottleneck.** `sweep_abandoned_stages` parsed every slot JSON through
+  `_all_slots_readable` on every publish, even for embedded-baseline stores with
+  no sidecar. The orphan scan now runs only when a `.blobs` directory exists, so
+  the common embedded path is a directory scan instead of O(total slot bytes)
+  JSON parsing.
+- **Witness.** The autosave oracle creates a junction named `.bzmag-evil` in the
+  project store, points it at an external sentinel folder, and sweeps:
+  `MEASURE junction link_result=0`, `FAILURES: 0`, the junction entry is
+  unlinked and the sentinel `keep.txt` survives. The portable bundle round-trip
+  remains green. Logs: tool run
+  `155f776f23337c1cc6d04c50d57e434b9aa4c5e63cc355d99aaa3dbe66cb5252`,
+  direct junction run
+  `1c554709dcffd7cf13da4d11c6a843f1aa26b0eb5f25cd4debcc3ac6d38ad084`.
