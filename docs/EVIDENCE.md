@@ -6345,3 +6345,23 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   a junction with a valid 32-hex staging name is unlinked and its external
   sentinel survives.
 - **Subject.** App source changed; a final RELEASE recertification is due.
+
+### T-160 — RELEASE recertification after autosave name ownership (2026-12-09)
+
+- **Subject.** T-159 changed `app/core/autosave_store.gd`. Clean distribution:
+  `7d3ac3b-744856915f91-clean-7b3380717acd`, source digest
+  `744856915f9147c05a9ade0fc9e3c2fc750faf3d9350a5067ba0c2d72748bf48`,
+  artifact digest
+  `7b3380717acd4345f36e3630726f76bdfd3e6eacff8e2cbafa2ae68c1e9f09ca`,
+  PCK `1cbd19dd937532d193aa5c87edd658b911e346a1ba60f815c9626890091cdadd`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  helpers `eef0c10cba15a8c369c454ad03c2fe9d3e9c2f3c3bd6cda3c9ac99a2240930be`.
+- **Certificate.** Canonical RELEASE at sourceRevision `7d3ac3b`,
+  `gitDirty=false`, GPU=true: **READY_FOR_RELEASE**, exit 0, **32 PASS**,
+  0 FAIL, 0 TIMEOUT, 0 BLOCKED, 2 permitted GAME skips. Summed duration
+  1614.7 s, `playtest-assets` 322.14 s. Run
+  `V:\_TEMP_\bzmag-accept-c86ec3efaff54aa3895b35017102b709`; master log
+  SHA-256
+  `3C56734AE713F5A6D6E7064FCCBCE2423B1587AB2EC5E42E684E4A2792A9F861`.
+- **Native runtime.** `nativeVerification.requested=false`,
+  status `NOT_REQUESTED`; no BZCC process was launched.
