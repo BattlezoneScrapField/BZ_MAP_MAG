@@ -6417,3 +6417,31 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   log SHA-256
   `5FC25BE8FF22A20FDC5A3C45E4F0DEACB0AF0B6EF9BECCF82763715F75DC7FC0`).
 
+### T-163 — recovered-document path guards read the document's own bytes (2026-12-09)
+
+- **Bug.** `path_source_bytes()` in `app/core/map_document.gd` re-read
+  `<source folder>/<stem>.bzn` from disk on every guard call, and both path
+  reference loops (`can_remove_source_path`, `path_is_mission_referenced`) read
+  the `.lua/.aip/.trn/.inf` companions from the live folder. A document
+  recovered from a portable autosave slot normally has no source folder. With
+  the folder gone the pointer table read as empty, so **every** path removal
+  was refused ("The BZN may reference the native ID") while BZN and companion
+  name references were invisible; with a changed folder the guards would have
+  evaluated a revision the edits never touched.
+- **Fix.** `path_source_bytes()` returns `package.member_bytes(package.bzn_name)`
+  — the bytes this document actually describes (observed at open, or the
+  embedded baseline). The new `map_package.member_reference_text(name)` prefers
+  the embedded baseline, then the observed byte set, then the live file only
+  while its SHA-256 still matches the recorded revision, and never materializes
+  a file above `MAX_MEMBER_BYTES`.
+- **Verification.** `Test-AutosaveStore.ps1` **FAILURES: 0** with two new checks
+  that a recovered document counts the same native references and allows
+  exactly the same removals as the live document (log SHA-256
+  `249ca555128b33ed81acebd315aff80057a77f4bee03a7e5619229ae612e6fcd`). The RED
+  control with the live-folder read fails both checks
+  (`FAILURES: 2`, "0 vs 20"; log SHA-256
+  `48f57034d4f44cef8029d1cf49e0ea48208b8f2f4dc11942e23c428ae4f61335`).
+  `Test-Terrain.ps1` reports the three chained stages at **FAILURES: 0**,
+  exit 0 (log SHA-256
+  `9441321b05a703d1a37555ed5cc86ef97ef75b696e1169f7e29562c2280b6570`).
+
