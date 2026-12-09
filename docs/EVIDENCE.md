@@ -6308,3 +6308,20 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `8b26322fcbf3277446268180b5f36e278ce6590ae2158101dd8c81bae33af5bd`).
   Tools-only change: `app/` and the packaged artifact subject are unchanged, so
   no RELEASE rerun was performed.
+
+### T-158 — cache the validator subject hash per recovery command (2026-12-09)
+
+- **Bottleneck.** `Get-CanonicalSubjectKey` hashed the 109 MB packaged validator
+  and its 2.5 MB PCK for **every artifact** validated in one command. A retention
+  plan over N artifacts therefore read roughly N × 111 MB of unchanged validator
+  bytes.
+- **Fix.** Both standalone tools cache the validator executable/PCK hashes in a
+  `$script:` table for one invocation. PowerShell creates fresh script scope per
+  `& tool` invocation, so a same-path validator replacement between commands is
+  re-hashed; the artifact/sidecar content hashes remain per subject.
+- **Verification.** `Test-RecoveryStore.ps1` **69 checks PASS** (log
+  `e942e1ad0b5610621e93d28057a07de182e37d2cdc9cc00ce035a6cf810a7e98`);
+  `Test-RecoveryBundle.ps1` **117 checks PASS** including the same-size
+  same-timestamp validator replacement case (log
+  `a0c000346f6d77c8aa08a0f3f16966655ebf2acd50137a5485440800cbdf6dbc`).
+  Tools-only change; no RELEASE rerun.

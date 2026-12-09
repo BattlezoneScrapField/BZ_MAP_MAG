@@ -18,6 +18,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# One command may validate many artifacts. The validator binary is immutable
+# for the duration of that command, so hash it once per invocation; a new
+# invocation starts with an empty table and re-hashes a replaced validator.
+$script:ValidatorSubjectHashCache = @{}
+
 # Mirror of app/formats/recovery_state.gd. Retention and bundle eligibility are
 # decided by the same validation the loader performs: an artifact is complete
 # only when its declared payload, its exact baseline identity and its original
@@ -41,6 +46,14 @@ function Get-TextSha256([string] $Text) {
 
 function Get-FileSha256([string] $Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Get-CachedValidatorHash([string] $Path, [string] $Kind) {
+    $key = $Kind + '|' + $Path.ToLowerInvariant()
+    if (-not $script:ValidatorSubjectHashCache.ContainsKey($key)) {
+        $script:ValidatorSubjectHashCache[$key] = Get-FileSha256 $Path
+    }
+    return $script:ValidatorSubjectHashCache[$key]
 }
 
 # The canonical digest rule is lowercase hexadecimal, matching _is_sha256().
@@ -158,10 +171,10 @@ function Get-CanonicalSubjectKey([string] $Path, [string] $Executable) {
     } catch {
         $parts.Add('unreadable-metadata')
     }
-    $parts.Add('validator=' + (Get-FileSha256 $Executable))
+    $parts.Add('validator=' + (Get-CachedValidatorHash $Executable 'exe'))
     $companion = [IO.Path]::ChangeExtension($Executable, '.pck')
     if (Test-Path -LiteralPath $companion -PathType Leaf) {
-        $parts.Add('pck=' + (Get-FileSha256 $companion))
+        $parts.Add('pck=' + (Get-CachedValidatorHash $companion 'pck'))
     } else {
         $parts.Add('pck=absent')
     }
