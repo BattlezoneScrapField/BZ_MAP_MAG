@@ -299,6 +299,14 @@ static func read_draft(slot: String) -> Dictionary:
 	return payload
 
 
+## JSON.parse_string returns null on failure, and a typed `as Dictionary` cast
+## of null raises a script error -- which would abort the advisory manifest
+## path instead of recording its failure. Parse into a Variant, check the type.
+static func _parse_manifest_text(text: String) -> Dictionary:
+	var parsed: Variant = JSON.parse_string(text)
+	return parsed as Dictionary if parsed is Dictionary else {}
+
+
 func write_manifest(document: Document, directory: String, keep: int) -> void:
 	var source_revision := digest(JSON.stringify(document.package.files).to_utf8_buffer())
 	var record := {
@@ -316,7 +324,7 @@ func write_manifest(document: Document, directory: String, keep: int) -> void:
 		return
 	handle.store_string(JSON.stringify(record, "\t", false, true))
 	handle.close()
-	var probe: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(stage)) as Dictionary
+	var probe := _parse_manifest_text(FileAccess.get_file_as_string(stage))
 	if probe.is_empty():
 		DirAccess.remove_absolute(stage)
 		error = "The recovery manifest could not be verified."
@@ -457,6 +465,15 @@ static func _is_slot_blob_dir_name(name: String) -> bool:
 	return pattern.search(slot_name) != null
 
 
+## True only for the exact generated slot leaf the store publishes. Cleanup
+## never owns a user file that merely ends in .draft.json.
+static func _is_slot_leaf(name: String) -> bool:
+	var pattern := RegEx.new()
+	if pattern.compile(SLOT_PATTERN) != OK:
+		return false
+	return pattern.search(name) != null
+
+
 ## Removes abandoned stage files and interrupted save staging folders so a
 ## crashed publication cannot pollute the next one. Runs before the new write.
 func sweep_abandoned_stages(directory: String) -> void:
@@ -466,6 +483,14 @@ func sweep_abandoned_stages(directory: String) -> void:
 	for name in handle.get_files():
 		if name.begins_with(STAGE_PREFIX) or name == MANIFEST_STAGE or name.ends_with(DRAFT_SUFFIX + ".stage"):
 			handle.remove(name)
+			continue
+		if name.ends_with(DRAFT_SUFFIX):
+			# A draft sidecar is published BEFORE its slot. A crash between the
+			# two leaves a sidecar whose slot never appeared; prune only walks
+			# published slots, so nothing else would ever remove it.
+			var slot_leaf := name.substr(0, name.length() - DRAFT_SUFFIX.length())
+			if _is_slot_leaf(slot_leaf) and not FileAccess.file_exists(directory.path_join(slot_leaf)):
+				handle.remove(name)
 	for name in handle.get_directories():
 		if _is_stage_dir_name(name):
 			_remove_tree(directory.path_join(name))

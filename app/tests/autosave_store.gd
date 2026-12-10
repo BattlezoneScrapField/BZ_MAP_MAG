@@ -109,6 +109,40 @@ func run() -> void:
 	check(FileAccess.file_exists(foreign_blobs.path_join("keep.txt")),
 		"a foreign .blobs directory is not deleted by orphan cleanup")
 
+	# 4aa. The manifest probe parses into a Variant: JSON.parse_string returns
+	# null on failure and a typed `as Dictionary` cast of null raises a script
+	# error, which would abort the advisory manifest path.
+	check(Store._parse_manifest_text("{\"schema\": 2}").get("schema", 0) == 2,
+		"a valid manifest text parses into its record")
+	check(Store._parse_manifest_text("{\"schema\": 1, \"source\": \"").is_empty(),
+		"a truncated manifest text is refused without a cast failure")
+	check(Store._parse_manifest_text("").is_empty(), "an empty manifest text is refused")
+
+	# 4ab. A draft sidecar whose slot never appeared (crash between draft
+	# publication and artifact rename) is swept; a live slot's draft survives.
+	var orphan_draft := "slot-0000000003-20990101T000000Z-cccccccccccccccccccccccccccccccc.bzmag" + Store.DRAFT_SUFFIX
+	var orphan_draft_path := project.path_join(orphan_draft)
+	var orphan_draft_file := FileAccess.open(orphan_draft_path, FileAccess.WRITE)
+	orphan_draft_file.store_string("{\"schema\": 1}")
+	orphan_draft_file.close()
+	var valid_draft_path: String = Store.latest(project) + Store.DRAFT_SUFFIX
+	var valid_draft_file := FileAccess.open(valid_draft_path, FileAccess.WRITE)
+	valid_draft_file.store_string("{\"schema\": 1}")
+	valid_draft_file.close()
+	var user_lookalike := project.path_join("notes" + Store.DRAFT_SUFFIX)
+	var user_lookalike_file := FileAccess.open(user_lookalike, FileAccess.WRITE)
+	user_lookalike_file.store_string("user data")
+	user_lookalike_file.close()
+	store.sweep_abandoned_stages(project)
+	check(not FileAccess.file_exists(orphan_draft_path),
+		"a draft sidecar whose slot never appeared is swept")
+	check(FileAccess.file_exists(valid_draft_path),
+		"a live slot's draft sidecar survives the sweep")
+	check(FileAccess.file_exists(user_lookalike),
+		"a user file merely ending in .draft.json is never owned by cleanup")
+	DirAccess.remove_absolute(valid_draft_path)
+	DirAccess.remove_absolute(user_lookalike)
+
 	# 4b. A junction named like a staging folder is unlinked, never traversed.
 	if OS.get_name() == "Windows":
 		var sentinel_dir := scratch.path_join("junction-target")
