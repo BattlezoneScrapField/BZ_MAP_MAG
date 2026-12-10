@@ -1,5 +1,19 @@
 # Agent notes (BZ_MAP_MAG)
 
+## MANDATORY DISK HYGIENE — operator order (2026-12-10)
+
+Operator does not archive agent leftovers. This project measured **12.64 GB** on
+`V:` today, almost all in `build/` (**12.36 GB**).
+
+- `build/asset-test-*` — dozens of per-asset smoke/acceptance sandboxes. Delete
+  every `asset-test-*` directory; they are spent test runs, not deliverables.
+- Keep at most the one current release build; delete stale copies.
+- Trim old `.saipen/` evidence (0.01 GB) when the ticket closes.
+
+Delete only generated build/test output. Never delete `src/`, `app/`, `docs/`,
+assets, git-tracked files or user inputs. Re-measure after cleanup and report
+freed space.
+
 Vibe loads this file automatically at every session start in this project, and other
 agent CLIs discover `AGENTS.md` the same way. It records the working rules that are
 expensive to re-derive between sessions. Keep it short and factual.
