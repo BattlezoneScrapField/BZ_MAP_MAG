@@ -6568,3 +6568,42 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   safety nets, not product assertions (the performance floor itself is the
   operator-owned T-128 decision).
 
+### T-168 — crafted artifact JSON must be typed before it is cast (2026-12-10)
+
+- **Method.** A deterministic mutation audit: 1,500 byte-level BZN mutants and
+  2,500 TER mutants decode without a script error (logs SHA-256
+  `2ad71b5893db3d4678db76ea2352189f240e0070447c9c73c8cb5ca5e2eb816b` and
+  `41320ccd6a78d65ab28fc27b5e8004dec1bbc3cc9b5507b708810ca049f2064e`), but a
+  JSON-value mutation sweep over a published autosave slot (1,200 mutants)
+  produced `SCRIPT ERROR: Invalid call` from `int(null)`, `String(null)` and
+  `bool(null)` inside `Document.open` and the recovery readers.
+- **Bug.** A schema-shaped `.bzmag` with `null` (or another wrong type) in
+  `schema`, `recovery`, `baselineIdentity`, `recoveryClassification`,
+  `editGeneration`, `stateFingerprint`, a tile-texture value, an
+  `originalFiles` digest or `baseline.complete`/`baseline.schema` aborted
+  `open()` mid-validation with a script error instead of refusing the
+  artifact. Sites: `app/core/map_document.gd` (schema/flag/identity/
+  classification/generation/fingerprint/tile-texture/original-member reads)
+  and `app/formats/recovery_state.gd` (baseline schema/blobDir/digests,
+  baseline identity, artifact classification).
+- **Fix.** New typo-safe `RecoveryState._as_string`/`_as_bool` (joining
+  `_as_int`) and explicit presence/type guards: a present-but-wrong-typed
+  recovery flag, classification, fingerprint or generation refuses with a
+  named reason, a complete baseline must carry a boolean flag, and
+  `baseline_identity` returns "" for non-textual names or digests. Valid
+  artifacts are unchanged.
+- **Verification.** `Test-AutosaveStore.ps1` **FAILURES: 0** with ten crafted
+  artifact mutations, each refused with a reason and no script error (log
+  SHA-256
+  `48c0da33b915213952bb1a420eb7a7a03b6771e054a45234f120c0dff4513577`). The RED
+  control with the plain constructors logs four `SCRIPT ERROR` lines and a
+  failed refusal (log SHA-256
+  `dfa3f83068fe264d18d5a995e4831d90c817b379aa2e7534a50841db66897063`); the
+  same 1,200-mutant JSON sweep on the fixed tree reports **0** script errors
+  (log SHA-256
+  `a7b35fb0d2502ac30a5051c438dc903e34cfec26094c7085088e2ecb3d6b0b36`).
+  `Test-Acceptance.ps1 -Level FAST` at commit `c7d8199`: **PASS=17 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=17**, `VERDICT=PASS_PARTIAL`, exit 0 (master
+  log SHA-256
+  `5681EE38351F35AC97A0DCBEC4814735C2178BF55EAE17A73460A06067325247`).
+
