@@ -6607,3 +6607,29 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   log SHA-256
   `5681EE38351F35AC97A0DCBEC4814735C2178BF55EAE17A73460A06067325247`).
 
+### T-169 — the playtest ownership marker is bounded and typed (2026-12-10)
+
+- **Bug.** `Editor._read_verified_playtest_marker` read the whole
+  `.bzmag-run.json` with `get_file_as_string` and only then applied the 8 KiB
+  bound, and `_cleanup_playtest_run_dir` cast `marker.process_id`,
+  `marker.verdict` and `playtest.json` `ProcessId` directly. A null field
+  raised `SCRIPT ERROR: Invalid call. Nonexistent 'int' constructor.` inside
+  the deletion-safety path, and a stray multi-hundred-megabyte marker was
+  fully materialized by a cleanup probe.
+- **Fix.** The marker is opened and refused by file length before any read; a
+  marker field present with a wrong type is refused (JSON numbers are floats),
+  cleanup reads pid/verdict through typed checks, and the `playtest.json`
+  probe is bounded at 64 KiB and typed.
+- **Verification.** `playtest_cleanup_safety.gd` **FAILURES: 0** with the new
+  null-field refusal, the 512 MiB sparse-marker refusal and the preserved
+  untouchable folders (log SHA-256
+  `6a2dacd42b23d02cd65b245c3bba65d83ebbf77a245b7ea12f9e8ec26f1d9bfe`). The RED
+  control fails the null-marker and peak checks (`FAILURES: 2`) with two
+  `SCRIPT ERROR` lines and a **2501.9 MiB** peak for a 512 MB marker (log
+  SHA-256
+  `32fdddf6657fe8753e89101402dd4965d6f8fb3a11767413b3ebb2ee4a6ed869`).
+  `Test-Acceptance.ps1 -Level FAST` at commit `c5c4191`: **PASS=17 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=17**, `VERDICT=PASS_PARTIAL`, exit 0 (master
+  log SHA-256
+  `A5F8ACE16DF1BC21B895BB8A174031364C5FCCB5C1A1C649E93AB73FE71AF385`).
+
