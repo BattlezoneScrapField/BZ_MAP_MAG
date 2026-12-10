@@ -6680,3 +6680,26 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   record, so the sanitized store keeps them; hardlink dedupe bounds their
   physical cost (unique blob bytes ~391 MiB before this rebuild).
 
+### T-172 — non-textual asset roots and profile folders are skipped (2026-12-10)
+
+- **Bug.** `app/core/mod_registry.gd` cast every asset-profile `folders` entry
+  and every `asset_roots` element with `String()`; a null or numeric entry —
+  reachable from a profile JSON (`"folders":[null]`) or a validator request
+  (`"asset_roots":[null]`) — raised `SCRIPT ERROR` inside `validate()` and
+  aborted the service request loop. The user-selected profile was also read
+  whole without a bound.
+- **Fix.** Both lists skip entries that are not Strings, and the profile is
+  refused above 1 MiB before parsing. Valid profiles and roots are unchanged.
+- **Verification.** `Test-PlaytestAssets.ps1` **PASS** with a request carrying
+  null/empty/numeric asset roots and a profile folder list of the same shape;
+  it must produce a canonical `bzmag.compatibility-result/1` response and no
+  `SCRIPT ERROR` in the service log (log SHA-256
+  `8db0f41258621054fda2d46b72047f2fab1b8aeac2c3ed9cda660d4f8b9101aa`). The
+  RED control fails with "The validator service logged a script error for
+  non-textual asset roots" (log SHA-256
+  `457a1c51e239fd4885d2d525ce10e1d99ec63c3ba3fba88e733d9cc32895c25d`).
+  `Test-Acceptance.ps1 -Level FAST` at commit `b88f9a9`: **PASS=17 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=17**, `VERDICT=PASS_PARTIAL`, exit 0 (master
+  log SHA-256
+  `FE08BC1916A87A8A52EED87BD3B7D0BA44BD2E5862F946A866F85530B85CAC8D`).
+
