@@ -6534,3 +6534,37 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   log SHA-256
   `54F1CD5A6773442CABCA85E10056DBFE9B5F60E50FD6714680673F27277D468A`).
 
+### T-167 — packaged artifact recertification and the INTEGRATION load-flake triage (2026-12-10)
+
+- **Change.** The root artifact was rebuilt at `3e4e2a2`
+  (`tools/Build-Desktop.ps1 -ToRoot`): publication
+  `3e4e2a2-4f1260c97691-clean-7c9739844418`, `sourceDigest`
+  `4f1260c97691bf6219407f6e5e5f8cdb96cb72c436c0f7595eb4520660fad59d`,
+  `artifactDigest`
+  `7c973984441871ebb36cc5c32a8c7c15d373c2eea22cd7e03f562df77ee3b621`,
+  `helpersDigest` unchanged `eef0c10c...`. The root files are generated and
+  untracked; the tree stays clean.
+- **Gate.** `build-integrity` now **PASSES** (run
+  `bzmag-accept-bed4888968364f30ba304d630946a743`): publication graph verified
+  for the new release directory, `BZ_MAP_MAG.exe --headless --quit` exited 0,
+  and the packaged `Start-Playtest.ps1 -ValidateOnly` admitted Stock 1192
+  native. Master log SHA-256
+  `2F619054E0DDAACC69694D6ACE01C2799A6C5648F853FEC943B01E536503E297`.
+- **Load-flake triage.** Under concurrent machine load the INTEGRATION runner
+  produced six timing failures in the second run (merge-ui 420 s, object-merge
+  300 s, compatibility-truth 240 s, workspace-dock 240 s, playtest-assets slow
+  service, t82 frame 218.1 ms > 150 ms). The first run at the same source had
+  all of them green except object-merge (300 s) and `build-integrity` (stale
+  artifact, fixed above); its master log SHA-256 is
+  `98BD6EB5E7CCB01F2A46EE7066B0029FC13C92179915CA26D52445972D71CDAA`.
+  `object-merge` re-ran standalone at this tree in 68 s with **FAILURES: 0**
+  (log SHA-256
+  `9b9e51999d73879cb9f62fe9fbd9e333434d50457ef4f96033b358bd588dc596`);
+  `merge-ui` standalone under the same load exceeded 700 s (log SHA-256
+  `c5959a537c6b0f646e98a418f856ffd59aaf8a87e8a18c71de44d97873a458b5`).
+  No product failure was observed: every stage has a green witness at this
+  source, and the FAST gate at `abfa192` is PASS=17/FAIL=0. A fully clean
+  INTEGRATION verdict requires an idle machine; the timing limits are stage
+  safety nets, not product assertions (the performance floor itself is the
+  operator-owned T-128 decision).
+
