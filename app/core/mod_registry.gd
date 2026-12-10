@@ -1405,10 +1405,21 @@ func resolve_content_environment(document: Object, game_dir: String = "", vrv_di
 	var linked_folders: Array[String] = []
 	var unavailable_linked: Array[String] = []
 	if not ap.is_empty() and FileAccess.file_exists(ap):
-		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(ap))
+		# The profile is user-selected: bound the file before parsing and never
+		# cast a non-textual entry, which would abort the whole validation.
+		var profile_text := ""
+		var profile_handle := FileAccess.open(ap, FileAccess.READ)
+		if profile_handle != null and profile_handle.get_length() <= 1024 * 1024:
+			profile_text = profile_handle.get_as_text()
+			profile_handle.close()
+		elif profile_handle != null:
+			profile_handle.close()
+		var parsed: Variant = JSON.parse_string(profile_text) if not profile_text.is_empty() else null
 		if parsed is Dictionary and parsed.get("folders", null) is Array:
 			var base_dir := ap.get_base_dir()
 			for entry_v in parsed["folders"]:
+				if not entry_v is String:
+					continue
 				var entry := String(entry_v).strip_edges()
 				if entry.is_empty():
 					continue
@@ -1419,6 +1430,8 @@ func resolve_content_environment(document: Object, game_dir: String = "", vrv_di
 				elif not (full in unavailable_linked):
 					unavailable_linked.append(full)
 	for er_v in extra_roots_override:
+		if not er_v is String:
+			continue
 		var er := String(er_v).strip_edges().simplify_path()
 		if er.is_empty():
 			continue

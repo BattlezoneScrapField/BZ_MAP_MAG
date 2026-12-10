@@ -148,6 +148,30 @@ if (-not ($nullRecord.PSObject.Properties.Name -contains 'error')) { throw 'A re
 if (@(Select-String -LiteralPath $serviceLog -Pattern 'SCRIPT ERROR' -ErrorAction SilentlyContinue).Count -gt 0) {
     throw 'The validator service logged a script error for a request with null fields.'
 }
+# Non-textual entries in asset_roots or in an asset-profile folder list are data
+# from a JSON file/request; they must be skipped, not cast with String(null).
+$badProfile = Join-Path $serviceDir 'profile-with-null-folder.json'
+[IO.File]::WriteAllText($badProfile, '{"folders":[null,"",5]}', [Text.Encoding]::UTF8)
+$rootId = [guid]::NewGuid().ToString('N')
+$rootRequest = Join-Path $serviceDir ('req-' + $rootId + '.json')
+$rootResponse = Join-Path $serviceDir ('res-' + $rootId + '.json')
+$rootPayload = @{
+    mission = $source
+    options = @{ game = $Game; asset_roots = @($null, ''); asset_profile = $badProfile }
+} | ConvertTo-Json -Depth 6 -Compress
+[IO.File]::WriteAllText($rootRequest, $rootPayload, [Text.Encoding]::UTF8)
+$rootDeadline = [DateTime]::UtcNow.AddSeconds(60)
+while (-not (Test-Path -LiteralPath $rootResponse -PathType Leaf) -and [DateTime]::UtcNow -lt $rootDeadline) { Start-Sleep -Milliseconds 50 }
+if (-not (Test-Path -LiteralPath $rootResponse -PathType Leaf)) { throw 'The service did not answer a request with non-textual asset roots.' }
+$rootRecord = Get-Content -LiteralPath $rootResponse -Raw -Encoding UTF8 | ConvertFrom-Json
+if (-not ($rootRecord.PSObject.Properties.Name -contains 'route') -or
+    -not ($rootRecord.PSObject.Properties.Name -contains 'compatibility') -or
+    [string]$rootRecord.compatibility.schema -ne 'bzmag.compatibility-result/1') {
+    throw 'A request with non-textual asset roots did not produce a canonical validation result.'
+}
+if (@(Select-String -LiteralPath $serviceLog -Pattern 'SCRIPT ERROR' -ErrorAction SilentlyContinue).Count -gt 0) {
+    throw 'The validator service logged a script error for non-textual asset roots.'
+}
 # A forced response-publication failure must keep the request record and must
 # not fabricate a response; the service must still answer a later request.
 $failId = [guid]::NewGuid().ToString('N')
