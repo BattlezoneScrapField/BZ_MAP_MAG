@@ -43,13 +43,17 @@ static func validate(mission: String, options: Dictionary = {}) -> Dictionary:
 
 	var result := {"route": route, "version": version, "files": package.files, "odfs": odfs}
 	if not options.is_empty():
-		var game_dir := String(options.get("game", "")).strip_edges()
-		var vrv_dir := String(options.get("vrv", "")).strip_edges()
-		var mod_id := String(options.get("mod", "")).strip_edges().to_lower()
-		var mis_id := String(options.get("mission", "")).strip_edges().to_lower()
-		var asset_profile := String(options.get("asset_profile", "")).strip_edges()
-		var extra_roots: Array = options.get("asset_roots", [])
-		var noscript := bool(options.get("noscript", false))
+		# Request options arrive as JSON Variants; a null or wrongly typed value
+		# must not reach String()/bool()/Array casts, which abort the service.
+		var game_dir := _option_text(options, "game")
+		var vrv_dir := _option_text(options, "vrv")
+		var mod_id := _option_text(options, "mod").to_lower()
+		var mis_id := _option_text(options, "mission").to_lower()
+		var asset_profile := _option_text(options, "asset_profile")
+		var extra_roots: Array = options["asset_roots"] if options.get("asset_roots") is Array else []
+		var noscript := false
+		if options.get("noscript") is bool:
+			noscript = bool(options["noscript"])
 		# The test-harness service may pass one immutable, already-discovered
 		# registry for its fixed installation. Production never sets this key,
 		# so the canonical route always creates and discovers its own registry.
@@ -70,3 +74,10 @@ static func validate(mission: String, options: Dictionary = {}) -> Dictionary:
 			game_dir, vrv_dir, {}, noscript, null, asset_profile, extra_roots)
 		result["compatibility"] = compat
 	return result
+
+
+static func _option_text(options: Dictionary, key: String) -> String:
+	var value: Variant = options.get(key, "")
+	if value is String:
+		return String(value).strip_edges()
+	return ""

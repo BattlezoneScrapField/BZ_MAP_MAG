@@ -133,6 +133,21 @@ if (-not (Test-Path -LiteralPath $malformedResponse -PathType Leaf)) { throw 'Th
 $malformedRecord = Get-Content -LiteralPath $malformedResponse -Raw -Encoding UTF8 | ConvertFrom-Json
 if (-not ($malformedRecord.PSObject.Properties.Name -contains 'error')) { throw 'A malformed request did not produce an explicit error response.' }
 if (Test-Path -LiteralPath $malformedRequest) { throw 'A malformed request record survived its published error response.' }
+# A schema-shaped request with null mission/options fields must be answered with
+# an explicit error; int()/String()/bool() of null used to abort the service
+# loop with a script error and leave the request unanswered.
+$nullId = [guid]::NewGuid().ToString('N')
+$nullRequest = Join-Path $serviceDir ('req-' + $nullId + '.json')
+$nullResponse = Join-Path $serviceDir ('res-' + $nullId + '.json')
+[IO.File]::WriteAllText($nullRequest, '{"mission":null,"options":{"game":null,"vrv":null,"noscript":null,"asset_roots":null}}', [Text.Encoding]::UTF8)
+$nullDeadline = [DateTime]::UtcNow.AddSeconds(30)
+while (-not (Test-Path -LiteralPath $nullResponse -PathType Leaf) -and [DateTime]::UtcNow -lt $nullDeadline) { Start-Sleep -Milliseconds 50 }
+if (-not (Test-Path -LiteralPath $nullResponse -PathType Leaf)) { throw 'The service did not answer a request with null fields.' }
+$nullRecord = Get-Content -LiteralPath $nullResponse -Raw -Encoding UTF8 | ConvertFrom-Json
+if (-not ($nullRecord.PSObject.Properties.Name -contains 'error')) { throw 'A request with null fields did not produce an explicit error response.' }
+if (@(Select-String -LiteralPath $serviceLog -Pattern 'SCRIPT ERROR' -ErrorAction SilentlyContinue).Count -gt 0) {
+    throw 'The validator service logged a script error for a request with null fields.'
+}
 # A forced response-publication failure must keep the request record and must
 # not fabricate a response; the service must still answer a later request.
 $failId = [guid]::NewGuid().ToString('N')

@@ -146,35 +146,54 @@ func _run_validation_service(args: PackedStringArray) -> void:
 			var request := dir.path_join(name)
 			var id := name.substr(4, name.length() - 9)
 			var result: Dictionary = {"error": "Malformed validator service request."}
-			var text := FileAccess.get_file_as_string(request)
-			var parsed: Variant = JSON.parse_string(text) if not text.is_empty() else null
+			# A request record is small and tool-written; bound it before reading
+			# so a stray file cannot exhaust memory in the service loop.
+			var request_text := ""
+			var request_handle := FileAccess.open(request, FileAccess.READ)
+			if request_handle != null and request_handle.get_length() <= 1024 * 1024:
+				request_text = request_handle.get_as_text()
+				request_handle.close()
+			elif request_handle != null:
+				request_handle.close()
+			var parsed: Variant = JSON.parse_string(request_text) if not request_text.is_empty() else null
 			if parsed is Dictionary and parsed.has("mission"):
-				var mission := String(parsed.get("mission", ""))
+				var mission_value: Variant = parsed.get("mission")
 				var options: Dictionary = {}
 				if parsed.get("options") is Dictionary:
 					options = parsed.get("options")
-				var game_dir := String(options.get("game", "")).strip_edges()
-				var vrv_dir := String(options.get("vrv", "")).strip_edges()
-				var registry_key := game_dir + "|" + vrv_dir
-				var registry: ModRegistry = registries.get(registry_key, null)
-				if registry == null:
-					registry = ModRegistry.new()
-					if not game_dir.is_empty():
-						registry.discover_installed(game_dir, vrv_dir)
-					registries[registry_key] = registry
-				options["_registry"] = registry
-				var started := Time.get_ticks_msec()
-				var outcome: Variant = PlaytestValidation.validate(mission, options)
-				var elapsed := Time.get_ticks_msec() - started
-				print("SERVICE_VALIDATE mission=%s ms=%d" % [mission.get_file(), elapsed])
-				if outcome is Dictionary:
-					result = outcome
+				if not mission_value is String or String(mission_value).is_empty():
+					result = {"error": "Malformed validator service request."}
 				else:
-					result = {"error": "Validator produced no result for this subject."}
+					var mission := String(mission_value)
+					var game_dir := ""
+					var game_value: Variant = options.get("game", "")
+					if game_value is String:
+						game_dir = String(game_value).strip_edges()
+					var vrv_dir := ""
+					var vrv_value: Variant = options.get("vrv", "")
+					if vrv_value is String:
+						vrv_dir = String(vrv_value).strip_edges()
+					var registry_key := game_dir + "|" + vrv_dir
+					var registry: ModRegistry = registries.get(registry_key, null)
+					if registry == null:
+						registry = ModRegistry.new()
+						if not game_dir.is_empty():
+							registry.discover_installed(game_dir, vrv_dir)
+						registries[registry_key] = registry
+					options["_registry"] = registry
+					var started := Time.get_ticks_msec()
+					var outcome: Variant = PlaytestValidation.validate(mission, options)
+					var elapsed := Time.get_ticks_msec() - started
+					print("SERVICE_VALIDATE mission=%s ms=%d" % [mission.get_file(), elapsed])
+					if outcome is Dictionary:
+						result = outcome
+					else:
+						result = {"error": "Validator produced no result for this subject."}
 			var simulate_failure := false
 			if parsed is Dictionary and parsed.get("options") is Dictionary:
 				var parsed_options: Dictionary = parsed.get("options")
-				simulate_failure = bool(parsed_options.get("_test_fail_response_publish", false))
+				var failure_value: Variant = parsed_options.get("_test_fail_response_publish", false)
+				simulate_failure = failure_value is bool and bool(failure_value)
 			# Test-only slow-service hook; production never sets this variable.
 			var hold_ms := int(OS.get_environment("BZMAG_SERVICE_TEST_HOLD_MS"))
 			if hold_ms > 0:
