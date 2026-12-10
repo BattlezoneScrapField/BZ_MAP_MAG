@@ -280,6 +280,22 @@ static func _as_int(value: Variant) -> int:
 	return -1
 
 
+## A JSON field arrives as a Variant. `String(null)` and `bool(null)` raise
+## "Invalid call" script errors that abort the whole reader, so every cast from
+## artifact bytes goes through these type checks first; a mistyped field becomes
+## the schema refusal the caller already handles.
+static func _as_string(value: Variant, fallback: String = "") -> String:
+	if value is String:
+		return value
+	return fallback
+
+
+static func _as_bool(value: Variant, fallback: bool = false) -> bool:
+	if value is bool:
+		return value
+	return fallback
+
+
 static func _reserved_device_stem(name: String) -> bool:
 	var stem := name.get_basename().to_upper()
 	if stem == "CON" or stem == "PRN" or stem == "AUX" or stem == "NUL":
@@ -355,7 +371,7 @@ static func original_manifest_problem(original_files: Variant, baseline: Variant
 		var name := String(name_value)
 		if not safe_package_name(name):
 			return "Recovery original member name is unsafe or unsupported: " + name
-		if not _is_sha256(String(original[name])):
+		if not _is_sha256(_as_string(original[name])):
 			return "Recovery original member digest is malformed: " + name
 		var lower := name.to_lower()
 		if lower_seen.has(lower) and String(lower_seen[lower]) != name:
@@ -376,7 +392,7 @@ static func original_manifest_problem(original_files: Variant, baseline: Variant
 		if not original.has(name):
 			return "A baseline member is absent from the original identities: " + name
 		var entry: Variant = (members_value as Dictionary)[name]
-		if not entry is Dictionary or String((entry as Dictionary).get("sha256", "")) != String(original[name]):
+		if not entry is Dictionary or _as_string((entry as Dictionary).get("sha256", "")) != _as_string(original[name]):
 			return "A baseline member disagrees with the original identity: " + name
 		accounted[name] = true
 	for name_value in (excluded_value as Array):
@@ -407,6 +423,9 @@ static func baseline_identity(original_files: Dictionary, baseline: Dictionary) 
 	var original_names: Array = original_files.keys()
 	original_names.sort()
 	for name in original_names:
+		if not name is String or not original_files[name] is String:
+			# A non-textual identity can never reproduce the declared digest.
+			return ""
 		original[String(name)] = String(original_files[name])
 	var member_manifest := {}
 	var members_value: Variant = baseline.get("members", {})
@@ -417,7 +436,7 @@ static func baseline_identity(original_files: Dictionary, baseline: Dictionary) 
 			var entry: Variant = (members_value as Dictionary)[name]
 			if entry is Dictionary:
 				member_manifest[String(name)] = {
-					"sha256": String((entry as Dictionary).get("sha256", "")),
+					"sha256": _as_string((entry as Dictionary).get("sha256", "")),
 					"size": _as_int((entry as Dictionary).get("size", -1)),
 				}
 	var excluded: Array = []
@@ -442,11 +461,11 @@ static func classify_baseline(baseline: Variant) -> Dictionary:
 	if not record.get("complete") is bool:
 		return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline complete flag is malformed.", "dependencies": []}
 	if not bool(record.get("complete", false)):
-		return {"classification": CLASSIFICATION_PARTIAL, "reason": String(record.get("reason", "Recovery baseline is partial.")), "dependencies": []}
-	var schema := String(record.get("schema", ""))
+		return {"classification": CLASSIFICATION_PARTIAL, "reason": _as_string(record.get("reason", "Recovery baseline is partial.")), "dependencies": []}
+	var schema := _as_string(record.get("schema", ""))
 	if schema != BASELINE_SCHEMA_EMBEDDED and schema != BASELINE_SCHEMA_SIDECAR:
 		return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline schema is unsupported.", "dependencies": []}
-	if schema == BASELINE_SCHEMA_SIDECAR and not valid_blob_dir_name(String(record.get("blobDir", ""))):
+	if schema == BASELINE_SCHEMA_SIDECAR and not valid_blob_dir_name(_as_string(record.get("blobDir", ""))):
 		return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery baseline sidecar folder is unsafe or missing.", "dependencies": []}
 	var raw: Variant = record.get("members", null)
 	if not raw is Dictionary or (raw as Dictionary).is_empty():
@@ -479,7 +498,10 @@ static func classify_baseline(baseline: Variant) -> Dictionary:
 ## original member without reclassifying an editable member as external. Missing
 ## required fields fail closed instead of quietly using a weaker check.
 static func classify_artifact(record: Dictionary, artifact_dir: String = "") -> Dictionary:
-	if not bool(record.get("recovery", false)):
+	var recovery_value: Variant = record.get("recovery")
+	if recovery_value != null and not recovery_value is bool:
+		return {"classification": CLASSIFICATION_FAILED, "reason": "Recovery flag is malformed.", "dependencies": []}
+	if not _as_bool(record.get("recovery", false)):
 		return {"classification": CLASSIFICATION_NOT_RECOVERY, "reason": "Not a recovery artifact.", "dependencies": []}
 	var result := classify_baseline(record.get("baseline", null))
 	var classification := String(result.get("classification", CLASSIFICATION_FAILED))
@@ -495,7 +517,7 @@ static func classify_artifact(record: Dictionary, artifact_dir: String = "") -> 
 		var baseline_value: Variant = record.get("baseline", null)
 		if not original_value is Dictionary or (original_value as Dictionary).is_empty() or not baseline_value is Dictionary:
 			return {"classification": CLASSIFICATION_FAILED, "reason": "A complete recovery artifact must carry its original member identities.", "dependencies": []}
-		var declared_identity := String(record.get("baselineIdentity", ""))
+		var declared_identity := _as_string(record.get("baselineIdentity", ""))
 		if not _is_sha256(declared_identity):
 			return {"classification": CLASSIFICATION_FAILED, "reason": "A complete recovery artifact must carry its baseline identity.", "dependencies": []}
 		if baseline_identity(original_value as Dictionary, baseline_value as Dictionary) != declared_identity:
@@ -524,7 +546,7 @@ static func decode_baseline(baseline: Variant, artifact_dir: String = "") -> Dic
 	if not baseline is Dictionary:
 		return {"ok": false, "error": "Recovery baseline is missing."}
 	var record: Dictionary = baseline
-	var schema := String(record.get("schema", ""))
+	var schema := _as_string(record.get("schema", ""))
 	if schema != BASELINE_SCHEMA_EMBEDDED and schema != BASELINE_SCHEMA_SIDECAR:
 		return {"ok": false, "error": "Recovery baseline schema is unsupported."}
 	var sidecar := schema == BASELINE_SCHEMA_SIDECAR
@@ -555,7 +577,7 @@ static func decode_baseline(baseline: Variant, artifact_dir: String = "") -> Dic
 			return {"ok": false, "error": "Recovery baseline excluded list is malformed."}
 	var blob_dir := ""
 	if sidecar:
-		var blob_name := String(record.get("blobDir", ""))
+		var blob_name := _as_string(record.get("blobDir", ""))
 		if not valid_blob_dir_name(blob_name):
 			return {"ok": false, "error": "Recovery baseline sidecar folder is unsafe or missing."}
 		if artifact_dir.is_empty():
@@ -590,7 +612,7 @@ static func decode_baseline(baseline: Variant, artifact_dir: String = "") -> Dic
 		total += size
 		if total > limit:
 			return {"ok": false, "error": "Recovery baseline total exceeds its limit."}
-		var digest := String(entry.get("sha256", ""))
+		var digest := _as_string(entry.get("sha256", ""))
 		if not _is_sha256(digest):
 			return {"ok": false, "error": "Recovery baseline member digest is malformed: " + name}
 		if sidecar:
@@ -612,7 +634,7 @@ static func decode_baseline(baseline: Variant, artifact_dir: String = "") -> Dic
 				return {"ok": false, "error": "Recovery baseline member is corrupt: " + name}
 			members[name] = bytes
 			continue
-		var encoded := String(entry.get("base64", ""))
+		var encoded := _as_string(entry.get("base64", ""))
 		if encoded.is_empty() or encoded.length() % 4 != 0 or encoded.length() > max_encoded:
 			return {"ok": false, "error": "Recovery baseline member payload is malformed: " + name}
 		var bytes: PackedByteArray = Marshalls.base64_to_raw(encoded)

@@ -349,9 +349,11 @@ func open(path: String) -> bool:
 		if input == null or input.get_length() > 64 * 1024 * 1024:
 			return fail("Could not read bounded project file.")
 		var data: Variant = JSON.parse_string(input.get_as_text())
-		if not data is Dictionary or int(data.get("schema", 0)) not in [1, 2] or not data.get("source") is String or not data.get("files") is Dictionary or not data.get("edits") is Dictionary:
+		if not data is Dictionary or RecoveryState._as_int(data.get("schema", 0)) not in [1, 2] or not data.get("source") is String or not data.get("files") is Dictionary or not data.get("edits") is Dictionary:
 			return fail("Invalid BZMAG project schema.")
-		if bool(data.get("recovery", false)) and int(data.get("schema", 0)) != 2:
+		if data.has("recovery") and not data["recovery"] is bool:
+			return fail("Invalid BZMAG recovery flag.")
+		if RecoveryState._as_bool(data.get("recovery", false)) and RecoveryState._as_int(data.get("schema", 0)) != 2:
 			return fail("Invalid recovery snapshot schema.")
 		saved = data
 		source = saved["source"]
@@ -438,13 +440,15 @@ func open(path: String) -> bool:
 	var recovery_classification_now := RecoveryState.CLASSIFICATION_NOT_RECOVERY
 	var recovery_reason_now := ""
 	var recovery_dependencies_now: Array = []
-	if not saved.is_empty() and bool(saved.get("recovery", false)):
+	if not saved.is_empty() and RecoveryState._as_bool(saved.get("recovery", false)):
 		# A recovery snapshot may carry the immutable original bytes the edits
 		# were made against. Loading those (never the live folder) is the only
 		# way indexed object/path edits cannot land on a different identity after
 		# an external replacement, deletion or reordering.
 		var baseline: Variant = saved.get("baseline", null)
-		if baseline is Dictionary and bool((baseline as Dictionary).get("complete", false)):
+		if baseline is Dictionary and not (baseline as Dictionary).get("complete") is bool:
+			return fail("Invalid recovery baseline completeness.")
+		if baseline is Dictionary and RecoveryState._as_bool((baseline as Dictionary).get("complete", false)):
 			var decoded := RecoveryState.decode_baseline(baseline, artifact_dir)
 			if not bool(decoded.get("ok", false)):
 				return fail(String(decoded.get("error", "Recovery baseline is unusable.")))
@@ -452,7 +456,7 @@ func open(path: String) -> bool:
 			recovery_classification_now = String(baseline_classification.get("classification", RecoveryState.CLASSIFICATION_FAILED))
 			if recovery_classification_now == RecoveryState.CLASSIFICATION_FAILED:
 				return fail(String(baseline_classification.get("reason", "Recovery baseline is unusable.")))
-			var declared_baseline_identity := String(saved.get("baselineIdentity", ""))
+			var declared_baseline_identity := RecoveryState._as_string(saved.get("baselineIdentity", ""))
 			var identity_original: Variant = saved.get("originalFiles", null)
 			if not identity_original is Dictionary or (identity_original as Dictionary).is_empty():
 				return fail("A complete recovery artifact must carry its original member identities.")
@@ -475,15 +479,22 @@ func open(path: String) -> bool:
 			var original: Variant = saved.get("originalFiles", {})
 			if original is Dictionary and not (original as Dictionary).is_empty():
 				for name: String in package.files:
-					if (original as Dictionary).has(name) and String((original as Dictionary)[name]) != String(package.files[name]):
-						return fail("Recovery baseline disagrees with the recorded original member " + name + ".")
+					if (original as Dictionary).has(name):
+						var recorded: Variant = (original as Dictionary)[name]
+						if not recorded is String:
+							return fail("Recovery baseline carries a malformed original member identity: " + name)
+						if String(recorded) != String(package.files[name]):
+							return fail("Recovery baseline disagrees with the recorded original member " + name + ".")
 				# Members the baseline deliberately does not embed (image and code
 				# companions) keep their recorded identity so an ordinary save still
 				# notices a later external change to them.
 				for name: String in original:
 					if not package.files.has(name):
-						package.files[name] = String((original as Dictionary)[name])
-			recovery_load = "sidecar-baseline" if String((baseline as Dictionary).get("schema", "")) == RecoveryState.BASELINE_SCHEMA_SIDECAR else "embedded-baseline"
+						var recorded: Variant = (original as Dictionary)[name]
+						if not recorded is String:
+							return fail("Recovery baseline carries a malformed original member identity: " + name)
+						package.files[name] = String(recorded)
+			recovery_load = "sidecar-baseline" if RecoveryState._as_string((baseline as Dictionary).get("schema", "")) == RecoveryState.BASELINE_SCHEMA_SIDECAR else "embedded-baseline"
 		else:
 			if not package.open(source):
 				return fail(package.error)
@@ -512,7 +523,7 @@ func open(path: String) -> bool:
 	mission_profile = String(detected_profile_info.get("recommendedMission", "blank"))
 	profile_explicit = false
 	if not saved.is_empty():
-		if bool(saved.get("recovery", false)):
+		if RecoveryState._as_bool(saved.get("recovery", false)):
 			# A recovery snapshot deliberately records an externally changed source.
 			# An embedded baseline is self-contained; the legacy fallback opens the
 			# live source and therefore still has to match the observed bytes.
@@ -674,13 +685,22 @@ func open(path: String) -> bool:
 					if ks.is_valid_int():
 						var slot := ks.to_int()
 						if slot >= 0 and slot < 16:
-							tile_texture_edits[slot] = String((raw_tt as Dictionary)[k_v]).strip_edges()
-	if bool(saved.get("recovery", false)):
-		var declared_classification := String(saved.get("recoveryClassification", ""))
+							var tile_value: Variant = (raw_tt as Dictionary)[k_v]
+							if not tile_value is String:
+								return fail("Invalid project tile texture override.")
+							tile_texture_edits[slot] = String(tile_value).strip_edges()
+	if RecoveryState._as_bool(saved.get("recovery", false)):
+		if saved.has("recoveryClassification") and not saved["recoveryClassification"] is String:
+			return fail("Invalid recovery classification field.")
+		if saved.has("editGeneration") and RecoveryState._as_int(saved["editGeneration"]) < 0:
+			return fail("Invalid recovery edit generation.")
+		if saved.has("stateFingerprint") and not saved["stateFingerprint"] is String:
+			return fail("Invalid recovery fingerprint field.")
+		var declared_classification := RecoveryState._as_string(saved.get("recoveryClassification", ""))
 		if not declared_classification.is_empty() and declared_classification != recovery_classification_now:
 			return fail("Recovery snapshot classification disagrees with its baseline.")
 		recovery_baseline = recovery_load
-		recovery_edit_generation = int(saved.get("editGeneration", 0))
+		recovery_edit_generation = RecoveryState._as_int(saved.get("editGeneration", 0))
 		recovery_classification = recovery_classification_now
 		recovery_reason = recovery_reason_now
 		recovery_dependencies = recovery_dependencies_now
@@ -693,7 +713,7 @@ func open(path: String) -> bool:
 			saved_studio_draft = (draft_value as Dictionary).duplicate(true)
 		elif draft_value != null:
 			return fail("Recovery snapshot studio draft is malformed.")
-		var declared_fingerprint := String(saved.get("stateFingerprint", ""))
+		var declared_fingerprint := RecoveryState._as_string(saved.get("stateFingerprint", ""))
 		if not declared_fingerprint.is_empty():
 			if RecoveryState.fingerprint(saved) != declared_fingerprint:
 				return fail("Recovery snapshot is corrupt: its state fingerprint does not match its contents.")

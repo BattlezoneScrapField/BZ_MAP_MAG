@@ -355,6 +355,38 @@ func run() -> void:
 			orphan_removable.append(index)
 	check(orphan_removable == live_removable,
 		"a recovered document allows exactly the same path removals as the live one (%d vs %d)" % [orphan_removable.size(), live_removable.size()])
+
+	# 14. Schema-shaped artifacts with null or wrongly typed fields are refused
+	# with a reason. Casting null (`int(null)`, `String(null)`, `bool(null)`)
+	# raises a script error that aborts open() mid-validation, so the mutant
+	# cases below must fail cleanly; the runner fails on any SCRIPT ERROR line.
+	var record: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(orphan_slot)) as Dictionary
+	check(not record.is_empty(), "the published slot parses as a record for mutation")
+	var mutant_path := scratch.path_join("mutant.bzmag")
+	var mutants: Array = [
+		{"schema": null},
+		{"recovery": null},
+		{"recoveryClassification": null},
+		{"editGeneration": null},
+		{"stateFingerprint": null},
+		{"baselineIdentity": null},
+		{"tileTextureEdits": {"0": null}},
+		{"originalFiles": {"braveliltoaster.bzn": null}},
+		{"baseline": {"complete": null}},
+		{"baseline": {"schema": null}},
+	]
+	for mutation: Dictionary in mutants:
+		var copy: Dictionary = record.duplicate(true)
+		for key: String in mutation:
+			copy[key] = mutation[key]
+		var out := FileAccess.open(mutant_path, FileAccess.WRITE)
+		out.store_string(JSON.stringify(copy, "", true, true))
+		out.close()
+		var probe := Document.new()
+		var opened: bool = probe.open(mutant_path)
+		check(not opened and not probe.error.is_empty(),
+			"a crafted artifact with %s is refused with a reason: %s" % [mutation.keys(), probe.error])
+	DirAccess.remove_absolute(mutant_path)
 	finish()
 
 
