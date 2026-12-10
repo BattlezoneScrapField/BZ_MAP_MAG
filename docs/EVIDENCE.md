@@ -6633,3 +6633,28 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   log SHA-256
   `A5F8ACE16DF1BC21B895BB8A174031364C5FCCB5C1A1C649E93AB73FE71AF385`).
 
+### T-170 — validator service requests are bounded and typed (2026-12-10)
+
+- **Bug.** The isolated validator service (`app/startup.gd`) read each
+  `req-*.json` with `get_file_as_string` and cast `mission`, `options.game`,
+  `options.vrv` and `_test_fail_response_publish` directly; `validate()` did
+  the same for every option. A schema-shaped request with a null mission or a
+  null option raised `SCRIPT ERROR` and aborted the service loop, leaving the
+  request unanswered; a huge request file was fully materialized.
+- **Fix.** The request is refused by file length (1 MiB) before reading, a
+  non-string or empty mission answers with the explicit malformed-request
+  error, only typed string options are forwarded, and `validate()` reads each
+  option through `_option_text` (asset_roots must be an Array, noscript a
+  bool).
+- **Verification.** `Test-PlaytestAssets.ps1` **PASS** including a
+  null-field request that must receive an explicit `error` response and no
+  `SCRIPT ERROR` in the service log (log SHA-256
+  `d5da36cf2e5d05d13b65cc6b02a3c38e99108a7575b5dd9de28b4fa503323bba`). The RED
+  control with the direct `String(null)` guard fails with "The service did not
+  answer a request with null fields" (log SHA-256
+  `3dcfe16483b09b0db9a08c7cf54c46fc369011c815ae5d687f0c6d34ad2594aa`).
+  `Test-Acceptance.ps1 -Level FAST` at commit `d1ad4a5`: **PASS=17 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=17**, `VERDICT=PASS_PARTIAL`, exit 0 (master
+  log SHA-256
+  `2F8FBF53E39C8FC924F1CEE58044A4C003A5821D85D5BFF2F85E0FD358D3083E`).
+
