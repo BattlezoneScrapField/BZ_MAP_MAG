@@ -6503,3 +6503,34 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   log SHA-256
   `1B1A64420B00DEFDE68A5013AE14295DB1EFE9F206E53DC2A7E2C839F9A2AE87`).
 
+### T-166 — safe manifest verification and orphan-draft cleanup (2026-12-10)
+
+- **Bug 1.** `AutosaveStore.write_manifest` cast `JSON.parse_string` straight
+  to a typed `Dictionary`. When the staged manifest is not JSON (a truncated
+  write from a full disk or a kill between `store_string` and `close`), the
+  null result raises `SCRIPT ERROR: Invalid cast: could not convert value to
+  'Dictionary'`, aborting the advisory manifest path instead of recording the
+  failure the store's contract promises. The sibling `publish_draft` probe
+  already parsed into a Variant and checked the type.
+- **Bug 2.** `publish_draft` publishes `slot-*.bzmag.draft.json` BEFORE the
+  blob move and artifact rename. A crash in between leaves a published
+  sidecar whose slot never appeared; `sweep_abandoned_stages` matched only
+  `stage-`, `manifest.json.stage` and `*.draft.json.stage`, and `prune` only
+  walks slots, so the orphan survived every later publish forever.
+- **Fix.** New `_parse_manifest_text` parses into a Variant and returns the
+  record only when it is a Dictionary. Cleanup now removes a
+  `*.draft.json` whose leaf matches the generated slot pattern and whose slot
+  is absent; a user file merely ending in `.draft.json` is never owned.
+- **Verification.** `Test-AutosaveStore.ps1` **FAILURES: 0** with checks for a
+  truncated/empty manifest text, an orphaned draft being swept, a live slot's
+  draft surviving, and a user lookalike untouched (log SHA-256
+  `8b472d85e836584b8ad333f430af315722217f2013a851cdf1982d8ed2c3bb3c`). The RED
+  control (inline cast, no orphan rule) exits 1 with the same
+  `SCRIPT ERROR` lines and `FAIL: a draft sidecar whose slot never appeared is
+  swept` (log SHA-256
+  `e08930bcec2f1926f219c86c7958b5c251e7c6262c290d36dc048d132f913dcb`).
+  `Test-Acceptance.ps1 -Level FAST` at commit `abfa192`: **PASS=17 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=17**, `VERDICT=PASS_PARTIAL`, exit 0 (master
+  log SHA-256
+  `54F1CD5A6773442CABCA85E10056DBFE9B5F60E50FD6714680673F27277D468A`).
+
