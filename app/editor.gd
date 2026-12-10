@@ -5273,26 +5273,48 @@ func _is_bzmag_run_name(name_str: String) -> bool:
 
 func _read_verified_playtest_marker(dir_path: String) -> Dictionary:
 	var marker_path := dir_path.path_join(".bzmag-run.json")
-	if not FileAccess.file_exists(marker_path):
+	var handle := FileAccess.open(marker_path, FileAccess.READ)
+	if handle == null:
 		return {}
-	var raw := FileAccess.get_file_as_string(marker_path)
-	if raw.is_empty() or raw.length() > 8192:
+	var length := handle.get_length()
+	if length <= 0 or length > 8192:
+		# The bound is on the FILE: a stray huge marker must not be materialized
+		# just because cleanup probes a run folder.
+		handle.close()
 		return {}
+	var raw := handle.get_as_text()
+	handle.close()
 	var jp := JSON.new()
 	if jp.parse(raw.trim_prefix("\uFEFF")) != OK or not (jp.data is Dictionary):
 		return {}
 	var rec: Dictionary = jp.data
-	if int(rec.get("schema", 0)) != 1:
+	# JSON numbers arrive as floats; the schema is a whole number either way.
+	var schema_value: Variant = rec.get("schema", 0)
+	if not (schema_value is int or schema_value is float) or not is_finite(float(schema_value)) or float(schema_value) != 1.0:
 		return {}
-	var token := dir_path.get_file()
-	if String(rec.get("token", "")) != token:
+	var token_value: Variant = rec.get("token", "")
+	if not token_value is String or String(token_value) != dir_path.get_file():
+		return {}
+	var workspace_value: Variant = rec.get("workspace", "")
+	if not workspace_value is String:
+		return {}
+	var run_value: Variant = rec.get("run", "")
+	if not run_value is String:
+		return {}
+	# Optional fields are accepted only in their written types; a null or an
+	# object here would otherwise become int()/String() casts downstream.
+	if rec.has("process_id"):
+		var pid_raw: Variant = rec["process_id"]
+		if not (pid_raw is int or pid_raw is float) or not is_finite(float(pid_raw)):
+			return {}
+	if rec.has("verdict") and not rec["verdict"] is String:
 		return {}
 	var expected_ws := _normalize_abs_path(tool_root())
-	var rec_ws := _normalize_abs_path(String(rec.get("workspace", "")))
+	var rec_ws := _normalize_abs_path(String(workspace_value))
 	if expected_ws.is_empty() or rec_ws != expected_ws:
 		return {}
 	var expected_run := _normalize_abs_path(dir_path)
-	var rec_run := _normalize_abs_path(String(rec.get("run", "")))
+	var rec_run := _normalize_abs_path(String(run_value))
 	if rec_run != expected_run:
 		return {}
 	return rec
@@ -5311,20 +5333,33 @@ func _cleanup_playtest_run_dir(dir_path: String) -> void:
 	if marker.is_empty():
 		return
 	# Never touch runs whose recorded owned process is still alive or whose completion is unproven.
-	var marker_pid := int(marker.get("process_id", 0))
+	var marker_pid := 0
+	var marker_pid_value: Variant = marker.get("process_id", 0)
+	if (marker_pid_value is int or marker_pid_value is float) and is_finite(float(marker_pid_value)):
+		marker_pid = int(marker_pid_value)
 	if marker_pid > 0 and OS.is_process_running(marker_pid):
 		return
-	var verdict := String(marker.get("verdict", "UNKNOWN")).to_upper()
+	var verdict := ""
+	var verdict_value: Variant = marker.get("verdict", "")
+	if verdict_value is String:
+		verdict = String(verdict_value).to_upper()
 	if verdict != "PASS" and verdict != "FAIL":
 		# Only allow cleanup of an unmarked verdict if a previously recorded owned PID has exited.
 		if marker_pid <= 0:
 			return
 	var pj_path := dir_path.path_join("playtest.json")
-	if FileAccess.file_exists(pj_path):
-		var pj: Variant = JSON.parse_string(FileAccess.get_file_as_string(pj_path).trim_prefix("\uFEFF"))
-		if pj is Dictionary and int((pj as Dictionary).get("ProcessId", 0)) > 0:
-			if OS.is_process_running(int((pj as Dictionary)["ProcessId"])):
-				return
+	var pj_handle := FileAccess.open(pj_path, FileAccess.READ)
+	if pj_handle != null and pj_handle.get_length() <= 64 * 1024:
+		var pj: Variant = JSON.parse_string(pj_handle.get_as_text().trim_prefix("\uFEFF"))
+		pj_handle.close()
+		if pj is Dictionary:
+			var pid_value: Variant = (pj as Dictionary).get("ProcessId", 0)
+			if (pid_value is int or pid_value is float) and is_finite(float(pid_value)):
+				var game_process := int(pid_value)
+				if game_process > 0 and OS.is_process_running(game_process):
+					return
+	elif pj_handle != null:
+		pj_handle.close()
 	var d := DirAccess.open(dir_path)
 	if d == null:
 		return

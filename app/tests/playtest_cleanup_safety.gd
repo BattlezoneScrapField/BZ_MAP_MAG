@@ -119,6 +119,34 @@ func run() -> void:
 	_write_text(dir_game.path_join(".bzmag-run.json"), _make_valid_marker(workspace, dir_game, tok_game, 0, "PASS"))
 	_write_text(dir_game.path_join("playtest.json"), "{\"ExitCode\":0}")
 
+	# 8. Marker with null process/verdict fields: the reader refuses it, and
+	# int(null)/String(null) must not abort the deletion-safety path.
+	var tok_null := "BZMAG-88888888888888888888888888888888"
+	var dir_null := root_dir.path_join(tok_null)
+	DirAccess.make_dir_recursive_absolute(dir_null)
+	var null_rec: Dictionary = JSON.parse_string(_make_valid_marker(workspace, dir_null, tok_null, 0, "PASS"))
+	null_rec["process_id"] = null
+	null_rec["verdict"] = null
+	_write_text(dir_null.path_join(".bzmag-run.json"), JSON.stringify(null_rec))
+	_write_text(dir_null.path_join("keep.txt"), "keep me")
+	check(editor._read_verified_playtest_marker(dir_null).is_empty(),
+		"A marker with null process/verdict fields is not accepted")
+
+	# 9. A huge marker is refused by its FILE length before any read.
+	var tok_huge := "BZMAG-99999999999999999999999999999999"
+	var dir_huge := root_dir.path_join(tok_huge)
+	DirAccess.make_dir_recursive_absolute(dir_huge)
+	var huge := FileAccess.open(dir_huge.path_join(".bzmag-run.json"), FileAccess.WRITE)
+	huge.seek(512 * 1024 * 1024)
+	huge.store_8(0)
+	huge.close()
+	var peak_before := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+	check(editor._read_verified_playtest_marker(dir_huge).is_empty(), "An oversized marker is refused")
+	var peak_after := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+	var huge_grew := (peak_after - peak_before) / 1048576.0
+	check(huge_grew < 256.0, "An oversized marker is refused without being read (peak grew %.1f MiB)" % huge_grew)
+	_write_text(dir_huge.path_join("keep.txt"), "keep me")
+
 	# Run sweep
 	editor._sweep_stale_playtest_runs(root_dir)
 
@@ -149,6 +177,11 @@ func run() -> void:
 
 	check(DirAccess.dir_exists_absolute(dir_game) and FileAccess.file_exists(dir_game.path_join("playtest.json")),
 		"Cleanup leaves folder with staged game/ directory completely untouched")
+
+	check(DirAccess.dir_exists_absolute(dir_null) and FileAccess.file_exists(dir_null.path_join("keep.txt")),
+		"Cleanup leaves a folder whose marker has null fields untouched")
+	check(DirAccess.dir_exists_absolute(dir_huge) and FileAccess.file_exists(dir_huge.path_join("keep.txt")),
+		"Cleanup leaves a folder with an oversized marker untouched")
 
 	# Repeated cleanup is idempotent and preserves all surviving user/unverified data
 	editor._sweep_stale_playtest_runs(root_dir)
