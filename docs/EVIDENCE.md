@@ -6658,3 +6658,25 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   log SHA-256
   `2F8FBF53E39C8FC924F1CEE58044A4C003A5821D85D5BFF2F85E0FD358D3083E`).
 
+### T-171 — packaged artifact recertification at 4f354a7 (2026-12-10)
+
+- **Change.** `tools/Build-Desktop.ps1 -ToRoot` rebuilt the root artifact at
+  `4f354a7` after the T-168..T-170 wave: publication
+  `4f354a7-377ea7e24b39-clean-8b97c8621883`, `sourceDigest`
+  `377ea7e24b39b974a8986c6757a6539706e1d4082d3f5c580975e479ad89085d`,
+  `artifactDigest`
+  `8b97c8621883e275f358df32cc97533a8080cbd0b584e77e244dd59542932d7f`,
+  `helpersDigest` unchanged `eef0c10c...`; the release pointer names the new
+  directory. Root files are generated and untracked.
+- **Gate.** The build-integrity checks were replayed directly: manifest
+  `sourceDigest` equals `Get-BzmagAppSourceDigest`, `helpersDigest` equals
+  `Get-BzmagHelperProvenance`, `Test-BzmagPublicationGraph` reports 0
+  problems, `BZ_MAP_MAG.exe --headless --quit` exits 0, and the packaged
+  `Start-Playtest.ps1 -ValidateOnly` (no `-Godot`) admits Stock 1192 with
+  `route=native` (log SHA-256
+  `483e4894472151a6bad18cc7d07fb73d3127a793ca4a50f4835cb529735c3d14`).
+- **Retention.** `Clean-Releases.ps1 -Keep 1 -Apply` removed nothing: every
+  remaining release folder is the current pointer or cited by this evidence
+  record, so the sanitized store keeps them; hardlink dedupe bounds their
+  physical cost (unique blob bytes ~391 MiB before this rebuild).
+
