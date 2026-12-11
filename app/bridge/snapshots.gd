@@ -416,11 +416,28 @@ static func _new_lock_token() -> String:
 ## record without a token and can only be replaced through the handle probe.
 static func _read_lock_record(lock_path: String) -> Dictionary:
 	var owner_path := lock_path.path_join("owner")
-	if not FileAccess.file_exists(owner_path):
+	var handle := FileAccess.open(owner_path, FileAccess.READ)
+	if handle == null:
 		return {}
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(owner_path))
+	var length := handle.get_length()
+	if length <= 0 or length > 64 * 1024:
+		# The record is self-written and tiny; a replaced or corrupt file is
+		# never read whole and never trusted.
+		handle.close()
+		return {}
+	var text := handle.get_as_text()
+	handle.close()
+	var parsed: Variant = JSON.parse_string(text)
 	if parsed is Dictionary:
-		return parsed
+		var record: Dictionary = parsed
+		var schema_value: Variant = record.get("schema", 0)
+		var pid_value: Variant = record.get("pid", 0)
+		var token_value: Variant = record.get("token", "")
+		if (schema_value is int or schema_value is float) \
+				and (pid_value is int or pid_value is float) \
+				and token_value is String:
+			return record
+		return {}
 	if parsed is float or parsed is int:
 		return {"pid": int(parsed)}
 	return {}

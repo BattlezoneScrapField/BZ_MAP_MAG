@@ -8,6 +8,7 @@ extends SceneTree
 const Document := preload("res://core/map_document.gd")
 const Store := preload("res://core/autosave_store.gd")
 const RecoveryState := preload("res://formats/recovery_state.gd")
+const Snapshots := preload("res://bridge/snapshots.gd")
 
 var failures := 0
 var brave_path := ""
@@ -387,6 +388,28 @@ func run() -> void:
 		check(not opened and not probe.error.is_empty(),
 			"a crafted artifact with %s is refused with a reason: %s" % [mutation.keys(), probe.error])
 	DirAccess.remove_absolute(mutant_path)
+
+	# 15. The save-path lock probe never trusts a malformed or oversized owner
+	# record: a null token would otherwise be cast with String() downstream.
+	var lock_dir := scratch.path_join("lock-probe.bzmag.lock")
+	DirAccess.make_dir_recursive_absolute(lock_dir)
+	var owner_file := FileAccess.open(lock_dir.path_join("owner"), FileAccess.WRITE)
+	owner_file.store_string("{\"schema\": 1, \"pid\": 0, \"token\": null}")
+	owner_file.close()
+	check(Snapshots._read_lock_record(lock_dir).is_empty(),
+		"a lock record with a null token is refused")
+	var valid_owner := FileAccess.open(lock_dir.path_join("owner"), FileAccess.WRITE)
+	valid_owner.store_string("{\"schema\": 1, \"pid\": 0, \"token\": \"abc\"}")
+	valid_owner.close()
+	check(not Snapshots._read_lock_record(lock_dir).is_empty(),
+		"a well-formed lock record is accepted")
+	var huge_owner := FileAccess.open(lock_dir.path_join("owner"), FileAccess.WRITE)
+	huge_owner.seek(1024 * 1024)
+	huge_owner.store_8(0)
+	huge_owner.close()
+	check(Snapshots._read_lock_record(lock_dir).is_empty(),
+		"an oversized lock record is refused before being read")
+	remove_tree(lock_dir)
 	finish()
 
 
