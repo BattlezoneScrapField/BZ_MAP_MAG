@@ -7043,3 +7043,35 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `7546AF19FD76132E86055BC9E350F56EA85788D055DD9C921CD379A6200F203D`
   (runner stdout SHA-256
   `5e9a1d45cda924561f4dd5e9a3663a3047f04cedc72dc625b05056a6eed85cd8`).
+
+### T-186 — untrusted dock state typed before loading (2026-12-11)
+
+- **Bug.** `DockLayout.deserialize` read the dock state that rides inside the
+  user-editable settings file with raw `int()`/`String()`/`float()`:
+  `schema`, `placement_2d`, both split ratios, each `floating_rects` member and
+  each `panel_zones` value. A valid-JSON state with `null` in any of them
+  aborted the settings load with an Invalid-call error instead of resetting or
+  using the declared default. T-173 typed only the ConfigFile scalars.
+- **Fix.** `ConfigValues` gains `value_string/value_bool/value_int/value_float`
+  for Variant payloads (the `cfg_*` readers now delegate to them);
+  `deserialize` uses them and keeps the schema-mismatch reset
+  (`app/core/config_values.gd`, `app/ui/dock_layout.gd`, commit `7a14bb3`).
+- **RED.** Four new t81 N assertions fail against the old code, each with an
+  `Invalid call` constructor abort: null placement, null ratios, null
+  floating-rect member, null zone (log SHA-256
+  `14a06920efb2ddb8141b9219a75fda5da6b3e68308a518e8e83c5efbd88a4de6`).
+- **GREEN.** `t81-open-cancel` at `7a14bb3`: **FAILURES: 0**, no SCRIPT ERROR
+  (log SHA-256
+  `e21fd0487f146b82782e18133e9f805a50cc0676bc9db37d7c6a03eee2121896`).
+- **Rebuild + RELEASE.** Publication
+  `7a14bb3-9550be4a8a06-clean-71598e9c47cd` (sourceDigest `9550be4a…`,
+  artifactDigest `71598e9c…`) passes the build-integrity gate (digests match,
+  0 graph problems, exe smoke exit 0, packaged ValidateOnly `route=native
+  ver=1192`; log SHA-256
+  `55fc2b46bdd30707f574389cff9639a8cd2f46821a0050f7f71173dba51e8d9d`).
+  `Test-Acceptance.ps1 -Level RELEASE` at `7a14bb3`:
+  **VERDICT=READY_FOR_RELEASE, PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2**;
+  run `bzmag-accept-ad10e603ef6444c9b08939d669a7e7fe` `godot.log` SHA-256
+  `5541917247FE127815C2C1D21792714AC6AF8BC7656D66E852192DA275114298`
+  (runner stdout SHA-256
+  `dd3fda734ce918318c4d83a2231aff33b167cea524e367522bd9ce575ec807f0`).
