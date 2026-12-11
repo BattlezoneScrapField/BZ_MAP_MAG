@@ -6867,3 +6867,24 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   Tools-only change; the packaged artifact subject is unchanged, so no
   RELEASE rerun.
 
+### T-180 — unwired manual oracles at 88d145e (2026-12-11)
+
+- **Scope.** `favorites.gd`, `new_flat_map.gd` and
+  `playtest_cleanup_safety.gd` are exercised only manually (no acceptance
+  stage names them). All three were run at HEAD `88d145e` with their canonical
+  fixtures.
+- **Results.** `favorites.gd` **FAILURES: 0** including the T-177 corrupt-list
+  case (log SHA-256
+  `ae0cd38623d34983837de1c740616a00eaba68b681f48699d3d2c370acccca43`);
+  `new_flat_map.gd` **FAILURES: 0**, created a verified package from the blank
+  BZN + `vrv_new_blank.ter` template including the incompatible-template
+  refusal (log SHA-256
+  `bf50ff41784ac6836fe5becbe75c4f5f80e8c23421a26d1520f2845f129a331e`);
+  `playtest_cleanup_safety.gd` **FAILURES: 0** with the T-169 null/oversized
+  marker refusals (log SHA-256
+  `6a2dacd42b23d02cd65b245c3bba65d83ebbf77a245b7ea12f9e8ec26f1d9bfe`).
+- **Coverage note.** These oracles still run only by hand; the acceptance
+  runner does not stage them, so a regression in the editor New-Map bridge or
+  in run-folder cleanup would not fail the canonical suite. Wiring them in is
+  deferred to the operator's FAST-floor decision (T-128).
+
