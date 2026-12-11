@@ -6703,3 +6703,27 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   log SHA-256
   `FE08BC1916A87A8A52EED87BD3B7D0BA44BD2E5862F946A866F85530B85CAC8D`).
 
+### T-173 — corrupted settings values cannot abort editor startup (2026-12-10)
+
+- **Bug.** `Editor._ready` and the workspace/dock loaders cast
+  `ConfigFile.get_value` directly with `String()/int()/bool()/float()`.
+  `settings.cfg` is user-editable and round-trips arrays, dictionaries and
+  wrong scalars (`theme = [1]`, `font_size = {}`, `left_width = {}`), so
+  `String(Array)` raised `SCRIPT ERROR: Invalid call` and aborted `_ready`,
+  leaving the editor unusable until the file was deleted. A probe confirmed
+  the hand-edited value reaches the cast as a real Array.
+- **Fix.** New `app/core/config_values.gd` reads each value through a typed
+  fallback (`cfg_string`/`cfg_bool`/`cfg_int`/`cfg_float`); the editor,
+  `workspace_state` and `dock_layout` use it for every setting.
+- **Verification.** `Test-Terrain.ps1` **3× FAILURES: 0**, exit 0, with the new
+  corrupt-settings startup check: default theme, default font size, clamped
+  dock width and default camera speed (log SHA-256
+  `0f1d1e513e67763b1144767f92e169c2dd97ba82ecca244c088365c9c98da8eb`). The RED
+  control with the plain casts logs `SCRIPT ERROR: Invalid call. Nonexistent
+  'String' constructor` (and the other constructors) and exits 1 (log SHA-256
+  `b2b876b4e6b942a04b449afcf27259eb559c649f9b9e51b9fab87ca93a93976b`).
+  `Test-Acceptance.ps1 -Level FAST` at commit `569fa13`: **PASS=17 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=17**, `VERDICT=PASS_PARTIAL`, exit 0 (master
+  log SHA-256
+  `D25BF29D904E66638E4F3631E467DA3A66E1A76BA9A6800211B0B329ACB532CE`).
+
