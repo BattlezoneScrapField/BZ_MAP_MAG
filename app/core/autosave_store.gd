@@ -11,6 +11,7 @@ extends RefCounted
 
 const Snapshots := preload("res://bridge/snapshots.gd")
 const Document := preload("res://core/map_document.gd")
+const RecoveryState := preload("res://formats/recovery_state.gd")
 
 const DEFAULT_ROOT := "user://autosaves"
 const MANIFEST := "manifest.json"
@@ -420,7 +421,7 @@ static func _slot_blob_dir(slot: String) -> String:
 	var baseline: Variant = (parsed as Dictionary).get("baseline", null)
 	if not baseline is Dictionary:
 		return ""
-	var blob_dir := String((baseline as Dictionary).get("blobDir", ""))
+	var blob_dir := RecoveryState._as_string((baseline as Dictionary).get("blobDir", ""))
 	if blob_dir.is_empty() or blob_dir != blob_dir.get_file() or not blob_dir.ends_with(".blobs"):
 		return ""
 	return blob_dir

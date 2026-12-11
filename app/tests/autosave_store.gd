@@ -272,6 +272,29 @@ func run() -> void:
 	check(FileAccess.file_exists(oversized), "cleanup leaves an oversized slot-shaped file to its owner")
 	DirAccess.remove_absolute(oversized)
 
+	# 10e. A corrupt sidecar declaration must not abort the blob sweep: the
+	# referenced sidecar survives and the unreferenced one is still removed.
+	var referenced_blob := "slot-0000000003-20260101T000000Z-33333333333333333333333333333333.bzmag.blobs"
+	var orphan_blob := "slot-0000000002-20260101T000000Z-22222222222222222222222222222222.bzmag.blobs"
+	DirAccess.make_dir_recursive_absolute(project.path_join(referenced_blob))
+	DirAccess.make_dir_recursive_absolute(project.path_join(orphan_blob))
+	var holder_slot := project.path_join("slot-0000000003-20260101T000000Z-44444444444444444444444444444444.bzmag")
+	var holder := FileAccess.open(holder_slot, FileAccess.WRITE)
+	holder.store_string(JSON.stringify({"baseline": {"blobDir": referenced_blob}}))
+	holder.close()
+	var t191_corrupt_slot := project.path_join("slot-0000000000-20260101T000000Z-00000000000000000000000000000000.bzmag")
+	var t191_corrupt := FileAccess.open(t191_corrupt_slot, FileAccess.WRITE)
+	t191_corrupt.store_string(JSON.stringify({"baseline": {"blobDir": null}}))
+	t191_corrupt.close()
+	store.sweep_abandoned_stages(project)
+	check(DirAccess.dir_exists_absolute(project.path_join(referenced_blob)),
+		"a referenced .blobs folder survives the sweep")
+	check(not DirAccess.dir_exists_absolute(project.path_join(orphan_blob)),
+		"an unreferenced .blobs folder is removed after a corrupt slot is skipped")
+	DirAccess.remove_absolute(holder_slot)
+	DirAccess.remove_absolute(t191_corrupt_slot)
+	DirAccess.remove_absolute(project.path_join(referenced_blob))
+
 	# 10d. The sequence field is ten digits; an eleventh would publish a slot
 	# the store's own listing pattern cannot see, so the publish refuses.
 	check(Store.sequence_fits(9999999999), "the largest ten-digit sequence is accepted")
