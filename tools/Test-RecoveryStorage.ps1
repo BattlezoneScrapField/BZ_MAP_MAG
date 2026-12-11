@@ -210,6 +210,29 @@ try {
     Assert-Storage (Test-Path -LiteralPath (Join-Path $badFolder $protectedOrphan)) 'An orphan in an unsafe owner folder was removed.'
     Assert-Storage (Test-Path -LiteralPath (Join-Path $foreignFolder $foreignBlob)) 'A blob in a manifest-less folder was removed.'
 
+    # --- An oversized artifact is refused by length, never read on Apply -----
+    # Its padded JSON would parse (trailing whitespace is legal) and its members
+    # would protect the blob if the destructive reference sweep read it whole.
+    $boundRoot = Join-Path $fixture 'bound'
+    $null = [IO.Directory]::CreateDirectory($boundRoot)
+    $boundOwner = New-SidecarArtifact -Directory $boundRoot -Name 'recovery-owner.bzmag'
+    $boundBlobs = Join-Path $boundRoot 'recovery-owner.bzmag.blobs'
+    $boundDigest = Write-Blob $boundBlobs ([Text.Encoding]::UTF8.GetBytes('oversized-reference-target'))
+    $hugePath = Join-Path $boundRoot 'recovery-huge.bzmag'
+    $hugeHead = '{"recovery":true,"baseline":{"members":{"x":{"sha256":"' + $boundDigest + '","size":1}}}}'
+    $hugeStream = [IO.File]::Create($hugePath)
+    try {
+        $hugeHeadBytes = [Text.Encoding]::UTF8.GetBytes($hugeHead)
+        $hugeStream.Write($hugeHeadBytes, 0, $hugeHeadBytes.Length)
+        $spaceChunk = New-Object byte[] (1024 * 1024)
+        for ($i = 0; $i -lt $spaceChunk.Length; $i++) { $spaceChunk[$i] = 32 }
+        for ($i = 0; $i -lt 257; $i++) { $hugeStream.Write($spaceChunk, 0, $spaceChunk.Length) }
+    } finally { $hugeStream.Dispose() }
+    Assert-Storage ((Get-Item -LiteralPath $hugePath).Length -gt 256MB) 'The oversized artifact fixture is not over the bound.'
+    $boundApplied = Invoke-InventoryJson -Arguments @('-Directory', $boundRoot, '-Apply', '-Confirm', '-Json')
+    Assert-Storage (-not (Test-Path -LiteralPath (Join-Path $boundBlobs $boundDigest))) 'An oversized artifact protected an unreferenced blob (its bytes were read).'
+    Assert-Storage ([int]$boundApplied.removed -eq 1) 'The oversized-artifact case removed an unexpected number of blobs.'
+
     # --- A4: same digest name, same length, only one correct payload ---------
     $crossRoot = Join-Path $fixture 'cross-file'
     $null = [IO.Directory]::CreateDirectory($crossRoot)

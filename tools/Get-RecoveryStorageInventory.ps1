@@ -320,6 +320,11 @@ function Get-ReferencedDigests([string] $Root) {
     $referenced = @{}
     foreach ($artifact in @(Get-ChildItem -LiteralPath $Root -File -Filter 'recovery-*.bzmag' -Force -ErrorAction SilentlyContinue)) {
         try {
+            # The destructive path must not materialize or follow an artifact it
+            # would refuse elsewhere: bound the file and refuse reparse entries
+            # before reading, exactly like the inventory's first pass.
+            if ($artifact.Length -gt 256MB) { continue }
+            if (Test-ReparseEntry $artifact.FullName) { continue }
             $record = Get-Content -LiteralPath $artifact.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
             $members = $record.baseline.members
             if ($null -eq $members -or $members -isnot [System.Management.Automation.PSCustomObject]) { continue }
