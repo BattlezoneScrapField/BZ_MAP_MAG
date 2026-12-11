@@ -6908,3 +6908,41 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   recovery_concurrency/lock child scripts); they are not headless oracles and
   were not run in this sweep.
 
+### T-182 — deferred oracle triage and the hidden docked-tab fix (2026-12-11)
+
+- **Triage.** The remaining unwired oracles were run at `0a572dc`'s parent: the
+  headless logic set passed (merge_memory, merge_scaling, camera_views,
+  shape_blend, shape_layers, shape_solo_groups, object_groups, and
+  merge_c3_matrix after the windowed re-run it needs). Two failed:
+  `dock_layout` (5) and `object_floor` (1).
+- **Bug.** `dock_layout` exposed a real UX defect: an explicit "Dock 2D Under
+  Attributes/Left" moved the view into a zone tab stack but left it an
+  unselected tab (invisible at 240x527), so the action looked like it hid the
+  viewport. `set_2d_dock_placement` now selects the tab it just docked, and
+  `_has_visible_child` no longer counts a zone tab stack that lost its last
+  panel, so an otherwise empty dock host can hide.
+- **Stale oracles.** `dock_layout` asserted a direct right/left host parent and
+  an empty right-bottom host; the generalized dock hosts are tab stacks and the
+  right-bottom zone always carries Merge. `object_floor` asserted the old
+  "Pitch/Roll/Scale read-only" text; the current contract is X/Y/Z/Yaw/Pitch/
+  Roll writable with Scale read-only on the full 3×3 basis. Both oracles now
+  assert the current contracts.
+- **Verification.** `dock_layout` windowed **FAILURES: 0** (log SHA-256
+  `346ba4a9c40d80d52b1275ce3ebaaef59995057c8c1c97790e55ed215c6d7248`);
+  the RED control without the tab selection fails "2D Top View remains visible
+  and usable under Attributes (240x527)" (log SHA-256
+  `2e521501e881a2c8b31ced3b383b887fa83113f462b43ba1fd0f49587c6dda41`).
+  `object_floor` **FAILURES: 0** (log SHA-256
+  `b0aa9db5e1e6c08ae18689586d1d5e2c5a759284c5ad61723a12a126316fdb3c`). The
+  GPU/pixel set (merge_preview_pixels, merge_rendered_witness,
+  t82_focus_desktop, t82_tile_thumbnails, wire_render_probe, shader_graph,
+  shader_composition_audit, object_preview, top_view_perf) all exit 0 windowed
+  with their own PASS summaries (logs under `V:/_TEMP_/bzmag-t182gpu/`).
+  `Test-Acceptance.ps1 -Level FAST` at `0a572dc`: **PASS=17 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=17**, `VERDICT=PASS_PARTIAL`, exit 0 (master
+  log SHA-256
+  `6139FFAB8C118F023B2B2ED62807C6FF5878012CA53FE5347DFF6391F5D5B96E`).
+- **Release note.** The editor/dock change moves the app source digest, so the
+  `54bff62` RELEASE certificate no longer covers the current tree; the next
+  recertification rebuilds and re-runs RELEASE.
+
