@@ -13,6 +13,7 @@ extends SceneTree
 const AssetIndex := preload("res://core/asset_index.gd")
 const ObjectBrowser := preload("res://tools/object_browser.gd")
 const NativeModels := preload("res://render/native_models.gd")
+const NativeAssets := preload("res://formats/native_assets.gd")
 const ThumbCache := preload("res://render/object_thumbnail_cache.gd")
 
 var failures := 0
@@ -281,6 +282,22 @@ func run() -> void:
 		"F: decode failure, preview failure and successful rendering are distinct states")
 
 	browser.free()
+
+	# T-188: candidate images from asset roots are refused by FILE length before
+	# any decoder materializes them.
+	for extension in ["tga", "png"]:
+		var huge_path := scratch.path_join("t188-huge." + extension)
+		var huge_out := FileAccess.open(huge_path, FileAccess.WRITE)
+		huge_out.seek(300 * 1024 * 1024)
+		huge_out.store_8(0)
+		huge_out.close()
+		var peak_before := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+		var image := NativeAssets.read_image("", huge_path)
+		var peak_after := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+		var grew := (peak_after - peak_before) / 1048576.0
+		check(image == null, "T-188: an oversized .%s candidate is rejected" % extension)
+		check(grew < 128.0,
+			"T-188: the oversized .%s is refused without being read (peak grew %.1f MiB)" % [extension, grew])
 
 	print("T-81 asset availability truth verification complete.")
 	print("FAILURES: %d" % failures)

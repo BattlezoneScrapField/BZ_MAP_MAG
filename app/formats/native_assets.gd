@@ -3,6 +3,9 @@ extends RefCounted
 const VSR_STREAMS := ["VSR", "3532748119", "1329659846", "2785557433", "2785542655", "2814914461", "2049956570", "3493379153", "2467249743"]
 const ASSET_EXTENSIONS := ["odf", "msh", "material", "dds", "png", "tga"]
 const MAX_INDEXED_FILES := 250_000
+## Preview images come from asset roots, not from a verified package: refuse a
+## stray huge candidate BY FILE LENGTH before any decoder materializes it.
+const MAX_IMAGE_FILE_BYTES := 128 * 1024 * 1024
 
 var index := {}
 var indexed_roots: Array[String] = []
@@ -121,10 +124,15 @@ func convert_mesh(adapter: String, source: String) -> PackedByteArray:
 
 
 static func read_image(adapter: String, source: String) -> Image:
-	if source.get_extension().to_lower() not in ["dds", "tga"]:
+	var extension := source.get_extension().to_lower()
+	if extension not in ["dds", "tga"]:
+		if not _image_file_is_bounded(source):
+			return null
 		return Image.load_from_file(source)
-	if source.get_extension().to_lower() == "tga":
-		var buffer := FileAccess.get_file_as_bytes(source)
+	if extension == "tga":
+		var buffer := _read_bounded_image_file(source)
+		if buffer.is_empty():
+			return null
 		var image := Image.new()
 		return image if image.load_tga_from_buffer(buffer) == OK else null
 	var pixels := bridge_output(adapter, PackedStringArray(["--dds", source]), 12 + 512 * 512 * 4)
@@ -135,6 +143,28 @@ static func read_image(adapter: String, source: String) -> Image:
 	if width == 0 or height == 0 or width > 512 or height > 512 or pixels.size() != 12 + width * height * 4:
 		return null
 	return Image.create_from_data(width, height, false, Image.FORMAT_RGBA8, pixels.slice(12))
+
+
+static func _image_file_is_bounded(source: String) -> bool:
+	var handle := FileAccess.open(source, FileAccess.READ)
+	if handle == null:
+		return false
+	var length := handle.get_length()
+	handle.close()
+	return length > 0 and length <= MAX_IMAGE_FILE_BYTES
+
+
+static func _read_bounded_image_file(source: String) -> PackedByteArray:
+	var handle := FileAccess.open(source, FileAccess.READ)
+	if handle == null:
+		return PackedByteArray()
+	var length := handle.get_length()
+	if length <= 0 or length > MAX_IMAGE_FILE_BYTES:
+		handle.close()
+		return PackedByteArray()
+	var bytes := handle.get_buffer(length)
+	handle.close()
+	return bytes if bytes.size() == length else PackedByteArray()
 
 
 static func bridge_output(adapter: String, arguments: PackedStringArray, limit: int) -> PackedByteArray:
