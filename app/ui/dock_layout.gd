@@ -495,15 +495,15 @@ func deserialize(data: Variant) -> bool:
 		reset_to_default()
 		return false
 	var d: Dictionary = data
-	if int(d.get("schema", 0)) != SCHEMA_VERSION:
+	if ConfigValues.value_int(d.get("schema", 0), -1) != SCHEMA_VERSION:
 		reset_to_default()
 		return false
-	var p2d := String(d.get("placement_2d", PLACEMENT_2D_CENTER_RIGHT))
+	var p2d := ConfigValues.value_string(d.get("placement_2d", PLACEMENT_2D_CENTER_RIGHT), PLACEMENT_2D_CENTER_RIGHT)
 	if not (p2d in VALID_2D_PLACEMENTS):
 		reset_to_default()
 		return false
-	var rr := float(d.get("right_vsplit_ratio", 0.62))
-	var lr := float(d.get("left_vsplit_ratio", 0.62))
+	var rr := ConfigValues.value_float(d.get("right_vsplit_ratio", 0.62), 0.62)
+	var lr := ConfigValues.value_float(d.get("left_vsplit_ratio", 0.62), 0.62)
 	if not is_finite(rr) or not is_finite(lr):
 		reset_to_default()
 		return false
@@ -521,7 +521,9 @@ func deserialize(data: Variant) -> bool:
 		for pid_v in (frects as Dictionary):
 			var arr: Variant = (frects as Dictionary)[pid_v]
 			if arr is Array and (arr as Array).size() == 4:
-				floating_rects[String(pid_v)] = Rect2i(int(arr[0]), int(arr[1]), int(arr[2]), int(arr[3]))
+				floating_rects[String(pid_v)] = Rect2i(
+					ConfigValues.value_int(arr[0], 0), ConfigValues.value_int(arr[1], 0),
+					ConfigValues.value_int(arr[2], 0), ConfigValues.value_int(arr[3], 0))
 	var pzones: Variant = d.get("panel_zones", {})
 	var floats: Array[String] = []
 	if pzones is Dictionary:
@@ -529,7 +531,7 @@ func deserialize(data: Variant) -> bool:
 		for pid: String in panel_order:
 			if not pz.has(pid):
 				continue
-			var z := String(pz[pid])
+			var z := ConfigValues.value_string(pz[pid], "")
 			if z == ZONE_FLOATING:
 				floats.append(pid)
 			elif pid != "viewport2d" and z in VALID_ZONES and z != panel_zone(pid):

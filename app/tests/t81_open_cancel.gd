@@ -511,6 +511,23 @@ func run() -> void:
 	editor.playtest_result = ""
 	editor.launcher_pid = -1
 
+	# ---------------------------------------------------------------------
+	# N. A dock state loaded from user-editable settings is untrusted JSON:
+	#    null or container fields must fall back to typed defaults instead of
+	#    aborting the load, while a wrong schema still resets the layout.
+	# ---------------------------------------------------------------------
+	var dock = editor.dock_layout
+	var dock_cases := [
+		{"label": "placement", "data": {"schema": 2, "placement_2d": null}},
+		{"label": "ratios", "data": {"schema": 2, "placement_2d": "center_right", "right_vsplit_ratio": null, "left_vsplit_ratio": {"bad": 1}}},
+		{"label": "floating rect", "data": {"schema": 2, "placement_2d": "center_right", "floating_rects": {"scene": [null, 10, 20, 30]}}},
+		{"label": "zone", "data": {"schema": 2, "placement_2d": "center_right", "panel_zones": {"scene": null}}},
+	]
+	for dock_case in dock_cases:
+		check(dock.deserialize(dock_case["data"]),
+			"N: a dock state with a null %s loads with typed defaults" % dock_case["label"])
+	check(not dock.deserialize({"schema": null}), "N: an invalid schema still resets the layout")
+
 	editor.free()
 	await process_frame
 	print("T-81 non-destructive Open/Cancel verification complete.")
