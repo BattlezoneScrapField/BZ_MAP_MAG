@@ -6946,3 +6946,32 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `54bff62` RELEASE certificate no longer covers the current tree; the next
   recertification rebuilds and re-runs RELEASE.
 
+
+### T-183 — packaged artifact rebuilt after T-182 and RELEASE recertified (2026-12-11)
+
+- **Rebuild.** `tools/Build-Desktop.ps1 -ToRoot` at `8878d04` produced the
+  publication `8878d04-077e160dd581-clean-b9e3771c5b68`: sourceDigest
+  `077e160dd5811bedad752c85faf266316c234eed348a953a33a915ec59792e19`,
+  artifactDigest
+  `b9e3771c5b689c2028ca9fae5bbe0a233c7b4e66c377078e537e27744d36e821`.
+  The `54bff62` certificate no longer covered the tree because `app/editor.gd`
+  and `app/ui/dock_layout.gd` changed at `0a572dc`.
+- **Build-integrity gate.** The live app source digest equals the manifest
+  sourceDigest (`077e160d…`), the helper provenance equals helpersDigest,
+  `Test-BzmagPublicationGraph` reports 0 problems, the packaged
+  `BZ_MAP_MAG.exe --headless --quit` smoke exits 0, and the packaged
+  `Start-Playtest.ps1 -ModProfile stock -ValidateOnly` on a staged `plgr.bzn`
+  admits `route=native ver=1192` (log SHA-256
+  `3f0831ea357ef725fa025be9beb7c6151640435b52bce32f7ba2971b02e02ca0`).
+- **RELEASE.** `tools/Test-Acceptance.ps1 -Level RELEASE` at `8878d04`:
+  **VERDICT=READY_FOR_RELEASE, PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0
+  SKIPPED=2** (exit 0); the two skips are the real-BZCC `game-playtest` and
+  `tile-texture-playtest` stages omitted by policy. The FAST block is 17/17;
+  the GUI `terrain-workflow` stage and all INTEGRATION/PERFORMANCE stages pass.
+  Master log run `bzmag-accept-0693a561f2be48eda5d5d5863710c6b9` `godot.log`
+  SHA-256
+  `0D07F2E30CADD698FED898C4544B5073F3B3AF222B3B0E262AEB66EB30E5AE85`
+  (runner stdout SHA-256
+  `21c6963f1fb6ef90549b506b9eeb797eec87666e497e0e58270415e6c903eae4`).
+- **Publication note.** The RELEASE verdict certifies the rebuilt artifact and
+  the current tree; it replaces the earlier `54bff62` certificate.
