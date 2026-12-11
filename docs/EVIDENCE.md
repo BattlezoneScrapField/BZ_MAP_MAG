@@ -6797,3 +6797,23 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   t82-view-mode-rebuild 16.0 s). Master log SHA-256
   `26E449B6CA2FC1BE61124F3356F329734C29D179762DF4BCD367DE27176F85C3`.
 
+### T-177 — non-textual favorites entries are skipped (2026-12-11)
+
+- **Bug.** `Editor.get_favorites` guarded only the stored value's Array type,
+  then cast every element with `String(entry)`. A hand-edited settings.cfg
+  line such as `paths = [null, 5, {…}]` raised `SCRIPT ERROR: Invalid call.
+  Nonexistent 'String' constructor.` and aborted the settings read. The class
+  survived the T-173 sweep because only that one list had element-level casts.
+- **Fix.** Non-String entries are skipped; text paths keep the existing
+  trim/dedupe behavior.
+- **Verification.** `favorites.gd` **FAILURES: 0** with a corrupt-list case
+  that must keep only its two text paths (log SHA-256
+  `ae0cd38623d34983837de1c740616a00eaba68b681f48699d3d2c370acccca43`). The RED
+  control logs the `String` constructor error and fails the case with 0
+  recovered paths (log SHA-256
+  `cebae33dd5c07e6de520abe4b9cca2dcd8628c69234fd4646139f79feb4facc1`).
+  `Test-Acceptance.ps1 -Level FAST` at commit `dca72f6`: **PASS=17 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=17**, `VERDICT=PASS_PARTIAL`, exit 0 (master
+  log SHA-256
+  `845D32931033E6A3E57B8B80310ED6FF84B0CC9691BCC8B29E17D22C99F214D6`).
+
