@@ -7183,3 +7183,34 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `1B604AA522A2192B9AE1F595A49F3764E7160DF08F1AAFB47E320407B07151C4`
   (runner stdout SHA-256
   `571174fda263fda07cdd324d6e1265ad7d3cdc4085e235476dd9b34e5904d53c`).
+
+### T-191 — autosave sidecar blobDir typed during sweep (2026-12-11)
+
+- **Bug.** `AutosaveStore._slot_blob_dir` parsed a user-writable slot and
+  converted `baseline.blobDir` with raw `String()`. A slot whose `blobDir` is
+  null aborted the call with an `Invalid call` script error; the
+  `autosave-store` stage treats any SCRIPT ERROR as failure, and the
+  `.blobs` sweep path is exercised by the same maintenance walk.
+- **Fix.** `_slot_blob_dir` reads the field through
+  `RecoveryState._as_string` (`app/core/autosave_store.gd`, commit `2bfd886`).
+  The new test 10e builds a slot with a null `blobDir`, a slot that references
+  one `.bzmag.blobs` folder and an orphan `.bzmag.blobs` folder, then sweeps.
+- **RED.** `tools/Test-AutosaveStore.ps1` against the old code fails with
+  `SCRIPT ERROR: Invalid call 'String' constructor` and the runner throws
+  (runner log SHA-256
+  `9e508e6b516fe4f340ea35ec634061f25874890344facca15f10b6db6e8a2b53`).
+- **GREEN.** The same stage at `2bfd886` passes: **FAILURES: 0**, portable
+  bundle PASS (runner log SHA-256
+  `1422ca051149f1750f042d53872c19d323243c84573bde51db7fb6bc5ce91e92`).
+- **Rebuild + RELEASE.** Publication
+  `2bfd886-b3b37e700f97-clean-c1ea447f7d83` (sourceDigest `b3b37e70…`,
+  artifactDigest `c1ea447f…`) passes the build-integrity gate (digests match,
+  0 graph problems, exe smoke exit 0, packaged ValidateOnly `route=native
+  ver=1192`; log SHA-256
+  `a046182757e1e6b364f2560a83891403fb8c178e33badb8395d452ea2a44b825`).
+  `Test-Acceptance.ps1 -Level RELEASE` at `2bfd886`:
+  **VERDICT=READY_FOR_RELEASE, PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2**;
+  run `bzmag-accept-65e261bd0e304769bc327e77b8035cb0` `godot.log` SHA-256
+  `40B30E9CED63FA034894811E51B916A82B8A7E0C26107A1ACA7F0168C0030644`
+  (runner stdout SHA-256
+  `9d9083a2b7209602761343e7ff37be8feef753d03bdf3d9821d1e45956866ad9`).
