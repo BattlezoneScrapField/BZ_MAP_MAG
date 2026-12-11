@@ -6888,3 +6888,23 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   in run-folder cleanup would not fail the canonical suite. Wiring them in is
   deferred to the operator's FAST-floor decision (T-128).
 
+### T-181 — remaining unwired headless oracles at 88d145e (2026-12-11)
+
+- **Scope.** Of the test scripts the acceptance runner does not stage, the
+  headless-feasible core/UI oracles were run at HEAD `88d145e` with their
+  declared fixtures: slider_ladder, layer_reversal, fog_preview, tool_shelf,
+  palette_manager, water_preview, layer_history, unified_layers,
+  node_onboarding, object_tiles, merge_recovery, recovery_validation.
+- **Results.** All twelve report **exit 0 / FAILURES: 0** with no `FAIL:` line
+  (logs under `V:/_TEMP_/bzmag-t181/<name>/godot.log`; SHA-256 per test:
+  slider_ladder `a8d8b7ae...`, layer_reversal `df25efa0...`, fog_preview
+  `52323425...`, tool_shelf `0641d3b0...`, palette_manager `5dc31636...`,
+  water_preview `904dac6e...`, layer_history `2531e1ec...`, unified_layers
+  `3268b353...`, node_onboarding `b846e126...`, object_tiles `5d0cc6ac...`,
+  merge_recovery `7359fd70...`, recovery_validation `349320b6...`).
+- **Deferred.** The remaining unwired scripts need a rendered display/GPU or a
+  child-process harness (merge_preview_pixels, merge_rendered_witness,
+  top_view_perf, wire_render_probe, benchmark, t82 GPU probes, the
+  recovery_concurrency/lock child scripts); they are not headless oracles and
+  were not run in this sweep.
+
