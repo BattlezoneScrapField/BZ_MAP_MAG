@@ -29,6 +29,7 @@ const STATE_READ_ERROR := "read_error"
 ## records. A second process's make_dir_absolute fails while the owner holds it.
 const LOCK_DIR_NAME := ".library.lock"
 const LOCK_OWNER_FILE := "owner.json"
+const MAX_LOCK_OWNER_BYTES := 64 * 1024
 const LOCK_TIMEOUT_MSEC := 2000
 const LOCK_STALE_MSEC := 15000
 const LOCK_POLL_MSEC := 10
@@ -483,27 +484,49 @@ func _break_stale_lock(path: String) -> bool:
 	var owner_path := path.path_join(LOCK_OWNER_FILE)
 	if not FileAccess.file_exists(owner_path):
 		return false
-	var raw := FileAccess.get_file_as_bytes(owner_path)
+	var raw := _read_lock_owner_raw(owner_path)
 	if raw.is_empty():
 		return false
 	var json := JSON.new()
 	if json.parse(raw.get_string_from_utf8()) != OK or not (json.data is Dictionary):
 		return false
 	var owner: Dictionary = json.data
-	var pid := int(owner.get("pid", -1))
+	var pid_value: Variant = owner.get("pid", -1)
+	if not (pid_value is int or pid_value is float) or not is_finite(float(pid_value)):
+		return false
+	var pid := int(pid_value)
 	if pid <= 0 or pid == OS.get_process_id():
 		return false
 	if OS.is_process_running(pid):
 		return false
-	var created := int(owner.get("created_unix", 0))
+	var created := 0
+	var created_value: Variant = owner.get("created_unix", 0)
+	if (created_value is int or created_value is float) and is_finite(float(created_value)):
+		created = int(created_value)
 	if created > 0 and (int(Time.get_unix_time_from_system()) - created) * 1000 < LOCK_STALE_MSEC:
 		return false
 	# The owner must not have changed between the two reads.
-	if FileAccess.get_file_as_bytes(owner_path) != raw:
+	if _read_lock_owner_raw(owner_path) != raw:
 		return false
 	DirAccess.remove_absolute(owner_path)
 	DirAccess.remove_absolute(path)
 	return true
+
+
+## The owner record is self-written and tiny. A replaced or corrupt file is
+## refused by its FILE length before any read, so a stray huge file can never be
+## materialized on the lock poll path; the same read serves the change check.
+static func _read_lock_owner_raw(owner_path: String) -> PackedByteArray:
+	var handle := FileAccess.open(owner_path, FileAccess.READ)
+	if handle == null:
+		return PackedByteArray()
+	var length := handle.get_length()
+	if length <= 0 or length > MAX_LOCK_OWNER_BYTES:
+		handle.close()
+		return PackedByteArray()
+	var raw := handle.get_buffer(length)
+	handle.close()
+	return raw if raw.size() == length else PackedByteArray()
 
 
 func _read_preset(path: String) -> Dictionary:

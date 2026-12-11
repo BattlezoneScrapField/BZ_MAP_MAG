@@ -5727,6 +5727,27 @@ func test_t76_preset_atomic_mutations(fixture: String) -> void:
 	check(not DirAccess.dir_exists_absolute(preset_root.path_join(Presets.LOCK_DIR_NAME)),
 		"t76 atomic: the library lock is released after a normal save")
 
+	# --- T-185: the stale-lock probe reads the owner record by its FILE length
+	# and never trusts untyped pid/created_unix fields.
+	var t185_lock_dir := preset_root.path_join(Presets.LOCK_DIR_NAME)
+	DirAccess.make_dir_recursive_absolute(t185_lock_dir)
+	var t185_owner_path := t185_lock_dir.path_join(Presets.LOCK_OWNER_FILE)
+	var t185_huge_owner := FileAccess.open(t185_owner_path, FileAccess.WRITE)
+	t185_huge_owner.seek(300 * 1024 * 1024)
+	t185_huge_owner.store_8(0)
+	t185_huge_owner.close()
+	var t185_peak_before := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+	check(not store._break_stale_lock(t185_lock_dir), "t185: an oversized lock owner never breaks the lock")
+	var t185_peak_after := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+	var t185_grew := (t185_peak_after - t185_peak_before) / 1048576.0
+	check(t185_grew < 128.0, "t185: the oversized lock owner is refused without being read (peak grew %.1f MiB)" % t185_grew)
+	check(DirAccess.dir_exists_absolute(t185_lock_dir), "t185: the oversized owner leaves the lock in place")
+	write_text_file(t185_owner_path, "{\"pid\": null, \"created_unix\": null}")
+	check(not store._break_stale_lock(t185_lock_dir), "t185: a null pid never breaks the lock")
+	write_text_file(t185_owner_path, JSON.stringify({"pid": 99999999, "created_unix": null}))
+	check(store._break_stale_lock(t185_lock_dir), "t185: a dead owner with a null created time still breaks the lock")
+	check(not DirAccess.dir_exists_absolute(t185_lock_dir), "t185: breaking the lock removes the lock directory")
+
 	# A writer outside this library protocol replaces the source exactly between
 	# destination publication and source removal.
 	var newer := payload.duplicate(true)
