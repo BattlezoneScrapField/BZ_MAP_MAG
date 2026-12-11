@@ -1,4 +1,6 @@
 extends RefCounted
+
+const ConfigValues := preload("res://core/config_values.gd")
 ## Central reactive state for the unified DCC workspace.
 ## Decouples active tool, inspector context, center mode, dock layout, and
 ## editor-only visibility from popup Windows so every tool operates docked.
@@ -402,19 +404,19 @@ func load_from_config(cfg: ConfigFile, viewport_size: Vector2 = Vector2(1280, 72
 	if not cfg.has_section("workspace"):
 		clamp_to_viewport(viewport_size)
 		return
-	left_dock_width = int(cfg.get_value("workspace", "left_width", DEFAULT_LEFT_WIDTH))
-	right_dock_width = int(cfg.get_value("workspace", "right_width", DEFAULT_RIGHT_WIDTH))
-	viewport_split_ratio = float(cfg.get_value("workspace", "split_ratio", DEFAULT_SPLIT_RATIO))
-	stack_2d_below = bool(cfg.get_value("workspace", "stack_2d_below", false))
-	left_tab = clampi(int(cfg.get_value("workspace", "left_tab", LeftTab.SCENE)), LeftTab.SCENE, LeftTab.TEXTURES)
-	var saved_mode := int(cfg.get_value("workspace", "center_mode", CenterMode.SPLIT_3D_2D))
+	left_dock_width = ConfigValues.cfg_int(cfg, "workspace", "left_width", DEFAULT_LEFT_WIDTH)
+	right_dock_width = ConfigValues.cfg_int(cfg, "workspace", "right_width", DEFAULT_RIGHT_WIDTH)
+	viewport_split_ratio = ConfigValues.cfg_float(cfg, "workspace", "split_ratio", DEFAULT_SPLIT_RATIO)
+	stack_2d_below = ConfigValues.cfg_bool(cfg, "workspace", "stack_2d_below", false)
+	left_tab = clampi(ConfigValues.cfg_int(cfg, "workspace", "left_tab", LeftTab.SCENE), LeftTab.SCENE, LeftTab.TEXTURES)
+	var saved_mode := ConfigValues.cfg_int(cfg, "workspace", "center_mode", CenterMode.SPLIT_3D_2D)
 	center_mode = saved_mode if saved_mode in [CenterMode.SPLIT_3D_2D, CenterMode.VIEW_3D, CenterMode.VIEW_2D, CenterMode.NODES] else CenterMode.SPLIT_3D_2D
-	var saved_preset := int(cfg.get_value("workspace", "preset", LayoutPreset.DEFAULT))
+	var saved_preset := ConfigValues.cfg_int(cfg, "workspace", "preset", LayoutPreset.DEFAULT)
 	active_preset = saved_preset if saved_preset in PRESET_NAMES.keys() else LayoutPreset.DEFAULT
-	left_dock_visible = bool(cfg.get_value("workspace", "left_visible", true))
-	right_dock_visible = bool(cfg.get_value("workspace", "right_visible", true))
-	bottom_log_visible = bool(cfg.get_value("workspace", "bottom_log_visible", false))
-	pinned_inspector = bool(cfg.get_value("workspace", "pinned_inspector", false))
+	left_dock_visible = ConfigValues.cfg_bool(cfg, "workspace", "left_visible", true)
+	right_dock_visible = ConfigValues.cfg_bool(cfg, "workspace", "right_visible", true)
+	bottom_log_visible = ConfigValues.cfg_bool(cfg, "workspace", "bottom_log_visible", false)
+	pinned_inspector = ConfigValues.cfg_bool(cfg, "workspace", "pinned_inspector", false)
 	var saved_col: Variant = cfg.get_value("workspace", "collapsed_sections", {})
 	if saved_col is Dictionary:
 		collapsed_sections = (saved_col as Dictionary).duplicate()

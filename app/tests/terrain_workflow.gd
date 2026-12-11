@@ -1995,6 +1995,28 @@ func test_vrv_parity_wave7(editor: Control, source: String, scratch: String) -> 
 	editor.set_wintage_theme(Wintage.DEFAULT_THEME, false, false)
 	editor.settings_path = saved_cfg_path
 
+	# Corrupted settings values (arrays/dictionaries where scalars are expected)
+	# must fall back to defaults instead of aborting _ready with a cast error.
+	var corrupt_cfg_path := scratch.path_join("corrupt-settings.cfg")
+	var corrupt_cfg_file := FileAccess.open(corrupt_cfg_path, FileAccess.WRITE)
+	corrupt_cfg_file.store_string("[ui]\ntheme = [1]\nfont_size = {}\ncompact = [0]\n[workspace]\nleft_width = {}\n[camera]\nspeed = []\n")
+	corrupt_cfg_file.close()
+	var fallback_editor := EditorScene.instantiate()
+	fallback_editor.settings_path = corrupt_cfg_path
+	root.add_child(fallback_editor)
+	await process_frame
+	await process_frame
+	check(fallback_editor.theme_slug == Wintage.DEFAULT_THEME,
+		"a corrupted theme value falls back to the default theme")
+	check(fallback_editor.ui_font_size == 12,
+		"a corrupted font size falls back to its default")
+	check(fallback_editor.workspace_state.left_dock_width >= 168 and fallback_editor.workspace_state.left_dock_width <= 380,
+		"a corrupted dock width falls back into the supported range")
+	check(is_equal_approx(fallback_editor.camera_speed, 1.0),
+		"a corrupted camera speed falls back to its default")
+	fallback_editor.queue_free()
+	await process_frame
+
 	editor.filter_toolbar("Slope")
 	check(editor.slope_studio_button.visible and not editor.undo_button.visible,
 		"toolbar search narrows visible commands")

@@ -1,4 +1,6 @@
 extends RefCounted
+
+const ConfigValues := preload("res://core/config_values.gd")
 ## Generalized Cinema 4D / Houdini / Blender-style Dock Tree & Floating Window Manager (T-80 + R13).
 ##
 ## Manages live reparenting of ALL registered editor panels across Left Top (Tabs),
@@ -643,14 +645,14 @@ func load_from_config(cfg: ConfigFile) -> bool:
 	saved_workspaces.clear()
 	if not cfg.has_section("dock_tree"):
 		return true
-	var ws_raw := String(cfg.get_value("dock_tree", "workspaces_json", ""))
+	var ws_raw := ConfigValues.cfg_string(cfg, "dock_tree", "workspaces_json", "")
 	if not ws_raw.is_empty():
 		var parsed_ws: Variant = JSON.parse_string(ws_raw)
 		if parsed_ws is Dictionary:
 			for k in (parsed_ws as Dictionary):
 				if (parsed_ws as Dictionary)[k] is Dictionary:
 					saved_workspaces[String(k)] = ((parsed_ws as Dictionary)[k] as Dictionary).duplicate(true)
-	var state_raw := String(cfg.get_value("dock_tree", "state_json", ""))
+	var state_raw := ConfigValues.cfg_string(cfg, "dock_tree", "state_json", "")
 	if state_raw.is_empty():
 		return true
 	var parsed: Variant = JSON.parse_string(state_raw)

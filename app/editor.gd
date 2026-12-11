@@ -1,5 +1,6 @@
 extends Control
 
+const ConfigValues := preload("res://core/config_values.gd")
 const Document := preload("res://core/map_document.gd")
 const Snapshots := preload("res://bridge/snapshots.gd")
 const Layouts := preload("res://formats/bzn_layouts.gd")
@@ -411,13 +412,13 @@ func _ready() -> void:
 	# no longer has to build a wireframe index buffer for every mesh it creates.
 	var settings := ConfigFile.new()
 	settings.load(settings_path)
-	theme_slug = String(settings.get_value("ui", "theme", Wintage.DEFAULT_THEME))
+	theme_slug = ConfigValues.cfg_string(settings, "ui", "theme", Wintage.DEFAULT_THEME)
 	if not (theme_slug in Wintage.theme_slugs()):
 		theme_slug = Wintage.DEFAULT_THEME
-	ui_compact = bool(settings.get_value("ui", "compact", false))
-	ui_font_size = clampi(int(settings.get_value("ui", "font_size", 12)), 10, 24)
-	object_browser.place_on_select = bool(settings.get_value("ui", "place_on_select", true))
-	object_browser.view_mode = String(settings.get_value("ui", "browser_view_mode", "list"))
+	ui_compact = ConfigValues.cfg_bool(settings, "ui", "compact", false)
+	ui_font_size = clampi(ConfigValues.cfg_int(settings, "ui", "font_size", 12), 10, 24)
+	object_browser.place_on_select = ConfigValues.cfg_bool(settings, "ui", "place_on_select", true)
+	object_browser.view_mode = ConfigValues.cfg_string(settings, "ui", "browser_view_mode", "list")
 	object_browser.adapter_path = asset_adapter()
 	var colors := Wintage.palette(theme_slug)
 	theme = Wintage.make(colors, ui_font_size, ui_compact)
@@ -552,13 +553,13 @@ func _ready() -> void:
 	_wire_workspace_signals()
 
 	# 6. LOAD SETTINGS & WORKSPACE LAYOUT
-	game_path.text = String(settings.get_value("playtest", "game", ""))
-	vrv_path.text = String(settings.get_value("playtest", "vrv", ""))
-	autosave_root_field.text = String(settings.get_value("autosave", "root", ""))
+	game_path.text = ConfigValues.cfg_string(settings, "playtest", "game", "")
+	vrv_path.text = ConfigValues.cfg_string(settings, "playtest", "vrv", "")
+	autosave_root_field.text = ConfigValues.cfg_string(settings, "autosave", "root", "")
 	autosave_custom_root = autosave_root_field.text.strip_edges()
-	engine_editor_mode.button_pressed = bool(settings.get_value("playtest", "engine_editor", false))
+	engine_editor_mode.button_pressed = ConfigValues.cfg_bool(settings, "playtest", "engine_editor", false)
 	vrv_configured = settings.has_section_key("playtest", "vrv")
-	default_new_mod_profile = String(settings.get_value("new_map", "default_mod", "stock"))
+	default_new_mod_profile = ConfigValues.cfg_string(settings, "new_map", "default_mod", "stock")
 	if default_new_mod_profile.is_empty():
 		default_new_mod_profile = "stock"
 	mod_registry.discover_installed(game_path.text.strip_edges(), vrv_path.text.strip_edges())
@@ -588,16 +589,16 @@ func _ready() -> void:
 		report("Building wireframe: %d chunks (solid surface stays visible until each chunk is ready)…" % total))
 	scene_view.wire_build_finished.connect(func(): report("Wireframe ready."))
 
-	var saved_grid_step := int(settings.get_value("view", "wire_grid_step", 4))
+	var saved_grid_step := ConfigValues.cfg_int(settings, "view", "wire_grid_step", 4)
 	set_wire_grid_step(saved_grid_step, false)
-	camera_profile = String(settings.get_value("camera", "profile", "orbit"))
+	camera_profile = ConfigValues.cfg_string(settings, "camera", "profile", "orbit")
 	if not (camera_profile in ["orbit", "rts", "fly"]):
 		camera_profile = "orbit"
-	camera_speed = clampf(float(settings.get_value("camera", "speed", 1.0)), 0.25, 4.0)
+	camera_speed = clampf(ConfigValues.cfg_float(settings, "camera", "speed", 1.0), 0.25, 4.0)
 	apply_camera_profile(camera_profile, false)
-	slope_studio.set_live_state(bool(settings.get_value("ui", "slope_live", true)))
-	terrain_tools.set_live_state(bool(settings.get_value("ui", "terrain_shape_live", true)))
-	brush_panel.set_rmb_background_paint(bool(settings.get_value("ui", "rmb_background_paint", false)), false)
+	slope_studio.set_live_state(ConfigValues.cfg_bool(settings, "ui", "slope_live", true))
+	terrain_tools.set_live_state(ConfigValues.cfg_bool(settings, "ui", "terrain_shape_live", true))
+	brush_panel.set_rmb_background_paint(ConfigValues.cfg_bool(settings, "ui", "rmb_background_paint", false), false)
 	sync_actions()
 	var args := OS.get_cmdline_user_args()
 	if args.size() == 1 and FileAccess.file_exists(args[0]):
