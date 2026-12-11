@@ -6727,3 +6727,27 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   log SHA-256
   `D25BF29D904E66638E4F3631E467DA3A66E1A76BA9A6800211B0B329ACB532CE`).
 
+### T-174 — the flat-map template and TRN are bounded before loading (2026-12-10)
+
+- **Bug.** `Snapshots.create_native_flat_map` loaded a user-selected TER
+  template with `get_file_as_bytes` and the source `.trn` with
+  `get_file_as_string` without any bound; a stray multi-hundred-megabyte file
+  was materialized just to be rejected. (A byte probe measured a 300 MiB
+  `get_file_as_bytes` at 299.6 MiB of static memory.)
+- **Fix.** Both reads open the file and refuse it by length against
+  `Package.MAX_MEMBER_BYTES` before loading, with a named reason; the written
+  map is unchanged for valid inputs.
+- **Verification.** `Test-Terrain.ps1` **3× FAILURES: 0**, exit 0, with a
+  300 MiB sparse-template refusal that pins the bound's own error text (log
+  SHA-256
+  `1569058a360b4ab821b658c8399ff2aea061d366689680e2904c4f67bb5a7b41`). The RED
+  control with the unbounded read fails
+  `create_native_flat_map refuses an oversized TER template before reading it:
+  Invalid TER template: Expected a TERR version 5 header.` and exits 1 (log
+  SHA-256
+  `b71168b177cdf7d874ac911b4906f89980fb67c0c3a779993cf9ad33f77832c6`).
+  `Test-Acceptance.ps1 -Level FAST` at commit `55b0b2d`: **PASS=17 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=17**, `VERDICT=PASS_PARTIAL`, exit 0 (master
+  log SHA-256
+  `A6115BAC02E6E657325181BE3475D023B8E923C6098F0E46A8183B8854455E4F`).
+
