@@ -6771,3 +6771,29 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   log SHA-256
   `3B1B93894FE1EBAE9CD1066CDB911508E7094A29B0537753D6378728FBFDD34B`).
 
+### T-176 — final artifact recertification and the clean INTEGRATION pass (2026-12-10)
+
+- **Change.** `tools/Build-Desktop.ps1 -ToRoot` rebuilt the root artifact at
+  `b6ac8ed` after the T-173..T-175 wave: publication
+  `b6ac8ed-d5777cfc6fb7-clean-39dbfaac9e3f`, `sourceDigest`
+  `d5777cfc6fb7f64b2f9a5b3c8ec5664ac8ba07a7029de20cde4f41cb284951f9`,
+  `artifactDigest`
+  `39dbfaac9e3f46235bcacec42ab5abfd96cb6fa2e77a1aeb61819fb3bea8cdc2`,
+  `helpersDigest` unchanged `eef0c10c...`; the release pointer names the new
+  directory.
+- **Build-integrity.** Replayed directly: manifest `sourceDigest` equals
+  `Get-BzmagAppSourceDigest`, `helpersDigest` equals
+  `Get-BzmagHelperProvenance`, `Test-BzmagPublicationGraph` reports 0
+  problems, `BZ_MAP_MAG.exe --headless --quit` exits 0, and the packaged
+  `Start-Playtest.ps1 -ValidateOnly` (no `-Godot`) admits Stock 1192 with
+  `route=native` (log SHA-256
+  `67de82e5fc9c044397d2ad49b9e57c4a6515dfe17824c5053ae13050124980b4`); the
+  canonical runner reported the same stage **PASS** in the INTEGRATION run.
+- **Broader gate.** `Test-Acceptance.ps1 -Level INTEGRATION` at `b6ac8ed`:
+  **PASS=30 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=4**,
+  `VERDICT=PASS_PARTIAL`, exit 0; the four skips are the two GAME stages and
+  the two PERFORMANCE stages omitted by level. Every previously load-flaky
+  stage was green in this run (merge-ui 224.6 s, object-merge, playtest-assets,
+  t82-view-mode-rebuild 16.0 s). Master log SHA-256
+  `26E449B6CA2FC1BE61124F3356F329734C29D179762DF4BCD367DE27176F85C3`.
+
