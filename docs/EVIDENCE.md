@@ -7075,3 +7075,32 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `5541917247FE127815C2C1D21792714AC6AF8BC7656D66E852192DA275114298`
   (runner stdout SHA-256
   `dd3fda734ce918318c4d83a2231aff33b167cea524e367522bd9ce575ec807f0`).
+
+### T-187 — evaluated BZN bounded before reading (2026-12-11)
+
+- **Bug.** `CompatibilityEngine.evaluate_bzn_path` called
+  `FileAccess.get_file_as_bytes` on the user-chosen mission BZN before any
+  size check. `NewMapWizard` and headless `-ValidateOnly` therefore
+  materialized an arbitrarily large file, unlike every package member path
+  (`MapPackage.MAX_MEMBER_BYTES = 128 MiB`).
+- **Fix.** The evaluator opens the file, refuses `length <= 0` or
+  `> 128 MiB` before `get_buffer`, verifies the read size, and returns the
+  existing `bzmag.compatibility-result/1` refusal with an explicit bounded-input
+  reason (`app/core/compatibility_engine.gd`, commit `49a5307`).
+- **RED.** `compatibility-truth` fails the bounded-input reason and the
+  peak-memory bound at **222.0 MiB** growth (log SHA-256
+  `04c9492ad3c8413ecfb855aa59e9c414b96e86b155e70320426c42ced2f58ddc`).
+- **GREEN.** `compatibility-truth` at `49a5307`: **FAILURES: 0** (log SHA-256
+  `ce5c2142ce06270897c8657d6241a4251e8a184af14cf2f8a02db990d023b125`).
+- **Rebuild + RELEASE.** Publication
+  `49a5307-90f7d532ceb4-clean-32affe0cced8` (sourceDigest `90f7d532…`,
+  artifactDigest `32affe0c…`) passes the build-integrity gate (digests match,
+  0 graph problems, exe smoke exit 0, packaged ValidateOnly `route=native
+  ver=1192`; log SHA-256
+  `479a5f72fbc37836c80f12263fd1e808ff806f1ce4f8e6370424e56eb2996747`).
+  `Test-Acceptance.ps1 -Level RELEASE` at `49a5307`:
+  **VERDICT=READY_FOR_RELEASE, PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2**;
+  run `bzmag-accept-26c9c3e3b4064da6b7c6c7d4c2ef9e37` `godot.log` SHA-256
+  `4CEC35184D8FBB440C96318C8893635A056935822C9818CA29BF3003DCF064B7`
+  (runner stdout SHA-256
+  `58e1216d09b126fd254e4e992936d109684acb819ffffae4166e4716363c834d`).
