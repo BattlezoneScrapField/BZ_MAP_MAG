@@ -18,6 +18,11 @@ extends RefCounted
 
 const SCHEMA := "bzmag.compatibility-result/1"
 
+## Hard cap for the source BZN a compatibility evaluation reads. Real maps are
+## a few MiB; the wizard and -ValidateOnly accept user-chosen paths, so a huge
+## file is refused before it is materialized.
+const MAX_BZN_BYTES := 128 * 1024 * 1024
+
 const AssetIndex := preload("res://core/asset_index.gd")
 const ModRegistry := preload("res://core/mod_registry.gd")
 const MissionProfiles := preload("res://core/mission_profiles.gd")
@@ -701,7 +706,29 @@ static func _evaluate_scoped(subject: Object, registry: ModRegistry, target_mod:
 static func evaluate_bzn_path(bzn_path: String, registry: ModRegistry, target_mod: String = "", target_mission: String = "", target_engine: String = "bzcc-2.0.185", game_dir: String = "", vrv_dir: String = "", without_mission_script: bool = false, asset_profile: String = "", extra_roots: Array = []) -> Dictionary:
 	var clean := bzn_path.strip_edges()
 	var reg: ModRegistry = registry if registry != null else ModRegistry.new()
+	var bytes := PackedByteArray()
+	var refusal := ""
 	if clean.is_empty() or not FileAccess.file_exists(clean):
+		refusal = "Missing source BZN file."
+	else:
+		var input := FileAccess.open(clean, FileAccess.READ)
+		if input == null:
+			refusal = "Missing source BZN file."
+		else:
+			# Bound the user-chosen path BY FILE LENGTH before reading: the
+			# wizard and -ValidateOnly accept arbitrary files, and a stray huge
+			# BZN must never be materialized just to classify it.
+			var length := input.get_length()
+			if length <= 0 or length > MAX_BZN_BYTES:
+				input.close()
+				refusal = "Source BZN exceeds the 128 MiB parser bound (%d bytes)." % length
+			else:
+				bytes = input.get_buffer(length)
+				input.close()
+				if bytes.size() != length:
+					bytes = PackedByteArray()
+					refusal = "Missing source BZN file."
+	if not refusal.is_empty():
 		return {
 			"schema": SCHEMA,
 			"valid": false,
@@ -711,17 +738,16 @@ static func evaluate_bzn_path(bzn_path: String, registry: ModRegistry, target_mo
 			"playtestStatus": PLAYTEST_UNKNOWN,
 			"environmentSwitchStatus": ENV_INVALID_PROFILE,
 			"nativeConversionStatus": CONV_UNKNOWN,
-			"refusalReasons": ["Missing source BZN file."],
-			"error": "Missing source BZN file.",
+			"refusalReasons": [refusal],
+			"error": refusal,
 			"vsrOdfs": [],
 			"vrvOdfs": [],
 			"unknownOdfs": [],
 			"likelyStockOdfs": [],
 			"recommendedMod": "stock",
 			"dll": "",
-			"conversionPlan": {"ok": false, "unsupported": ["Missing source BZN file."]},
+			"conversionPlan": {"ok": false, "unsupported": [refusal]},
 		}
-	var bytes := FileAccess.get_file_as_bytes(clean)
 	var layout := Layouts.recognize(bytes)
 	var ver := int(layout.get("version", 0))
 	if ver <= 0:

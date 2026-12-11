@@ -839,6 +839,23 @@ func run() -> void:
 				check(t99_found, "T-99: the exported package contains the new native class")
 				check(t99_matches, "T-99: the exported new object keeps its edited position")
 
+	# T-187: a user-chosen BZN is refused by its FILE length before parsing.
+	var huge_bzn := scratch.path_join("t187-huge-input.bzn")
+	var huge_bzn_out := FileAccess.open(huge_bzn, FileAccess.WRITE)
+	huge_bzn_out.seek(300 * 1024 * 1024)
+	huge_bzn_out.store_8(0)
+	huge_bzn_out.close()
+	var huge_peak_before := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+	var huge_result: Dictionary = CompatibilityEngine.evaluate_bzn_path(huge_bzn, null)
+	var huge_peak_after := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+	var huge_grew := (huge_peak_after - huge_peak_before) / 1048576.0
+	check(huge_result.get("schema", "") == "bzmag.compatibility-result/1",
+		"T-187: an oversized BZN keeps the compatibility schema")
+	check(huge_result.get("valid", true) == false and String(huge_result.get("error", "")).contains("128 MiB"),
+		"T-187: an oversized BZN is refused with the bounded-input reason")
+	check(huge_grew < 128.0,
+		"T-187: the oversized BZN is refused without being read (peak grew %.1f MiB)" % huge_grew)
+
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
 
