@@ -7214,3 +7214,19 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `40B30E9CED63FA034894811E51B916A82B8A7E0C26107A1ACA7F0168C0030644`
   (runner stdout SHA-256
   `9d9083a2b7209602761343e7ff37be8feef753d03bdf3d9821d1e45956866ad9`).
+
+### T-192 — post-change unwired-oracle regression sweep (2026-12-11)
+
+- **Scope.** The unwired headless oracles that directly exercise the readers
+  changed by T-184/T-190/T-191 were run at HEAD `24b848d` (app source identical
+  to the `2bfd886` publication): `palette_manager` covers the command registry,
+  palette import/export and editor restart persistence; `recovery_validation`
+  covers the recovery classification, draft recovery and package observation
+  contracts behind the recovery guard.
+- **Result.** Both exit 0 with **FAILURES: 0** and no SCRIPT ERROR:
+  palette_manager log SHA-256
+  `12cae5480c9f348763aa7d9ea02aea37180c4d59788e022fe26d7fbd19c58d0b`,
+  recovery_validation log SHA-256
+  `fa7b327141fb51c99d04cc3600c745264ee0982c04372bf5224d29fb28b23591`.
+  No product change; the `2bfd886-b3b37e700f97-clean-c1ea447f7d83`
+  publication and its READY_FOR_RELEASE verdict remain current.
