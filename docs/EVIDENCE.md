@@ -7230,3 +7230,35 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `fa7b327141fb51c99d04cc3600c745264ee0982c04372bf5224d29fb28b23591`.
   No product change; the `2bfd886-b3b37e700f97-clean-c1ea447f7d83`
   publication and its READY_FOR_RELEASE verdict remain current.
+
+### T-193 — preset record fields typed before listing (2026-12-11)
+
+- **Provenance.** Improve cycle `imp-vacterro-bz_map_mag-20261211-3`
+  RUN-1/IMP-001 (CONFIRMED, reproduced), swept to this ticket.
+- **Bug.** `MaskPresets._read_preset;` parsed a user-writable preset record and
+  converted `domain`, `schema`, `width`, `height` and `name` with raw
+  `String()`/`int()`. A canonical record with `"domain": null` (or a container)
+  raised Invalid-call SCRIPT ERRORs on every `list()`, `record_identity()` and
+  count call; the record stayed fail-safe ignored.
+- **Fix.** Those fields read through `ConfigValues.value_string/value_int`
+  (`app/core/mask_presets.gd`, commit `b9ee7f3`). The record-integrity test now
+  also writes a canonical null-domain record and a null-dimension record and
+  asserts they never list and report `present_invalid`.
+- **RED.** `draft_safety` logs **9 SCRIPT ERROR** lines (null-domain `String`,
+  null-dimension `int`) with `FAILURES: 0` (log SHA-256
+  `7bbb1ad15ffeea5ec3125ce321994a5c34807ab9cd7e8348a34ad6e45cf893c6`).
+- **GREEN.** `draft_safety` at `b9ee7f3`: **0 SCRIPT ERROR**, **FAILURES: 0**
+  (log SHA-256
+  `e512e84fc7ccbfac68d64a8add28b0c1b429f81a1c15cedfac706be1d9cdfb2b`).
+- **Rebuild + RELEASE.** Publication
+  `b9ee7f3-3ef7b815c6ee-clean-08f4c927796d` (sourceDigest `3ef7b815…`,
+  artifactDigest `08f4c927…`) passes the build-integrity gate (digests match,
+  0 graph problems, exe smoke exit 0, packaged ValidateOnly `route=native
+  ver=1192`; log SHA-256
+  `48b49dcc78ddc302db3d34c4e9bb4253e43ffa2564728f93e132b7a6651ed733`).
+  `Test-Acceptance.ps1 -Level RELEASE` at `b9ee7f3`:
+  **VERDICT=READY_FOR_RELEASE, PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2**;
+  run `bzmag-accept-cb85beb9572f407fb6f9dcd7086f8e95` `godot.log` SHA-256
+  `A93AC2C71424848D22A040D1433942ACBB288DE318CC6881EDA3F9B2A8DB212A`
+  (runner stdout SHA-256
+  `2b8eced93c9eeb53fc76bbf16f8d5c981ae6f65aa53a6a9a2227af006625d937`).
