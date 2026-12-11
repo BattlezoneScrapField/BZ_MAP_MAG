@@ -7133,3 +7133,21 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `777979C5CDE23CC0DCA7A885EC546F8B853E699B96CA6B845A11064086052AAD`
   (runner stdout SHA-256
   `07ca8c344e34e4beb893f16d40e28e1e5ea0e7dd0144e7573980fb568501459e`).
+
+### T-189 — decoder corruption fuzz audit at b0f4b25 (2026-12-11)
+
+- **Harness.** A temporary headless probe (seeded 20261211, deleted after the
+  run) mutated the real Brave fixture bytes and called the production
+  decoders: 500 `Terrain.decode`, 500 `Water.decode` against the decoded
+  original terrain, 500 `Sky.decode_sky`, 400 `BznPaths.read`, 400
+  `BznObjects.read` (original `table_start`) and 400
+  `MapPackage.read_header_bytes` mutants — each 1–6 random byte edits, a
+  random truncation or an append — plus a 97-step truncation sweep per
+  decoder covering the 0–16 byte head and tail boundaries.
+- **Result.** 2 700+ mutants, **zero SCRIPT ERROR lines**, every per-target
+  completion line present, `FUZZ COMPLETE`, exit 0. No decoder defect was
+  found; no product change.
+- **Log.** `V:/_TEMP_/bzmag-t189-fuzz.log` SHA-256
+  `4fe6141553efb0e2f71b073d16daaf235cfc33a851fe9f1abf8097552c5a93ff`.
+  The current publication `d2b1f38-7cd51252f400-clean-a5552a0a87c1` and its
+  RELEASE verdict still cover the tree because this audit changed no source.
