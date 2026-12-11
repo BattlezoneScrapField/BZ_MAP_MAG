@@ -7151,3 +7151,35 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `4fe6141553efb0e2f71b073d16daaf235cfc33a851fe9f1abf8097552c5a93ff`.
   The current publication `d2b1f38-7cd51252f400-clean-a5552a0a87c1` and its
   RELEASE verdict still cover the tree because this audit changed no source.
+
+### T-190 — command-palette store bounded and typed before import (2026-12-11)
+
+- **Bug.** `CommandRegistry.load_from_file` — the store the editor loads at
+  startup from a user-writable path — read the whole palettes JSON with
+  `get_file_as_string` before the 256 KB import bound, so a stray huge file was
+  materialized (and an unreadable huge file was reported as an empty success).
+  `import_json_string` also cast `schema`, `name`, `id`, `dock`, `layout`,
+  `size` and `visible` with raw `String()`/`bool()` in both the `palettes` and
+  `workspace_palettes` loops, so a valid-JSON null aborted the import.
+- **Fix.** `load_from_file` opens the store, refuses `length <= 0` or
+  `> MAX_IMPORT_BYTES` before any read, then imports the text; every imported
+  field goes through `ConfigValues.value_string/value_bool`
+  (`app/ui/command_registry.gd`, commit `026d929`).
+- **RED.** Eight new t81 O assertions fail against the old code: four
+  Invalid-call aborts and oversized-store peak growth **1335.8 MiB** (log
+  SHA-256
+  `4a9ed46bb5166099bde7ccffbbc71549b0a18c5787141d7bce95513b45bac072`).
+- **GREEN.** `t81-open-cancel` at `026d929`: **FAILURES: 0** (log SHA-256
+  `779900888de2cf102b97db3a51dfe6afdcf731db671eb2ab9a7a94ea592d8414`).
+- **Rebuild + RELEASE.** Publication
+  `026d929-1de6f3a27143-clean-6a01cf7d1ea2` (sourceDigest `1de6f3a2…`,
+  artifactDigest `6a01cf7d…`) passes the build-integrity gate (digests match,
+  0 graph problems, exe smoke exit 0, packaged ValidateOnly `route=native
+  ver=1192`; log SHA-256
+  `6435c7e683b95a21ec7cb55da316603a5a182e98b629eaf2319d81ae2b28938e`).
+  `Test-Acceptance.ps1 -Level RELEASE` at `026d929`:
+  **VERDICT=READY_FOR_RELEASE, PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2**;
+  run `bzmag-accept-d4d994627c7e40f4a952c59a5d619c37` `godot.log` SHA-256
+  `1B604AA522A2192B9AE1F595A49F3764E7160DF08F1AAFB47E320407B07151C4`
+  (runner stdout SHA-256
+  `571174fda263fda07cdd324d6e1265ad7d3cdc4085e235476dd9b34e5904d53c`).
