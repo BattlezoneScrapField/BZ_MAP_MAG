@@ -6975,3 +6975,38 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `21c6963f1fb6ef90549b506b9eeb797eec87666e497e0e58270415e6c903eae4`).
 - **Publication note.** The RELEASE verdict certifies the rebuilt artifact and
   the current tree; it replaces the earlier `54bff62` certificate.
+
+### T-184 — untrusted guard and playtest-result reads bounded before parsing (2026-12-11)
+
+- **Bug.** `editor._verify_recovery_guard` materialized the whole loop guard
+  artifact (`FileAccess.get_file_as_bytes`) and only then enforced its 64 MiB
+  cap, and it converted `recovery`, `source`, `stateFingerprint` and
+  `editGeneration` with raw `bool()`/`String()`/`int()`. A valid-JSON artifact
+  with a null field therefore aborted the reload path with "Invalid call", the
+  same class T-168 fixed inside `MapDocument`. `poll_playtest` read
+  `playtest.json` whole on every poll and cast `ProcessId`/`ExitCode` directly.
+- **Fix.** The guard verifier opens the artifact, refuses `length <= 0` or
+  `> 64 MiB` before `get_buffer`, verifies the read size, and uses
+  `RecoveryState._as_bool/_as_string/_as_int`. The poller reads through a
+  helper that applies the same 64 KiB length bound and type-checks both
+  numeric fields (`app/editor.gd`, commit `2b46cd1`).
+- **RED.** Six new t81 assertions fail against the pre-fix code: four
+  Invalid-call aborts for null `recovery`/`source`/`stateFingerprint`/
+  `editGeneration`, guard peak growth **603.7 MiB**, playtest-result peak
+  growth **732.0 MiB** (log SHA-256
+  `7ebba602a6357d360d9da2981a23dd504f0caaaa45128dcf00635a34330e516c`).
+- **GREEN.** `t81-open-cancel` at `2b46cd1`: **FAILURES: 0**, no SCRIPT ERROR
+  (log SHA-256
+  `e21fd0487f146b82782e18133e9f805a50cc0676bc9db37d7c6a03eee2121896`).
+- **Rebuild + RELEASE.** Publication
+  `2b46cd1-6efe59d7dc81-clean-8259971323a5` (sourceDigest `6efe59d7…`,
+  artifactDigest `82599713…`) passes the build-integrity gate (digests match,
+  0 graph problems, exe smoke exit 0, packaged ValidateOnly `route=native
+  ver=1192`; log SHA-256
+  `55bab0f6015dc05f70d06e13298480b931a05192ae26d84a0ffa0e4c1d596979`).
+  `Test-Acceptance.ps1 -Level RELEASE` at `2b46cd1`:
+  **VERDICT=READY_FOR_RELEASE, PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2**
+  (exit 0; the two policy skips are the real-BZCC game stages). Run `bzmag-accept-29d05ce0922a4ec38594f7259598f515` `godot.log` SHA-256
+  `582A98BADA28B8A81D8E9E3D19EE55EB099B1EE3766EF349DA6661F9C62012A6`
+  (runner stdout SHA-256
+  `b1b5451bea0546145727ffd757d0a88aa35baa56288c9047e71dafc77db32b0d`).
