@@ -120,6 +120,14 @@ func run() -> void:
 	check(editor.favorites_open_button.disabled and editor.favorites_remove_button.disabled,
 		"an empty list disables Open and Remove")
 
+	# --- A hand-edited list with non-textual entries is skipped ---------------
+	var corrupt := FileAccess.open(cfg_path, FileAccess.WRITE)
+	corrupt.store_string("[favorites]\npaths = [null, 5, {\"x\": 1}, \"%s\", \"%s\"]\n" % [linuxish + "/valid-a", linuxish + "/valid-b"])
+	corrupt.close()
+	var rescued: Array[String] = editor.get_favorites()
+	check(rescued.size() == 2 and rescued.has(linuxish + "/valid-a") and rescued.has(linuxish + "/valid-b"),
+		"a favorites list with non-textual entries keeps only its text paths (%d)" % rescued.size())
+
 	print("Favorites suite complete.")
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

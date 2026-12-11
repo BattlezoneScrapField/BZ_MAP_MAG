@@ -884,6 +884,10 @@ func get_favorites() -> Array[String]:
 	var result: Array[String] = []
 	if raw is Array or raw is PackedStringArray:
 		for entry in raw:
+			# settings.cfg is user-editable: a null or non-textual entry is
+			# skipped instead of aborting the settings read with a cast error.
+			if not entry is String:
+				continue
 			var text := String(entry).strip_edges()
 			if not text.is_empty() and not result.has(text):
 				result.append(text)
