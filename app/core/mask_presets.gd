@@ -8,6 +8,7 @@ extends RefCounted
 ## check followed by a separate filesystem action.
 
 const MaskClipboard := preload("res://core/mask_clipboard.gd")
+const ConfigValues := preload("res://core/config_values.gd")
 
 const SCHEMA := 1
 const MAX_NAME_BYTES := 96
@@ -554,11 +555,13 @@ func _read_preset(path: String) -> Dictionary:
 	if not parsed is Dictionary:
 		return {}
 	var payload := parsed as Dictionary
-	var domain := String(payload.get("domain", ""))
-	if int(payload.get("schema", -1)) != SCHEMA or not valid_domain(domain):
+	# A valid-JSON record is still untrusted data: null or container fields must
+	# read as absent here, never abort the listing with an Invalid-call error.
+	var domain := ConfigValues.value_string(payload.get("domain", ""), "")
+	if ConfigValues.value_int(payload.get("schema", -1), -1) != SCHEMA or not valid_domain(domain):
 		return {}
-	var width := int(payload.get("width", 0))
-	var height := int(payload.get("height", 0))
+	var width := ConfigValues.value_int(payload.get("width", 0), 0)
+	var height := ConfigValues.value_int(payload.get("height", 0), 0)
 	if width <= 0 or height <= 0 or width * height > MaskClipboard.MAX_SAMPLES:
 		return {}
 	# JSON turns integer sample keys into strings. Restore canonical int keys
@@ -581,6 +584,6 @@ func _read_preset(path: String) -> Dictionary:
 	payload["samples"] = samples
 	if not MaskClipboard.validate(payload, domain, Vector2i(width, height), width * height):
 		return {}
-	if not valid_name(String(payload.get("name", ""))) or not (payload.get("description", null) is String):
+	if not valid_name(ConfigValues.value_string(payload.get("name", ""), "")) or not (payload.get("description", null) is String):
 		return {}
 	return payload

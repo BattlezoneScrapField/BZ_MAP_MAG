@@ -5480,7 +5480,18 @@ func test_t75_preset_record_integrity(fixture: String) -> void:
 	check(write_text_file(wrong_domain, sculpt_json), "t75 canonical: wrong-domain record written")
 	check(write_text_file(directory.path_join("corrupt.json"), "{not json"),
 		"t75 canonical: corrupt json written")
-	check(store.list("color").size() == 1, "t75 canonical: corrupt and cross-domain files never list")
+	var null_domain := directory.path_join(Presets.filename("color", "Null Domain"))
+	check(write_text_file(null_domain,
+		JSON.stringify({"domain": null, "schema": 1, "width": 4, "height": 4, "samples": {}})),
+		"t75 canonical: null-domain record written")
+	check(write_text_file(directory.path_join("null-dims.json"),
+		JSON.stringify({"domain": "color", "schema": 1, "width": null, "height": null, "samples": {}})),
+		"t75 canonical: null-dimension record written")
+	check(store.list("color").size() == 1, "t75 canonical: corrupt, null-field and cross-domain files never list")
+	check(store.ignored.size() >= 3, "t75 canonical: malformed records are diagnosed, not deleted")
+	var null_identity := store.record_identity("color", "Null Domain")
+	check(String(null_identity.get("state", "")) == Presets.STATE_INVALID,
+		"t75 canonical: a null-domain record reports present_invalid")
 	check(store.list("sculpt").is_empty(), "t75 canonical: cross-domain file does not leak into sculpt")
 	check(store.delete("color", "Ridge"), "t75 canonical: delete the canonical record")
 	check(store.list("color").is_empty(), "t75 canonical: malformed leftovers do not become entries")
