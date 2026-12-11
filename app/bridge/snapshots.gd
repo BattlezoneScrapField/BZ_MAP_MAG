@@ -96,7 +96,16 @@ func create_native_flat_map(source_bzn: String, target: String, size_m: int = 20
 	if not template_ter.strip_edges().is_empty():
 		if not FileAccess.file_exists(template_ter):
 			return fail("Selected TER template file was not found.")
-		ter_bytes = FileAccess.get_file_as_bytes(template_ter)
+		# The template is user-selected: bound the FILE before loading it, or a
+		# stray multi-hundred-megabyte file is materialized just to be rejected.
+		var template_handle := FileAccess.open(template_ter, FileAccess.READ)
+		if template_handle == null or template_handle.get_length() <= 0 \
+				or template_handle.get_length() > Package.MAX_MEMBER_BYTES:
+			if template_handle != null:
+				template_handle.close()
+			return fail("Selected TER template is unreadable or larger than the package member bound.")
+		ter_bytes = template_handle.get_buffer(template_handle.get_length())
+		template_handle.close()
 		var check_ter := Terrain.new()
 		if not check_ter.decode(ter_bytes):
 			return fail("Invalid TER template: " + check_ter.error)
@@ -144,7 +153,15 @@ func create_native_flat_map(source_bzn: String, target: String, size_m: int = 20
 		if DirAccess.copy_absolute(src_dir.path_join(inf_name), stage.path_join(inf_name)) != OK:
 			return rollback(stage, written, "Could not copy " + inf_name)
 		written.append(inf_name)
-	var trn_text := _rewrite_trn_size(FileAccess.get_file_as_string(src_dir.path_join(trn_name)), origin, dims, height)
+	var trn_handle := FileAccess.open(src_dir.path_join(trn_name), FileAccess.READ)
+	if trn_handle == null or trn_handle.get_length() <= 0 \
+			or trn_handle.get_length() > Package.MAX_MEMBER_BYTES:
+		if trn_handle != null:
+			trn_handle.close()
+		return rollback(stage, written, "The source .trn is unreadable or larger than the package member bound.")
+	var trn_source_text := trn_handle.get_as_text()
+	trn_handle.close()
+	var trn_text := _rewrite_trn_size(trn_source_text, origin, dims, height)
 	var trn_bytes := trn_text.to_utf8_buffer()
 	if not write_bytes(stage.path_join(trn_name), trn_bytes):
 		return rollback(stage, written, "Could not write " + trn_name)

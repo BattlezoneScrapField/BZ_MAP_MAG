@@ -2306,6 +2306,18 @@ func test_universal_mod_architecture(editor: Control, brave_source: String, blan
 		and rect_doc.package.terrain.dimensions == Vector2i(256, 128),
 		"non-square TER template preserves exact Width and Depth in TRN and reopens cleanly")
 
+	# An oversized TER template is refused by its file length before it is read.
+	var huge_ter_path := scratch.path_join("huge-template.ter")
+	var huge_ter := FileAccess.open(huge_ter_path, FileAccess.WRITE)
+	huge_ter.seek(300 * 1024 * 1024)
+	huge_ter.store_8(0)
+	huge_ter.close()
+	var huge_out := scratch.path_join("huge-ter-out")
+	check(not writer.create_native_flat_map(blank_source, huge_out, 2048, 100.0, huge_ter_path)
+		and not DirAccess.dir_exists_absolute(huge_out)
+		and writer.error.contains("package member bound"),
+		"create_native_flat_map refuses an oversized TER template before reading it: " + writer.error)
+
 	# 4. Open-map auto-detection: Stock-only 0-object map detects 'stock' (NEVER VRV!), Brave detects VSR/Strategy02
 	check(stock_doc.remove_object(0), "remove VSR craft to form a clean Stock-only map")
 	var pure_stock_dir := scratch.path_join("pure-stock-map")
