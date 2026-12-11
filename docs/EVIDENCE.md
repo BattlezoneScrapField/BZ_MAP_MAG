@@ -6751,3 +6751,23 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   log SHA-256
   `A6115BAC02E6E657325181BE3475D023B8E923C6098F0E46A8183B8854455E4F`).
 
+### T-175 — the lock owner record is bounded and typed (2026-12-10)
+
+- **Bug.** `Snapshots._read_lock_record` read the owner file whole with
+  `get_file_as_string` and returned any parsed Dictionary unchanged;
+  `_lock_owned` then cast its token with `String()`. A record carrying a null
+  token raised a script error in the save ownership probe, and a replaced
+  multi-megabyte record was fully materialized.
+- **Fix.** The reader refuses by file length (64 KiB) and accepts a record
+  only when `schema`/`pid` are numeric and `token` is a String; the legacy
+  bare-PID form still loads. Valid records behave identically.
+- **Verification.** `Test-AutosaveStore.ps1` **FAILURES: 0** with null-token,
+  well-formed and oversized record checks (log SHA-256
+  `949c4a7910f630321d17719adcc04ad7096d0ddf558d91cf736cf413f52951b0`). The RED
+  control fails `a lock record with a null token is refused` (log SHA-256
+  `48d73219dfec7c511d91edc1ad0a988b2638a6fbb4f6aa49bc082a571425f4d5`).
+  `Test-Acceptance.ps1 -Level FAST` at commit `d5c70ad`: **PASS=17 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=17**, `VERDICT=PASS_PARTIAL`, exit 0 (master
+  log SHA-256
+  `3B1B93894FE1EBAE9CD1066CDB911508E7094A29B0537753D6378728FBFDD34B`).
+
