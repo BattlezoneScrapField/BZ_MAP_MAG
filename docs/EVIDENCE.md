@@ -6846,3 +6846,24 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   t80-ui-and-ux both green in the same run. Master log SHA-256
   `29EFCA7E2FD6C0237283A234A7975388B0B09C52CC80CDE89E4BEAB8E28E3D8A`.
 
+### T-179 — the Apply reference sweep bounds and reparse-checks artifacts (2026-12-11)
+
+- **Bug.** `Get-RecoveryStorageInventory.Get-ReferencedDigests` — called
+  inside `-Apply -Confirm` before each candidate blob deletion — read every
+  `recovery-*.bzmag` whole with no size bound and followed reparse entries,
+  although the inventory's first pass already refused both. A planted
+  oversized artifact whose JSON head is valid and is padded with (legal)
+  trailing whitespace parsed on the destructive path and protected the blobs
+  it referenced; a redirected artifact was read through its link.
+- **Fix.** The sweep skips artifacts above 256 MiB and reparse entries before
+  reading, mirroring the first pass.
+- **Verification.** `Test-RecoveryStorage.ps1` reports **PASS: 39 recovery
+  storage inventory checks** with a 257 MiB padded-JSON artifact whose
+  referenced blob must still be removed (log SHA-256
+  `5b22b5a97f004742d3395105f90221a97a2856dc3491fa98d1ec9251ac6e9219`). The RED
+  control with the unbounded read fails "An oversized artifact protected an
+  unreferenced blob (its bytes were read)" (log SHA-256
+  `eb7a1b3f8058cf7d255e95acc8dbfdc62bed44845468d69ecf17a79427dbe455`).
+  Tools-only change; the packaged artifact subject is unchanged, so no
+  RELEASE rerun.
+
