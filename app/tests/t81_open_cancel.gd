@@ -31,6 +31,13 @@ func check(cond: bool, label: String) -> void:
 		printerr("FAIL: " + label)
 
 
+func _sha256_hex(buffer: PackedByteArray) -> String:
+	var context := HashingContext.new()
+	context.start(HashingContext.HASH_SHA256)
+	context.update(buffer)
+	return context.finish().hex_encode()
+
+
 func _settle(frames: int = 2) -> void:
 	for _i in frames:
 		await process_frame
@@ -450,6 +457,59 @@ func run() -> void:
 		"L: a failed target reload keeps the live document")
 	check(editor.studio.has_uncommitted_draft() and is_equal_approx(float(editor.studio.working[0]["seed"]), 777777.0),
 		"L: a failed target reload keeps the uncommitted draft")
+
+	# ---------------------------------------------------------------------
+	# M. Untrusted guard and helper-result bytes: the verifiers refuse by FILE
+	#    length before materializing, and valid-JSON null fields never abort
+	#    the reload path with an Invalid-call constructor error.
+	# ---------------------------------------------------------------------
+	var probe_dir := scratch.path_join("untrusted-readers")
+	DirAccess.make_dir_recursive_absolute(probe_dir)
+	var source_path: String = editor.document.package.source_path
+	var guard_cases := [
+		{"field": "recovery", "record": {"recovery": null}, "reason": "not a recovery snapshot"},
+		{"field": "source", "record": {"recovery": true, "source": null}, "reason": "different source"},
+		{"field": "stateFingerprint", "record": {"recovery": true, "source": source_path, "stateFingerprint": null}, "reason": "different editor state"},
+		{"field": "editGeneration", "record": {"recovery": true, "source": source_path, "stateFingerprint": "probe", "editGeneration": null}, "reason": "different edit generation"},
+	]
+	for guard_case in guard_cases:
+		var record: Dictionary = guard_case["record"]
+		var raw := JSON.stringify(record).to_utf8_buffer()
+		var path := probe_dir.path_join("guard-%s.json" % guard_case["field"])
+		var out := FileAccess.open(path, FileAccess.WRITE)
+		out.store_buffer(raw)
+		out.close()
+		var verdict: Dictionary = editor._verify_recovery_guard(path, _sha256_hex(raw), "probe", 0)
+		check(verdict is Dictionary and String(verdict.get("reason", "")).contains(String(guard_case["reason"])),
+			"M: a null %s field is refused with its schema reason" % guard_case["field"])
+	var huge_verdict_path := probe_dir.path_join("guard-huge.json")
+	var huge_verdict_out := FileAccess.open(huge_verdict_path, FileAccess.WRITE)
+	huge_verdict_out.seek(768 * 1024 * 1024)
+	huge_verdict_out.store_8(0)
+	huge_verdict_out.close()
+	var guard_peak_before := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+	var huge_verdict: Dictionary = editor._verify_recovery_guard(huge_verdict_path, "", "", -1)
+	var guard_peak_after := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+	var guard_grew := (guard_peak_after - guard_peak_before) / 1048576.0
+	check(huge_verdict is Dictionary and huge_verdict.get("ok", false) == false,
+		"M: an oversized guard artifact is refused")
+	check(guard_grew < 256.0, "M: an oversized guard artifact is refused without being read (peak grew %.1f MiB)" % guard_grew)
+	var huge_result := probe_dir.path_join("playtest-result-huge.json")
+	var huge_result_out := FileAccess.open(huge_result, FileAccess.WRITE)
+	huge_result_out.seek(300 * 1024 * 1024)
+	huge_result_out.store_8(0)
+	huge_result_out.close()
+	var result_peak_before := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+	editor.launcher_pid = OS.get_process_id()
+	editor.game_pid = 0
+	editor.playtest_result = huge_result
+	editor.poll_playtest()
+	var result_peak_after := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+	var result_grew := (result_peak_after - result_peak_before) / 1048576.0
+	check(editor.game_pid == 0, "M: an oversized playtest result records no game process")
+	check(result_grew < 128.0, "M: an oversized playtest result is refused without being read (peak grew %.1f MiB)" % result_grew)
+	editor.playtest_result = ""
+	editor.launcher_pid = -1
 
 	editor.free()
 	await process_frame

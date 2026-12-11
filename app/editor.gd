@@ -4690,8 +4690,18 @@ func _reload_from_disk(force_discard: bool) -> void:
 ## embedded baseline must decode with a complete classification. A partial
 ## artifact can preserve bytes but never authorizes discarding the open document.
 func _verify_recovery_guard(guard_path: String, expected_sha: String, expected_fingerprint: String, expected_generation: int) -> Dictionary:
-	var bytes := FileAccess.get_file_as_bytes(guard_path)
-	if bytes.is_empty() or bytes.size() > 64 * 1024 * 1024:
+	# Refuse by FILE LENGTH: the artifact is user-replaceable, and a stray huge
+	# file must never be materialized just because Reload re-checks its guard.
+	var handle := FileAccess.open(guard_path, FileAccess.READ)
+	if handle == null:
+		return {"ok": false, "reason": "The recovery artifact could not be read."}
+	var length := handle.get_length()
+	if length <= 0 or length > 64 * 1024 * 1024:
+		handle.close()
+		return {"ok": false, "reason": "The recovery artifact could not be read."}
+	var bytes := handle.get_buffer(length)
+	handle.close()
+	if bytes.size() != length:
 		return {"ok": false, "reason": "The recovery artifact could not be read."}
 	var context := HashingContext.new()
 	if context.start(HashingContext.HASH_SHA256) != OK:
@@ -4703,13 +4713,15 @@ func _verify_recovery_guard(guard_path: String, expected_sha: String, expected_f
 	if not parsed is Dictionary:
 		return {"ok": false, "reason": "The recovery artifact is not valid JSON."}
 	var record: Dictionary = parsed
-	if not bool(record.get("recovery", false)):
+	# A valid-JSON artifact is still untrusted data: null or container values in
+	# these fields must read as absent, never as an Invalid-call constructor error.
+	if not RecoveryState._as_bool(record.get("recovery", false)):
 		return {"ok": false, "reason": "The artifact is not a recovery snapshot."}
-	if document == null or String(record.get("source", "")) != document.package.source_path:
+	if document == null or RecoveryState._as_string(record.get("source", "")) != document.package.source_path:
 		return {"ok": false, "reason": "The recovery artifact belongs to a different source."}
-	if String(record.get("stateFingerprint", "")) != expected_fingerprint:
+	if RecoveryState._as_string(record.get("stateFingerprint", "")) != expected_fingerprint:
 		return {"ok": false, "reason": "The recovery artifact records a different editor state."}
-	if int(record.get("editGeneration", -1)) != expected_generation:
+	if RecoveryState._as_int(record.get("editGeneration", -1)) != expected_generation:
 		return {"ok": false, "reason": "The recovery artifact belongs to a different edit generation."}
 	var classification := RecoveryState.classify_artifact(record, guard_path.get_base_dir())
 	var kind := String(classification.get("classification", RecoveryState.CLASSIFICATION_FAILED))
@@ -5234,24 +5246,50 @@ func playtest() -> void:
 	report("Starting Battlezone with the current edits…" + warn_note)
 
 
+## The result file is written by the prepared-run helper into a temporary run
+## folder, but a stale or replaced file is untrusted data: it is read only after
+## its FILE length passes the same 64 KiB bound the cleanup path uses, so polling
+## can never materialize an oversized file.
+func _read_playtest_result() -> Variant:
+	var handle := FileAccess.open(playtest_result, FileAccess.READ)
+	if handle == null:
+		return null
+	var length := handle.get_length()
+	if length <= 0 or length > 64 * 1024:
+		handle.close()
+		return null
+	var text := handle.get_as_text()
+	handle.close()
+	return JSON.parse_string(text.trim_prefix("\uFEFF"))
+
+
 func poll_playtest() -> void:
 	if launcher_pid <= 0:
 		return
 	var active := OS.is_process_running(launcher_pid)
 	if game_pid <= 0 and playtest_result != "" and FileAccess.file_exists(playtest_result):
-		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(playtest_result).trim_prefix("\uFEFF"))
+		var data: Variant = _read_playtest_result()
 		if data is Dictionary and data.has("ProcessId"):
-			game_pid = int(data["ProcessId"])
-			report("Battlezone launched. Session files in " + str(data["Run"]))
+			var pid_value: Variant = data["ProcessId"]
+			if (pid_value is int or pid_value is float) and is_finite(float(pid_value)) and int(pid_value) > 0:
+				game_pid = int(pid_value)
+				report("Battlezone launched. Session files in " + str(data["Run"]))
 		elif data is Dictionary and data.has("error"):
 			report("Playtest: " + str(data["error"]))
 			playtest_result = ""
 	if not active:
 		launcher_pid = -1
 		if game_pid > 0:
-			var outcome: Variant = JSON.parse_string(FileAccess.get_file_as_string(playtest_result).trim_prefix("\uFEFF"))
-			if outcome is Dictionary and outcome.has("ExitCode") and int(outcome["ExitCode"]) != 0:
-				report("Battlezone stopped with exit code %s. See the game log." % outcome["ExitCode"])
+			var outcome: Variant = _read_playtest_result()
+			var exit_code := 0
+			var has_exit := false
+			if outcome is Dictionary and outcome.has("ExitCode"):
+				var code_value: Variant = outcome["ExitCode"]
+				if (code_value is int or code_value is float) and is_finite(float(code_value)):
+					exit_code = int(code_value)
+					has_exit = true
+			if has_exit and exit_code != 0:
+				report("Battlezone stopped with exit code %s. See the game log." % exit_code)
 			else:
 				report("Battlezone closed. Terrain editing is ready.")
 		elif playtest_result != "":
