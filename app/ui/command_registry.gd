@@ -12,6 +12,7 @@ const VALID_SIZES := ["compact", "normal", "large"]
 const MAX_PALETTES := 16
 const MAX_COMMANDS_PER_PALETTE := 40
 const MAX_IMPORT_BYTES := 256 * 1024
+const ConfigValues := preload("res://core/config_values.gd")
 
 signal registry_changed
 signal palettes_changed
@@ -449,7 +450,7 @@ func import_json_string(raw: String, merge: bool = false) -> bool:
 		error = "Invalid palette JSON object."
 		return false
 	var root_d: Dictionary = parsed
-	if String(root_d.get("schema", "")) != PALETTE_SCHEMA:
+	if ConfigValues.value_string(root_d.get("schema", ""), "") != PALETTE_SCHEMA:
 		error = "Unsupported palette schema (expected %s)." % PALETTE_SCHEMA
 		return false
 	var raw_list: Variant = root_d.get("palettes", null)
@@ -469,20 +470,20 @@ func import_json_string(raw: String, merge: bool = false) -> bool:
 			error = "Malformed palette entry."
 			return false
 		var e: Dictionary = entry_v
-		var pname := String(e.get("name", "")).strip_edges()
+		var pname := ConfigValues.value_string(e.get("name", ""), "").strip_edges()
 		if not valid_palette_name(pname):
 			error = "Invalid palette name in import."
 			return false
-		var pid := String(e.get("id", "")).strip_edges().to_lower()
+		var pid := ConfigValues.value_string(e.get("id", ""), "").strip_edges().to_lower()
 		if pid.is_empty() or seen_ids.has(pid):
 			pid = _make_palette_id(pname, validated)
-		var dock := String(e.get("dock", "top")).strip_edges().to_lower()
+		var dock := ConfigValues.value_string(e.get("dock", "top"), "top").strip_edges().to_lower()
 		if not (dock in VALID_DOCKS):
 			dock = "top"
-		var layout := String(e.get("layout", "row")).strip_edges().to_lower()
+		var layout := ConfigValues.value_string(e.get("layout", "row"), "row").strip_edges().to_lower()
 		if not (layout in VALID_LAYOUTS):
 			layout = "row"
-		var size_mode := String(e.get("size", "normal")).strip_edges().to_lower()
+		var size_mode := ConfigValues.value_string(e.get("size", "normal"), "normal").strip_edges().to_lower()
 		if not (size_mode in VALID_SIZES):
 			size_mode = "normal"
 		var raw_cmds: Variant = e.get("commands", [])
@@ -507,7 +508,7 @@ func import_json_string(raw: String, merge: bool = false) -> bool:
 			"dock": dock,
 			"layout": layout,
 			"size": size_mode,
-			"visible": bool(e.get("visible", true)),
+			"visible": ConfigValues.value_bool(e.get("visible", true), true),
 			"commands": cmds,
 		})
 	palettes = validated
@@ -519,17 +520,17 @@ func import_json_string(raw: String, merge: bool = false) -> bool:
 			if not (entry_v is Dictionary):
 				continue
 			var e: Dictionary = entry_v
-			var pname := String(e.get("name", "")).strip_edges()
-			var pid := String(e.get("id", "")).strip_edges().to_lower()
+			var pname := ConfigValues.value_string(e.get("name", ""), "").strip_edges()
+			var pid := ConfigValues.value_string(e.get("id", ""), "").strip_edges().to_lower()
 			if pid.is_empty() or ws_seen.has(pid) or not valid_palette_name(pname):
 				continue
-			var dock := String(e.get("dock", "top")).strip_edges().to_lower()
+			var dock := ConfigValues.value_string(e.get("dock", "top"), "top").strip_edges().to_lower()
 			if not (dock in VALID_DOCKS):
 				dock = "top"
-			var layout := String(e.get("layout", "row")).strip_edges().to_lower()
+			var layout := ConfigValues.value_string(e.get("layout", "row"), "row").strip_edges().to_lower()
 			if not (layout in VALID_LAYOUTS):
 				layout = "row"
-			var size_mode := String(e.get("size", "compact")).strip_edges().to_lower()
+			var size_mode := ConfigValues.value_string(e.get("size", "compact"), "compact").strip_edges().to_lower()
 			if not (size_mode in VALID_SIZES):
 				size_mode = "compact"
 			var cmds: Array[String] = []
@@ -546,7 +547,7 @@ func import_json_string(raw: String, merge: bool = false) -> bool:
 				"dock": dock,
 				"layout": layout,
 				"size": size_mode,
-				"visible": bool(e.get("visible", true)),
+				"visible": ConfigValues.value_bool(e.get("visible", true), true),
 				"builtin": true,
 				"commands": cmds,
 			})
@@ -569,7 +570,22 @@ func save_to_file(path: String) -> bool:
 func load_from_file(path: String) -> bool:
 	if not FileAccess.file_exists(path):
 		return true
-	var text := FileAccess.get_file_as_string(path)
+	# Bound the user-writable store BY FILE LENGTH before reading: the import
+	# limit applies to the file itself, not only to an already materialized text.
+	var handle := FileAccess.open(path, FileAccess.READ)
+	if handle == null:
+		error = "Could not open the palette store."
+		return false
+	var length := handle.get_length()
+	if length <= 0:
+		handle.close()
+		return true
+	if length > MAX_IMPORT_BYTES:
+		handle.close()
+		error = "Palette JSON exceeds 256 KB limit."
+		return false
+	var text := handle.get_as_text()
+	handle.close()
 	if text.strip_edges().is_empty():
 		return true
 	return import_json_string(text, false)

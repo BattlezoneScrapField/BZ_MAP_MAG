@@ -9,6 +9,7 @@ extends SceneTree
 const EditorScene := preload("res://editor.tscn")
 const Document := preload("res://core/map_document.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
+const CommandRegistry := preload("res://ui/command_registry.gd")
 
 var failures := 0
 var editor = null
@@ -527,6 +528,51 @@ func run() -> void:
 		check(dock.deserialize(dock_case["data"]),
 			"N: a dock state with a null %s loads with typed defaults" % dock_case["label"])
 	check(not dock.deserialize({"schema": null}), "N: an invalid schema still resets the layout")
+
+	# ---------------------------------------------------------------------
+	# O. The user-writable command-palette store: an oversized file is refused
+	#    by FILE length, and valid-JSON null fields use typed defaults.
+	# ---------------------------------------------------------------------
+	var registry := CommandRegistry.new()
+	check(not registry.import_json_string("{\"schema\": null, \"palettes\": []}"),
+		"O: a null palette schema is refused cleanly")
+	check(registry.error.contains("schema"), "O: the null-schema refusal names the schema")
+	check(not registry.import_json_string("{\"schema\": \"bzmag.palettes/1\", \"palettes\": [{\"name\": null}]}"),
+		"O: a null palette name is refused cleanly")
+	check(registry.error.contains("palette name"), "O: the null-name refusal names the palette name")
+	check(registry.import_json_string(JSON.stringify({
+		"schema": "bzmag.palettes/1",
+		"palettes": [{
+			"name": "Probe Palette", "id": "probe.palette",
+			"dock": null, "layout": null, "size": null, "visible": null,
+			"commands": ["file.open"],
+		}],
+	})), "O: a palette with null option fields imports with typed defaults")
+	check(registry.palettes.size() == 1
+		and String(registry.palettes[0].get("dock", "")) == "top"
+		and String(registry.palettes[0].get("layout", "")) == "row"
+		and String(registry.palettes[0].get("size", "")) == "normal"
+		and bool(registry.palettes[0].get("visible", false)),
+		"O: the imported palette falls back to its typed option defaults")
+	check(registry.import_json_string(JSON.stringify({
+		"schema": "bzmag.palettes/1",
+		"palettes": [{"name": "Probe Palette", "id": "probe.palette", "commands": []}],
+		"workspace_palettes": [{"name": "Probe Workspace", "id": "probe.workspace", "visible": null, "commands": []}],
+	})), "O: a workspace palette with a null visible flag imports")
+	check(registry.workspace_palettes.size() == 1
+		and bool(registry.workspace_palettes[0].get("visible", false)),
+		"O: the imported workspace palette falls back to visible")
+	var huge_store := probe_dir.path_join("palette-store-huge.json")
+	var huge_store_out := FileAccess.open(huge_store, FileAccess.WRITE)
+	huge_store_out.seek(300 * 1024 * 1024)
+	huge_store_out.store_8(0)
+	huge_store_out.close()
+	var store_peak_before := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+	check(not registry.load_from_file(huge_store), "O: an oversized palette store is refused")
+	var store_peak_after := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
+	var store_grew := (store_peak_after - store_peak_before) / 1048576.0
+	check(store_grew < 128.0,
+		"O: the oversized palette store is refused without being read (peak grew %.1f MiB)" % store_grew)
 
 	editor.free()
 	await process_frame
