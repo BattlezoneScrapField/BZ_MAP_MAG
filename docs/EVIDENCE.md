@@ -6817,3 +6817,32 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   log SHA-256
   `845D32931033E6A3E57B8B80310ED6FF84B0CC9691BCC8B29E17D22C99F214D6`).
 
+### T-178 — RELEASE recertification at 54bff62 (2026-12-11)
+
+- **Change.** `tools/Build-Desktop.ps1 -ToRoot` rebuilt the root artifact at
+  `54bff62`: publication `54bff62-ff81d8e2224a-clean-22b30011e704`,
+  `sourceDigest`
+  `ff81d8e2224ac6063d5066ee502f334e71cabb0989749e7ea0da82fd9892b0bf`,
+  `artifactDigest`
+  `22b30011e704d25473a3cce65ad0f52e150a67d89c6938a340b4207b45b01cd5`,
+  PCK `6c632379...`, `helpersDigest` unchanged `eef0c10c...`. Direct replay:
+  digests match, publication graph 0 problems, exe smoke exit 0, packaged
+  Stock 1192 `ValidateOnly` native (log SHA-256
+  `e936e72823434d857b235c30486d85942e80729f1bcd03d6937f89ba47f41835`).
+- **First RELEASE attempt.** **NOT_READY**, PASS=30 FAIL=2, exit 1: the
+  terrain-workflow clipboard round-trip hit Windows `OpenClipboard` refusal
+  (another process held the clipboard) and `t80-ui-and-ux` died with a GUI
+  heap-corruption exit (-1073740940). Both stages re-ran standalone at the
+  same tree with **FAILURES: 0** (logs SHA-256
+  `d4131a11d1a848b5ee74c1fa4676f40d7796a854c4e15285d16f2814dc6b73ea` and
+  `a16361d93f0c1eb8dd1f6161fc8608e25ea1b28827323dc019971bb0fb7d5e57`), so
+  the failure pair is desktop-contention/transient, not a product regression
+  (master log SHA-256
+  `58AD588604B2F0239F63AC536F2B76788724AEDFFD20D591B5CED1C1A30996E7`).
+- **RELEASE retry.** **READY_FOR_RELEASE**, exit 0, **PASS=32 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=2** (the two GAME stages omitted: no real-BZCC
+  opt-in), artifact `verified=true` with buildRevision
+  `54bff62-ff81d8e2224a-clean-22b30011e704`; terrain-workflow and
+  t80-ui-and-ux both green in the same run. Master log SHA-256
+  `29EFCA7E2FD6C0237283A234A7975388B0B09C52CC80CDE89E4BEAB8E28E3D8A`.
+
