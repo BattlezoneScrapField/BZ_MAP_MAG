@@ -2356,6 +2356,14 @@ func set_2d_dock_placement(mode: String) -> void:
 	elif mode == DockLayout.PLACEMENT_2D_UNDER_LEFT and not workspace_state.left_dock_visible:
 		workspace_state.left_dock_visible = true
 	_apply_workspace_layout()
+	# An explicit dock action makes the docked view the active tab: the
+	# generalized right/left bottom hosts are tab stacks, and a hidden new tab
+	# would make the requested docking look like it vanished.
+	var dock_parent := top_dock_box.get_parent()
+	if dock_parent is TabContainer:
+		var tab_index := (dock_parent as TabContainer).get_tab_idx_from_control(top_dock_box)
+		if tab_index >= 0:
+			(dock_parent as TabContainer).current_tab = tab_index
 	_save_workspace_layout()
 	report("2D Top View docked: %s." % DockLayout.placement_label(mode))
 

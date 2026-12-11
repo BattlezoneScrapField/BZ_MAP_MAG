@@ -84,8 +84,8 @@ func run() -> void:
 		"the neighbouring flat sample is read exactly (%.1f)" % panel.terrain_height_at(4.0, 0.0))
 	check(is_equal_approx(panel.terrain_height_at(1.0, 0.0), 110.0),
 		"a position between samples interpolates bilinearly (%.1f)" % panel.terrain_height_at(1.0, 0.0))
-	check(panel.meta_label.text.contains("Pitch/Roll/Scale read-only"),
-		"the inspector states that unsupported transform fields are read-only, not silently fake")
+	check(panel.meta_label.text.contains("Scale read-only") and panel.meta_label.text.contains("full 3x3 basis"),
+		"the inspector states that the unsupported transform field is read-only, not silently fake")
 
 	# --- Single object: offset, one Undo ---------------------------------------
 	var undo_before := doc.undo_stack.size()

@@ -413,8 +413,13 @@ func apply_2d_host(top_box: Control, views_split: SplitContainer, right_bottom_h
 
 static func _has_visible_child(container: Control) -> bool:
 	for child in container.get_children():
-		if child is Control and (child as Control).visible:
-			return true
+		if not (child is Control) or not (child as Control).visible:
+			continue
+		# A zone tab stack that lost its last panel is still a visible control;
+		# counting it would keep an otherwise empty dock host on screen.
+		if child is TabContainer and (child as TabContainer).get_tab_count() == 0:
+			continue
+		return true
 	return false
 
 
