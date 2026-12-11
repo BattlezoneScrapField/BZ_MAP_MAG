@@ -7104,3 +7104,32 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `4CEC35184D8FBB440C96318C8893635A056935822C9818CA29BF3003DCF064B7`
   (runner stdout SHA-256
   `58e1216d09b126fd254e4e992936d109684acb819ffffae4166e4716363c834d`).
+
+### T-188 — candidate image files bounded before decoding (2026-12-11)
+
+- **Bug.** `NativeAssets.read_image` read a TGA candidate with
+  `FileAccess.get_file_as_bytes` before any size check, and passed every other
+  candidate straight to `Image.load_from_file` without a file-length gate.
+  The texture/object preview paths take these paths from asset roots, so a
+  stray huge `.tga` was materialized by the preview code.
+- **Fix.** `MAX_IMAGE_FILE_BYTES = 128 MiB`; the TGA branch reads through a
+  length-checked handle with a read-size check, and the generic branch probes
+  the length before calling `load_from_file` (`app/formats/native_assets.gd`,
+  commit `d2b1f38`).
+- **RED.** `t81-asset-truth` fails the oversized-TGA peak bound at **519.7 MiB**
+  growth (log SHA-256
+  `aba7d55785cf75392eca0ad23495083b8e09332491359c357221bd0d4eec6182`).
+- **GREEN.** `t81-asset-truth` at `d2b1f38`: **FAILURES: 0** (log SHA-256
+  `55246f134a0685f4a602d29ee08d25c2820908ecc1ca96c9792bd39bc3f606c0`).
+- **Rebuild + RELEASE.** Publication
+  `d2b1f38-7cd51252f400-clean-a5552a0a87c1` (sourceDigest `7cd51252…`,
+  artifactDigest `a5552a0a…`) passes the build-integrity gate (digests match,
+  0 graph problems, exe smoke exit 0, packaged ValidateOnly `route=native
+  ver=1192`; log SHA-256
+  `ecf71f35b03e72abdc6c409be7cbda93fdba19724c78780228c2ba0ed2fbe8b5`).
+  `Test-Acceptance.ps1 -Level RELEASE` at `d2b1f38`:
+  **VERDICT=READY_FOR_RELEASE, PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2**;
+  run `bzmag-accept-0e405f822a7a489bb18bddfb1fb6d196` `godot.log` SHA-256
+  `777979C5CDE23CC0DCA7A885EC546F8B853E699B96CA6B845A11064086052AAD`
+  (runner stdout SHA-256
+  `07ca8c344e34e4beb893f16d40e28e1e5ea0e7dd0144e7573980fb568501459e`).
