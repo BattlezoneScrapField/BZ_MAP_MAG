@@ -7010,3 +7010,36 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `582A98BADA28B8A81D8E9E3D19EE55EB099B1EE3766EF349DA6661F9C62012A6`
   (runner stdout SHA-256
   `b1b5451bea0546145727ffd757d0a88aa35baa56288c9047e71dafc77db32b0d`).
+
+### T-185 — preset library lock owner bounded before parsing (2026-12-11)
+
+- **Bug.** `MaskPresets._break_stale_lock` called `FileAccess.get_file_as_bytes`
+  on `owner.json` twice with no length bound, inside `_acquire_lock`'s 10 ms
+  poll loop (up to 2 s), and cast `pid`/`created_unix` with raw `int()`. A
+  stray 300 MiB owner record was re-read on every poll; a null field aborted
+  the stale-lock probe with an Invalid-call error. This is the same shape
+  T-175 fixed in `bridge/snapshots.gd._read_lock_record`.
+- **Fix.** `_read_lock_owner_raw` opens the record, refuses `length <= 0` or
+  `> 64 KiB` before `get_buffer`, and the probe uses it for both the parse and
+  the change-detection re-read; `pid` must be a finite number and `created_unix`
+  falls back to 0 unless it is a finite number (`app/core/mask_presets.gd`,
+  commit `40dee75`).
+- **RED.** `draft_safety` against the old code: oversized-owner peak growth
+  **1208.1 MiB**, two `Invalid call` aborts, the dead-owner break and the lock
+  directory removal both fail (log SHA-256
+  `261a5dedfe96a8ea2dc635ad61e96cdfb389f8114bff99479483b631f19c7f52`).
+- **GREEN.** `draft_safety` at `40dee75`: **FAILURES: 0**, no SCRIPT ERROR
+  (log SHA-256
+  `e512e84fc7ccbfac68d64a8add28b0c1b429f81a1c15cedfac706be1d9cdfb2b`).
+- **Rebuild + RELEASE.** Publication
+  `40dee75-aa2baf90753a-clean-f746770db474` (sourceDigest `aa2baf90…`,
+  artifactDigest `f746770d…`) passes the build-integrity gate (digests match,
+  0 graph problems, exe smoke exit 0, packaged ValidateOnly `route=native
+  ver=1192`; log SHA-256
+  `becca946561f38ef12cf7405a91cdde74490970f9b76c415045254b5b433e20c`).
+  `Test-Acceptance.ps1 -Level RELEASE` at `40dee75`:
+  **VERDICT=READY_FOR_RELEASE, PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2**;
+  run `bzmag-accept-306041df3e9c44ddb7a4065f29b3cff6` `godot.log` SHA-256
+  `7546AF19FD76132E86055BC9E350F56EA85788D055DD9C921CD379A6200F203D`
+  (runner stdout SHA-256
+  `5e9a1d45cda924561f4dd5e9a3663a3047f04cedc72dc625b05056a6eed85cd8`).
