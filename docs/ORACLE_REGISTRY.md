@@ -1,0 +1,167 @@
+# Oracle registry — BZ_MAP_MAG (NS14 E2, T-201)
+
+Every executable oracle in `app/tests/*.gd` (76) and `tools/Test-*.ps1` (21),
+classified by execution contract. The canonical runner
+`tools/Test-Acceptance.ps1` remains the only RELEASE authority; its stage
+inventory lives in `tools/Acceptance-Verdict.ps1`
+(`Get-BzmagAcceptanceStageGroups`) and is mirrored by the runner and by
+`tools/Test-AcceptanceVerdict.ps1` assertions. Verdict counts must move
+together — a stage added in one place only is a defect.
+
+Classes:
+
+- **Mandatory** — wired into FAST/INTEGRATION/PERFORMANCE/GUI; failure blocks
+  the level verdict. Subject to the canonical predicate: exit 0 +
+  `FAILURES: 0` sentinel + zero `SCRIPT ERROR` (and zero engine `ERROR:`
+  unless the stage explicitly allows an expected engine error).
+- **Extended** — real headless oracle with the canonical predicate, run
+  standalone or through a dedicated PowerShell runner; not in the RELEASE
+  stage inventory. Important extended oracles are candidates for wiring;
+  nothing is wired without measuring its cost first.
+- **GPU** — requires a real display/GPU context (no `--headless`).
+- **Native game** — launches real BZCC; opt-in only (`-IncludeGame` /
+  `-RequireGame` / `-Level GAME`), never part of routine RELEASE.
+- **Manual interaction** — needs a human at a real desktop (focus, DPI,
+  close button); headless stand-ins do not satisfy it.
+- **Helper/child** — spawned by a parent oracle; never run standalone.
+- **Obsolete** — replaced with demonstrated equivalence; none currently.
+
+## GDScript oracles (`app/tests/`)
+
+### Mandatory — FAST (18 stages; `decoder-fuzz` added by T-201)
+
+| Script | Stage | Runner |
+|---|---|---|
+| (PowerShell) `Test-AcceptanceVerdict.ps1` | acceptance-verdict | canonical |
+| (PowerShell) `Test-BznLayouts.ps1` → `bzn_layout_profiles.gd` | bzn-layouts | canonical |
+| (PowerShell) `Test-AutosaveStore.ps1` → `autosave_store.gd` | autosave-store | canonical |
+| `draft_safety.gd` | draft-safety | canonical |
+| `mask_continuity.gd` | mask-continuity | canonical |
+| `t80_texture_thumb_cache.gd` | t80-texture-thumb-cache | canonical |
+| `t80_close_guard.gd` | t80-close-guard | canonical |
+| `t81_focus_loss.gd` | t81-focus-loss | canonical |
+| `t81_open_cancel.gd` | t81-open-cancel | canonical |
+| `t81_asset_truth.gd` | t81-asset-truth | canonical |
+| `external_change.gd` | external-change | canonical |
+| `conflict_recovery.gd` | conflict-recovery | canonical |
+| `semantic_merge.gd` | semantic-merge | canonical |
+| `merge_ui.gd` | merge-ui | canonical |
+| `object_merge.gd` | object-merge | canonical |
+| `decoder_fuzz.gd` (via `Test-DecoderFuzz.ps1`) | decoder-fuzz | canonical (T-201) |
+| (PowerShell) `Test-PlaytestAssets.ps1` | playtest-assets | canonical |
+| (PowerShell) `Test-RunHygiene.ps1` | run-hygiene | canonical |
+
+### Mandatory — INTEGRATION (10 stages)
+
+`terrain_workflow.gd` (terrain-workflow; GUI level when GPU effective),
+`compatibility_truth.gd`, `object_authoring.gd`, `env_and_mission.gd`,
+`t80_wire_static_geometry.gd`, `t81_wire_progressive.gd`,
+`t82_view_mode_rebuild.gd`, `object_gestures.gd`, `t80_dock_persistence.gd`,
+build-integrity (PowerShell publication oracle stage).
+
+### Mandatory — PERFORMANCE / GUI (5 stages)
+
+`perf_and_ui_battery.gd` (PERFORMANCE), `gpu_merge_metrics.gd`
+(PERFORMANCE, GPU witness), `workspace_dock.gd` (GUI), `t80_ui_and_ux.gd`
+(GUI), `t82_dock_matrix.gd` (GUI).
+
+### Extended — headless, canonical predicate, standalone or via own runner
+
+Run on demand for the surface they cover; not in the RELEASE inventory.
+`Test-Terrain.ps1` chains terrain-workflow + bzn-layouts + autosave-store.
+
+| Script | Entry point | Covers |
+|---|---|---|
+| `autosave_store.gd` | Test-AutosaveStore.ps1 | portable bundle, blobDir sweep |
+| `bzn_layout_profiles.gd` | Test-BznLayouts.ps1 | BZN layout registry vs fixtures |
+| `bzn_path_profiles.gd` | standalone | path-table layout profiles |
+| `bzcc_fg_bg_paint.gd` | standalone | FG/BG LMB/RMB painting, orbit collision |
+| `camera_views.gd` | standalone | camera view/input contract |
+| `decoder_fuzz.gd` | Test-DecoderFuzz.ps1 (also FAST) | decoder corruption fuzz |
+| `dock_layout.gd` | standalone | flexible single-window docking |
+| `favorites.gd` | standalone | favorites persistence contract |
+| `fog_preview.gd` | standalone | fog preview contract |
+| `layer_history.gd` | standalone | layer-local history filter |
+| `layer_reversal.gd` | standalone | dependency-safe layer reversal |
+| `merge_memory.gd` | standalone | merge memory/wall cost witness |
+| `merge_native_preview.gd` | standalone | native transforms/paths in preview |
+| `merge_recovery.gd` | standalone | merge → Autosave → Recovery (T-120) |
+| `merge_scaling.gd` | standalone | 1024×1024 conflict scaling |
+| `new_flat_map.gd` | standalone | new-map creation |
+| `node_onboarding.gd` | standalone | Node Studio first flow |
+| `node_studio_ux.gd` | standalone | Node Studio graph UX |
+| `object_floor.gd` | standalone | place-to-floor inspector |
+| `object_groups.gd` | standalone | logical object groups |
+| `object_preview.gd` | Test-ObjectPreview.ps1 | VRV mesh adapter preview |
+| `object_tiles.gd` | standalone | Object Browser tiles/thumbnails |
+| `palette_manager.gd` | standalone | command registry, palette persistence |
+| `playtest_cleanup_safety.gd` | standalone | playtest scratch cleanup ownership |
+| `playtest_session.gd` | Test-Playtest.ps1 | playtest session lifecycle |
+| `recovery_concurrency.gd` | standalone | concurrent recovery publication |
+| `recovery_lock_race.gd` | standalone | target-lock ownership race |
+| `recovery_validation.gd` | Test-RecoveryBundle.ps1 / Test-RecoveryStore.ps1 (template) | recovery classification |
+| `shader_composition_audit.gd` | standalone | cross-domain shader composition audit |
+| `shader_graph.gd` | standalone | procedural terrain shader graph |
+| `shape_blend.gd` | standalone | shape-layer blend/ordering |
+| `shape_layers.gd` | standalone | non-destructive shape layers |
+| `shape_live.gd` | standalone | shape Live preview lifecycle |
+| `shape_solo_groups.gd` | standalone | solo + shape groups |
+| `slider_ladder.gd` | standalone | MMB value ladder gesture |
+| `tool_shelf.gd` | standalone | primary tool shelf discovery |
+| `top_view_perf.gd` | standalone | 2D/3D responsiveness |
+| `unified_layers.gd` | standalone | unified procedural layers |
+| `water_preview.gd` | standalone | water preview slice |
+
+### GPU — real display required
+
+| Script | Notes |
+|---|---|
+| `roadmap_gui_proof.gd` | no-`--headless` visual proof + benchmarks |
+| `merge_c3_matrix.gd` | rendered heatmap matrix in a viewport |
+| `merge_preview_pixels.gd` | rendered Top View pixel witness |
+| `merge_rendered_witness.gd` | rendered merge preview witness |
+| `t82_wire_bench.gd` | cold/warm static-Wire GPU activation benchmark |
+| `wire_render_probe.gd` | real editor 3D viewport wire probe |
+| `bzcc_fg_bg_paint.gd` | also GPU-shaped; classified Extended when run headless |
+
+### Manual interaction
+
+| Script | Why manual |
+|---|---|
+| `t82_focus_desktop.gd` | real desktop focus/close witnesses that headless Node calls cannot satisfy |
+| `t82_tile_thumbnails.gd` | panel thumbnail rendering at real DPI (headless stand-in only) |
+
+### Helper/child — spawned by parents, never standalone
+
+| Script | Parent |
+|---|---|
+| `recovery_concurrency_child.gd` | `recovery_concurrency.gd` |
+| `recovery_lock_child.gd` | `recovery_lock_race.gd` |
+
+### Benchmark (not a pass/fail oracle)
+
+| Script | Notes |
+|---|---|
+| `benchmark.gd` | measurement harness; output is data, not a verdict |
+
+## PowerShell runners (`tools/Test-*.ps1`, 21)
+
+| Runner | Class | Godot stage predicate |
+|---|---|---|
+| Test-Acceptance.ps1 | Mandatory (canonical) | exit 0 + sentinel + zero SCRIPT ERROR + zero engine ERROR |
+| Test-AcceptanceVerdict.ps1 | Mandatory (FAST stage) | pure matrix asserts, no Godot |
+| Test-AcceptanceLock.ps1 | Extended | concurrency/lock matrix, no Godot stage |
+| Test-AutosaveStore.ps1 | Mandatory (FAST via canonical) + Extended standalone | canonical predicate |
+| Test-BuildPublication.ps1 | Extended (build-integrity stage consumes its oracle) | publication graph asserts |
+| Test-BznLayouts.ps1 | Mandatory (FAST) + Extended | canonical predicate |
+| Test-BznObjectMove.ps1 | Extended | object-move asserts |
+| Test-BznTools.ps1 | Extended | BZNTools component asserts |
+| Test-DecoderFuzz.ps1 | Mandatory (FAST, T-201) + Extended | exit 0 + FUZZ COMPLETE + FAILURES: 0 + zero SCRIPT ERROR/ERROR |
+| Test-ObjectPreview.ps1 | Extended | canonical predicate |
+| Test-Playtest.ps1 | Extended (native-adjacent; launches via Start-Playtest) | canonical predicate on validator |
+| Test-PlaytestAssets.ps1 | Mandatory (FAST) | canonical predicate |
+| Test-RecoveryBundle.ps1 | Extended | canonical predicate on template run (NS14 E3) |
+| Test-RecoveryStorage.ps1 | Extended | storage asserts |
+| Test-RecoveryStore.ps1 | Extended | canonical predicate on template run (NS14 E3) |
+| Test-ReleaseStore.ps1 | Extended | FA
+...[truncated 1109 chars]

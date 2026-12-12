@@ -339,6 +339,7 @@ if ($runCore) {
     Invoke-PsScriptStage 'autosave-store' 'FAST' (Join-Path $PSScriptRoot 'Test-AutosaveStore.ps1') @('-Godot', $Godot)
     if (-not (Test-Path -LiteralPath $braveBzn -PathType Leaf)) {
         Add-StageResult 'draft-safety' 'FAST' 'BLOCKED' -1 'res://tests/draft_safety.gd' 0 '' 'Missing Brave fixture.'
+        Add-StageResult 'decoder-fuzz' 'FAST' 'BLOCKED' -1 'tools/Test-DecoderFuzz.ps1' 0 '' 'Missing Brave fixture.'
     } else {
         $dsScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'draft-safety-scratch') -Force).FullName
         Invoke-GodotScriptStage 'draft-safety' 'FAST' 'res://tests/draft_safety.gd' @($braveBzn, $dsScratch) $false 300000
@@ -363,6 +364,10 @@ if ($runCore) {
         Invoke-GodotScriptStage 'merge-ui' 'FAST' 'res://tests/merge_ui.gd' @($braveBzn, $muScratch) $false 420000
         $omScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'object-merge-scratch') -Force).FullName
         Invoke-GodotScriptStage 'object-merge' 'FAST' 'res://tests/object_merge.gd' @($braveBzn, $omScratch) $false 300000
+        # NS14 E2 wiring: durable decoder fuzz as a mandatory FAST stage. The
+        # Brave fixture is proven present by this branch; timeout 300 s bounds
+        # the default 300/target sweep with headroom on the reference host.
+        Invoke-PsScriptStage 'decoder-fuzz' 'FAST' (Join-Path $PSScriptRoot 'Test-DecoderFuzz.ps1') @('-Godot', $Godot) 300000
     }
     if (-not (Test-Path -LiteralPath $Game -PathType Container) -or -not (Test-Path -LiteralPath $VrvSource -PathType Container)) {
         Add-StageResult 'playtest-assets' 'FAST' 'BLOCKED' -1 'tools/Test-PlaytestAssets.ps1' 0 '' 'Missing BZCC game dir or VRV checkout required by Test-PlaytestAssets.ps1.'
@@ -375,7 +380,7 @@ if ($runCore) {
     }
     Invoke-PsScriptStage 'run-hygiene' 'FAST' (Join-Path $PSScriptRoot 'Test-RunHygiene.ps1') @()
 } else {
-    foreach ($n in 'acceptance-verdict','bzn-layouts','autosave-store','draft-safety','mask-continuity','t80-texture-thumb-cache','t80-close-guard','playtest-assets','run-hygiene','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change','conflict-recovery','semantic-merge','merge-ui','object-merge') {
+    foreach ($n in 'acceptance-verdict','bzn-layouts','autosave-store','draft-safety','mask-continuity','t80-texture-thumb-cache','t80-close-guard','playtest-assets','run-hygiene','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change','conflict-recovery','semantic-merge','merge-ui','object-merge','decoder-fuzz') {
         Add-StageResult $n 'FAST' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     }
 }

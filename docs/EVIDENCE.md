@@ -7331,3 +7331,22 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   PUBLICATION_PENDING; AUDIT_INCOMPLETE (protocol, A2) with the project audit
   contract complete. This supersedes the `b9ee7f3` certificate as current
   truth; `docs/ROADMAP_BZMAG_CHECKPOINT.md` updated in the same commit.
+
+### T-201 (NS14 E2) — oracle registry and decoder-fuzz FAST wiring (2026-12-12)
+
+- **Registry.** `docs/ORACLE_REGISTRY.md` classifies all 76 `app/tests/*.gd`
+  and 21 `tools/Test-*.ps1`: Mandatory (canonical stages), Extended
+  (standalone headless with the canonical predicate), GPU (real display),
+  Native game (opt-in), Manual interaction, Helper/child (3), Benchmark
+  (1). No oracle was classified Obsolete; nothing was deleted.
+- **Wiring.** `decoder-fuzz` is now a mandatory FAST stage: inventory entry
+  in `tools/Acceptance-Verdict.ps1`, `Invoke-PsScriptStage` in
+  `tools/Test-Acceptance.ps1` (300 s bound; BLOCKED row on the
+  missing-Brave branch so the stage record always exists), skip-list entry,
+  and the mirrored count assertions in `tools/Test-AcceptanceVerdict.ps1`
+  (FAST 17→18, RELEASE 32→33, known identities 34→35, empty-FAST defects
+  18→19). The T-202 certificate at `4ceedfa` (PASS=32) predates this wiring
+  and does not cover it; the next RELEASE must show PASS=33.
+- **Verification.** `Test-AcceptanceVerdict.ps1` PASS (157 assertions,
+  FAILURES: 0); `Test-DecoderFuzz.ps1` standalone PASS (seed 20261212,
+  1,800 mutants, zero SCRIPT ERROR).
