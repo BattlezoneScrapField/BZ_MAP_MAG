@@ -168,6 +168,17 @@ func _ready() -> void:
 	count_label.text = "0 objects"
 	add_child(count_label)
 
+	# NS14 C3 (B1 finding F5): the capability tags in every row are the honest
+	# authoring signal, but they were explained only in the selected asset's
+	# inspector. One static legend line under the count makes the vocabulary
+	# self-describing without changing any tag or capability computation.
+	var legend := Label.new()
+	legend.name = "capability_legend"
+	legend.text = "[NEW] verified native writer · [CLONE] clone from existing · [VIEW] read-only inspection · [MISS] assets missing"
+	legend.tooltip_text = "NEW: byte-verified native authoring (create/edit/delete). CLONE: placeable only as a clone of an existing record. VIEW: inspect only, placement of a new record is refused. MISS: required assets are not present."
+	legend.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	add_child(legend)
+
 	item_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	item_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	item_list.custom_minimum_size.y = 140

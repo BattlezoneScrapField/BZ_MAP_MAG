@@ -7379,3 +7379,17 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `docs/EDITOR_INTERACTION_AUDIT.md`; follow-ups filed as T-203 (F2/F6 harness
   promotion + tab pinning), T-204 (F4), T-205 (F5 Object Browser tag legend).
 - **No product code changed.** B2-B5 slices stay scoped by these findings.
+
+### T-205 (NS14 C3/F5) — Object Browser capability legend (2026-12-12)
+
+- **Change.** `app/tools/object_browser.gd`: static legend label under the
+  count line — `[NEW] verified native writer · [CLONE] clone from existing ·
+  [VIEW] read-only inspection · [MISS] assets missing` — with a fuller tooltip.
+  No tag text, capability computation, or placement gating changed.
+- **Evidence.** GPU audit rerun (`b1-audit2/12-object-browser.png` SHA-256
+  `f9c555e41efe904dc02a08c9d25ce2a7d4bd235b3a7d7a4a29e97fc902a0ebfc`) shows the
+  legend wrapped readably over the tag list at 1280x720; zero SCRIPT ERROR.
+  `object_authoring.gd` headless **FAILURES: 0**, zero SCRIPT ERROR (log
+  SHA-256 `af77dca4623f7e2bd7a013519d8d0219f298d1a04ed0e7fc8a0e3e88604dc415`).
+  Two earlier attempts failed only on reused scratch dirs (the oracle demands
+  fresh output paths by design); recorded, not inherited.
