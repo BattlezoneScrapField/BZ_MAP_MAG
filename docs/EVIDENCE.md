@@ -7456,3 +7456,23 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 - No serializer written, no class broadened. Unblock remains the operator-
   owned T-125 reference package or T-109 target-class decision; DOCP v2
   (T-141) already covers packed-entry reading.
+
+### T-206 (NS14 G2 successor) — final synthetic boundary at be9d389 (2026-12-12)
+
+- **Build.** `tools/Build-Desktop.ps1 -Godot … -RequireClean -ToRoot` on clean
+  `be9d389` exit 0. Publication `be9d389-f308033af859-clean-f0938d71180a`
+  (sourceDigest `f308033a…`, artifactDigest `f0938d71…`, PCK `a1384641…`,
+  EXE `ae29b51b…` — unchanged engine binary).
+- **RELEASE.** `Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000`:
+  **VERDICT=READY_FOR_RELEASE, PASS=34 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2**; run
+  `bzmag-accept-7e459e8db5b840529659e51a762d1291`, master `godot.log` SHA-256
+  `B676BB6A8AF2C63BAE99BC21142C580D38A764264C17295DEB85022AA0A47CE0`.
+  `syntheticReadiness.strictReleaseReady=true`, `gitDirty=false`,
+  `artifact.verified=true`, `nativeVerification.status=NOT_REQUESTED`; summed
+  stage duration 1500.6 s. New stages decoder-fuzz (56.2 s) and
+  interaction-audit (22.5 s) PASS inside the certificate; gpu-merge-metrics
+  PASS (GPU_VERIFIED at this tree). No Battlezone process was launched.
+- **Status.** SYNTHETIC_VERIFIED + GPU_VERIFIED at `be9d389`; NATIVE_NOT_RUN;
+  PUBLICATION_PENDING; AUDIT_INCOMPLETE (protocol, A2) with project audit
+  contract complete. Supersedes the `4ceedfa` (PASS=32) and `b9ee7f3`
+  certificates as current truth; checkpoint updated in the same commit.

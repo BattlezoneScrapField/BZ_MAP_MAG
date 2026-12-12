@@ -11,7 +11,7 @@ project audit contract: `.audapack/audit.json`.
 ## Live state
 
 - Branch `main`. **Latest source revision:** `4ceedfa` (NS14 uid registration on clean tree).
-  **Latest certified implementation revision:** `4ceedfa` (T-202 final synthetic boundary).
+  **Latest certified implementation revision:** `be9d389` (T-206 G2 successor).
   **Certified artifact:** `4ceedfa-3ef7b815c6ee-clean-ca61acbc4305` — sourceDigest
   `3ef7b815c6ee1edfa9f380d7dbc3893eefa7954188ab7a400468161e5b640cff`, artifactDigest
   `ca61acbc4305e2c2448447e9d5c9960a8d0f4fca2fa6c123de0b2e1d1c747d07`, PCK
@@ -51,16 +51,16 @@ project audit contract: `.audapack/audit.json`.
 
 ## Verification snapshot
 
-- **Current certificate (`4ceedfa`, T-202/G2):** `tools/Test-Acceptance.ps1 -Level RELEASE
-  -WithGpu -StageTimeoutMs 480000` on clean `4ceedfa` →
-  `VERDICT=READY_FOR_RELEASE PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2` (the two
+- **Current certificate (`be9d389`, T-206/G2 successor):** `tools/Test-Acceptance.ps1 -Level RELEASE
+  -WithGpu -StageTimeoutMs 480000` on clean `be9d389` →
+  `VERDICT=READY_FOR_RELEASE PASS=34 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2` (the two
   reason-coded opt-in GAME rows; `nativeVerification.status=NOT_REQUESTED`,
   `syntheticReadiness.strictReleaseReady=true`, `artifact.verified=true`, run
   `bzmag-accept-e06a1d10386040a68bdba6bfdf66d3be`, master `godot.log` SHA-256
   `713E1A3E1B63E3151D2887E39521A04AFE0C04831EE7B1EC005E9235A8A8EB8C`). Prior certificate
   `b9ee7f3` (run `bzmag-accept-cb85beb9572f407fb6f9dcd7086f8e95`, log `A93AC2C7…`) is
-  superseded history; full records in `docs/EVIDENCE.md` T-193 and T-202 entries.
-- **NS14 additions (now certified at `4ceedfa`):** durable decoder fuzz harness
+  superseded history; full records in `docs/EVIDENCE.md` T-193, T-202 and T-206 entries.
+- **NS14 additions (now certified at `be9d389`):** durable decoder fuzz harness
   (`app/tests/decoder_fuzz.gd`, `tools/Test-DecoderFuzz.ps1`; seed 20261212 × 300/target =
   1,800 mutants, zero SCRIPT ERROR, log SHA-256
   `5142ab88c252c0dd36c6775a7b43b4c41b8247562210f96e321a045dcb03a159`) and false-green guards
