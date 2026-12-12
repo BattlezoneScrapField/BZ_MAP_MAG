@@ -5,30 +5,31 @@ maturity; this file is the one authoritative current-state source — older sect
 in `docs/EVIDENCE.md` are the historical record, never current truth by inheritance).
 Long form: `docs/ROADMAP_BZMAG_EXECUTION.md`; evidence ledger: `docs/EVIDENCE.md`; capability
 matrix: `docs/LAYER_CAPABILITY_MATRIX.md`; parity ledger: `docs/EDITOR_PARITY.md`; metrics CSV:
-`docs/ROADMAP_BZMAG_METRICS.csv`; current wave ledger: `docs/NIGHT_SHIFT_14_LEDGER.md`;
+`docs/ROADMAP_BZMAG_METRICS.csv`; current wave ledger: `docs/NIGHT_SHIFT_15_LEDGER.md`;
 project audit contract: `.audapack/audit.json`.
 
 ## Live state
 
-<!-- bzmag.release-certificate:{"sourceRevision":"be9d38908654ce1f3741fada9b77b69b575b80d4","buildRevision":"be9d389-f308033af859-clean-f0938d71180a","sourceDigest":"f308033af859c0e95f6e8a1b405014415827980d3faa24f2c5c149eacde33f17","artifactDigest":"f0938d71180ab35ae5fad235f9d175186ea2cf75d7a9215172a9a329c977b56c","pckSha256":"a13846419b60a1592ff5a8c45d176b9f6f77c880603261a73419372973f4a063","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"455036ae71a618d590a585fc49000fd5f5e7d8a38449d9ef59fa19239992b790","passCount":"34","runId":"bzmag-accept-7e459e8db5b840529659e51a762d1291","masterLogSha256":"B676BB6A8AF2C63BAE99BC21142C580D38A764264C17295DEB85022AA0A47CE0","uncertifiedDelta":[]} -->
-- Branch `main`. **Latest source revision:** generated from git at validation time (HEAD begins `d1d2922`).
-  **Latest certified implementation revision:** `be9d389` (`be9d38908654ce1f3741fada9b77b69b575b80d4`).
-  **Certified artifact:** `be9d389-f308033af859-clean-f0938d71180a` — sourceDigest
+<!-- bzmag.release-certificate:{"sourceRevision":"1febb257dc0688f32e75e5c14da2f0d78598b9b1","buildRevision":"1febb25-f308033af859-clean-f0938d71180a","sourceDigest":"f308033af859c0e95f6e8a1b405014415827980d3faa24f2c5c149eacde33f17","artifactDigest":"f0938d71180ab35ae5fad235f9d175186ea2cf75d7a9215172a9a329c977b56c","pckSha256":"a13846419b60a1592ff5a8c45d176b9f6f77c880603261a73419372973f4a063","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"455036ae71a618d590a585fc49000fd5f5e7d8a38449d9ef59fa19239992b790","passCount":"34","runId":"bzmag-accept-b5dc3e177a8d40e2a20bf0228753d5c5","masterLogSha256":"2B31D7E68FC3EE9333838340371B60DC7F71A5986EEDDF1652C656AB6346E8AB","uncertifiedDelta":[]} -->
+- Branch `main`. **Latest source revision:** generated from git at validation time (HEAD begins `1febb25`).
+  **Latest certified implementation revision:** `1febb25` (`1febb257dc0688f32e75e5c14da2f0d78598b9b1`).
+  **Certified artifact:** `1febb25-f308033af859-clean-f0938d71180a` — sourceDigest
   `f308033af859c0e95f6e8a1b405014415827980d3faa24f2c5c149eacde33f17`, artifactDigest
   `f0938d71180ab35ae5fad235f9d175186ea2cf75d7a9215172a9a329c977b56c`, PCK
   `a13846419b60a1592ff5a8c45d176b9f6f77c880603261a73419372973f4a063`, EXE
   `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`, helpers
   `455036ae71a618d590a585fc49000fd5f5e7d8a38449d9ef59fa19239992b790` (see
   `BZ_MAP_MAG.release.json`, `bzmag.release-pointer/2`).
-  **Uncertified implementation delta past the certificate:** `app/tests/interaction_audit.gd` (T-207 headless degrade plus the NS15 A2 VRV-argument fix), `app/tests/native_class_probe.gd`, `app/tests/native_class_probe.gd.uid` (NS15 T-213 research probe), `tools/Test-Acceptance.ps1` (NS15 A3 contract comment), `tools/Test-ReleaseIdentity.ps1` and `tools/Update-ReleaseCheckpoint.ps1` (NS15 A1 identity contract) — all uncertified until the NS15 Wave J canonical RELEASE boundary.
-  Prior certificates `4ceedfa` (artifact `4ceedfa-3ef7b815c6ee-clean-ca61acbc4305`, PASS=32)
+  **Uncertified implementation delta past the certificate:** none — HEAD implementation equals the certified tree.
+  Prior certificates `be9d389` (artifact `be9d389-f308033af859-clean-f0938d71180a`, PASS=34),
+  `4ceedfa` (artifact `4ceedfa-3ef7b815c6ee-clean-ca61acbc4305`, PASS=32)
   and `b9ee7f3` (artifact `b9ee7f3-3ef7b815c6ee-clean-08f4c927796d`) are superseded
   as current truth and kept as history. Any further source change needs its own
   rebuild + canonical RELEASE.
 - Product version stays `0.0.1`. Remote publication is `PUBLICATION_PENDING`: local DONE is
   not publication and must not be inferred from completion.
-- Verification kinds in force: **SYNTHETIC_VERIFIED** at `be9d389` (canonical RELEASE,
-  PASS=34 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2); **GPU_VERIFIED** at `be9d389`
+- Verification kinds in force: **SYNTHETIC_VERIFIED** at `1febb25` (canonical RELEASE,
+  PASS=34 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2); **GPU_VERIFIED** at `1febb25`
   (gpu-merge-metrics stage PASS in that certificate); **NATIVE_NOT_RUN** for every tree since —
   no Battlezone process is launched without explicit opt-in; **AUDIT_INCOMPLETE** for SAIPEN
   protocol history (`PARTIAL_ACCEPTED`, sealed segment `.saipen/logs/LOG-002.md` genuinely
@@ -55,16 +56,19 @@ project audit contract: `.audapack/audit.json`.
 
 ## Verification snapshot
 
-- **Current certificate (`be9d389`, T-206/G2 successor):** `tools/Test-Acceptance.ps1 -Level RELEASE
-  -WithGpu -StageTimeoutMs 480000` on clean `be9d389` →
+- **Current certificate (`1febb25`, NS15 Wave J):** `tools/Test-Acceptance.ps1 -Level RELEASE
+  -WithGpu -StageTimeoutMs 600000` on clean `1febb25` →
   `VERDICT=READY_FOR_RELEASE PASS=34 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2` (the two
   reason-coded opt-in GAME rows; `nativeVerification.status=NOT_REQUESTED`,
   `syntheticReadiness.strictReleaseReady=true`, `artifact.verified=true`, run
-  `bzmag-accept-e06a1d10386040a68bdba6bfdf66d3be`, master `godot.log` SHA-256
-  `713E1A3E1B63E3151D2887E39521A04AFE0C04831EE7B1EC005E9235A8A8EB8C`). Prior certificate
-  `b9ee7f3` (run `bzmag-accept-cb85beb9572f407fb6f9dcd7086f8e95`, log `A93AC2C7…`) is
-  superseded history; full records in `docs/EVIDENCE.md` T-193, T-202 and T-206 entries.
-- **NS14 additions (now certified at `be9d389`):** durable decoder fuzz harness
+  `bzmag-accept-b5dc3e177a8d40e2a20bf0228753d5c5`, master `godot.log` SHA-256
+  `2B31D7E68FC3EE9333838340371B60DC7F71A5986EEDDF1652C656AB6346E8AB`). The same artifact
+  also certifies `READY_FOR_RELEASE` without `-WithGpu` (run
+  `bzmag-accept-782489171c13433188175544f4cd3e4b`, master
+  `3D55EDBF48CF7377AD0AB88A474A9C660F9E7D1643115F86E2E7A221F1D65899`). Prior certificates
+  `be9d389`, `4ceedfa` and `b9ee7f3` are superseded history; full records in
+  `docs/EVIDENCE.md` T-193, T-202, T-206, T-211 and T-214 entries.
+- **NS14 additions (now certified at `1febb25`):** durable decoder fuzz harness
   (`app/tests/decoder_fuzz.gd`, `tools/Test-DecoderFuzz.ps1`; seed 20261212 × 300/target =
   1,800 mutants, zero SCRIPT ERROR, log SHA-256
   `5142ab88c252c0dd36c6775a7b43b4c41b8247562210f96e321a045dcb03a159`) and false-green guards
