@@ -1,16 +1,34 @@
 # BZ_MAP_MAG roadmap checkpoint
 
-Updated: 2026-11-29 (T-88 Night Shift 5: universal game slot, lock and cleanup ownership, PCK
-identity contract, final canonical RELEASE + GAME on clean `0d4275a`).
+Updated: 2026-12-12 (NS14/T-194: handoff 79 intake, Wave A audit integrity, Wave E test
+maturity; this file is the one authoritative current-state source — older sections below and
+in `docs/EVIDENCE.md` are the historical record, never current truth by inheritance).
 Long form: `docs/ROADMAP_BZMAG_EXECUTION.md`; evidence ledger: `docs/EVIDENCE.md`; capability
 matrix: `docs/LAYER_CAPABILITY_MATRIX.md`; parity ledger: `docs/EDITOR_PARITY.md`; metrics CSV:
-`docs/ROADMAP_BZMAG_METRICS.csv`.
+`docs/ROADMAP_BZMAG_METRICS.csv`; current wave ledger: `docs/NIGHT_SHIFT_14_LEDGER.md`;
+project audit contract: `.audapack/audit.json`.
 
 ## Live state
 
-- Branch `main`. The latest **release-verified** tree is `0d4275a` (T-88). Everything below is
-  current-state truth; older sections of `docs/EVIDENCE.md` remain the historical record.
-- Product version stays `0.0.1`. Remote publication is `pending`: local DONE is not publication.
+- Branch `main`. **Latest source revision:** `5c9471e` (clean at NS14 intake).
+  **Latest certified implementation revision:** `b9ee7f3` (T-193 preset record typing).
+  **Certified artifact:** `b9ee7f3-3ef7b815c6ee-clean-08f4c927796d` — sourceDigest
+  `3ef7b815c6ee1edfa9f380d7dbc3893eefa7954188ab7a400468161e5b640cff`, artifactDigest
+  `08f4c927796dd7b34a8561db1b88be5c8d229eedf6c1b134c06228e95b27c072`, PCK
+  `87d1d7ac0aff3c2c95db6e74b4639038f31995b81cc84e1b588451affdbd4a19`, EXE
+  `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`, helpers
+  `eef0c10cba15a8c369c454ad03c2fe9d3e9c2f3c3bd6cda3c9ac99a2240930be` (see
+  `BZ_MAP_MAG.release.json`, `bzmag.release-pointer/2`). The certificate covers `b9ee7f3`,
+  not the NS14 working tree: any source change needs its own rebuild + canonical RELEASE.
+- Product version stays `0.0.1`. Remote publication is `PUBLICATION_PENDING`: local DONE is
+  not publication and must not be inferred from completion.
+- Verification kinds in force: **SYNTHETIC_VERIFIED** at `b9ee7f3` (canonical RELEASE,
+  PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2); **GPU_VERIFIED** historical (T-152 lineage,
+  gpu-merge-metrics stage in that certificate); **NATIVE_NOT_RUN** for every tree since —
+  no Battlezone process is launched without explicit opt-in; **AUDIT_INCOMPLETE** for SAIPEN
+  protocol history (`PARTIAL_ACCEPTED`, sealed segment `.saipen/logs/LOG-002.md` genuinely
+  absent — see NS14 ledger A2), while the project audit contract `.audapack/audit.json` is
+  complete on its own terms. These five statements are independent; none implies another.
 - Recent history, newest first:
   - T-88 (`0d4275a` and the two fix commits `7566396`/`0d4275a`'s parents): one machine-wide game
     slot for acceptance, standalone Playtest and the TileTexture witness with delegation-aware
@@ -32,7 +50,22 @@ matrix: `docs/LAYER_CAPABILITY_MATRIX.md`; parity ledger: `docs/EDITOR_PARITY.md
 
 ## Verification snapshot
 
-- **T-88 canonical release (current):** `tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu
+- **Current certificate (`b9ee7f3`):** `tools/Test-Acceptance.ps1 -Level RELEASE` on clean
+  `b9ee7f3` → `VERDICT=READY_FOR_RELEASE PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2`
+  (the two reason-coded opt-in GAME rows; `nativeVerification.status=NOT_REQUESTED`), run
+  `bzmag-accept-cb85beb9572f407fb6f9dcd7086f8e95`, master `godot.log` SHA-256
+  `A93AC2C71424848D22A040D1433942ACBB288DE318CC6881EDA3F9B2A8DB212A`. Full record:
+  `docs/EVIDENCE.md` T-193 entry. NS14 adds no certificate until its own tree is rebuilt and
+  re-run (ledger G2).
+- **NS14 additions (uncertified until G2):** durable decoder fuzz harness
+  (`app/tests/decoder_fuzz.gd`, `tools/Test-DecoderFuzz.ps1`; seed 20261212 × 300/target =
+  1,800 mutants, zero SCRIPT ERROR, log SHA-256
+  `5142ab88c252c0dd36c6775a7b43b4c41b8247562210f96e321a045dcb03a159`) and false-green guards
+  on the secondary PowerShell entrypoints (`Test-RecoveryBundle`, `Test-RecoveryStore`,
+  `Start-Playtest` validator path). Performance taxonomy and hotspot profiling are tracked
+  as T-199; the 216 s figure is the historical Playtest Assets stage floor, never the FAST
+  suite duration (T-146: FAST wall 1084.8→1004.2 s).
+- **Historical (superseded as current truth, kept as record): T-88 canonical release:** `tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu
   -IncludeGame -RequireGame -StageTimeoutMs 480000` on clean `0d4275a` →
   `VERDICT=READY_FOR_RELEASE PASS=27 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0`, run
   `V:/_TEMP_/bzmag-accept-07f275640d8d42c48723527c6d3a0db8`, master `godot.log` SHA-256

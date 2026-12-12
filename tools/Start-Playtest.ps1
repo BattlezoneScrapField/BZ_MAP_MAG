@@ -582,9 +582,14 @@ function Get-ValidatedPackage([string] $MissionPath) {
             $process.WaitForExit()
             throw "Playtest package validation timed out after $ValidatorTimeoutMs ms."
         }
-        if ($process.ExitCode -ne 0 -or (Get-Item -LiteralPath $response).Length -eq 0) {
+        # NS14 E3 false-green guard: a validator run that hit a SCRIPT ERROR
+        # must fail closed even if it still wrote a response file and exited 0
+        # (the T-193 shape). The response schema check below is not a substitute
+        # for the canonical zero-script-error condition.
+        $scriptErrors = if (Test-Path -LiteralPath $log) { @((Get-Content -LiteralPath $log) -match 'SCRIPT ERROR').Count } else { 1 }
+        if ($process.ExitCode -ne 0 -or $scriptErrors -gt 0 -or (Get-Item -LiteralPath $response).Length -eq 0) {
             $detail = if (Test-Path -LiteralPath $log) { (Get-Content -LiteralPath $log -Tail 6) -join ' ' }
-            throw "Playtest package validator failed. $detail"
+            throw "Playtest package validator failed (exit=$($process.ExitCode), scriptErrors=$scriptErrors). $detail"
         }
         $parsed = Get-Content -LiteralPath $response -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($cacheFile) {

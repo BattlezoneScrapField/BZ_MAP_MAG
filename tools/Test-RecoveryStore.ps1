@@ -117,6 +117,13 @@ try {
     $null = [IO.Directory]::CreateDirectory($templateScratch)
     $templateLog = Join-Path $fixture 'template.log'
     $null = & $Godot --headless --path (Join-Path $repo 'app') --script res://tests/recovery_validation.gd -- $brave $templateScratch 2>&1 | Tee-Object -FilePath $templateLog
+    # NS14 E3 false-green guard: canonical acceptance predicate (exit 0,
+    # FAILURES: 0 sentinel, zero SCRIPT ERROR). T-193 shape failures must not
+    # pass silently through this secondary entrypoint either.
+    $templateLines = @(Get-Content -LiteralPath $templateLog)
+    if ($LASTEXITCODE -ne 0 -or ($templateLines -match 'SCRIPT ERROR').Count -gt 0 -or -not ($templateLines -contains 'FAILURES: 0')) {
+        throw "Template oracle failed the canonical predicate (exit=$LASTEXITCODE, scriptErrors=$(@($templateLines -match 'SCRIPT ERROR').Count)). Log: $templateLog"
+    }
     $template = Join-Path $templateScratch 'recovery-t116.bzmag'
     Assert-Store (Test-Path -LiteralPath $template -PathType Leaf) 'The template oracle produced no recovery artifact.'
     $artifacts = Join-Path $fixture 'artifacts'

@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "description": "BZ_MAP_MAG audit-evidence contract (NS14 A3): the canonical acceptance definition and its recorded runs, the release-pointer artifact identity, the native capability matrices, the shift execution ledgers, and the headless oracle inventory an external audit must receive. Declared by the project itself so AUDAPACK answers PROJECT_EVIDENCE_COMPLETE about this project's own contract. The sealed .saipen/logs/ segment is protocol history, not project evidence: LOG-002.md is genuinely absent on this checkout (accepted PARTIAL_ACCEPTED history, E-1358 seal record) and no contract here claims otherwise.",
+  "evidence_contracts": [
+    {
+      "name": "acceptance-definition-and-runs",
+      "version": 1,
+      "description": "The canonical suite declaration (Test-Acceptance.ps1 -Level INTEGRATION, command sha256 cf60ece0...) and the recorded suite runs it names.",
+      "paths": [
+        "tools/Test-Acceptance.ps1",
+        ".saipen/evidence/suite/declaration.json"
+      ],
+      "globs": [
+        { "glob": ".saipen/evidence/suite/*.json", "min_matches": 1, "description": "recorded canonical suite runs" }
+      ]
+    },
+    {
+      "name": "artifact-identity",
+      "version": 1,
+      "description": "The release pointer (bzmag.release-pointer/2) naming the certified artifact identity, and the artifact manifest it digests.",
+      "paths": [
+        "BZ_MAP_MAG.release.json",
+        "BZ_MAP_MAG.manifest.json"
+      ]
+    },
+    {
+      "name": "capability-matrices",
+      "version": 1,
+      "description": "Native compatibility and layer capability matrices plus the parity/limitations ledgers that record what is NOT implemented and why.",
+      "paths": [
+        "docs/COMPATIBILITY_MATRIX.md",
+        "docs/LAYER_CAPABILITY_MATRIX.md",
+        "docs/EDITOR_PARITY.md",
+        "docs/ENGINE_LIMITATIONS.md"
+      ]
+    },
+    {
+      "name": "execution-ledgers",
+      "version": 1,
+      "description": "Night Shift execution ledgers mapping every handoff clause to a ticket or a terminal disposition; NS14 is the current wave.",
+      "paths": [
+        "docs/NIGHT_SHIFT_14_LEDGER.md",
+        "docs/NIGHT_SHIFT_10_LEDGER.md",
+        "docs/NIGHT_SHIFT_9_LEDGER.md",
+        "docs/NIGHT_SHIFT_8_LEDGER.md",
+        "docs/NIGHT_SHIFT_7_LEDGER.md",
+        "docs/NIGHT_SHIFT_6_LEDGER.md",
+        "docs/EVIDENCE.md"
+      ]
+    },
+    {
+      "name": "headless-oracle-inventory",
+      "version": 1,
+      "description": "The SceneTree headless oracles under app/tests and the PowerShell stage runners under tools. app/tests is the oracle DIRECTORY itself (scripts at its root), so the AUDAPACK test-oracle classifier (tests/<oracle-dir>/**) legitimately reports zero oracle files; this contract names the inventory explicitly instead.",
+      "globs": [
+        { "glob": "app/tests/*.gd", "min_matches": 70, "description": "headless GDScript oracles (SceneTree entrypoints)" },
+        { "glob": "tools/Test-*.ps1", "min_matches": 20, "description": "PowerShell stage runners and standalone oracles" }
+      ]
+    },
+    {
+      "name": "current-state",
+      "version": 1,
+      "description": "The authoritative current-state checkpoint separating latest source revision, latest certified implementation revision, artifact identity and verification status.",
+      "paths": [
+        "docs/ROADMAP_BZMAG_CHECKPOINT.md",
+        "CHANGELOG.md"
+      ]
+    }
+  ]
+}

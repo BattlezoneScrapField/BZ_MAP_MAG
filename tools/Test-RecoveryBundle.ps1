@@ -27,6 +27,13 @@ if (-not (Test-Path -LiteralPath $Godot -PathType Leaf)) { throw "Godot executab
 if (-not (Test-Path -LiteralPath $brave -PathType Leaf)) { throw "Brave fixture not found: $brave" }
 $templateLog = Join-Path $fixture 'template.log'
 $null = & $Godot --headless --path (Join-Path $repo 'app') --script res://tests/recovery_validation.gd -- $brave $templateScratch 2>&1 | Tee-Object -FilePath $templateLog
+# NS14 E3 false-green guard: the canonical acceptance predicate. The template
+# oracle must exit 0, print FAILURES: 0 and emit zero SCRIPT ERROR lines; a
+# SCRIPT ERROR with FAILURES: 0 (T-193 shape) must fail this runner too.
+$templateLines = @(Get-Content -LiteralPath $templateLog)
+if ($LASTEXITCODE -ne 0 -or ($templateLines -match 'SCRIPT ERROR').Count -gt 0 -or -not ($templateLines -contains 'FAILURES: 0')) {
+    throw "Template oracle failed the canonical predicate (exit=$LASTEXITCODE, scriptErrors=$(@($templateLines -match 'SCRIPT ERROR').Count)). Log: $templateLog"
+}
 $script:templateArtifact = Join-Path $templateScratch 'recovery-t116.bzmag'
 if (-not (Test-Path -LiteralPath $script:templateArtifact -PathType Leaf)) {
     throw "The template oracle produced no recovery artifact. Log: $templateLog"

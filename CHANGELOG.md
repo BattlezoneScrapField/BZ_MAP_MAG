@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased (2026-12-12) — Night Shift 14 (T-194/SRC-086)
+
+- Durable decoder fuzz harness replaces the deleted T-189 probe:
+  `app/tests/decoder_fuzz.gd` mutates the real Brave fixture (seeded RNG, truncation
+  sweeps, 1–6-edit mutants) against the production Terrain, Water, Sky, BznPaths,
+  BznObjects and MapPackage decoders; `tools/Test-DecoderFuzz.ps1` applies the canonical
+  predicate (exit 0 + `FUZZ COMPLETE` + `FAILURES: 0` + zero SCRIPT ERROR). Failing seeds
+  regenerate the exact mutant; no generated fixtures are committed.
+- False-green guards on secondary entrypoints (T-193 lesson): `Test-RecoveryBundle.ps1`
+  and `Test-RecoveryStore.ps1` now check their template-oracle Godot runs against the
+  canonical predicate, and `Start-Playtest.ps1` fails closed when the validator log
+  contains any SCRIPT ERROR line even if it exited 0 with a response file.
+- Project audit contract `.audapack/audit.json`: six evidence contracts (acceptance
+  definition + runs, artifact identity, capability matrices, execution ledgers, oracle
+  inventory, current-state) validated against the installed AUDAPACK producer.
+  `source_review` reporting zero test-oracle files is correct classifier behaviour
+  (`app/tests` is itself the oracle directory; its scripts sit at its root) — the
+  contract declares the inventory explicitly instead of moving files.
+- `docs/ROADMAP_BZMAG_CHECKPOINT.md` is now the single authoritative current-state source
+  (latest source `5c9471e` vs certified `b9ee7f3` vs artifact identity vs synthetic/GPU/
+  native/publication/audit status kept separate); `docs/NIGHT_SHIFT_14_LEDGER.md` maps
+  every handoff-79 clause to a disposition. The sealed segment `.saipen/logs/LOG-002.md`
+  is genuinely absent on this checkout (AUDAPACK `sealed_segment_missing` is truthful);
+  no history was reconstructed or rewritten.
+
 ## Unreleased (2026-11-30)
 
 - Real BZCC stages in `tools/Test-Acceptance.ps1` are opt-in: `-Level RELEASE` no longer
