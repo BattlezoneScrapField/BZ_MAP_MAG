@@ -7308,3 +7308,26 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   (`NATIVE_NOT_RUN`); publication `PUBLICATION_PENDING`; SAIPEN protocol
   `AUDIT_INCOMPLETE` (A2) while the project audit contract is complete.
   Final RELEASE on this tree is T-202 (G2).
+
+### T-202 (NS14 G2) — final synthetic release boundary at 4ceedfa (2026-12-12)
+
+- **Build.** `tools/Build-Desktop.ps1 -Godot … -RequireClean -ToRoot` on clean
+  `4ceedfa` exit 0 (after committing the generated `decoder_fuzz.gd.uid`).
+  Publication `4ceedfa-3ef7b815c6ee-clean-ca61acbc4305` (sourceDigest
+  `3ef7b815…`, artifactDigest `ca61acbc…`, helpersDigest `455036ae…`, PCK
+  `87d1d7ac…`, EXE `ae29b51b…` — unchanged engine binary).
+- **RELEASE.** `Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000`:
+  **VERDICT=READY_FOR_RELEASE, PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2**; run
+  `bzmag-accept-e06a1d10386040a68bdba6bfdf66d3be`, master `godot.log` SHA-256
+  `713E1A3E1B63E3151D2887E39521A04AFE0C04831EE7B1EC005E9235A8A8EB8C`.
+  `syntheticReadiness.strictReleaseReady=true`, `missingStages=[]`,
+  `gitDirty=false`, `artifact.verified=true`, artifact id matches the release
+  pointer. `gpu-merge-metrics` PASS (GPU_VERIFIED at this tree);
+  `build-integrity` PASS runs the packaged `Start-Playtest.ps1 -ValidateOnly`
+  admitting Stock 1192 native. The two GAME stages are reason-coded
+  `SKIPPED_WITH_REASON`; `nativeVerification.status=NOT_REQUESTED` — no
+  Battlezone process was launched.
+- **Status.** SYNTHETIC_VERIFIED + GPU_VERIFIED at `4ceedfa`; NATIVE_NOT_RUN;
+  PUBLICATION_PENDING; AUDIT_INCOMPLETE (protocol, A2) with the project audit
+  contract complete. This supersedes the `b9ee7f3` certificate as current
+  truth; `docs/ROADMAP_BZMAG_CHECKPOINT.md` updated in the same commit.

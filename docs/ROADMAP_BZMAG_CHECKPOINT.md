@@ -10,21 +10,22 @@ project audit contract: `.audapack/audit.json`.
 
 ## Live state
 
-- Branch `main`. **Latest source revision:** `5c9471e` (clean at NS14 intake).
-  **Latest certified implementation revision:** `b9ee7f3` (T-193 preset record typing).
-  **Certified artifact:** `b9ee7f3-3ef7b815c6ee-clean-08f4c927796d` — sourceDigest
+- Branch `main`. **Latest source revision:** `4ceedfa` (NS14 uid registration on clean tree).
+  **Latest certified implementation revision:** `4ceedfa` (T-202 final synthetic boundary).
+  **Certified artifact:** `4ceedfa-3ef7b815c6ee-clean-ca61acbc4305` — sourceDigest
   `3ef7b815c6ee1edfa9f380d7dbc3893eefa7954188ab7a400468161e5b640cff`, artifactDigest
-  `08f4c927796dd7b34a8561db1b88be5c8d229eedf6c1b134c06228e95b27c072`, PCK
+  `ca61acbc4305e2c2448447e9d5c9960a8d0f4fca2fa6c123de0b2e1d1c747d07`, PCK
   `87d1d7ac0aff3c2c95db6e74b4639038f31995b81cc84e1b588451affdbd4a19`, EXE
   `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`, helpers
-  `eef0c10cba15a8c369c454ad03c2fe9d3e9c2f3c3bd6cda3c9ac99a2240930be` (see
-  `BZ_MAP_MAG.release.json`, `bzmag.release-pointer/2`). The certificate covers `b9ee7f3`,
-  not the NS14 working tree: any source change needs its own rebuild + canonical RELEASE.
+  `455036ae71a618d590a585fc49000fd5f5e7d8a38449d9ef59fa19239992b790` (see
+  `BZ_MAP_MAG.release.json`, `bzmag.release-pointer/2`). Prior certificate `b9ee7f3`
+  (artifact `b9ee7f3-3ef7b815c6ee-clean-08f4c927796d`) is superseded as current truth and
+  kept as history. Any further source change needs its own rebuild + canonical RELEASE.
 - Product version stays `0.0.1`. Remote publication is `PUBLICATION_PENDING`: local DONE is
   not publication and must not be inferred from completion.
-- Verification kinds in force: **SYNTHETIC_VERIFIED** at `b9ee7f3` (canonical RELEASE,
-  PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2); **GPU_VERIFIED** historical (T-152 lineage,
-  gpu-merge-metrics stage in that certificate); **NATIVE_NOT_RUN** for every tree since —
+- Verification kinds in force: **SYNTHETIC_VERIFIED** at `4ceedfa` (canonical RELEASE,
+  PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2); **GPU_VERIFIED** at `4ceedfa`
+  (gpu-merge-metrics stage PASS in that certificate); **NATIVE_NOT_RUN** for every tree since —
   no Battlezone process is launched without explicit opt-in; **AUDIT_INCOMPLETE** for SAIPEN
   protocol history (`PARTIAL_ACCEPTED`, sealed segment `.saipen/logs/LOG-002.md` genuinely
   absent — see NS14 ledger A2), while the project audit contract `.audapack/audit.json` is
@@ -50,14 +51,16 @@ project audit contract: `.audapack/audit.json`.
 
 ## Verification snapshot
 
-- **Current certificate (`b9ee7f3`):** `tools/Test-Acceptance.ps1 -Level RELEASE` on clean
-  `b9ee7f3` → `VERDICT=READY_FOR_RELEASE PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2`
-  (the two reason-coded opt-in GAME rows; `nativeVerification.status=NOT_REQUESTED`), run
-  `bzmag-accept-cb85beb9572f407fb6f9dcd7086f8e95`, master `godot.log` SHA-256
-  `A93AC2C71424848D22A040D1433942ACBB288DE318CC6881EDA3F9B2A8DB212A`. Full record:
-  `docs/EVIDENCE.md` T-193 entry. NS14 adds no certificate until its own tree is rebuilt and
-  re-run (ledger G2).
-- **NS14 additions (uncertified until G2):** durable decoder fuzz harness
+- **Current certificate (`4ceedfa`, T-202/G2):** `tools/Test-Acceptance.ps1 -Level RELEASE
+  -WithGpu -StageTimeoutMs 480000` on clean `4ceedfa` →
+  `VERDICT=READY_FOR_RELEASE PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2` (the two
+  reason-coded opt-in GAME rows; `nativeVerification.status=NOT_REQUESTED`,
+  `syntheticReadiness.strictReleaseReady=true`, `artifact.verified=true`, run
+  `bzmag-accept-e06a1d10386040a68bdba6bfdf66d3be`, master `godot.log` SHA-256
+  `713E1A3E1B63E3151D2887E39521A04AFE0C04831EE7B1EC005E9235A8A8EB8C`). Prior certificate
+  `b9ee7f3` (run `bzmag-accept-cb85beb9572f407fb6f9dcd7086f8e95`, log `A93AC2C7…`) is
+  superseded history; full records in `docs/EVIDENCE.md` T-193 and T-202 entries.
+- **NS14 additions (now certified at `4ceedfa`):** durable decoder fuzz harness
   (`app/tests/decoder_fuzz.gd`, `tools/Test-DecoderFuzz.ps1`; seed 20261212 × 300/target =
   1,800 mutants, zero SCRIPT ERROR, log SHA-256
   `5142ab88c252c0dd36c6775a7b43b4c41b8247562210f96e321a045dcb03a159`) and false-green guards
