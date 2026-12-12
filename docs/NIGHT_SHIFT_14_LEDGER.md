@@ -51,7 +51,7 @@ oracle), **IMPLEMENTED** (code exists and parses, witness incomplete),
 
 | ID | Requirement | Status | Evidence |
 |---|---|---|---|
-| C1 | Reference inventory of unsupported practical native classes (Stock/VSR/VRV/PAK, on the T-141 DOCP v2 reader) | DEFERRED → T-198 | Read-only inventory ticket created; no serializer may be written from class names alone. |
+| C1 | Reference inventory of unsupported practical native classes (Stock/VSR/VRV/PAK, on the T-141 DOCP v2 reader) | VERIFIED (inventory) | `docs/REFERENCE_INVENTORY.md` NS14 C1 section: 14 verified ODFs / 9 labels vs 59 uncovered engine labels with a fresh 3,600-ODF census per label, priority clusters, and the unchanged T-125/T-109 unblock condition. No serializer written. |
 | C2 | Per-class acceptance checklist for any new class | VERIFIED (policy) | Checklist restated in `docs/REFERENCE_INVENTORY.md` header discipline: genuine record, boundaries, pointer semantics, version admission, reconstruction, placement/removal/Undo, save/reopen, export/reimport, unrelated-byte integrity, capability matrix. Classes without evidence stay read-only. |
 | C3 | Object Browser workflow improvements | DEFERRED | No full-library rescan regressions claimed; content-aware caching work awaits B1/C1 evidence. |
 | C4 | Environment Studio beyond sky-v1-7068 / WAT v5 | DEFERRED | Unknown chunks stay byte-preserved; "Approximate Editor Preview" labelling rule stands. No binary semantics invented. |

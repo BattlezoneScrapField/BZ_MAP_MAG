@@ -7444,3 +7444,15 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   T-146 chunk-rebuild precedent; mod_registry+asset_index rescan class
   guarded by the C3 no-rescan rule. Profile-before-refactor recorded; Rust
   First candidates unchanged (parity gates listed, none measured).
+
+### T-198 (NS14 C1) — unsupported native class inventory (2026-12-12)
+
+- Read-only census of 3,600 loose ODFs (Stock + VRV): 14 verified ODFs under
+  9 engine labels in `VERIFIED_NATIVE_CLASSES`; 59 of 68
+  `ENGINE_NATIVE_CLASS_LABELS` have no verified new-record builder, each with
+  a counted ODF pool (plant 46, terrain 66, objectspawn 75, wingman 33,
+  factory 12, turret 15, wpnpower 18, …). Full table + priority clusters in
+  `docs/REFERENCE_INVENTORY.md` (NS14 C1 section).
+- No serializer written, no class broadened. Unblock remains the operator-
+  owned T-125 reference package or T-109 target-class decision; DOCP v2
+  (T-141) already covers packed-entry reading.
