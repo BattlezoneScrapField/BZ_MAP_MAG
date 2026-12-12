@@ -116,6 +116,7 @@ Run on demand for the surface they cover; not in the RELEASE inventory.
 
 | Script | Notes |
 |---|---|
+| `interaction_audit.gd` | **Mandatory GUI stage `interaction-audit`** (T-203 promotion; refuses headless by design; BLOCKED row on missing fixtures) — real-editor workflow audit + screenshots |
 | `roadmap_gui_proof.gd` | no-`--headless` visual proof + benchmarks |
 | `merge_c3_matrix.gd` | rendered heatmap matrix in a viewport |
 | `merge_preview_pixels.gd` | rendered Top View pixel witness |

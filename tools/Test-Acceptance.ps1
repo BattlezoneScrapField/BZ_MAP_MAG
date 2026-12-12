@@ -473,10 +473,23 @@ if ($runIntegration -or $runPerf) {
     }
     $t82Scratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 't82-dock-scratch') -Force).FullName
     Invoke-GodotScriptStage 't82-dock-matrix' 'GUI' 'res://tests/t82_dock_matrix.gd' @($t82Scratch) $useGpuEffective 300000
+    if (-not (Test-Path -LiteralPath $plgrBzn -PathType Leaf) -or -not (Test-Path -LiteralPath $Game -PathType Container)) {
+        Add-StageResult 'interaction-audit' 'GUI' 'BLOCKED' -1 'res://tests/interaction_audit.gd' 0 '' 'Missing plgr.bzn or game dir.'
+    } else {
+        # NS14 B1 promotion (T-203): the real-editor audit is a mandatory GUI
+        # stage. It refuses to run headless by design (GPU window required);
+        # under -Level GUI/RELEASE without GPU it BLOCKEDs loudly instead of
+        # silently passing, mirroring workspace-dock's GPU capture contract.
+        $iaScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'interaction-audit-scratch') -Force).FullName
+        $iaArgs = @($plgrBzn, $Game, $iaScratch)
+        if ($VrvSource -and (Test-Path -LiteralPath $VrvSource -PathType Container)) { $iaArgs += $VrvSource }
+        Invoke-GodotScriptStage 'interaction-audit' 'GUI' 'res://tests/interaction_audit.gd' $iaArgs $useGpuEffective 600000
+    }
 } else {
     Add-StageResult 'workspace-dock' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     Add-StageResult 't80-ui-and-ux' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     Add-StageResult 't82-dock-matrix' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
+    Add-StageResult 'interaction-audit' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
 }
 
 # 4. BUILD INTEGRITY

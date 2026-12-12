@@ -7408,3 +7408,24 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   dropdown is one row and DLL identity + `[OK]`/`[WARN]` validation are fully
   above the fold with no scrolling. The audit run’s 5th failure vs the 1280x720
   baseline is the queued F2 layers-tab finding (T-203), unchanged by this slice.
+
+### T-203 (NS14 B2/B3/F2+F6) — interaction audit promoted to GUI oracle (2026-12-12)
+
+- **Contract pins in `interaction_audit.gd`.** F2: DEFAULT preset pins Scene
+  tab; NODES preset pins Layers tab (`left_tab == LAYERS`) and surfaces
+  `layers_panel` — asserted, not screenshot-discovered. F1/F3: center-workspace
+  surfaces (New Map wizard, Node Studio) exempt from the no-overlap rule by
+  design. Scrollable panels use the clipped-rect rule (visible region starts
+  inside the window); unscrollable overflow remains a screenshot finding.
+  F6: explicit Water capture via `world.water` command + `WATER_PAINT` tool
+  assertion (`09b-water-editor.png`, native WAT 8-layer editor).
+- **Promotion.** `interaction-audit` is mandatory GUI stage 4 (inventory in
+  `Acceptance-Verdict.ps1`, runner + BLOCKED branch + skip row in
+  `Test-Acceptance.ps1`); mirrored counts GUI 3→4, RELEASE 33→34, known
+  35→36. Registry class updated (GPU section). F4 dropdown (T-204) already
+  landed, so the mission-studio “stays inside” failure is gone.
+- **Verification.** GPU audit rerun: `AUDIT COMPLETE shots=19 failures=0`,
+  `FAILURES: 0`, zero SCRIPT ERROR (log SHA-256
+  `c895d324e510e76663bca71e5d5012e58590fd773feeacf7aa18121059b11cfe`).
+  `Test-AcceptanceVerdict.ps1` PASS (157 assertions). Next RELEASE must show
+  PASS=34. No product code changed in this slice.

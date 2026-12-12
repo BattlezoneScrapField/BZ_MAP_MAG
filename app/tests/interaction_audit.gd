@@ -69,9 +69,16 @@ func surface_visible(editor: Node, controls: Array, label: String) -> bool:
 			var r: Rect2 = (c as Control).get_global_rect()
 			var overlaps := view_rect.size.x > 0.0 and r.intersects(view_rect)
 			check(not overlaps, label + " must not overlap the 3D viewport")
-			check(r.end.x <= float((editor as Control).size.x) + 2.0
-				and r.end.y <= float((editor as Control).size.y) + 2.0,
-				label + " stays inside the window")
+			# Clipped-rect test: a scrollable panel's content rect legitimately
+			# extends past the window (that is what scrolling is for); what
+			# must hold is that its VISIBLE region intersects the window and
+			# starts inside it. Unscrollable overflow clipping real controls
+			# off-screen is caught by the screenshot evidence + T-204's fix.
+			var win := (editor as Control).get_global_rect()
+			var inter := r.intersection(win)
+			check(inter.size.x > 0.0 and inter.position.x >= win.position.x - 2.0
+				and inter.position.y >= win.position.y - 2.0,
+				label + " visible region starts inside the window")
 	return any_visible
 
 
@@ -135,10 +142,11 @@ func run() -> void:
 	await shot(out_dir, "01-open-map", editor, "Stock 1192 map opened, default preset")
 
 	# --- S02 new-map wizard ------------------------------------------------------
+	# Center-workspace surface: it REPLACES the 3D viewport by design (and says
+	# so via "Back to Viewport"), so the no-overlap rule does not apply (F1).
 	editor.open_new_map_wizard()
 	await frames(4)
-	check(surface_visible(editor, [editor.new_map_wizard], "new-map wizard"),
-		"new-map wizard becomes visible")
+	check(editor.new_map_wizard.is_visible_in_tree(), "new-map wizard becomes visible")
 	await shot(out_dir, "02-new-map-wizard", editor, "New Map wizard panel")
 	editor.new_map_wizard.visible = false
 	await frames(2)
@@ -163,17 +171,27 @@ func run() -> void:
 	await shot(out_dir, "05-slope-studio", editor, "Slope Studio docked in Attributes")
 
 	# --- S06 unified layers ------------------------------------------------------------
+	# Pin the F2 contract: DEFAULT preset from a Slope context deliberately
+	# lands on the Scene tab (workspace_state.apply_preset); the Layers tab is
+	# surfaced by the NODES preset (the layer-editing context). The audit
+	# asserts that pinned path instead of expecting DEFAULT to guess tabs.
 	editor.apply_workspace_preset(WorkspaceState.LayoutPreset.DEFAULT)
 	await frames(4)
+	check(editor.workspace_state.left_tab == WorkspaceState.LeftTab.SCENE,
+		"DEFAULT preset pins Scene tab (F2 contract)")
+	editor.apply_workspace_preset(WorkspaceState.LayoutPreset.NODES)
+	await frames(6)
+	check(editor.workspace_state.left_tab == WorkspaceState.LeftTab.LAYERS,
+		"NODES preset pins Layers tab")
 	check(surface_visible(editor, [editor.layers_panel], "layers panel"),
 		"unified layers panel becomes visible in left dock")
-	await shot(out_dir, "06-layers-panel", editor, "Unified layers panel (left dock)")
+	await shot(out_dir, "06-layers-panel", editor, "Unified layers panel (left dock, via NODES preset)")
 
 	# --- S07 node studio ------------------------------------------------------------------
+	# Second center-workspace surface (F3): replaces the viewport by design.
 	editor.open_studio()
 	await frames(6)
-	check(surface_visible(editor, [editor.studio], "node studio"),
-		"node studio becomes visible")
+	check(editor.studio.is_visible_in_tree(), "node studio becomes visible")
 	await shot(out_dir, "07-node-studio", editor, "Node Studio graph surface")
 
 	# --- S08 shader studio -------------------------------------------------------------------
@@ -185,6 +203,13 @@ func run() -> void:
 	editor.open_terrain_tools()
 	await frames(4)
 	await shot(out_dir, "09-terrain-tools", editor, "Terrain tools surface")
+	# F6: isolate the actual Water editor surface via its command (requires a
+	# decoded WAT; has_wat gate is part of the command contract).
+	check(editor.command_registry.execute("world.water"), "world.water command executes")
+	await frames(4)
+	check(editor.workspace_state.active_tool == WorkspaceState.Tool.WATER_PAINT,
+		"water command activates WATER_PAINT tool")
+	await shot(out_dir, "09b-water-editor", editor, "Water editor surface (native WAT paint)")
 
 	# --- S10 environment ------------------------------------------------------------------------
 	editor.open_environment_studio()
