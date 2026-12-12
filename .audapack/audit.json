@@ -63,6 +63,7 @@
       "description": "The authoritative current-state checkpoint separating latest source revision, latest certified implementation revision, artifact identity and verification status.",
       "paths": [
         "docs/ROADMAP_BZMAG_CHECKPOINT.md",
+        "docs/ORACLE_REGISTRY.md",
         "CHANGELOG.md"
       ]
     }

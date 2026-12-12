@@ -7350,3 +7350,14 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
 - **Verification.** `Test-AcceptanceVerdict.ps1` PASS (157 assertions,
   FAILURES: 0); `Test-DecoderFuzz.ps1` standalone PASS (seed 20261212,
   1,800 mutants, zero SCRIPT ERROR).
+
+### T-201 verify — FAST with decoder-fuzz stage at b9c81ab (2026-12-12)
+
+- Run 1 (`bzmag-accept-a44b4929baa5407ab4ef52086c9456a8`) died mid-merge-ui
+  with the host process (13 PASS recorded, no report); recorded honestly,
+  not inherited.
+- Run 2: `Test-Acceptance.ps1 -Level FAST` exit 0, `VERDICT=PASS_PARTIAL
+  PASS=18 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=17`, decoder-fuzz stage PASS
+  (61.1 s), run `bzmag-accept-3a78de29c634451ca8c2136f5dfc8a5e`, master log
+  SHA-256 `A0570AF08E9C3BFC278970A7C31DF491DD0D36F2C576E892F6149AE558B2838D`.
+  The next RELEASE on this tree must show PASS=33 (T-202 successor).
