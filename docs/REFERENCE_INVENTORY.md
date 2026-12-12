@@ -63,3 +63,37 @@ loose ODFs only.
 differing-stem/archived reference package) or a T-109 target-class decision
 with a same-stem reference record. Until then every row above stays
 `[VIEW]`/`[CLONE]` and T-198 closes as inventory-only.
+
+## NS15 Wave C — candidate-class record probe (2026-12-12, T-213)
+
+Read-only probe `app/tests/native_class_probe.gd` parses the genuine
+fixtures with the production `BznObjects.read()` (exact record boundaries),
+resolves ODF stem → `classLabel` through the production asset index (loose
+`parse_odf_file` first, DOCP v2 packed entries after — 1,179 stems resolved),
+and walks each candidate record's tail signature after the 64-byte matrix.
+**No serializer was admitted by this probe**; admission still requires the
+C2 checklist (genuine record → boundaries → pointer semantics → version
+admission → byte-identical reconstruction → lifecycle → capability matrix).
+
+| Candidate | Genuine fixture records | Boundary evidence | Admission verdict |
+|---|---|---|---|
+| plant | Brave 1196: 16 (mopalm02 ×6 @278 B, mograss02 ×10 @279 B); Stock 1192 plgr: 0 | One distinct tail signature across all 16; record bytes differ only by ODF-name length (278 vs 279). The tail is exactly the verified `i76building` GameObject tail — both ODFs are even labeled `plant` in their baked ODF headers (`mopalm02.odf`, `mograss02.odf` under `bz2r_res/baked/Worlds/Mire/Props/`), yet the binary layout is the already-verified I76Building shape, and both stems are already registered writers (`mograss02` 1196-only, `mopalm02` 1192+1196 BINARY_DIFF_VERIFIED). | **No new class.** `plant` is a counterexample to label-driven admission: the ODF `classLabel` does not select the binary builder. The two genuine plant ODFs in fixtures already author through the verified i76building builder; remaining plant ODFs (46 pool) stay `[VIEW]`/`[CLONE]` until each stem gets its own reconstruction proof. |
+| factory | Stock 1192 plgr: 1 (`ibfact`, 304 B) | Single record; tail starts `(5,4)` + extra `(1,1),(4,4),(4,4)` prefix block before the mass/inertia float run — a factory-specific prefix the verified `building_25` tail does not have; tail is ~29 B longer than the building_25 shape at equal ODF-name length. | **Candidate, not admitted.** Genuine record + boundaries exist; needs differential reconstruction of the prefix block and suffix (pointer semantics, version admission 1192) before any writer. n=1 in fixtures — a second genuine factory record (different stem/map) is required to prove the shape is class-stable, not stem-specific. |
+| turret | Stock 1192 plgr: 2 (`ibgtow` 313 B, `ibgtoww1` 315 B) | Two stems, one distinct tail signature; record bytes differ only by ODF-name length (313 vs 315). Tail opens with a `(2,1),(4,4)` prologue the verified building tail lacks and carries a longer suffix (~33 B past the first 24 walked records). | **Strongest candidate, not admitted.** Class-stable shape across two stems is exactly the evidence a builder needs — next step is a probe-extension reconstruction (prefix + suffix semantics: turret aim/heading data?) proven byte-identical in `compatibility_truth.gd` style, then Object Browser/Attributes lifecycle. Until then `[VIEW]`/`[CLONE]`. |
+| wingman | Stock 1192 plgr: 5 (`ivmbike`, `ivmisl`, `ivscout`, `ivtank`, `ivintc`) | Three tail signatures across five stems — differences are the unit-name string length only (signatures agree modulo the `(2,N)` name record). All five open with `(4,4)` + three floats before the zero-length length-prefixed pair the verified tail lacks; longer suffix (~33 B). | **Candidate, not admitted.** Unit records: sequence/pointer-identity semantics (the `(4,4)` head field) must be established before authoring; a wingman is a controllable vehicle, so a wrong tail is a runtime-behavior risk, not just a visual one. Needs reconstruction + engine-load witness (native runtime stays NOT_RUN without operator authorization). |
+| terrain | 0 records in both fixtures (66 ODF pool) | No genuine record in authorized fixtures. | **Blocked on reference.** Unblock is the T-125/T-109 condition (genuine same-stem record with verified boundaries). Stays `[VIEW]`. |
+| objectspawn | 0 records in both fixtures (74–75 ODF pool) | No genuine record in authorized fixtures; mission-semantics risk is the highest of the set. | **Blocked on reference.** Never synthesize from ODF name alone. Stays `[VIEW]`. |
+| wpnpower | 0 records in both fixtures (18 ODF pool) | No genuine record in authorized fixtures. | **Blocked on reference.** Stays `[VIEW]`. |
+
+**Next engineering step (no operator decision needed).** Extend the probe
+into a reconstruction check for `turret` first (two-stem class-stable
+shape), then `factory`/`wingman`, in the `compatibility_truth.gd` T-99
+pattern: rebuild each genuine record from spec + transform and demand
+0-byte-diff inside the record boundary, create/edit/delete/Undo/Redo and
+save/reopen through the document, export/reimport byte-compare. Native
+runtime testing remains NOT_RUN unless explicitly authorized; a class
+that passes byte reconstruction but has no engine witness keeps its
+`engineLoad: NOT_RUN` honesty (the `mograss02` precedent). Capability
+matrices are unchanged by this probe — no class was admitted — and the
+Object Browser keeps reporting every candidate above as
+`[VIEW]`/`[CLONE]`/`[MISS]` exactly as before.

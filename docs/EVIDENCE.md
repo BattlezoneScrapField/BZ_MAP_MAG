@@ -7493,3 +7493,81 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `FAILURES: 0`, zero SCRIPT ERROR. GPU rerun: `shots=19 PNGs on disk`,
   `FAILURES: 0`, log SHA-256 `c895d324…` (bit-identical log to the pre-fix
   GPU run — captures and assertions untouched).
+
+### T-210 (NS15 A2) — interaction-audit VRV argument boundary (2026-12-12)
+
+- **Defect.** `app/tests/interaction_audit.gd:109` read the optional VRV
+  directory as `args[3] if args.size() > 4`. The canonical runner supplies
+  3 required arguments plus at most 1 optional (`tools/Test-Acceptance.ps1`
+  interaction-audit block), so a valid VRV directory was always dropped and
+  the audit silently ran with an empty `vrv_path` — the exact
+  argument-forwarding false-green class Wave H names.
+- **Fix.** Guard corrected to `args.size() >= 4`. A supplied directory is
+  validated with the editor's own rule (`tools/bzn_compat.py` present,
+  mirroring `editor.valid_vrv()`); a valid directory must reach both the
+  editor field and `mod_registry.last_vrv_dir`; an invalid supplied value
+  fails the audit with the value preserved in the report — no fallback, no
+  silent emptying. The report gains a `vrv` block (`supplied/dir/valid/
+  editorField/discoveryDir`) and honest screenshot counts
+  (`scenarioRows/pngsSaved/capturesSkipped`, NS15 A3 semantics).
+- **RED (pre-fix, valid VRV dir as 4th arg, headless).** Report schema had
+  no `vrv` evidence at all (`failures/generatedAtUtc/map/schema/shots/
+  window` only; log SHA-256 `4ccac31d…`); the supplied directory reached
+  neither the editor field nor discovery. Log bytes alone do not
+  discriminate (identical 24-line log pre/post fix) — the report JSON is
+  the witness.
+- **GREEN (post-fix, headless, zero SCRIPT ERROR in all three modes).**
+  4-arg valid VRV: `FAILURES: 0`, report `vrv={supplied:true, valid:true,
+  editorField/discoveryDir=V:/___VAC/__K/__CODE/_MISC/_BZDECOMP/vrv}`,
+  `mode=headless-state-only`, `scenarioRows=19 pngsSaved=0
+  capturesSkipped=19` (report SHA-256 `ad31ad7d…`). 3-arg: `FAILURES: 0`,
+  `vrv={supplied:false, dir:""}` — empty only when nothing was supplied.
+  Invalid supplied dir (`V:/_TEMP_/ns15-no-such-vrv-dir`): exit 1,
+  `FAILURES: 1`, FAIL line names the supplied path, report preserves it
+  with `valid:false` (report SHA-256 `d6a5d28a…`, log `6e22da8a…`).
+- **Sibling sweep.** Every guarded `args[N] if args.size() …` site in
+  `app/tests/*.gd` re-checked: `workspace_dock.gd:76` (`args[4]` behind
+  `> 4` with 4 required args) is correct; `compatibility_truth`,
+  `env_and_mission`, `object_authoring`, `t80_ui_and_ux`,
+  `perf_and_ui_battery`, `merge_scaling`, `shader_graph` all use correct
+  guards. Only `interaction_audit` was wrong.
+
+### T-209 (NS15 A1+A4) — release-identity contract and NS14 ledger reconciliation (2026-12-12)
+
+- **A1 facts (live inspection).** Certified revision `be9d389` (artifact
+  `be9d389-f308033af859-clean-f0938d71180a`) is an ancestor of HEAD
+  `d1d2922`; the diff past it is exactly two commits: `2d4e839` (docs-only
+  T-206 certificate record) and `d1d2922` (T-207 degrade in
+  `interaction_audit.gd`). Pointer, root manifest, release store and the
+  T-206 EVIDENCE entry agree; `manifestSha256` in the pointer is the
+  SHA-256 of the manifest file (Build-Desktop.ps1:216), not a manifest
+  field. The stale text was the checkpoint alone: its Live-state block
+  still named the superseded `4ceedfa` artifact and PASS=32 counts (the
+  T-206 docs commit updated the certificate sentence and one
+  `be9d389` mention but not the artifact block), while its Verification
+  snapshot named `be9d389`/PASS=34 with run
+  `bzmag-accept-7e459e8db5b840529659e51a762d1291` — the handoff-quoted
+  `bzmag-accept-e06a1d10…`/`713E1A3E…` belong to the earlier T-202
+  certificate at `4ceedfa`, correctly superseded, not a conflict.
+- **Mechanism.** `tools/Test-ReleaseIdentity.ps1` (52 assertions) proves:
+  pointer/manifest agreement (including the manifest-file hash), certified
+  revision is an ancestor of HEAD, checkpoint generated certificate block
+  equals the pointer, newest EVIDENCE certificate agrees (revision,
+  artifact, PASS, run, master log), every `app/`/`tools/` file changed
+  past the certificate is named in the checkpoint's uncertified-delta
+  list, and the NS14 ledger disposition table matches board state for
+  T-198..T-207. `tools/Update-ReleaseCheckpoint.ps1` regenerates the
+  checkpoint block and certificate prose from the pointer + newest
+  EVIDENCE certificate and refuses a PASS count that disagrees with
+  EVIDENCE. Validator: `PASS … FAILURES: 0` on the current tree (RED
+  before the checkpoint/ledger fixes: stale `4ceedfa` artifact block +
+  10 missing NS14 disposition rows + 1 wrong manifestSha256 comparison,
+  the last a validator bug caught by the RED run itself).
+- **A4.** `docs/NIGHT_SHIFT_14_LEDGER.md` gains an appended NS14
+  disposition reconciliation (T-198..T-207 actual outcomes from the
+  board); wave-start rows are kept intact as history. `docs/NIGHT_SHIFT_15_LEDGER.md`
+  carries the SRC-087/R001–R013 mapping. Checkpoint Live-state rewritten
+  to `be9d389`/PASS=34 with the uncertified delta named explicitly
+  (T-207 degrade + NS15 A1/A2/A3 edits, uncertified until the Wave J
+  boundary). No product source changed by this ticket beyond the A2 fix
+  already recorded under T-210; no PASS was transferred between trees.

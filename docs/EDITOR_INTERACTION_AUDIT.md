@@ -91,3 +91,29 @@ staged copy written) and is proven end-to-end by `compatibility_truth` /
   (log SHA-256 above); not committed (generated evidence, per E4 retention).
 - Harness: `app/tests/interaction_audit.gd` (Extended class in
   `docs/ORACLE_REGISTRY.md`). Promotion to a wired GUI oracle is T-203 scope.
+
+## NS15 B/F status map (2026-12-12, T-215 scoping)
+
+NS15 Wave B (beginner experience) and Wave F (Node Studio/layers) audits
+start from the F1–F6 dispositions above, not a blank slate. Current state:
+
+| Finding | NS14 disposition | NS15 state |
+|---|---|---|
+| F1 center-workspace replacement (wizard/studios) | By-design; harness exemption (T-203) | Closed as design. Beginner affordance: "Back to Viewport" exists; no further change ticketed unless the NS15 desktop pass shows first-run confusion. |
+| F2 Layers tab after Slope | T-203 contract pins (DEFAULT preset pins Scene tab; NODES pins Layers) | Verified in the promoted GUI oracle. Layer operations (selection/visibility/solo/grouping/opacity/masks/reorder/preview/bake) audited under Wave F against `docs/LAYER_CAPABILITY_MATRIX.md`; unsupported operations must stay explicit. |
+| F3 Node Studio replaces viewport | Same class as F1 | Closed as design; discoverability/diagnostics/typed-connection scope is Wave F, driven by `node_onboarding`/`node_studio_ux` oracles, not new chrome. |
+| F4 Mission Studio validation below fold | T-204 dropdown; GPU witness at 1120×690 | Closed. `env_and_mission.gd` + audit shot are the standing witnesses. |
+| F5 Object Browser cryptic tags | T-205 legend | Closed (static legend + tooltip). No tag/gating change. |
+| F6 Water surface not isolated | T-203 explicit Water capture (`09b-water-editor.png`) | Closed in the promoted oracle; water layer semantics stay editor-preview vs native WAT v5 honest. |
+
+**Still genuinely open (no evidence yet, so no claims):** real-desktop
+matrix beyond the audit's three window sizes — DPI 125%/150%, multi-monitor,
+focus loss during gestures, resize during active tools, dock restoration
+across restart. These are `Manual interaction` class
+(`t82_focus_desktop.gd`); headless stand-ins do not satisfy them and they
+are reported **NOT_RUN** until a desktop pass exists. Progressive
+disclosure follows the existing pattern only (Slope Studio collapsed
+sections, Environment collapsed read-only data, Mission dropdown): no
+second command registry, palette system or configuration architecture may
+be introduced. Each product change that emerges from the desktop pass
+lands as its own ticket with a headless or GPU witness.

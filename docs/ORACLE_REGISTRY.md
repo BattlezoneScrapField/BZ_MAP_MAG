@@ -116,7 +116,7 @@ Run on demand for the surface they cover; not in the RELEASE inventory.
 
 | Script | Notes |
 |---|---|
-| `interaction_audit.gd` | **Mandatory GUI stage `interaction-audit`** (T-203 promotion). GPU: 19 captures required. Headless (T-207): state assertions run in full, captures skipped+reported — routine non-GPU RELEASE PASSes on state evidence. BLOCKED row only on missing fixtures. |
+| `interaction_audit.gd` | **Mandatory GUI stage `interaction-audit`** (T-203 promotion). GPU: 19 captures required on disk. Headless (T-207 degrade, NS15 A3/T-211 canonical-runner verified): full state assertions, captures skipped+reported (`scenarioRows=19`, `pngsSaved=0`, `capturesSkipped=19` in `audit-report.json` — never "19 PNGs"); routine non-GPU RELEASE PASSes on state evidence. BLOCKED row only on missing fixtures. Optional 4th arg `vrv_dir` (NS15 A2/T-210): consumed at 4 args, validated by the editor's `tools/bzn_compat.py` rule, invalid value fails the audit honestly. |
 
 ### GPU — real display required
 

@@ -67,3 +67,37 @@ merge behaviour are invariants for every item below.
   memory benchmark → wall benchmark → packaging → fallback. Binary decoding
   and hashing remain the stated candidates; GDScript stays until parity is
   demonstrated. No full rewrite at any point.
+
+## NS15 D1 — duplicate() site census (2026-12-12, T-212, static part)
+
+The NS14 note above cites "119 full duplicate() calls" in
+`map_document.gd`. A fresh `grep -c duplicate(` count gives **119 call
+sites** in that file, of which **56 are the bare `duplicate()` form**; the
+rest are `duplicate(true)` deep copies (63). Codebase-wide (app/**/*.gd)
+there are 373 `duplicate(` call sites. Per hot module: `map_document.gd`
+119 (7,422 lines), `semantic_merge.gd` 67 (2,096 lines), `mod_registry.gd`
+4–6 (1,886 lines), `asset_index.gd` 2 (1,576 lines). A site count is NOT a
+dynamic profile: it says where copies *can* happen, not how often, how
+large, or how expensive. No refactor is authorized by this census.
+
+Classification of the map_document sites by shape (examples, not exhaustive):
+
+| Class | Shape | Examples | Verdict |
+|---|---|---|---|
+| Immutable-baseline snapshot | `terrain.heights.duplicate()` / `base_heights.duplicate()` into undo history or restore state | :509, :2867, :6830, :6862, :4759 | **Keep.** These are the safety net for undo/recovery; removing them trades correctness for speed. Structural sharing is only safe with copy-on-write at the mutation sites, which does not exist today. |
+| History before/after pairs | `{"before": x.duplicate(true), "after": y}` pushed via `push_history` | :1137-1140, :3131/:3791, :5524, :7357-7360 | **Keep.** Required undo semantics; deep copies are the isolation mechanism between live state and history. |
+| Small metadata arrays | `layer_uids.duplicate()`, `path_pointer_counts().duplicate()` | :1104, :1162-1238, :4920, :5050, :5075 | **Keep / harmless.** Layer-count-sized; negligible cost either way. |
+| Stroke/preview working copies | `stroke.duplicate()`, `preview_before.duplicate()`, `water_stroke.duplicate()` | :4115, :2265, :5534 | **Keep.** Stroke journals are mutated during the gesture; the copy is the rollback boundary. |
+| Merge-state reconstruction | `(state[...] as Dictionary).duplicate(true)` on autosave/recovery restore | :4810-4835, :5859-5905 | **Keep.** Restore isolation: history and live document must not alias after recovery. |
+| Merge-plan materialization | `baseline_heights.duplicate()`, `external_heights.duplicate()` in `semantic_merge.gd` plan building | semantic_merge.gd:553, :949-1013, :1279-1483 | **Measure before touching.** These are the large-terrain-array copies (1024²/4096² floats); the merge stages (`semantic-merge`, `merge-ui`) are the before/after oracle. Packed arrays copy by value in GDScript, so the cost is real but bounded — no change without per-stage timings. |
+
+**Dynamic-profile boundary (still open).** Static census ≠ profile.
+Remaining D1 work, in order: (1) per-stage CPU/wall/peak from the canonical
+report on a quiet host (the report already carries `cpuSec` /
+`peakWorkingSetMB` per stage — read them before instrumenting anything);
+(2) allocation counts around `semantic_merge` large-map comparison;
+(3) Object Browser / asset-index invalidation triggers during ordinary
+viewport activity (the C3 no-rescan rule). Refactors in `map_document.gd`
+copy semantics require the semantic-merge + draft-safety + merge-recovery
+oracles green before/after, and native float precision is invariant.
+No threshold was raised and no code changed by this census.

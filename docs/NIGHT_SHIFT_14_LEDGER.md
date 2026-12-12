@@ -91,6 +91,36 @@ oracle), **IMPLEMENTED** (code exists and parses, witness incomplete),
 | G1 | Independent audit → reproduce → repair tasks → repairs → RED/GREEN → rerun affected stages | PARTIAL | Self-review pass over the NS14 diff recorded in `docs/EVIDENCE.md`; fuzz RED control (parse-error log rejected by the canonical predicate shape) reproduced. A full independent re-audit remains the closing step of this wave before any RELEASE claim on the new tree. |
 | G2 | Final synthetic boundary: build, identity, canonical RELEASE, GPU witnesses, zero script errors, GAME NOT_REQUESTED preserved, roadmap + audit config updated, cleanup | DEFERRED | Runs only on the final NS14 tree; the `b9ee7f3` certificate does not transfer to changed sources. No Battlezone launch, no publication claim. |
 
+## NS14 disposition reconciliation (appended by NS15 A4/T-209, 2026-12-12)
+
+The rows above are the wave-start record and are kept intact as history.
+The ticket dispositions below are the actual late-wave outcomes read from
+`.saipen/BOARD.md`; they supersede the status words in the tables above
+where they conflict. Nothing here rewrites the historical evidence.
+
+| Ticket | NS14 disposition | Evidence |
+|---|---|---|
+| T-198 \| (§C C1) | VERIFIED (inventory) | EVIDENCE T-198; `docs/REFERENCE_INVENTORY.md` census (59 labels, ~3,600 ODFs) |
+| T-199 \| (§D D1+D3) | VERIFIED | EVIDENCE T-199; `docs/PERFORMANCE_METRICS.md` taxonomy + hotspot notes |
+| T-200 \| (§B B1) | VERIFIED (audit executed; product findings F1–F6) | EVIDENCE T-200; `docs/EDITOR_INTERACTION_AUDIT.md` |
+| T-201 \| (§E E2) | VERIFIED | EVIDENCE T-201 + T-201 verify (FAST PASS=18 at `b9c81ab`); `docs/ORACLE_REGISTRY.md` |
+| T-202 \| (§G G2, first boundary) | VERIFIED at `4ceedfa` (PASS=32) | EVIDENCE T-202; superseded as current truth by T-206 |
+| T-203 \| (§B B2/B3 follow-up) | VERIFIED | EVIDENCE T-203; interaction-audit promoted to mandatory GUI stage |
+| T-204 \| (§B B2/F4) | VERIFIED | EVIDENCE T-204; Mission Studio profile dropdown |
+| T-205 \| (§C C3/F5) | VERIFIED | EVIDENCE T-205; Object Browser capability legend |
+| T-206 \| (§G G2 successor) | VERIFIED at `be9d389` (PASS=34) | EVIDENCE T-206; current certified identity until the NS15 final boundary |
+| T-207 \| (improve IMP-001 repair, post-G2) | VERIFIED (direct-script witnesses); canonical-runner verification DEFERRED to NS15 A3/T-211 | EVIDENCE T-207 |
+
+Consequences for the wave tables above: B1 is executed (T-200), B2/B3/C3
+slices landed as T-203/T-204/T-205, G1's re-audit is partially discharged
+by the NS15 A1 identity reconciliation (T-209), and G2 is discharged by
+T-202 then re-discharged by T-206 on the then-final tree. The current
+certificate remains `be9d389`; HEAD past it (`d1d2922` T-207 degrade, plus
+NS15 A2) is uncertified until the NS15 Wave J boundary. Consistency
+witness: `tools/Test-ReleaseIdentity.ps1` (NS15 A1/T-209) asserts this
+table, the checkpoint certificate block, the release pointer and the
+newest EVIDENCE certificate agree.
+
 ## Final report contract (this wave)
 
 - SYNTHETIC_VERIFIED: `b9ee7f3` certificate stands for that tree; NS14 tree verdict pending G2.

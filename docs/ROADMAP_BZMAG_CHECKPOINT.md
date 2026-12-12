@@ -10,21 +10,25 @@ project audit contract: `.audapack/audit.json`.
 
 ## Live state
 
-- Branch `main`. **Latest source revision:** `4ceedfa` (NS14 uid registration on clean tree).
-  **Latest certified implementation revision:** `be9d389` (T-206 G2 successor).
-  **Certified artifact:** `4ceedfa-3ef7b815c6ee-clean-ca61acbc4305` — sourceDigest
-  `3ef7b815c6ee1edfa9f380d7dbc3893eefa7954188ab7a400468161e5b640cff`, artifactDigest
-  `ca61acbc4305e2c2448447e9d5c9960a8d0f4fca2fa6c123de0b2e1d1c747d07`, PCK
-  `87d1d7ac0aff3c2c95db6e74b4639038f31995b81cc84e1b588451affdbd4a19`, EXE
+<!-- bzmag.release-certificate:{"sourceRevision":"be9d38908654ce1f3741fada9b77b69b575b80d4","buildRevision":"be9d389-f308033af859-clean-f0938d71180a","sourceDigest":"f308033af859c0e95f6e8a1b405014415827980d3faa24f2c5c149eacde33f17","artifactDigest":"f0938d71180ab35ae5fad235f9d175186ea2cf75d7a9215172a9a329c977b56c","pckSha256":"a13846419b60a1592ff5a8c45d176b9f6f77c880603261a73419372973f4a063","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"455036ae71a618d590a585fc49000fd5f5e7d8a38449d9ef59fa19239992b790","passCount":"34","runId":"bzmag-accept-7e459e8db5b840529659e51a762d1291","masterLogSha256":"B676BB6A8AF2C63BAE99BC21142C580D38A764264C17295DEB85022AA0A47CE0","uncertifiedDelta":[]} -->
+- Branch `main`. **Latest source revision:** generated from git at validation time (HEAD begins `d1d2922`).
+  **Latest certified implementation revision:** `be9d389` (`be9d38908654ce1f3741fada9b77b69b575b80d4`).
+  **Certified artifact:** `be9d389-f308033af859-clean-f0938d71180a` — sourceDigest
+  `f308033af859c0e95f6e8a1b405014415827980d3faa24f2c5c149eacde33f17`, artifactDigest
+  `f0938d71180ab35ae5fad235f9d175186ea2cf75d7a9215172a9a329c977b56c`, PCK
+  `a13846419b60a1592ff5a8c45d176b9f6f77c880603261a73419372973f4a063`, EXE
   `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`, helpers
   `455036ae71a618d590a585fc49000fd5f5e7d8a38449d9ef59fa19239992b790` (see
-  `BZ_MAP_MAG.release.json`, `bzmag.release-pointer/2`). Prior certificate `b9ee7f3`
-  (artifact `b9ee7f3-3ef7b815c6ee-clean-08f4c927796d`) is superseded as current truth and
-  kept as history. Any further source change needs its own rebuild + canonical RELEASE.
+  `BZ_MAP_MAG.release.json`, `bzmag.release-pointer/2`).
+  **Uncertified implementation delta past the certificate:** `app/tests/interaction_audit.gd` (T-207 headless degrade plus the NS15 A2 VRV-argument fix), `app/tests/native_class_probe.gd` (+ `.uid`, NS15 T-213 research probe), `tools/Test-Acceptance.ps1` (NS15 A3 contract comment), `tools/Test-ReleaseIdentity.ps1` and `tools/Update-ReleaseCheckpoint.ps1` (NS15 A1 identity contract) — all uncertified until the NS15 Wave J canonical RELEASE boundary.
+  Prior certificates `4ceedfa` (artifact `4ceedfa-3ef7b815c6ee-clean-ca61acbc4305`, PASS=32)
+  and `b9ee7f3` (artifact `b9ee7f3-3ef7b815c6ee-clean-08f4c927796d`) are superseded
+  as current truth and kept as history. Any further source change needs its own
+  rebuild + canonical RELEASE.
 - Product version stays `0.0.1`. Remote publication is `PUBLICATION_PENDING`: local DONE is
   not publication and must not be inferred from completion.
-- Verification kinds in force: **SYNTHETIC_VERIFIED** at `4ceedfa` (canonical RELEASE,
-  PASS=32 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2); **GPU_VERIFIED** at `4ceedfa`
+- Verification kinds in force: **SYNTHETIC_VERIFIED** at `be9d389` (canonical RELEASE,
+  PASS=34 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2); **GPU_VERIFIED** at `be9d389`
   (gpu-merge-metrics stage PASS in that certificate); **NATIVE_NOT_RUN** for every tree since —
   no Battlezone process is launched without explicit opt-in; **AUDIT_INCOMPLETE** for SAIPEN
   protocol history (`PARTIAL_ACCEPTED`, sealed segment `.saipen/logs/LOG-002.md` genuinely
