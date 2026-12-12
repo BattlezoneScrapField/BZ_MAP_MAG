@@ -7361,3 +7361,21 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   (61.1 s), run `bzmag-accept-3a78de29c634451ca8c2136f5dfc8a5e`, master log
   SHA-256 `A0570AF08E9C3BFC278970A7C31DF491DD0D36F2C576E892F6149AE558B2838D`.
   The next RELEASE on this tree must show PASS=33 (T-202 successor).
+
+### T-200 (NS14 B1) — real-editor interaction audit (2026-12-12)
+
+- **Harness.** `app/tests/interaction_audit.gd` boots the production editor on
+  a real GPU window (1280x720), stages Stock 1192 `plgr.bzn`, walks boot →
+  open → new-map wizard → brush → textures → slope → layers → node studio →
+  shader studio → terrain tools → environment → mission → object browser →
+  paths → playtest prep → recovery affordances → 1120x690/1920x1080 matrix.
+  18 screenshots written, zero SCRIPT ERROR (exit-time RID-leak ERROR lines
+  only), no BZCC process launched. Log SHA-256 `b54c6ca9…`, report `65fcb215…`.
+- **Result.** `FAILURES: 4` — all four are audit-visible product truths, not
+  harness noise: F1/F3 center-workspace surfaces (New Map wizard, Node Studio)
+  replace the 3D viewport by design; F2 Layers tab not surfaced by preset
+  DEFAULT after Slope (panel itself sound, see shots 07-12); F4 Mission Studio
+  validation clipped below the fold at 1280x720. Full per-workflow verdicts in
+  `docs/EDITOR_INTERACTION_AUDIT.md`; follow-ups filed as T-203 (F2/F6 harness
+  promotion + tab pinning), T-204 (F4), T-205 (F5 Object Browser tag legend).
+- **No product code changed.** B2-B5 slices stay scoped by these findings.
