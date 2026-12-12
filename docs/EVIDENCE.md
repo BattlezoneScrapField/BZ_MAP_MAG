@@ -7393,3 +7393,18 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   SHA-256 `af77dca4623f7e2bd7a013519d8d0219f298d1a04ed0e7fc8a0e3e88604dc415`).
   Two earlier attempts failed only on reused scratch dirs (the oracle demands
   fresh output paths by design); recorded, not inherited.
+
+### T-204 (NS14 B2/F4) — Mission Studio profile dropdown (2026-12-12)
+
+- **Change.** `app/tools/mission_studio.gd`: `profile_select` ChoiceGroup
+  toggle-button wall (6 buttons, ~6 rows) replaced by one-row `OptionButton`
+  dropdown. Metadata/`selected`/`select()` contract unchanged
+  (`current_profile_id`, `_sync_profile_select`, signal name all preserved).
+- **Evidence.** `env_and_mission.gd` headless **FAILURES: 0**, zero SCRIPT
+  ERROR (log SHA-256 `ee4dfe664b2d1a6494c4c74b26b258908e61beb37fd06cf6aa891e6fd8c5f342`;
+  earlier attempts failed only on reused scratch dirs / relative fixture path).
+  GPU audit at 1120x690 (`11-mission-studio.png` SHA-256
+  `9ec33cc353a1be5f9ee9d4cd45052834afeaf470b28186ed34e49ff1841cbdbc`): profile
+  dropdown is one row and DLL identity + `[OK]`/`[WARN]` validation are fully
+  above the fold with no scrolling. The audit run’s 5th failure vs the 1280x720
+  baseline is the queued F2 layers-tab finding (T-203), unchanged by this slice.

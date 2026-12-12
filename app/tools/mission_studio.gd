@@ -17,7 +17,7 @@ signal status_message(text: String)
 var document: Document
 var anchor := Vector2.INF
 var mod_badge := Label.new()
-var profile_select := ChoiceGroup.new(0)
+var profile_select := OptionButton.new()
 var profile_note := Label.new()
 var preset_list := ItemList.new()
 var preset_detail := Label.new()
@@ -47,6 +47,10 @@ func _ready() -> void:
 
 	var mode_sec := CollapsibleSection.new("Mission Profile & Validation", "mission_profile", false)
 	add_child(mode_sec)
+	# NS14 B2 (B1 finding F4): the old ChoiceGroup wall of toggle buttons
+	# pushed the DLL identity + validation summary below the fold at
+	# 1280x720/1120x690. An OptionButton dropdown keeps ONE row; the
+	# metadata + selected/select contract used below is unchanged.
 	for id: String in MissionProfiles.MISSION_MODES:
 		profile_select.add_item(String(MissionProfiles.MODE_LABELS.get(id, id)))
 		profile_select.set_item_metadata(profile_select.item_count - 1, id)
