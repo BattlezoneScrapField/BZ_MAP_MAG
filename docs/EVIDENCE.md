@@ -7429,3 +7429,18 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `c895d324e510e76663bca71e5d5012e58590fd773feeacf7aa18121059b11cfe`).
   `Test-AcceptanceVerdict.ps1` PASS (157 assertions). Next RELEASE must show
   PASS=34. No product code changed in this slice.
+
+### T-199 (NS14 D1+D3) — performance metric taxonomy and hotspot notes (2026-12-12)
+
+- `docs/PERFORMANCE_METRICS.md` fixes the vocabulary: FAST wall ≠ stage wall
+  ≠ summed stage duration ≠ cold/warm ≠ CPU ≠ peak MB ≠ frame latency ≠ GPU
+  residency, each with its report/stage source. T-146 cited per-metric
+  (FAST wall 1084.8→1004.2 s; merge-ui/semantic-merge stage deltas;
+  playtest-assets recorded separately, not a gain). The 216 s figure is
+  documented as the Playtest Assets stage floor; the 180 s objective stays
+  T-128 operator territory. No threshold was raised and no code changed.
+- D3 hotspot notes (static, 2026-12-12): map_document.gd 7,422 lines / 377
+  funcs / 119 full duplicates; semantic_merge algorithmic cost with the
+  T-146 chunk-rebuild precedent; mod_registry+asset_index rescan class
+  guarded by the C3 no-rescan rule. Profile-before-refactor recorded; Rust
+  First candidates unchanged (parity gates listed, none measured).

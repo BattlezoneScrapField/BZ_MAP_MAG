@@ -61,9 +61,9 @@ oracle), **IMPLEMENTED** (code exists and parses, witness incomplete),
 
 | ID | Requirement | Status | Evidence |
 |---|---|---|---|
-| D1 | Separate FAST wall / stage wall / summed stage / cold-warm / CPU / peak memory / frame latency / GPU residency; never call the 216 s stage floor the suite duration | DEFERRED → T-199 | Taxonomy ticket created with the T-146 numbers (FAST 1084.8→1004.2 s wall; Merge UI 200.5→161.8 s; Semantic Merge 165.6→129.3 s) to be cited as wall-vs-stage correctly. |
+| D1 | Separate FAST wall / stage wall / summed stage / cold-warm / CPU / peak memory / frame latency / GPU residency; never call the 216 s stage floor the suite duration | VERIFIED | `docs/PERFORMANCE_METRICS.md`: eight-metric taxonomy (FAST wall / stage wall / summed / cold-warm / CPU / peak MB / stalls+latency / GPU residency) with T-146 numbers cited per-metric (FAST wall 1084.8→1004.2 s; stage wall merge-ui 200.5→161.8 s, semantic-merge 165.6→129.3 s; playtest-assets 216 s explicitly a stage floor, never suite duration). No threshold raised. |
 | D2 | Continue T-128 safely (no witness removal, no threshold hides) | BLOCKED-OPERATOR | T-128 core decision (a) accept 216 s floor / (b) authorize named witness reduction / (c) fund redesign remains operator-owned. The 180 s objective does not suppress other work. |
-| D3 | Profile map_document / semantic_merge / mod_registry / asset_index before refactoring | DEFERRED → T-199 | Hotspot notes ride with D1; none of the four is an automatic rewrite target. |
+| D3 | Profile map_document / semantic_merge / mod_registry / asset_index before refactoring | VERIFIED | `docs/PERFORMANCE_METRICS.md` D3 section: static hotspot notes for map_document (7,422 lines, 119 full duplicates), semantic_merge, mod_registry + asset_index with the profile-before-refactor rule and float-precision invariants. No module rewritten. |
 | D4 | Adaptive resource admission (T-143 continuation) | VERIFIED (unchanged) | T-143 orchestration unchanged this wave; no fixed-concurrency or process-multiplication change introduced. |
 | D5 | Rust First candidates with parity gates | DEFERRED | No candidate measured this wave; GDScript implementations stay until deterministic-output/error-parity/benchmark parity is demonstrated. No full rewrite. |
 
