@@ -477,9 +477,12 @@ if ($runIntegration -or $runPerf) {
         Add-StageResult 'interaction-audit' 'GUI' 'BLOCKED' -1 'res://tests/interaction_audit.gd' 0 '' 'Missing plgr.bzn or game dir.'
     } else {
         # NS14 B1 promotion (T-203): the real-editor audit is a mandatory GUI
-        # stage. It refuses to run headless by design (GPU window required);
-        # under -Level GUI/RELEASE without GPU it BLOCKEDs loudly instead of
-        # silently passing, mirroring workspace-dock's GPU capture contract.
+        # stage. T-207 degrade (verified through this runner, NS15 A3/T-211):
+        # GPU runs capture 19 PNGs and require them; headless runs execute the
+        # full state-assertion set and report captures SKIPPED_HEADLESS
+        # (report separates scenarioRows/pngsSaved/capturesSkipped), so a
+        # routine non-GPU RELEASE PASSes on state evidence, mirroring
+        # workspace-dock. Only missing fixtures BLOCK here.
         $iaScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'interaction-audit-scratch') -Force).FullName
         $iaArgs = @($plgrBzn, $Game, $iaScratch)
         if ($VrvSource -and (Test-Path -LiteralPath $VrvSource -PathType Container)) { $iaArgs += $VrvSource }
