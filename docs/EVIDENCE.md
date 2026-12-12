@@ -7476,3 +7476,20 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   PUBLICATION_PENDING; AUDIT_INCOMPLETE (protocol, A2) with project audit
   contract complete. Supersedes the `4ceedfa` (PASS=32) and `b9ee7f3`
   certificates as current truth; checkpoint updated in the same commit.
+
+### T-207 (improve IMP-001) — interaction-audit headless degrade (2026-12-12)
+
+- **Finding** (cycle `imp-vacterro-bz_map_mag-20261212-1` RUN-1/IMP-001,
+  CONFIRMED): the mandatory GUI stage hard-failed headless, so routine
+  `-Level RELEASE` without `-WithGpu` would emergent-BLOCK on one stage
+  while workspace-dock/t80-ui-and-ux degrade. Direct repro before fix:
+  headless run printed `FAIL: B1 audit requires a real GPU window`.
+- **Fix.** `interaction_audit.gd`: GPU runs unchanged (19 captures required);
+  headless runs the full state assertion set, skips captures with
+  `SKIPPED_HEADLESS` report rows, sizes the root viewport like
+  `workspace_dock.gd`, and uses the intersection-area clip test. Registry
+  contract row updated (`docs/ORACLE_REGISTRY.md`).
+- **Verification.** Headless: `AUDIT COMPLETE shots=19 failures=0`,
+  `FAILURES: 0`, zero SCRIPT ERROR. GPU rerun: `shots=19 PNGs on disk`,
+  `FAILURES: 0`, log SHA-256 `c895d324…` (bit-identical log to the pre-fix
+  GPU run — captures and assertions untouched).

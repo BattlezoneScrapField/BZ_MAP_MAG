@@ -112,11 +112,16 @@ Run on demand for the surface they cover; not in the RELEASE inventory.
 | `unified_layers.gd` | standalone | unified procedural layers |
 | `water_preview.gd` | standalone | water preview slice |
 
+### Mandatory GUI stage with GPU-degrade
+
+| Script | Notes |
+|---|---|
+| `interaction_audit.gd` | **Mandatory GUI stage `interaction-audit`** (T-203 promotion). GPU: 19 captures required. Headless (T-207): state assertions run in full, captures skipped+reported — routine non-GPU RELEASE PASSes on state evidence. BLOCKED row only on missing fixtures. |
+
 ### GPU — real display required
 
 | Script | Notes |
 |---|---|
-| `interaction_audit.gd` | **Mandatory GUI stage `interaction-audit`** (T-203 promotion; refuses headless by design; BLOCKED row on missing fixtures) — real-editor workflow audit + screenshots |
 | `roadmap_gui_proof.gd` | no-`--headless` visual proof + benchmarks |
 | `merge_c3_matrix.gd` | rendered heatmap matrix in a viewport |
 | `merge_preview_pixels.gd` | rendered Top View pixel witness |

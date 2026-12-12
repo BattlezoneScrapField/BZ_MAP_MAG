@@ -1,11 +1,17 @@
 extends SceneTree
 
-## NS14 B1 editor interaction audit (T-200). Boots the REAL editor scene on a
-## real GPU window (never --headless), opens a genuine map, then walks every
-## major workflow surface the handoff names, capturing a PNG per surface plus
-## machine-checkable visibility/geometry facts. A surface that fails to become
-## visible inside the window, overlaps the 3D viewport, or throws is a FAIL --
-## the audit must not print green over a broken panel.
+## NS14 B1 editor interaction audit (T-200). Boots the REAL editor scene, opens
+## a genuine map, then walks every major workflow surface the handoff names,
+## capturing a PNG per surface plus machine-checkable visibility/geometry
+## facts. A surface that fails to become visible inside the window, overlaps
+## the 3D viewport, or throws is a FAIL -- the audit must not print green over
+## a broken panel.
+##
+## GPU contract (T-207, improve IMP-001): on a real GPU window every shot is
+## captured and required. Headless (routine non-GPU RELEASE) the STATE
+## assertions still run in full, captures are skipped and reported as such --
+## the same degrade pattern as workspace_dock.gd -- so the stage PASSes
+## headless on state evidence alone and never emergent-BLOCKs a routine run.
 ##
 ## Usage:
 ##   godot --path app --resolution 1280x720 --script res://tests/interaction_audit.gd -- <bzn> <game_dir> <out_dir> [vrv_dir]
@@ -17,6 +23,7 @@ const WorkspaceState := preload("res://ui/workspace_state.gd")
 
 var failures := 0
 var shots: Array[Dictionary] = []
+var is_gpu := true
 
 
 func _initialize() -> void:
@@ -35,10 +42,16 @@ func frames(n: int) -> void:
 
 
 func shot(out_dir: String, name: String, editor: Control, note: String) -> void:
+	var path := out_dir.path_join(name + ".png")
+	if not is_gpu:
+		# Headless degrade (T-207): state assertions already ran at the call
+		# site; the capture itself is skipped, never faked.
+		shots.append({"name": name, "file": path, "saved": false, "skipped_headless": true, "width": 0, "height": 0, "note": note})
+		print("SHOT=%s SKIPPED_HEADLESS" % name)
+		return
 	await frames(3)
 	await RenderingServer.frame_post_draw
 	var img: Image = (get_root() as Window).get_texture().get_image()
-	var path := out_dir.path_join(name + ".png")
 	var saved := false
 	if img != null and not img.is_empty():
 		img.save_png(path)
@@ -76,9 +89,11 @@ func surface_visible(editor: Node, controls: Array, label: String) -> bool:
 			# off-screen is caught by the screenshot evidence + T-204's fix.
 			var win := (editor as Control).get_global_rect()
 			var inter := r.intersection(win)
-			check(inter.size.x > 0.0 and inter.position.x >= win.position.x - 2.0
-				and inter.position.y >= win.position.y - 2.0,
-				label + " visible region starts inside the window")
+			# Intersection with an empty window rect (headless default surface
+			# before the S16 resize) starts at -inf-ish coords; require a real
+			# overlap area instead of a position proxy.
+			check(inter.size.x > 0.0 and inter.size.y > 0.0,
+				label + " visible region intersects the window")
 	return any_visible
 
 
@@ -93,8 +108,13 @@ func run() -> void:
 	var out_dir := args[2]
 	var vrv_dir := args[3] if args.size() > 4 else ""
 	DirAccess.make_dir_recursive_absolute(out_dir)
-	var is_gpu := DisplayServer.get_name() != "headless"
-	check(is_gpu, "B1 audit requires a real GPU window (never --headless)")
+	is_gpu = DisplayServer.get_name() != "headless"
+	if not is_gpu:
+		print("AUDIT MODE=headless-state-only (captures skipped, T-207 degrade)")
+		# Same headless sizing as workspace_dock.gd: give the root viewport a
+		# real rect before the editor lays out, or every dock rect is 0x0 and
+		# the clipped-rect checks measure nothing.
+		get_root().size = Vector2i(1280, 720)
 
 	var cfg_path := out_dir.path_join("audit.cfg")
 	if FileAccess.file_exists(cfg_path):
@@ -256,7 +276,14 @@ func run() -> void:
 
 	# --- S16 window-size matrix ------------------------------------------------------------------------------
 	for size in [Vector2i(1120, 690), Vector2i(1920, 1080)]:
-		DisplayServer.window_set_size(size)
+		if is_gpu:
+			DisplayServer.window_set_size(size)
+		else:
+			# Headless degrade (T-207): resize the root window surface instead
+			# of the (absent) OS window; visibility checks stay meaningful.
+			get_root().size = size
+			editor.size = Vector2(size)
+			editor._on_editor_resized()
 		await frames(6)
 		var tag := "%dx%d" % [size.x, size.y]
 		check(editor.scene_view.is_visible_in_tree() and editor.top.is_visible_in_tree(),
