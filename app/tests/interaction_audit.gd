@@ -36,6 +36,13 @@ func check(condition: bool, label: String) -> void:
 		printerr("FAIL: " + label)
 
 
+# Mirrors editor.valid_vrv() without booting the editor just to validate an
+# argument: absolute path containing tools/bzn_compat.py.
+func editor_valid_vrv_dir(folder: String) -> bool:
+	var f := folder.strip_edges()
+	return f.is_absolute_path() and FileAccess.file_exists(f.path_join("tools/bzn_compat.py"))
+
+
 func frames(n: int) -> void:
 	for i in n:
 		await process_frame
@@ -106,7 +113,15 @@ func run() -> void:
 	var bzn := args[0]
 	var game_dir := args[1]
 	var out_dir := args[2]
-	var vrv_dir := args[3] if args.size() > 4 else ""
+	# Optional 4th argument (NS15 A2/T-210): the canonical runner supplies at
+	# most 4 user args, so the guard must be >= 4 -- "> 4" silently dropped a
+	# valid VRV directory and the audit ran with an empty vrv_path.
+	var vrv_dir := args[3] if args.size() >= 4 else ""
+	var vrv_supplied := not vrv_dir.strip_edges().is_empty()
+	# An explicitly supplied VRV directory is validated with the editor's own
+	# rule (tools/bzn_compat.py present). A bad path is reported and fails the
+	# audit -- never silently replaced by an empty/discovered fallback.
+	var vrv_valid := editor_valid_vrv_dir(vrv_dir) if vrv_supplied else true
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	is_gpu = DisplayServer.get_name() != "headless"
 	if not is_gpu:
@@ -155,6 +170,15 @@ func run() -> void:
 	editor.vrv_path.text = vrv_dir
 	editor.mod_registry.discover_installed(game_dir, vrv_dir)
 	await frames(4)
+	# NS15 A2/T-210: the supplied VRV argument must be consumed honestly -- a
+	# valid directory reaches the editor field and installed-mod discovery; an
+	# invalid one fails here (reported above as a FAIL line) with the supplied
+	# value preserved in the report, never silently emptied or substituted.
+	check(editor.vrv_path.text.strip_edges() == vrv_dir.strip_edges(),
+		"supplied VRV directory reaches editor vrv_path: " + vrv_dir)
+	check(editor.mod_registry.last_vrv_dir.strip_edges() == vrv_dir.strip_edges(),
+		"supplied VRV directory reaches installed-mod discovery: " + vrv_dir)
+	check(vrv_valid, "supplied VRV directory is valid (tools/bzn_compat.py present): " + vrv_dir)
 	check(editor.open_map(staged_bzn), "open existing Stock map")
 	await frames(8)
 	check(editor.scene_view.is_visible_in_tree() and editor.top.is_visible_in_tree(),
@@ -291,12 +315,33 @@ func run() -> void:
 		await shot(out_dir, "16-size-" + tag, editor, "default preset at " + tag)
 
 	# --- report ---------------------------------------------------------------------------------------------------
+	# NS15 A3/T-211 screenshot-count semantics: scenario rows (shots) are not
+	# saved PNGs. Headless runs report every capture as skipped; only a GPU
+	# run may count saved PNG files. The three numbers are kept separate.
+	var shots_saved := 0
+	var shots_skipped := 0
+	for s: Dictionary in shots:
+		if bool(s.get("saved", false)):
+			shots_saved += 1
+		elif bool(s.get("skipped_headless", false)):
+			shots_skipped += 1
 	var report := {
 		"schema": "bzmag.interaction-audit/1",
 		"generatedAtUtc": Time.get_datetime_string_from_system(true),
 		"map": bzn,
 		"window": DisplayServer.window_get_size(),
+		"vrv": {
+			"supplied": vrv_supplied,
+			"dir": vrv_dir,
+			"valid": vrv_valid,
+			"editorField": editor.vrv_path.text.strip_edges(),
+			"discoveryDir": editor.mod_registry.last_vrv_dir.strip_edges(),
+		},
+		"mode": "gpu" if is_gpu else "headless-state-only",
 		"shots": shots,
+		"scenarioRows": shots.size(),
+		"pngsSaved": shots_saved,
+		"capturesSkipped": shots_skipped,
 		"failures": failures,
 	}
 	var rf := FileAccess.open(out_dir.path_join("audit-report.json"), FileAccess.WRITE)
