@@ -7262,3 +7262,49 @@ Subject: clean app/tree `498c71a` (the review-fix commit); full handoff preserve
   `A93AC2C71424848D22A040D1433942ACBB288DE318CC6881EDA3F9B2A8DB212A`
   (runner stdout SHA-256
   `2b8eced93c9eeb53fc76bbf16f8d5c981ae6f65aa53a6a9a2227af006625d937`).
+
+### T-194 (NS14) — handoff 79 intake, audit integrity, decoder fuzz, false-green guards (2026-12-12)
+
+- **Intake.** `SAIHANDOFF-BZ_MAP_MAG-79.md` preserved verbatim (18,297 bytes,
+  SHA-256 `5eab167668436c96d9dcb8217f1bc5ee47978df452fd9b87b3e7f05c4b6ea80f`,
+  sidecar verified by `run-hygiene`); started as SRC-086/T-194 with
+  `docs/NIGHT_SHIFT_14_LEDGER.md` as the clause matrix. Baseline clean
+  `5c9471e`; certified `b9ee7f3` artifact unchanged and not transferred.
+- **A2 determination.** Sealed segment `.saipen/logs/LOG-002.md` is genuinely
+  absent locally (disk, git history, and the AUDAPACK input archive all lack
+  it; `.saipen/` is excluded from git). The producer's
+  `sealed_segment_missing` / `authoritative_state=false` is truthful against
+  the accepted `PARTIAL_ACCEPTED` boundary (seal record E-1358). Nothing was
+  reconstructed; history-loss recovery remains operator-authority-gated.
+- **A3.** `.audapack/audit.json` (6 contracts) validated with the installed
+  producer: `_load_project_contract` clean, 218 required paths, 0 errors, 0
+  policy conflicts; globs matched 76 `app/tests/*.gd` and 21 `tools/Test-*.ps1`.
+  Zero `source_review` test-oracles is correct classifier behaviour
+  (`is_test_oracle_path` requires an oracle-named dir below a test-context
+  dir; `app/tests` scripts sit at its root).
+- **E1.** `app/tests/decoder_fuzz.gd` + `tools/Test-DecoderFuzz.ps1`: seed
+  20261212 × 300/target = 1,800 mutants over Terrain/Water/Sky/BznPaths/
+  BznObjects/MapPackage plus truncation sweeps; `FUZZ COMPLETE`,
+  `FAILURES: 0`, zero SCRIPT ERROR (log SHA-256
+  `5142ab88c252c0dd36c6775a7b43b4c41b8247562210f96e321a045dcb03a159`);
+  second seed 777 green.
+- **E3.** Canonical predicate (exit 0 + `FAILURES: 0` + zero SCRIPT ERROR)
+  added to `Test-RecoveryBundle.ps1` / `Test-RecoveryStore.ps1` template
+  runs and to the `Start-Playtest.ps1` validator path (fails closed on any
+  SCRIPT ERROR even with exit 0 + response file). RED control: the pre-fix
+  fuzz parse errors (2 SCRIPT ERROR lines) are exactly the log class the
+  predicate rejects. All edited runners parse clean; `Test-ReleaseStore`
+  PASS after dedupe.
+- **F3.** Release store deduped (`Optimize-ReleaseStore.ps1 -Apply`):
+  5,038.16 MiB across 416 files reclaimed as directory entries; `build/`
+  measured 5,711,508,681 → 428,618,830 bytes (hardlink-coalesced `du`).
+  `Clean-TempEvidence -Apply` removed 0 folders (retention contract).
+- **FAST at `a91e403`.** `Test-Acceptance.ps1 -Level FAST` exit 0,
+  `VERDICT=PASS_PARTIAL PASS=17 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=17`
+  (level skips only), run `bzmag-accept-f920bd73bca54727a46fa86fb6c88aa9`,
+  master log SHA-256
+  `B2F82033E1D9158298A2434E933A55F0B981445B7CB9BFC605864827E3F28694`;
+  playtest-assets stage 220.5 s. No Battlezone process launched
+  (`NATIVE_NOT_RUN`); publication `PUBLICATION_PENDING`; SAIPEN protocol
+  `AUDIT_INCOMPLETE` (A2) while the project audit contract is complete.
+  Final RELEASE on this tree is T-202 (G2).
