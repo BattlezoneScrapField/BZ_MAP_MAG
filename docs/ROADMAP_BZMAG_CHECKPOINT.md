@@ -20,7 +20,7 @@ project audit contract: `.audapack/audit.json`.
   `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`, helpers
   `455036ae71a618d590a585fc49000fd5f5e7d8a38449d9ef59fa19239992b790` (see
   `BZ_MAP_MAG.release.json`, `bzmag.release-pointer/2`).
-  **Uncertified implementation delta past the certificate:** `app/tests/interaction_audit.gd` (T-207 headless degrade plus the NS15 A2 VRV-argument fix), `app/tests/native_class_probe.gd` (+ `.uid`, NS15 T-213 research probe), `tools/Test-Acceptance.ps1` (NS15 A3 contract comment), `tools/Test-ReleaseIdentity.ps1` and `tools/Update-ReleaseCheckpoint.ps1` (NS15 A1 identity contract) — all uncertified until the NS15 Wave J canonical RELEASE boundary.
+  **Uncertified implementation delta past the certificate:** `app/tests/interaction_audit.gd` (T-207 headless degrade plus the NS15 A2 VRV-argument fix), `app/tests/native_class_probe.gd`, `app/tests/native_class_probe.gd.uid` (NS15 T-213 research probe), `tools/Test-Acceptance.ps1` (NS15 A3 contract comment), `tools/Test-ReleaseIdentity.ps1` and `tools/Update-ReleaseCheckpoint.ps1` (NS15 A1 identity contract) — all uncertified until the NS15 Wave J canonical RELEASE boundary.
   Prior certificates `4ceedfa` (artifact `4ceedfa-3ef7b815c6ee-clean-ca61acbc4305`, PASS=32)
   and `b9ee7f3` (artifact `b9ee7f3-3ef7b815c6ee-clean-08f4c927796d`) are superseded
   as current truth and kept as history. Any further source change needs its own
