@@ -503,6 +503,42 @@ const VERIFIED_NATIVE_CLASSES := {
 		"gameplayBehavior": "VISUAL_PLACEMENT_VERIFIED",
 		"evidence": "0-byte-diff vs Stock plgr.bzn 1192; BZCC 2.0.185 Playtest & visual verification 2026-11-22",
 	},
+	"ibgtow": {
+		"odf": "ibgtow",
+		"builder": "turret",
+		"classLabel": "turret",
+		"displayName": "ISDF Gun Tower",
+		"category": "Defence",
+		"faction": "ISDF",
+		"defaultTeam": 1,
+		"unitName": "Gun Tower",
+		"mass": 1774993.75,
+		"inertia": 416851008.0,
+		"powerFlags": 1,
+		"versions": [1192],
+		"binaryMatch": "BINARY_DIFF_VERIFIED",
+		"engineLoad": "NOT_RUN",
+		"gameplayBehavior": "NOT_RUN",
+		"evidence": "Stock plgr.bzn 1192 genuine turret record (313 B, direct differential tail walk); from-scratch rebuild byte-identical in compatibility_truth.gd T-213 (NS15 cc-resolve); engine load and runtime behavior not witnessed (native run needs explicit operator authorization)",
+	},
+	"ibgtoww1": {
+		"odf": "ibgtoww1",
+		"builder": "turret",
+		"classLabel": "turret",
+		"displayName": "ISDF Gun Tower Mk2",
+		"category": "Defence",
+		"faction": "ISDF",
+		"defaultTeam": 1,
+		"unitName": "Gun Tower",
+		"mass": 2563827.5,
+		"inertia": 780746688.0,
+		"powerFlags": 1,
+		"versions": [1192],
+		"binaryMatch": "BINARY_DIFF_VERIFIED",
+		"engineLoad": "NOT_RUN",
+		"gameplayBehavior": "NOT_RUN",
+		"evidence": "Stock plgr.bzn 1192 genuine turret record (315 B, direct differential tail walk); from-scratch rebuild byte-identical in compatibility_truth.gd T-213 (NS15 cc-resolve); engine load and runtime behavior not witnessed (native run needs explicit operator authorization)",
+	},
 }
 
 
@@ -614,7 +650,72 @@ static func build_native_class_block(odf: String, sequence: int, label: String, 
 			bzn_version
 		))
 		return out
+	if builder == "turret":
+		return _build_turret_block(spec, canonical_odf, sequence, label, transform, pointer_id, team, bzn_version)
 	return PackedByteArray()
+
+
+## Turret body tail (NS15 cc-resolve, T-213). Derived by direct differential
+## walk of the genuine Stock plgr.bzn 1192 turret records (ibgtow 313 B,
+## ibgtoww1 315 B): the verified GameObject float/vector block is preceded
+## by a turret prologue — (2,1)=0 building byte, (4,4)=0, then three
+## (5,4) floats (health pool / energy pool / zero, all 10000.0 / 10000.0 /
+## 0.0 in both genuine records), a (2,1)=0 byte — and followed by the
+## standard flag block with three turret differences: the name tag byte is
+## 0x4c (76) instead of 0x6c (108), the post-trail (4,4) slots carry
+## (1, 17) instead of (0, 0), and the record ends with (1,1)=1,(2,1)=1
+## instead of (1,1)=0,(2,1)=1. Every other record (mass/inertia block,
+## vectors, name string, 0xffff pair, power flags, trail byte, zeros,
+## pointer slot) matches _build_gameobject_body_tail exactly, so the
+## turret tail is built by composing that block between the prologue and
+## the turret-specific suffix rather than duplicating the float math.
+static func _build_turret_block(spec: Dictionary, canonical_odf: String, sequence: int, label: String, transform: Transform3D, pointer_id: int, team: int, bzn_version: int) -> PackedByteArray:
+	var out := _build_common_header(canonical_odf, sequence, label, transform, pointer_id, team)
+	var mass := float(spec["mass"])
+	var inertia := float(spec["inertia"])
+	var power_flags := int(spec.get("powerFlags", 0))
+	# Turret prologue: building byte, (4,4) zero, health/energy/zero floats,
+	# (2,1) zero byte. Health/energy values are replayed from the genuine
+	# records via spec fields when present, defaulting to the witnessed
+	# 10000.0 / 10000.0 / 0.0 triple.
+	out.append_array(tag_record(2, PackedByteArray([0])))
+	out.append_array(tag_record(4, u32(0)))
+	out.append_array(tag_record(5, f32(float(spec.get("healthPool", 10000.0)))))
+	out.append_array(tag_record(5, f32(float(spec.get("energyPool", 10000.0)))))
+	out.append_array(tag_record(5, f32(0.0)))
+	out.append_array(tag_record(2, PackedByteArray([0])))
+	# Shared GameObject mass/inertia/vector block (no building byte here --
+	# the prologue already emitted it).
+	var inv_mass := 1.0 / maxf(mass, 0.0001)
+	var inv_inertia := 1.0 / maxf(inertia, 0.0001)
+	out.append_array(tag_record(5, f32(1.0)))
+	out.append_array(tag_record(5, f32(mass)))
+	out.append_array(tag_record(5, f32(inv_mass)))
+	out.append_array(tag_record(5, f32(0.0)))
+	out.append_array(tag_record(5, f32(1e30)))
+	out.append_array(tag_record(5, f32(inertia)))
+	out.append_array(tag_record(5, f32(inv_inertia)))
+	var zero_vec := PackedByteArray()
+	zero_vec.resize(12)
+	for _i in 3:
+		out.append_array(tag_record(9, zero_vec))
+	out.append_array(string_record(String(spec["unitName"])))
+	# Turret flag block: name byte 0x4c and the (1, 17) post-trail pair are
+	# the witnessed turret differences from the building tail.
+	out.append_array(tag_record(2, PackedByteArray([0x4c])))
+	out.append_array(tag_record(3, PackedByteArray([0xff, 0xff])))
+	out.append_array(tag_record(4, u32(65535)))
+	out.append_array(tag_record(3, u16(power_flags)))
+	var trail_byte := 0x00 if bzn_version >= 1196 else 0xff
+	out.append_array(tag_record(2, PackedByteArray([trail_byte])))
+	out.append_array(tag_record(4, u32(1)))
+	out.append_array(tag_record(2, PackedByteArray([17])))
+	out.append_array(tag_record(4, u32(0)))
+	out.append_array(tag_record(8, u32(0)))
+	out.append_array(tag_record(4, u32(0)))
+	out.append_array(tag_record(1, PackedByteArray([1])))
+	out.append_array(tag_record(2, PackedByteArray([1])))
+	return out
 
 
 static func patch_mission_dll(source: PackedByteArray, insert_offset: int, table_start: int, new_dll: String) -> PackedByteArray:

@@ -839,6 +839,108 @@ func run() -> void:
 				check(t99_found, "T-99: the exported package contains the new native class")
 				check(t99_matches, "T-99: the exported new object keeps its edited position")
 
+	# --- T-213 (NS15 cc-resolve): turret from-scratch reconstruction --------
+	# The turret builder is admitted on the two genuine Stock plgr.bzn 1192
+	# records (ibgtow / ibgtoww1). Each genuine record is rebuilt from its
+	# own parsed parameters and must be byte-identical inside the record
+	# boundary. 1192-only: no 1196 turret layout is witnessed, and the
+	# builder refuses every other version instead of extrapolating.
+	check(BznObjects.supports_native_new_class("ibgtow", 1192), "T-213: turret ibgtow is admitted on its verified 1192 layout")
+	check(BznObjects.supports_native_new_class("ibgtoww1", 1192), "T-213: turret ibgtoww1 is admitted on its verified 1192 layout")
+	check(not BznObjects.supports_native_new_class("ibgtow", 1196), "T-213: the turret builder refuses the unwitnessed 1196 layout")
+	check(BznObjects.build_native_class_block("ibgtow", 0, "", Transform3D.IDENTITY, 77, 0, 1196).is_empty(), "T-213: the builder refuses the unverified layout")
+	# Stage the genuine Stock package into scratch (same-stem members + a
+	# minimal INF, the workspace_dock staging shape): the installed PLGR
+	# folder carries no .inf, and MapPackage rightly refuses to open it.
+	var plgr_src_bzn := real_game.path_join("maps/Missions/Instant/PLGR/plgr.bzn")
+	var plgr_stage := scratch.path_join("t213-plgr")
+	DirAccess.make_dir_recursive_absolute(plgr_stage)
+	var plgr_dir := DirAccess.open(plgr_src_bzn.get_base_dir())
+	if plgr_dir != null:
+		for f: String in plgr_dir.get_files():
+			if f.to_lower().begins_with("plgr."):
+				write_bytes(plgr_stage.path_join(f), FileAccess.get_file_as_bytes(plgr_src_bzn.get_base_dir().path_join(f)))
+	var plgr_inf := FileAccess.open(plgr_stage.path_join("plgr.inf"), FileAccess.WRITE)
+	if plgr_inf != null:
+		plgr_inf.store_string("[DESCRIPTION]\r\nmissionName = \"plgr\"\r\n")
+		plgr_inf.close()
+	var plgr_bzn_path := plgr_stage.path_join("plgr.bzn")
+	var plgr_package := Package.new()
+	var plgr_opened: bool = plgr_package.open(plgr_bzn_path)
+	check(plgr_opened, "T-213: the Stock plgr fixture opens: " + plgr_package.error)
+	if plgr_opened:
+		var plgr_bytes := plgr_package.member_bytes(plgr_package.bzn_name)
+		var plgr_paths := BznPaths.new()
+		check(plgr_paths.read(plgr_bytes, plgr_package.bzn_version), "T-213: the plgr path table decodes")
+		var plgr_objects := BznObjects.new()
+		check(plgr_objects.read(plgr_bytes, plgr_package.bzn_version, plgr_paths.table_start), "T-213: the plgr object table decodes")
+		var turret_seen := 0
+		var turret_first := {}
+		for entry in plgr_objects.objects:
+			var turret_odf := String(entry.get("odf", "")).to_lower()
+			if turret_odf in ["ibgtow", "ibgtoww1"]:
+				turret_seen += 1
+				if turret_first.is_empty():
+					turret_first = entry
+				var rebuilt_turret := BznObjects.build_native_class_block(turret_odf, int(entry["sequence"]), String(entry.get("label", "")), entry["transform"], int(entry.get("flag8", 0)), int(entry.get("team", 0)), 1192)
+				var original_turret := plgr_bytes.slice(int(entry["start"]), int(entry["end"]))
+				check(not rebuilt_turret.is_empty(), "T-213: the turret %s builds from scratch" % turret_odf)
+				check(rebuilt_turret == original_turret, "T-213: the %s turret record is byte-identical inside the native record boundary (%d bytes)" % [turret_odf, original_turret.size()])
+		check(turret_seen >= 2, "T-213: the fixture contains both genuine turret records (saw %d)" % turret_seen)
+		# End-to-end on the Stock 1192 document: place, edit, duplicate,
+		# delete, undo/redo, save/reopen, export/reimport. Engine load
+		# stays NOT_RUN (no BZCC launch without explicit authorization).
+		var t213_doc := Document.new()
+		var t213_open: bool = t213_doc.open(plgr_bzn_path)
+		check(t213_open, "T-213: a Stock document opens for placement: " + t213_doc.error)
+		if t213_open:
+			var t213_dims: Vector2i = t213_doc.package.terrain.dimensions
+			var t213_sample := 8 * t213_dims.x + 8
+			var t213_position := Vector3(16.0, float(t213_doc.package.terrain.heights[t213_sample]), 16.0)
+			var t213_base_count: int = t213_doc.object_count()
+			var t213_view: int = t213_doc.place_native_object("ibgtow", t213_position, 1, "")
+			check(t213_view >= 0, "T-213: the turret is placed from scratch: " + t213_doc.error)
+			check(t213_doc.object_count() == t213_base_count + 1, "T-213: placement adds exactly one object")
+			var t213_moved := t213_position + Vector3(2.0, 0.0, 0.0)
+			t213_doc.set_object_transform(t213_view, Transform3D(Basis.IDENTITY, t213_moved))
+			check(t213_doc.object_transform(t213_view).origin.distance_to(t213_moved) < 0.001, "T-213: the turret is editable")
+			var t213_dup: int = t213_doc.duplicate_object(t213_view, t213_position + Vector3(4.0, 0.0, 0.0))
+			check(t213_dup >= 0 and t213_doc.object_odf(t213_dup) == "ibgtow", "T-213: the turret is duplicable")
+			check(t213_doc.remove_object(t213_dup), "T-213: the turret is deletable")
+			check(t213_doc.object_count() == t213_base_count + 1, "T-213: deletion removes the duplicate")
+			t213_doc.undo()
+			check(t213_doc.object_count() == t213_base_count + 2, "T-213: undo restores the deleted duplicate")
+			t213_doc.redo()
+			check(t213_doc.object_count() == t213_base_count + 1, "T-213: redo deletes it again")
+			var t213_project := scratch.path_join("t213-project.bzmag")
+			var t213_snapshot := Snapshots.new()
+			check(t213_snapshot.save_project(t213_doc, t213_project), "T-213: the turret saves in a project: " + t213_snapshot.error)
+			var t213_saved := Document.new()
+			var t213_saved_ok: bool = t213_saved.open(t213_project)
+			check(t213_saved_ok, "T-213: the saved project reopens: " + t213_saved.error)
+			if t213_saved_ok:
+				var t213_saved_found := false
+				for view in t213_saved.object_count():
+					if t213_saved.object_odf(view) == "ibgtow" and t213_saved.object_position(view).distance_to(t213_moved) < 0.001:
+						t213_saved_found = true
+				check(t213_saved_found, "T-213: the saved project keeps the turret and its edit")
+			var t213_out := scratch.path_join("t213-export")
+			var t213_writer := Snapshots.new()
+			check(t213_writer.export_native(t213_doc, t213_out), "T-213: the turret exports natively: " + t213_writer.error)
+			var t213_reopen := Document.new()
+			var t213_reopen_ok: bool = t213_reopen.open(t213_out.path_join("plgr.bzn"))
+			check(t213_reopen_ok, "T-213: the export reopens: " + t213_reopen.error)
+			if t213_reopen_ok:
+				var t213_found := false
+				var t213_matches := false
+				for view in t213_reopen.object_count():
+					if t213_reopen.object_odf(view) == "ibgtow":
+						t213_found = true
+						if t213_reopen.object_position(view).distance_to(t213_moved) < 0.001:
+							t213_matches = true
+				check(t213_found, "T-213: the exported package contains the new turret class")
+				check(t213_matches, "T-213: the exported turret keeps its edited position")
+
 	# T-187: a user-chosen BZN is refused by its FILE length before parsing.
 	var huge_bzn := scratch.path_join("t187-huge-input.bzn")
 	var huge_bzn_out := FileAccess.open(huge_bzn, FileAccess.WRITE)
