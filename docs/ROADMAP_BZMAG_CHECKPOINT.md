@@ -10,18 +10,18 @@ project audit contract: `.audapack/audit.json`.
 
 ## Live state
 
-<!-- bzmag.release-certificate:{"sourceRevision":"c08c87ddd523899d0fef380ba70634d2e3292a9a","buildRevision":"c08c87d-b0c214f593b2-clean-7fee66db83f0","sourceDigest":"b0c214f593b20e1f4f884b84a525e80c01298803111305a5ef92386ad6e9f895","artifactDigest":"7fee66db83f0065ae5051815f5c40128f297b1765501962001215388e2bd7bca","pckSha256":"ce18b88fcfddc7e9ef38c1482d228e6e57dfd5652b9ba69cc2378c343a867775","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f","passCount":"34","runId":"bzmag-accept-33549e41351a4642a5b9cb13fa638e2a","masterLogSha256":"DF05F18C3CC62A3E6889BC653B78FB6745D78CDCCF5863AC31B184E73B31FD41","uncertifiedDelta":["app/core/map_document.gd","app/core/semantic_merge.gd","app/editor.gd","app/render/terrain_view.gd","app/render/top_view.gd","app/tests/env_and_mission.gd","app/tests/unified_layers.gd","app/tests/workspace_dock.gd","tools/Acceptance-Graphics.ps1","tools/Acceptance-Verdict.ps1","tools/RecoveryStore.ps1","tools/Test-Acceptance.ps1","tools/Test-AcceptanceGraphics.ps1","tools/Test-AcceptanceVerdict.ps1","tools/Test-RecoveryStore.ps1","tools/Test-ReleaseCheckpoint.ps1","tools/Test-ReleaseIdentity-Fixtures.ps1","tools/Test-ReleaseIdentity.ps1","tools/Update-ReleaseCheckpoint.ps1"]} -->
+<!-- bzmag.release-certificate:{"sourceRevision":"a0a4942ef1f3f5da87c66645b1fdade5c38fd33b","buildRevision":"a0a4942-6595bc3b8b64-clean-6663c6cef597","sourceDigest":"6595bc3b8b643c17e118e1dabd9964760b4d71204944db24a7598c54028ff629","artifactDigest":"6663c6cef597a8578e3bcfbc226cfde831c7dc581d33df069cd560c637699a59","pckSha256":"8d95ef340e7fa7d1a5c81dee356bf41d59c93789ddfa52d043e43890f462974c","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f","passCount":"35","runId":"bzmag-accept-ca5967fae72d4ee193bb16ca8bc1ee99","masterLogSha256":"2C0121A22D82C3F218513B2803EEE77841267EB6079B2D1AE7D1530FAABFB3F1","uncertifiedDelta":[]} -->
 <!-- bzmag.generated-current-state:begin -->
-- **Latest source revision:** generated from git at validation time (HEAD begins 7683034).
-  **Latest certified implementation revision:** c08c87d (c08c87ddd523899d0fef380ba70634d2e3292a9a).
-  **Certified artifact:** c08c87d-b0c214f593b2-clean-7fee66db83f0 — sourceDigest
-  b0c214f593b20e1f4f884b84a525e80c01298803111305a5ef92386ad6e9f895, artifactDigest
-  7fee66db83f0065ae5051815f5c40128f297b1765501962001215388e2bd7bca, PCK
-  ce18b88fcfddc7e9ef38c1482d228e6e57dfd5652b9ba69cc2378c343a867775, EXE
+- **Latest source revision:** generated from git at validation time (HEAD begins a0a4942).
+  **Latest certified implementation revision:** a0a4942 (a0a4942ef1f3f5da87c66645b1fdade5c38fd33b).
+  **Certified artifact:** a0a4942-6595bc3b8b64-clean-6663c6cef597 — sourceDigest
+  6595bc3b8b643c17e118e1dabd9964760b4d71204944db24a7598c54028ff629, artifactDigest
+  6663c6cef597a8578e3bcfbc226cfde831c7dc581d33df069cd560c637699a59, PCK
+  8d95ef340e7fa7d1a5c81dee356bf41d59c93789ddfa52d043e43890f462974c, EXE
   ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b, helpers
   84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f (see BZ_MAP_MAG.release.json,
   bzmag.release-pointer/2).
-  **Uncertified implementation delta past the certificate:** `app/core/map_document.gd`, `app/core/semantic_merge.gd`, `app/editor.gd`, `app/render/terrain_view.gd`, `app/render/top_view.gd`, `app/tests/env_and_mission.gd`, `app/tests/unified_layers.gd`, `app/tests/workspace_dock.gd`, `tools/Acceptance-Graphics.ps1`, `tools/Acceptance-Verdict.ps1`, `tools/RecoveryStore.ps1`, `tools/Test-Acceptance.ps1`, `tools/Test-AcceptanceGraphics.ps1`, `tools/Test-AcceptanceVerdict.ps1`, `tools/Test-RecoveryStore.ps1`, `tools/Test-ReleaseCheckpoint.ps1`, `tools/Test-ReleaseIdentity-Fixtures.ps1`, `tools/Test-ReleaseIdentity.ps1`, `tools/Update-ReleaseCheckpoint.ps1`.
+  **Uncertified implementation delta past the certificate:** none — HEAD implementation equals the certified tree.
 <!-- bzmag.generated-current-state:end -->
 - Product version stays `0.0.1`. Remote publication is `PUBLICATION_PENDING`: local DONE is
   not publication and must not be inferred from completion.
@@ -54,13 +54,13 @@ project audit contract: `.audapack/audit.json`.
 ## Verification snapshot
 
 <!-- bzmag.generated-current-certificate:begin -->
-- **Current certificate (c08c87d):** tools/Test-Acceptance.ps1 -Level RELEASE
-  -WithGpu -StageTimeoutMs 480000 on clean c08c87d →
-  VERDICT=READY_FOR_RELEASE PASS=34 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2 (the two
+- **Current certificate (a0a4942):** tools/Test-Acceptance.ps1 -Level RELEASE
+  -WithGpu -StageTimeoutMs 480000 on clean a0a4942 →
+  VERDICT=READY_FOR_RELEASE PASS=35 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2 (the two
   reason-coded opt-in GAME rows; nativeVerification.status=NOT_REQUESTED,
   syntheticReadiness.strictReleaseReady=true, artifact.verified=true, run
-  bzmag-accept-33549e41351a4642a5b9cb13fa638e2a, master godot.log SHA-256
-  DF05F18C3CC62A3E6889BC653B78FB6745D78CDCCF5863AC31B184E73B31FD41). Older certificates are superseded history;
+  bzmag-accept-ca5967fae72d4ee193bb16ca8bc1ee99, master godot.log SHA-256
+  2C0121A22D82C3F218513B2803EEE77841267EB6079B2D1AE7D1530FAABFB3F1). Older certificates are superseded history;
   full records in docs/EVIDENCE.md.
 <!-- bzmag.generated-current-certificate:end -->
 - **NS14 additions (now certified at `e031245`):** durable decoder fuzz harness
