@@ -512,6 +512,23 @@ try {
     $appliedAgain = Invoke-Store @{ Action = 'GcApply'; Store = $storeApply; Keep = 1; Apply = $true; Confirm = $true; CanonicalValidator = $canonicalValidator; Json = $true }
     Assert-Store ([int64]$appliedAgain.freedBytes -eq 0 -and @($appliedAgain.deletedSnapshots).Count -eq 0) 'NS16 T-234: second GcApply was not idempotent.'
 
+    # NS17 Wave H (T-246): storage + recovery-latency measurement on the final
+    # implementation. Logical bytes count every snapshot member reference;
+    # unique referenced blob bytes count each shared blob once, so shared
+    # baselines must make unique <= logical. Verify latency is measured, not
+    # gated (host load varies), but reported as evidence.
+    $listMeasure = Invoke-Store @{ Action = 'List'; Store = $storeApply; Json = $true }
+    $measure = $listMeasure.measure
+    Assert-Store ($null -ne $measure) 'NS17 H: List did not return a measure block.'
+    Assert-Store ([int64]$measure.logicalMemberBytes -ge [int64]$measure.uniqueReferencedBlobBytes) 'NS17 H: unique blob bytes exceed logical member bytes (dedupe accounting broken).'
+    Assert-Store ([int64]$measure.observedFileBytes -gt 0) 'NS17 H: observed file bytes must be positive on a populated store.'
+    Assert-Store (@($listMeasure.snapshots).Count -ge 1) 'NS17 H: List reports no snapshots on a populated store.'
+    $latencyWatch = [Diagnostics.Stopwatch]::StartNew()
+    $verifyLat = Invoke-Store @{ Action = 'Verify'; Store = $storeApply; Json = $true }
+    $latencyWatch.Stop()
+    Assert-Store ($verifyLat.ok -eq $true) 'NS17 H: timed Verify did not pass.'
+    Write-Output ('MEASURE: snapshots={0} logical={1} uniqueBlobs={2} objectBytes={3} observed={4} verifyMs={5}' -f $measure.snapshots, $measure.logicalMemberBytes, $measure.uniqueReferencedBlobBytes, $measure.objectBytes, $measure.observedFileBytes, $latencyWatch.ElapsedMilliseconds)
+
     Write-Output ('PASS: {0} recovery store checks ({1})' -f $checks, $fixture)
 } finally {
     if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction SilentlyContinue }
