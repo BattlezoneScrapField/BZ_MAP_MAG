@@ -249,6 +249,10 @@ var font_size_field := SliderField.new()
 var compact_check := CheckBox.new()
 var tool_search := LineEdit.new()
 var empty_state_hint := Label.new()
+var first_run_panel: PanelContainer = null
+var first_run_open_btn: Button = null
+var first_run_new_btn: Button = null
+var first_run_recover_btn: Button = null
 var toolbar_buttons: Array[Button] = []
 var confirmation := ConfirmationDialog.new()
 var merge_dialog := MergeDialog.new()
@@ -1179,6 +1183,70 @@ func _build_left_dock() -> void:
 		toolbar_buttons.append(tools_panel.buttons[aid] as Button)
 
 
+## NS16 E (T-229): discoverable first-run workspace. Shown only while no
+## document is loaded; every action is an existing editor callable (no
+## second command registry, settings store or palette framework), and the
+## panel hides itself as soon as a map opens (see sync_actions call site).
+func _build_first_run_panel(colors: Dictionary) -> void:
+	var center := CenterContainer.new()
+	center.name = "FirstRunPanel"
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scene_view.add_child(center)
+	first_run_panel = PanelContainer.new()
+	first_run_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 12)
+	first_run_panel.add_child(margin)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 6)
+	margin.add_child(col)
+	var title := Label.new()
+	title.text = "Battlezone Map Mag"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(title)
+	var hint := Label.new()
+	hint.text = "Open a Battlezone map or create a new one to start editing terrain, objects and paths."
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.custom_minimum_size.x = 360
+	col.add_child(hint)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 6)
+	col.add_child(row)
+	first_run_open_btn = Button.new()
+	first_run_open_btn.name = "FirstRunOpen"
+	first_run_open_btn.text = "Open Map…"
+	first_run_open_btn.tooltip_text = "Open a BZN map or BZMAG project (Ctrl+O)"
+	first_run_open_btn.pressed.connect(func(): open_dialog.popup_centered_ratio(0.72))
+	row.add_child(first_run_open_btn)
+	first_run_new_btn = Button.new()
+	first_run_new_btn.name = "FirstRunNew"
+	first_run_new_btn.text = "New Map…"
+	first_run_new_btn.tooltip_text = "Create a new native map"
+	first_run_new_btn.pressed.connect(open_new_map_wizard)
+	row.add_child(first_run_new_btn)
+	first_run_recover_btn = Button.new()
+	first_run_recover_btn.name = "FirstRunRecover"
+	first_run_recover_btn.text = "Recover Autosave…"
+	first_run_recover_btn.tooltip_text = "Recover an interrupted autosave snapshot"
+	first_run_recover_btn.pressed.connect(recover_autosaves)
+	row.add_child(first_run_recover_btn)
+	var tools_hint := Label.new()
+	tools_hint.text = "Terrain tools: Brush · Shape · Water (top shelf)   Objects: Place · Sel/Move   Layers: left dock   Undo/Redo: Ctrl+Z / Ctrl+Y"
+	tools_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tools_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	col.add_child(tools_hint)
+	center.add_child(first_run_panel)
+
+
+func _sync_first_run_panel() -> void:
+	if first_run_panel != null:
+		first_run_panel.visible = (document == null)
+
+
 func _build_center_workspace(center: VBoxContainer, colors: Dictionary) -> void:
 	center.custom_minimum_size.x = 320
 	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1242,13 +1310,14 @@ func _build_center_workspace(center: VBoxContainer, colors: Dictionary) -> void:
 	scene_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scene_dock_box.add_child(scene_view)
 
-	empty_state_hint.text = "No map loaded — click Open or switch to New Map"
+	empty_state_hint.text = "No map loaded"
 	empty_state_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	empty_state_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	empty_state_hint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	empty_state_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	empty_state_hint.add_theme_color_override("font_color", colors["textMuted"])
 	scene_view.add_child(empty_state_hint)
+	_build_first_run_panel(colors)
 
 	top_dock_box.custom_minimum_size.x = 140
 	top_dock_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3314,6 +3383,7 @@ func sync_actions() -> void:
 			get_window().title = "BZ_MAP_MAG"
 	if empty_state_hint != null:
 		empty_state_hint.visible = (document == null)
+	_sync_first_run_panel()
 	update_focus_label()
 	sync_tool_shelf()
 	sync_custom_palettes()

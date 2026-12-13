@@ -115,10 +115,25 @@ func run() -> void:
 	]:
 		check(pair[1] is Control and not (pair[1] is Window), "Tool '%s' is a docked Control, not a popup Window" % pair[0])
 
+	# NS16 E (T-229): first-run panel is discoverable before any map loads and
+	# retires itself once a document opens; experts keep Node Studio etc.
+	# reachable through the same shelf/menus (progressive disclosure, no
+	# second registry).
+	check(editor.first_run_panel != null and editor.first_run_panel.visible,
+		"NS16 E: first-run panel is visible with no document loaded")
+	check(editor.first_run_open_btn != null and editor.first_run_new_btn != null and editor.first_run_recover_btn != null,
+		"NS16 E: first-run panel offers Open / New Map / Recover Autosave actions")
+	check(editor.command_registry.has_command("file.open") and editor.command_registry.has_command("file.new"),
+		"NS16 E: file.open/file.new remain the single command-registry entries")
+	check(editor.tool_shelf_buttons.has("nodes") and editor.tool_shelf_buttons.has("brush"),
+		"NS16 E: expert tools stay on the primary shelf beside beginner tools")
+
 	# 2. Open Stock BZN 1192 — 23-step Docked Slope Studio Acceptance (Section 13)
 	check(editor.open_map(plgr_bzn), "Open Stock BZN 1192 (plgr.bzn)")
 	for _i in 6:
 		await process_frame
+	check(not editor.first_run_panel.visible and not editor.empty_state_hint.visible,
+		"NS16 E: first-run panel and empty hint hide once a map is loaded")
 	check(editor.views.visible and editor.scene_view.visible and editor.top.visible,
 		"3D and 2D viewports are both visible in center workspace")
 	check(editor.scene_view.size.x >= 200.0 and editor.top.size.x >= 120.0,
