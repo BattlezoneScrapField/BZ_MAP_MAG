@@ -95,6 +95,45 @@ func run() -> void:
 	check(single_fog_sky.size() == plgr_sky_bytes.size() and only_fog_start_slot,
 		"W2 single-field fogStart write mutates ONLY bytes [%d..%d) (changed=%s)" % [sky1_off + 16, sky1_off + 20, str(diff_offsets)])
 
+	# NS16 T-236: every remaining writable 1YKS field round-trips surgically
+	# (slot-only diff + decode-back equality), and read-only surfaced keys
+	# plus weather/water chunks stay unwritable-by-design (preserved bytes).
+	var slot_cases: Array = [
+		["fogEnd", 500.0, 20],
+		["visibilityRange", 9999.0, 24],
+		["sunPeriod", 2.5, 28],
+		["sunAngle", 3.25, 32],
+	]
+	for case_v in slot_cases:
+		var case_name := String(case_v[0])
+		var case_val := float(case_v[1])
+		var case_off := int(case_v[2])
+		var edited := SkyEnv.encode_sky(plgr_sky_bytes, {case_name: case_val})
+		var slot_only := edited.size() == plgr_sky_bytes.size() and not edited.is_empty()
+		var changed_any := false
+		if slot_only:
+			for bi in plgr_sky_bytes.size():
+				if edited[bi] != plgr_sky_bytes[bi]:
+					changed_any = true
+					if bi < sky1_off + case_off or bi >= sky1_off + case_off + 4:
+						slot_only = false
+		var roundtrip := SkyEnv.decode_sky(edited)
+		check(slot_only and changed_any and is_equal_approx(float(roundtrip["fields"][case_name]), case_val),
+			"NS16 T-236: %s write mutates ONLY its 4-byte slot and decodes back" % case_name)
+	for color_name in ["fogColor", "sunColor", "ambientColor"]:
+		var base_col: Array = dec_plgr["fields"][color_name]
+		var probe: Array = [1.0 - float(base_col[0]), 1.0 - float(base_col[1]), 1.0 - float(base_col[2]), float(base_col[3])]
+		var edited_c := SkyEnv.encode_sky(plgr_sky_bytes, {color_name: probe})
+		var dec_c := SkyEnv.decode_sky(edited_c)
+		var got_c: Array = dec_c["fields"][color_name]
+		var color_ok := edited_c.size() == plgr_sky_bytes.size() and not edited_c.is_empty()
+		for ci in 4:
+			if not is_equal_approx(float(got_c[ci]), float(probe[ci])):
+				color_ok = false
+		check(color_ok, "NS16 T-236: %s write round-trips through decode" % color_name)
+	check(not SkyEnv.validate_edits({"skyHeight": 100.0}, dec_plgr["fields"]).is_empty(),
+		"NS16 T-236: read-only skyHeight edit is refused by validate_edits")
+
 	# Helper to build synthetic chunk bytes
 	var make_chunk := func(tag: String, payload: PackedByteArray) -> PackedByteArray:
 		var b := tag.to_ascii_buffer()
