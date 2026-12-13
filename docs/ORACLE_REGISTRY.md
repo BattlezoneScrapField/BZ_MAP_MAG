@@ -23,6 +23,8 @@ Classes:
   `-RequireGame` / `-Level GAME`), never part of routine RELEASE.
 - **Manual interaction** — needs a human at a real desktop (focus, DPI,
   close button); headless stand-ins do not satisfy it.
+
+NS16 B1 mode contract (T-220): the runner reports requested (`-WithGpu` as passed) vs effective (GPU enforced for GUI/PERFORMANCE/RELEASE) vs per-stage actual execution (`gpu-backed`, `headless-state-only`, `powershell-no-window`) with screenshot performed/skipped counts; FAST/INTEGRATION without `-WithGpu` is the explicit headless route and never claims GPU coverage. NS16 B2: canonical RELEASE target is `-StageTimeoutMs 480000`; per-stage explicit caps inside the runner are unchanged.
 - **Helper/child** — spawned by a parent oracle; never run standalone.
 - **Obsolete** — replaced with demonstrated equivalence; none currently.
 

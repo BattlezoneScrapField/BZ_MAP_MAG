@@ -5,13 +5,18 @@
     {
       "name": "acceptance-definition-and-runs",
       "version": 1,
-      "description": "The canonical suite declaration (Test-Acceptance.ps1 -Level INTEGRATION, command sha256 cf60ece0...) and the recorded suite runs it names.",
+      "description": "The canonical suite declaration and its recorded runs, plus the compact machine-readable acceptance summary for the final RELEASE certificate (subject revision, artifact identity, invocation, effective graphics mode, stage durations/verdicts, native status, screenshot counts, master log hash) retained as durable evidence.",
       "paths": [
         "tools/Test-Acceptance.ps1",
-        ".saipen/evidence/suite/declaration.json"
+        ".saipen/evidence/suite/declaration.json",
+        "docs/acceptance-summary.json"
       ],
       "globs": [
-        { "glob": ".saipen/evidence/suite/*.json", "min_matches": 1, "description": "recorded canonical suite runs" }
+        {
+          "glob": ".saipen/evidence/suite/*.json",
+          "min_matches": 1,
+          "description": "recorded canonical suite runs"
+        }
       ]
     },
     {
@@ -37,9 +42,11 @@
     {
       "name": "execution-ledgers",
       "version": 1,
-      "description": "Night Shift execution ledgers mapping every handoff clause to a ticket or a terminal disposition; NS14 is the current wave.",
+      "description": "Night Shift execution ledgers mapping every handoff clause to a ticket or a terminal disposition; NS16 is the current wave (NS15 retained as the previous certified wave).",
       "paths": [
+        "docs/NIGHT_SHIFT_16_LEDGER.md",
         "docs/NIGHT_SHIFT_14_LEDGER.md",
+        "docs/NIGHT_SHIFT_15_LEDGER.md",
         "docs/NIGHT_SHIFT_10_LEDGER.md",
         "docs/NIGHT_SHIFT_9_LEDGER.md",
         "docs/NIGHT_SHIFT_8_LEDGER.md",
@@ -53,8 +60,16 @@
       "version": 1,
       "description": "The SceneTree headless oracles under app/tests and the PowerShell stage runners under tools. app/tests is the oracle DIRECTORY itself (scripts at its root), so the AUDAPACK test-oracle classifier (tests/<oracle-dir>/**) legitimately reports zero oracle files; this contract names the inventory explicitly instead.",
       "globs": [
-        { "glob": "app/tests/*.gd", "min_matches": 70, "description": "headless GDScript oracles (SceneTree entrypoints)" },
-        { "glob": "tools/Test-*.ps1", "min_matches": 20, "description": "PowerShell stage runners and standalone oracles" }
+        {
+          "glob": "app/tests/*.gd",
+          "min_matches": 70,
+          "description": "headless GDScript oracles (SceneTree entrypoints)"
+        },
+        {
+          "glob": "tools/Test-*.ps1",
+          "min_matches": 20,
+          "description": "PowerShell stage runners and standalone oracles"
+        }
       ]
     },
     {
