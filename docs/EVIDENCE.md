@@ -7828,3 +7828,18 @@ the honest failed attempts:
   subject; the a0a4942 paragraph above is superseded history for the
   identical implementation delta. Checkpoint regenerated for 6ed3fb5
   (SKIPPED=2 now derived, delta empty) and identity-validated.
+- **Final subject (4e98a3b).** Wave K audit of the declared-suite
+  INTEGRATION run found one real defect while RELEASE attempts passed:
+  the validator service could read a half-written `req-*.json` and publish
+  a permanent Malformed response (fixed by stable-size reads in
+  `app/startup.gd`, commit `4e98a3b`; declared suite then PASS: 33 PASS
+  PASS_PARTIAL exit 0, playtest-assets green). Rebuilt clean
+  (`4e98a3b-cdd2dbc06466-clean-ee564d207e74`) and recertified canonically:
+  **READY_FOR_RELEASE PASS=35**, run
+  `bzmag-accept-a665265347174f448e165585db2e5943`, master SHA-256
+  `1AD1D4C2C4727081C1363FA4ED36B81B96C5DA021DE4A0593C4747AF55AD07D4`,
+  summed PASS 1041.0 s (quiet host), reconciliation ok=true, 19 PNGs
+  (concat `3878f376…a04d`). **4e98a3b is the final certified NS17
+  subject**; earlier paragraphs are superseded history for the same
+  implementation delta plus the service-race fix. Checkpoint regenerated
+  for 4e98a3b and identity-validated (92 assertions).

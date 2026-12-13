@@ -1,16 +1,16 @@
 {
   "schema": "bzmag.acceptance-summary/1",
   "wave": "NS17",
-  "subjectRevision": "6ed3fb50a1e7f5c16996ff6f6c38478a497e0095",
+  "subjectRevision": "4e98a3bbe2348ebda485a21fb5adfd5f936ba945",
   "gitDirty": false,
   "artifact": {
     "present": true,
     "schema": "bzmag.build-manifest/5",
-    "buildRevision": "6ed3fb5-6595bc3b8b64-clean-6663c6cef597",
-    "sourceRevision": "6ed3fb50a1e7f5c16996ff6f6c38478a497e0095",
-    "sourceDigest": "6595bc3b8b643c17e118e1dabd9964760b4d71204944db24a7598c54028ff629",
-    "artifactDigest": "6663c6cef597a8578e3bcfbc226cfde831c7dc581d33df069cd560c637699a59",
-    "pckSha256": "8d95ef340e7fa7d1a5c81dee356bf41d59c93789ddfa52d043e43890f462974c",
+    "buildRevision": "4e98a3b-cdd2dbc06466-clean-ee564d207e74",
+    "sourceRevision": "4e98a3bbe2348ebda485a21fb5adfd5f936ba945",
+    "sourceDigest": "cdd2dbc06466f5a481fcfa2299b00e02b82a8c166904cdf93f178813554fa85b",
+    "artifactDigest": "ee564d207e74fb1c8d463efd50ce8a076aa37fa4ff0bae59a14635a2fe602558",
+    "pckSha256": "e573a4ccd33b563a06cce62017f0a9ea244171a7461744c2af11d6baa63beeae",
     "exeSha256": "ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b",
     "helpersDigest": "84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f",
     "godotVersion": "4.7.2.stable.official.ed1daf0bf",
@@ -127,29 +127,29 @@
       "tile-texture-playtest": "SKIPPED_WITH_REASON"
     }
   },
-  "sourceDigest": "6595bc3b8b643c17e118e1dabd9964760b4d71204944db24a7598c54028ff629",
+  "sourceDigest": "cdd2dbc06466f5a481fcfa2299b00e02b82a8c166904cdf93f178813554fa85b",
   "helpersDigest": "84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f",
   "run": {
     "reportPath": "V:/_TEMP_/bzmag-release-ns17.json",
-    "masterLog": "V:/_TEMP_/bzmag-accept-9d65980a3357494ebbb34d76403a9543/godot.log",
-    "masterLogSha256": "A320F0F972B494233B259D9BAA9966881E68667A0731B8AAE600A28808713C7A",
-    "runId": "bzmag-accept-9d65980a3357494ebbb34d76403a9543"
+    "masterLog": "V:/_TEMP_/bzmag-accept-a665265347174f448e165585db2e5943/godot.log",
+    "masterLogSha256": "1AD1D4C2C4727081C1363FA4ED36B81B96C5DA021DE4A0593C4747AF55AD07D4",
+    "runId": "bzmag-accept-a665265347174f448e165585db2e5943"
   },
   "interactionAudit": {
     "mode": "gpu",
     "scenarioRows": 19,
     "pngsSaved": 19,
     "capturesSkipped": 0,
-    "pngConcatSha256": "5d9ac7b3d6ff08db4a9753ef55a37be22083ffc56090f7e38acb8afef713614d",
-    "reportPath": "V:/_TEMP_/bzmag-accept-9d65980a3357494ebbb34d76403a9543/interaction-audit/interaction-audit-scratch/audit-report.json",
+    "pngConcatSha256": "3878f376b82ac07fc0fc9cc6009e6f614e3fe76202def0aa67707b33e75ba04d",
+    "reportPath": "V:/_TEMP_/bzmag-accept-a665265347174f448e165585db2e5943/interaction-audit/interaction-audit-scratch/audit-report.json",
     "stagePngsRecorded": 19
   },
-  "summedPassDurationSec": 1365.5,
+  "summedPassDurationSec": 1041.0,
   "stages": [
     {
       "name": "acceptance-verdict",
       "status": "PASS",
-      "durationSec": 1.45,
+      "durationSec": 1.1,
       "graphicsMode": "powershell-no-window",
       "logSha256": "c1094721b792bb635457beb2c7a98c877b1f5d88bf86e82494ee572ce4c20e72",
       "exitCode": 0,
@@ -169,9 +169,9 @@
     {
       "name": "bzn-layouts",
       "status": "PASS",
-      "durationSec": 0.99,
+      "durationSec": 0.83,
       "graphicsMode": "powershell-no-window",
-      "logSha256": "2121f378b6743add732118286eb17b7dcaf3af6559bc01b5f6d56848e60ce46c",
+      "logSha256": "33b0a66a082f65c39aa06a353bcf1cf106ef8ebcc3def4278ebb8b442ca325ce",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -179,9 +179,9 @@
     {
       "name": "autosave-store",
       "status": "PASS",
-      "durationSec": 45.1,
+      "durationSec": 36.67,
       "graphicsMode": "powershell-no-window",
-      "logSha256": "3aa5ce25e9331e6287ab1d41d75fb17c5b01e70a31589664a4a2841a7e924074",
+      "logSha256": "483a074cf1eef0c618b5b508760cc0d6777d07bca60d098e804fda622fb6497e",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -189,7 +189,7 @@
     {
       "name": "draft-safety",
       "status": "PASS",
-      "durationSec": 150.63,
+      "durationSec": 88.81,
       "graphicsMode": "headless-state-only",
       "logSha256": "73ef0ec0e136ced36446202a15f0de3aeea781183d2a833c36d5b99b111db796",
       "exitCode": 0,
@@ -199,7 +199,7 @@
     {
       "name": "mask-continuity",
       "status": "PASS",
-      "durationSec": 10.58,
+      "durationSec": 6.96,
       "graphicsMode": "headless-state-only",
       "logSha256": "315227088459b52fd43602a9b5f610de74700f50fbba32fa7b4f7c804c2eaf76",
       "exitCode": 0,
@@ -209,9 +209,9 @@
     {
       "name": "t80-texture-thumb-cache",
       "status": "PASS",
-      "durationSec": 1.6,
+      "durationSec": 0.92,
       "graphicsMode": "headless-state-only",
-      "logSha256": "3e0d72a1dc927d35e13f846fc499ae11c6dc528b505f7c8d7c6c96698a08ddf4",
+      "logSha256": "e6aad009027fcadf28aea7d7d1141f5c6f94b0af12fce6c3299f9a412de2dc79",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -219,7 +219,7 @@
     {
       "name": "t80-close-guard",
       "status": "PASS",
-      "durationSec": 12.1,
+      "durationSec": 7.42,
       "graphicsMode": "headless-state-only",
       "logSha256": "3c484a9129cee133e90e38e5b351a20095b61295fe4e63f4c2f54768e779bfb1",
       "exitCode": 0,
@@ -229,7 +229,7 @@
     {
       "name": "t81-focus-loss",
       "status": "PASS",
-      "durationSec": 10.95,
+      "durationSec": 6.97,
       "graphicsMode": "headless-state-only",
       "logSha256": "4d39d511c3c88bddfd1d0b96090886a8a812c2d5265e2e2394db767465133bfa",
       "exitCode": 0,
@@ -239,7 +239,7 @@
     {
       "name": "t81-open-cancel",
       "status": "PASS",
-      "durationSec": 49.81,
+      "durationSec": 33.61,
       "graphicsMode": "headless-state-only",
       "logSha256": "c033169d74f78685df3194e8e216c201bc267c4262a40a5eed83990ceacb3c2b",
       "exitCode": 0,
@@ -249,7 +249,7 @@
     {
       "name": "t81-asset-truth",
       "status": "PASS",
-      "durationSec": 2,
+      "durationSec": 0.96,
       "graphicsMode": "headless-state-only",
       "logSha256": "d3ed6fd404c1f4c00075a9f8a91a1ceed420c5d89479e9488686a82e2a0c9a4d",
       "exitCode": 0,
@@ -259,7 +259,7 @@
     {
       "name": "external-change",
       "status": "PASS",
-      "durationSec": 0.68,
+      "durationSec": 0.47,
       "graphicsMode": "headless-state-only",
       "logSha256": "91e309051e4cf1994b085caa4a84b125aae74577676d82c627fd6509ede5ee43",
       "exitCode": 0,
@@ -269,9 +269,9 @@
     {
       "name": "conflict-recovery",
       "status": "PASS",
-      "durationSec": 23.92,
+      "durationSec": 20.54,
       "graphicsMode": "headless-state-only",
-      "logSha256": "e9c29709422652e5cbb683b4396b16672a12a8bc12e6097447181af490914871",
+      "logSha256": "36e9a6d02230d748fc9bb49034c3ab85d2dd48e55da79a5f79a18c2a1cccc26d",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -279,9 +279,9 @@
     {
       "name": "semantic-merge",
       "status": "PASS",
-      "durationSec": 121.44,
+      "durationSec": 108.75,
       "graphicsMode": "headless-state-only",
-      "logSha256": "c7ffe07c503ecc4f04c26497e17eeb16c5c1e4020427043d583cd0a022960c5d",
+      "logSha256": "3319d6f4e7754af41184fbff69b35b213680c2bf8537006b426502264801f811",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -289,9 +289,9 @@
     {
       "name": "merge-ui",
       "status": "PASS",
-      "durationSec": 143.74,
+      "durationSec": 128.83,
       "graphicsMode": "headless-state-only",
-      "logSha256": "61cd7ce0aa84df06efdec0139b52b498cfdeccebaa0ffa7649844d6c4b6f8bac",
+      "logSha256": "8c94fff72968b1d99b12837573cf8d119a328e29c3766686515800ab3f30795a",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -299,7 +299,7 @@
     {
       "name": "object-merge",
       "status": "PASS",
-      "durationSec": 59,
+      "durationSec": 55.04,
       "graphicsMode": "headless-state-only",
       "logSha256": "4879c47fed3708abc30093b8d85bea029fcb11b4f958fc3fa1b87f198994faec",
       "exitCode": 0,
@@ -309,9 +309,9 @@
     {
       "name": "decoder-fuzz",
       "status": "PASS",
-      "durationSec": 45.29,
+      "durationSec": 44.68,
       "graphicsMode": "powershell-no-window",
-      "logSha256": "99b533163b58b50cf854184dab20efa8f8e323be33783181a2a64927a7f9a1ef",
+      "logSha256": "0d3521b4631c9d26bc5086c36a667c8ebf59c28c34e28213f611e895de04affa",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -319,9 +319,9 @@
     {
       "name": "playtest-assets",
       "status": "PASS",
-      "durationSec": 186.99,
+      "durationSec": 157.47,
       "graphicsMode": "powershell-no-window",
-      "logSha256": "8d3ada1fe611a89f55ef7e671b2744d9529c3f710d78aded1000e64b8084ad3f",
+      "logSha256": "6ba31dca51f3a6c3b8f8e9faae704096f2215613a4ae2d0eca58b4ddb8700715",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -329,9 +329,9 @@
     {
       "name": "run-hygiene",
       "status": "PASS",
-      "durationSec": 24.73,
+      "durationSec": 17.72,
       "graphicsMode": "powershell-no-window",
-      "logSha256": "f36a38f449f565f58325037c19df359ddab9281c9386381bbc32fef49f67457b",
+      "logSha256": "6dbca91462677d9e6edc200be8e2f5e16b09b1017dc899f3eb310d4d44dca2ac",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -339,9 +339,9 @@
     {
       "name": "terrain-workflow",
       "status": "PASS",
-      "durationSec": 80.67,
+      "durationSec": 64.71,
       "graphicsMode": "gpu-backed",
-      "logSha256": "7277dfcfcc933f7e9dd2a5ac38d161622ddd64ebfc62a89eb25f6b5415e7568d",
+      "logSha256": "7ebab41211c3e8c704366a4ef18c1bf9e5141391e3f627cfc54d87b4d971c0c1",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -349,7 +349,7 @@
     {
       "name": "compatibility-truth",
       "status": "PASS",
-      "durationSec": 77.28,
+      "durationSec": 45.49,
       "graphicsMode": "headless-state-only",
       "logSha256": "ab7ed5f368fbbcfab8988b3da61f90a03ed5109b225041027688da1858b9652f",
       "exitCode": 0,
@@ -359,9 +359,9 @@
     {
       "name": "object-authoring",
       "status": "PASS",
-      "durationSec": 14.46,
+      "durationSec": 13.77,
       "graphicsMode": "headless-state-only",
-      "logSha256": "bcc78fc79ce179ac7adcd9ace5e1e83972c3a02d6771e220cb51730b87d09889",
+      "logSha256": "9991aaa52a8a77425bcf1e1e21e47c124346c2072657d1d86bf02e95b31353e7",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -369,9 +369,9 @@
     {
       "name": "env-and-mission",
       "status": "PASS",
-      "durationSec": 11.92,
+      "durationSec": 10.3,
       "graphicsMode": "headless-state-only",
-      "logSha256": "cf1e221d59fff83f89bed0addbeba7f3db857c246998ce292499c3589b82a58b",
+      "logSha256": "71f48a65c28c9d2ec6797f08761790733b5842d6820a8937fe8d0da82eb28d46",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -379,9 +379,9 @@
     {
       "name": "t80-wire-static-geometry",
       "status": "PASS",
-      "durationSec": 14.12,
+      "durationSec": 13.73,
       "graphicsMode": "headless-state-only",
-      "logSha256": "a20ceec39989092a7945aea43c1738a042a573f648129a8086642dfa61ef8db9",
+      "logSha256": "b88c832e7917a506aa341701187fe576498c2233452bb3393f9069adb648e8d0",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -389,9 +389,9 @@
     {
       "name": "t81-wire-progressive",
       "status": "PASS",
-      "durationSec": 11.27,
+      "durationSec": 9.56,
       "graphicsMode": "headless-state-only",
-      "logSha256": "ca09c6032a8e4306c5b9111e0b08a1f94aba3f07a5df16121d30519863970c18",
+      "logSha256": "5cf99c27812251ce5a6097595db1411d751b5ee2b949f4862a0fb87d3722e427",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -399,9 +399,9 @@
     {
       "name": "t82-view-mode-rebuild",
       "status": "PASS",
-      "durationSec": 16.14,
+      "durationSec": 12.52,
       "graphicsMode": "headless-state-only",
-      "logSha256": "336c3a134eb7df638e96388805d3ef4aada5feda1fd720f891c4dc6958a20a3e",
+      "logSha256": "dfa0b27d238b9179e0e15ecb42fea914fb8d7015bc9a78d2c62fc2b1b33949ed",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -409,7 +409,7 @@
     {
       "name": "object-gestures",
       "status": "PASS",
-      "durationSec": 4.63,
+      "durationSec": 2.79,
       "graphicsMode": "headless-state-only",
       "logSha256": "49581a203de1b3b4c1edb4ae1c6f4aa971d4a7654c8bb531d13b2d1a8b666f30",
       "exitCode": 0,
@@ -419,7 +419,7 @@
     {
       "name": "t80-dock-persistence",
       "status": "PASS",
-      "durationSec": 6.48,
+      "durationSec": 4.02,
       "graphicsMode": "headless-state-only",
       "logSha256": "ba8ec6cc8c7a6decf5ccde312fe859d2b2aa2b57cf1acb431c75d72807f38f69",
       "exitCode": 0,
@@ -429,9 +429,9 @@
     {
       "name": "perf-and-ui-battery",
       "status": "PASS",
-      "durationSec": 57.12,
+      "durationSec": 34.49,
       "graphicsMode": "gpu-backed",
-      "logSha256": "1c9dc251e44cefb6ee6e5c00aa1313aab5589f5066baaa4271caa6acd70998da",
+      "logSha256": "aa4f5c2c18433bf96f36279bb618679cab1dc98a453fc2fee177c73251f9e190",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -439,9 +439,9 @@
     {
       "name": "gpu-merge-metrics",
       "status": "PASS",
-      "durationSec": 13.92,
+      "durationSec": 8.27,
       "graphicsMode": "gpu-backed",
-      "logSha256": "ae233c0efc2a1e13c226577be592f2c28cca22878e82e9dc8173263123cd8c67",
+      "logSha256": "98215294a3cec4a7e2ca5e41c1376833c6ef507a4dbf7ea21ef269e886699de6",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -449,7 +449,7 @@
     {
       "name": "workspace-dock",
       "status": "PASS",
-      "durationSec": 107.42,
+      "durationSec": 67.87,
       "graphicsMode": "gpu-backed",
       "logSha256": "014e1500012bd8062a55b244635d270dc2e044774509d24f86a5dd88bdb706a1",
       "exitCode": 0,
@@ -459,7 +459,7 @@
     {
       "name": "t80-ui-and-ux",
       "status": "PASS",
-      "durationSec": 26.09,
+      "durationSec": 15.02,
       "graphicsMode": "gpu-backed",
       "logSha256": "a16361d93f0c1eb8dd1f6161fc8608e25ea1b28827323dc019971bb0fb7d5e57",
       "exitCode": 0,
@@ -469,7 +469,7 @@
     {
       "name": "t82-dock-matrix",
       "status": "PASS",
-      "durationSec": 6.78,
+      "durationSec": 4.02,
       "graphicsMode": "gpu-backed",
       "logSha256": "974345c4441b2711c496c9f8115b70de296918421f091d9337b4a526f97a5f43",
       "exitCode": 0,
@@ -479,7 +479,7 @@
     {
       "name": "interaction-audit",
       "status": "PASS",
-      "durationSec": 17.7,
+      "durationSec": 11.1,
       "graphicsMode": "gpu-backed",
       "logSha256": "33954b89b2e654a4c51f79ec77d13987a3afbceaf63fe73b8fbb6fae7f9c7356",
       "exitCode": 0,
@@ -489,9 +489,9 @@
     {
       "name": "build-integrity",
       "status": "PASS",
-      "durationSec": 7.94,
+      "durationSec": 5.06,
       "graphicsMode": "gpu-backed",
-      "logSha256": "e179333e006631ba653b9b6ce6e8655aaa687bd70a6dcbaf101fb37cd72c260d",
+      "logSha256": "aa78303960ab56b47e12b0199eec8296c245b1b16eded9b16c7a118c9277ad20",
       "exitCode": 0,
       "screenshotsPerformed": 0,
       "screenshotsSkipped": 0
@@ -519,17 +519,17 @@
   ],
   "pointer": {
     "schema": "bzmag.release-pointer/2",
-    "buildRevision": "6ed3fb5-6595bc3b8b64-clean-6663c6cef597",
-    "publicationId": "6ed3fb5-6595bc3b8b64-clean-6663c6cef597",
-    "releaseDir": "build/releases/6ed3fb5-6595bc3b8b64-clean-6663c6cef597",
-    "artifactDigest": "6663c6cef597a8578e3bcfbc226cfde831c7dc581d33df069cd560c637699a59",
-    "pckSha256": "8d95ef340e7fa7d1a5c81dee356bf41d59c93789ddfa52d043e43890f462974c",
+    "buildRevision": "4e98a3b-cdd2dbc06466-clean-ee564d207e74",
+    "publicationId": "4e98a3b-cdd2dbc06466-clean-ee564d207e74",
+    "releaseDir": "build/releases/4e98a3b-cdd2dbc06466-clean-ee564d207e74",
+    "artifactDigest": "ee564d207e74fb1c8d463efd50ce8a076aa37fa4ff0bae59a14635a2fe602558",
+    "pckSha256": "e573a4ccd33b563a06cce62017f0a9ea244171a7461744c2af11d6baa63beeae",
     "exeSha256": "ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b",
-    "sourceRevision": "6ed3fb50a1e7f5c16996ff6f6c38478a497e0095",
-    "sourceDigest": "6595bc3b8b643c17e118e1dabd9964760b4d71204944db24a7598c54028ff629",
+    "sourceRevision": "4e98a3bbe2348ebda485a21fb5adfd5f936ba945",
+    "sourceDigest": "cdd2dbc06466f5a481fcfa2299b00e02b82a8c166904cdf93f178813554fa85b",
     "helpersDigest": "84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f",
-    "manifestSha256": "9e8dcf124359adcaa42cdce485bef8b011cad058bce4095422b9ad7ddd35a5d6",
-    "publishedAtUtc": "2026-12-13T17:25:17.6891556Z"
+    "manifestSha256": "ec59900779f4603918b493a77355e567506669a84b7435acd6d07c7df18ebb04",
+    "publishedAtUtc": "2026-12-13T18:17:57.6460835Z"
   },
   "headlessRoute": {
     "level": "FAST",
