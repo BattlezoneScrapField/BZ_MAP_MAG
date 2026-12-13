@@ -21,6 +21,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Acceptance-Lock.ps1')
 . (Join-Path $PSScriptRoot 'Publication.ps1')
 . (Join-Path $PSScriptRoot 'Acceptance-Verdict.ps1')
+. (Join-Path $PSScriptRoot 'Acceptance-Graphics.ps1')
 
 $repo = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
 $app = Join-Path $repo 'app'
@@ -358,6 +359,7 @@ Write-Output "BZ_MAP_MAG Canonical Acceptance Runner | Level=$Level | GPU=$useGp
 # 1. FAST: BZN Layouts, Autosave Store, Playtest Asset Safety, Run Hygiene
 if ($runCore) {
     Invoke-PsScriptStage 'acceptance-verdict' 'FAST' (Join-Path $PSScriptRoot 'Test-AcceptanceVerdict.ps1') @()
+    Invoke-PsScriptStage 'acceptance-graphics' 'FAST' (Join-Path $PSScriptRoot 'Test-AcceptanceGraphics.ps1') @()
     Invoke-PsScriptStage 'bzn-layouts' 'FAST' (Join-Path $PSScriptRoot 'Test-BznLayouts.ps1') @('-Godot', $Godot)
     Invoke-PsScriptStage 'autosave-store' 'FAST' (Join-Path $PSScriptRoot 'Test-AutosaveStore.ps1') @('-Godot', $Godot)
     if (-not (Test-Path -LiteralPath $braveBzn -PathType Leaf)) {
@@ -403,7 +405,7 @@ if ($runCore) {
     }
     Invoke-PsScriptStage 'run-hygiene' 'FAST' (Join-Path $PSScriptRoot 'Test-RunHygiene.ps1') @()
 } else {
-    foreach ($n in 'acceptance-verdict','bzn-layouts','autosave-store','draft-safety','mask-continuity','t80-texture-thumb-cache','t80-close-guard','playtest-assets','run-hygiene','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change','conflict-recovery','semantic-merge','merge-ui','object-merge','decoder-fuzz') {
+    foreach ($n in 'acceptance-verdict','acceptance-graphics','bzn-layouts','autosave-store','draft-safety','mask-continuity','t80-texture-thumb-cache','t80-close-guard','playtest-assets','run-hygiene','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change','conflict-recovery','semantic-merge','merge-ui','object-merge','decoder-fuzz') {
         Add-StageResult $n 'FAST' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     }
 }
@@ -506,7 +508,11 @@ if ($runIntegration -or $runPerf) {
         # (report separates scenarioRows/pngsSaved/capturesSkipped), so a
         # routine non-GPU RELEASE PASSes on state evidence, mirroring
         # workspace-dock. Only missing fixtures BLOCK here.
-        $iaScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'interaction-audit-scratch') -Force).FullName
+        # NS17 Wave C (T-241): the audit scratch lives INSIDE the stage dir so
+        # the generic per-stage PNG count (stageDir recurse) sees the captures
+        # this stage produced; previously the sibling scratch dir made the
+        # stage record 0 while 19 PNGs existed on disk.
+        $iaScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'interaction-audit/interaction-audit-scratch') -Force).FullName
         $iaArgs = @($plgrBzn, $Game, $iaScratch)
         if ($VrvSource -and (Test-Path -LiteralPath $VrvSource -PathType Container)) { $iaArgs += $VrvSource }
         Invoke-GodotScriptStage 'interaction-audit' 'GUI' 'res://tests/interaction_audit.gd' $iaArgs $useGpuEffective 600000
@@ -782,8 +788,9 @@ $verdictInfo = Get-BzmagAcceptanceVerdict -Level $Level -Stages $stages.ToArray(
     -GpuEffective ([bool]$useGpuEffective) -ArtifactVerified ([bool]$artifact.verified) `
     -GitDirty ([bool]$gitInfo.dirty)
 $counts = $verdictInfo.counts
-$verdict = $verdictInfo.verdict
-$outcome = Get-BzmagAcceptanceOutcome $verdictInfo
+$script:GraphicsSummary = Get-BzmagGraphicsSummary $stages.ToArray() $runRoot
+$outcome = Get-BzmagAcceptanceOutcome $verdictInfo -GraphicsReconciliationOk ([bool]$script:GraphicsSummary.screenshotReconciliation.ok)
+$verdict = $outcome.verdict
 
 $report = [ordered]@{
     schema = 'bzmag.acceptance-report/2'
@@ -792,13 +799,25 @@ $report = [ordered]@{
     gpuEnabled = $useGpuEffective
     # NS16 B1 (T-220): switch-as-passed vs enforced mode vs what stages actually
     # executed. gpuEnabled stays the effective bit for report/2 compatibility.
+    # NS17 Wave C (T-241): gpuBackedStages means GPU-capable stages that PASSed;
+    # capable/skipped/failed are separate lists and screenshot totals reconcile
+    # with on-disk PNGs and the interaction-audit report (see
+    # Acceptance-Graphics.ps1). A skipped GPU-capable stage is never GPU
+    # execution evidence.
     graphics = [ordered]@{
         requested = $gpuRequested
         effective = $useGpuEffective
-        gpuBackedStages = @($stages | Where-Object { $_.graphicsMode -eq 'gpu-backed' } | ForEach-Object { [string]$_.name })
-        headlessStages = @($stages | Where-Object { $_.graphicsMode -eq 'headless-state-only' } | ForEach-Object { [string]$_.name })
-        screenshotsPerformed = [int](($stages | ForEach-Object { [int]$_.screenshotsPerformed } | Measure-Object -Sum).Sum)
-        screenshotsSkipped = [int](($stages | ForEach-Object { [int]$_.screenshotsSkipped } | Measure-Object -Sum).Sum)
+        gpuCapableStages = @($script:GraphicsSummary.gpuCapableStages)
+        gpuBackedStages = @($script:GraphicsSummary.gpuBackedStages)
+        gpuSkippedStages = @($script:GraphicsSummary.gpuSkippedStages)
+        gpuFailedStages = @($script:GraphicsSummary.gpuFailedStages)
+        headlessStages = @($script:GraphicsSummary.headlessStages)
+        headlessSkippedStages = @($script:GraphicsSummary.headlessSkippedStages)
+        notRunStages = @($script:GraphicsSummary.notRunStages)
+        screenshotsPerformed = [int]$script:GraphicsSummary.screenshotsPerformed
+        screenshotsSkipped = [int]$script:GraphicsSummary.screenshotsSkipped
+        screenshotReconciliation = $script:GraphicsSummary.screenshotReconciliation
+        schema = $script:GraphicsSummary.schema
     }
     stageTimeoutMs = $StageTimeoutMs
     invocation = "tools/Test-Acceptance.ps1 -Level $Level$(if ($gpuRequested) { ' -WithGpu' }) -StageTimeoutMs $StageTimeoutMs"

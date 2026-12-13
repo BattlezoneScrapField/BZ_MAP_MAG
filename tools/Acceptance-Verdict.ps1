@@ -13,6 +13,7 @@ function Get-BzmagAcceptanceStageGroups {
     return [ordered]@{
         FAST = @(
             'acceptance-verdict'
+            'acceptance-graphics'
             'bzn-layouts'
             'autosave-store'
             'draft-safety'
@@ -280,13 +281,21 @@ function Get-BzmagAcceptanceVerdict {
 # FAILURES line. The runner calls this once; the oracle calls it for every
 # synthetic matrix case, so a READY verdict with a non-zero exit cannot return.
 function Get-BzmagAcceptanceOutcome {
-    param([Parameter(Mandatory = $true)] $VerdictInfo)
+    param(
+        [Parameter(Mandatory = $true)] $VerdictInfo,
+        # NS17 Wave C (T-241): screenshot reconciliation failure is a fatal
+        # evidence defect - a report whose PNG totals disagree is NOT_READY
+        # with a failing exit code, never a green PASS over broken counts.
+        $GraphicsReconciliationOk = $true
+    )
 
     $verdict = [string]$VerdictInfo.verdict
     $fatalCount = [int]$VerdictInfo.counts.fail + [int]$VerdictInfo.counts.blocked + [int]$VerdictInfo.counts.timeout
     $strict = [bool]$VerdictInfo.strictReleaseGate
+    $reconDefects = if ($GraphicsReconciliationOk) { 0 } else { 1 }
+    if ($reconDefects -gt 0 -and $verdict -eq 'READY_FOR_RELEASE') { $verdict = 'NOT_READY' }
 
-    $exitCode = if ($fatalCount -gt 0) { 1 }
+    $exitCode = if ($fatalCount -gt 0 -or $reconDefects -gt 0) { 1 }
         elseif ($strict -and $verdict -ne 'READY_FOR_RELEASE') { 2 }
         elseif ($verdict -eq 'NOT_READY') { 2 }
         else { 0 }
@@ -302,6 +311,6 @@ function Get-BzmagAcceptanceOutcome {
         runRecordVerdict = $(if ($ok) { 'PASS' } else { 'FAIL' })
         receiptResult = $receiptResult
         receiptAllowed = [bool]$receiptAllowed
-        failuresLine = [int]($fatalCount + [int]$VerdictInfo.structuralDefects)
+        failuresLine = [int]($fatalCount + [int]$VerdictInfo.structuralDefects + $reconDefects)
     }
 }
