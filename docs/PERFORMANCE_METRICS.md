@@ -196,3 +196,31 @@ not claimed from host-loaded runs): clean tree, quiet host, NS16 numbers
 above as baseline; NS17 RELEASE summed + `merge-ui`/`semantic-merge`
 stage walls compared like-for-like, host load stated. Any delta within
 host variance is reported as variance, not attributed.
+
+## NS17 Wave I — Rust-first measurement decision (2026-12-13, T-247)
+
+Consulted the central `rust-anything` dependency
+(`_SAIPEN/tools/rust_anything_update.py`, T-2314) and the RUST-FIRST-01
+policy (`saipen/MAINTENANCE.md` §2.2a: analyze → record → port → compare →
+verify → activate; measured hotspot first; never migrate random files;
+conclude honestly when no beneficial candidate remains).
+
+Candidate kernels assessed against the NS17 measurements:
+
+| Candidate | Hotspot evidence | Verdict |
+|---|---|---|
+| Binary decoding (TER/BZN readers) | Decode time is inside document-open + stage fixtures; no isolated decode profile shows decode dominating any stage (top costs are full document opens, merge cycles, validator scans). No comparable benchmark exists. | Retain GDScript. |
+| Terrain comparison / chunk hashing | `_layer_equal`/`_same_bytes` run inside merge preview; the measured win this wave was copy elimination (T-242), not comparison math. Hashing is SHA-256 via engine/platform paths already. | Retain GDScript. |
+| Sparse merge primitives | Merge cost profiled as document-open + preview/commit cycles (T-243 attribution); no primitive-level hotspot measured. | Retain GDScript. |
+| Asset indexing | Already attacked in prior waves (structural signatures, validator cache); NS17 found no per-frame rescan hotspot (mod_registry 6 duplicate sites, asset_index 2). | Retain GDScript. |
+
+**Decision: no Rust admission this wave.** RUST-FIRST-01 admits a
+candidate only with a measured hotspot, a comparable benchmark,
+behavioral parity, float/determinism/binary-compatibility proof,
+packaging verification, fallback and rollback — none of which exists
+for any kernel above, and FFI/deployment cost into the Godot editor
+process would be paid before any measured benefit. This is the
+policy's honest-conclusion path, not a rejection of Rust: the first
+kernel that produces a measured hotspot with a before/after benchmark
+pair enters `analyze → record` immediately. GDScript Nit=false: the
+editor remains GDScript/PowerShell by evidence, not by inertia.
