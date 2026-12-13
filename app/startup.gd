@@ -131,6 +131,14 @@ func _run_validation_service(args: PackedStringArray) -> void:
 	# its own uncached session.
 	var registries := {}
 	var publish_attempts := {}
+	# NS17 Wave K fix: a request is read only after its size is stable across
+	# two probes 30 ms apart. The client stages via .tmp + rename, but the
+	# test harness and any legacy writer can WriteAllText in place; reading a
+	# half-written request used to publish a permanent "Malformed" response
+	# (found by the declared-suite INTEGRATION run: one playtest-assets FAIL
+	# while both RELEASE attempts passed). Unstable/empty reads retry on the
+	# next loop pass instead of answering.
+	var size_probes := {}
 	AssetIndex.clear_cache()
 	AssetIndex.begin_stamp_session()
 	while not FileAccess.file_exists(stop_path):
@@ -145,6 +153,14 @@ func _run_validation_service(args: PackedStringArray) -> void:
 				continue
 			var request := dir.path_join(name)
 			var id := name.substr(4, name.length() - 9)
+			var probe_handle := FileAccess.open(request, FileAccess.READ)
+			if probe_handle == null:
+				continue
+			var probe_size := probe_handle.get_length()
+			probe_handle.close()
+			if int(size_probes.get(name, -1)) != probe_size:
+				size_probes[name] = probe_size
+				continue
 			var result: Dictionary = {"error": "Malformed validator service request."}
 			# A request record is small and tool-written; bound it before reading
 			# so a stray file cannot exhaust memory in the service loop.
@@ -156,6 +172,11 @@ func _run_validation_service(args: PackedStringArray) -> void:
 			elif request_handle != null:
 				request_handle.close()
 			var parsed: Variant = JSON.parse_string(request_text) if not request_text.is_empty() else null
+			if parsed == null and request_text.is_empty():
+				# Still being written (or vanished): retry next pass, never
+				# publish a Malformed verdict for a transient empty read.
+				continue
+			size_probes.erase(name)
 			if parsed is Dictionary and parsed.has("mission"):
 				var mission_value: Variant = parsed.get("mission")
 				var options: Dictionary = {}
