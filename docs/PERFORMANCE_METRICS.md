@@ -146,3 +146,53 @@ Process-tree CPU note: the runner's `cpuSec` is the stage process
 TotalProcessorTime (wrapper), not the Godot child tree; GPU frame metrics
 remain the gpu-merge-metrics stage's domain. Cold/warm separation and
 host-load context apply to every number in the NS17 ledger.
+
+## NS17 D3 — acceptance infrastructure attribution (2026-12-13, T-243)
+
+T-128 reconciliation (normative vocabulary from the head of this file):
+the historical ≈216 s figure is the Playtest Assets **stage** floor, never
+a suite duration. NS16 canonical RELEASE (GPU, @480000) summed PASS stage
+duration 1599.6 s over 36 stages; the FAST summed was 1020.8 s. Stage,
+suite-wall and summed durations stay three different numbers; the 180 s
+target remains an objective, never permission to delete witnesses.
+
+NS16 stage attribution (from `docs/acceptance-summary.json`, stage wall):
+`merge-ui` 244.3 s, `playtest-assets` 221.4 s, `semantic-merge` 145.4 s,
+`draft-safety` 120.9 s, `terrain-workflow` 111.3 s, `workspace-dock`
+103.3 s, `object-merge` 74.7 s, `compatibility-truth` 73.8 s,
+`perf-and-ui-battery` 61.1 s, `decoder-fuzz` 58.2 s, `autosave-store`
+55.8 s, `t81-open-cancel` 53.4 s. The top two stages are 29% of summed
+time; both are fixture-heavy, not algorithm-heavy:
+
+- `semantic-merge` (145.4 s): 44 `open_case` invocations, each copying the
+  whole Brave package file set into a fresh scratch folder and opening a
+  full MapDocument. The copies are small (bounded fixture), so the cost
+  is dominated by 44 document opens + 44 preview/commit cycles, not IO.
+  A content-addressed immutable master copy would save only the copying;
+  the opens and merge computation are the witnesses themselves. No change
+  admitted without a before/after stage-timing pair on a quiet host.
+- `playtest-assets` (221.4 s): `tools/Test-PlaytestAssets.ps1` (1,133
+  lines) exercises the validator service lifecycle, bounded-workshop
+  authority, cache trust and refusal paths against the real Godot binary
+  and real BZCC/VRV trees, including concurrent-writer jobs. Its cost is
+  process starts and real scans; reducing it means witness reduction,
+  which needs the parked T-128 operator decision. Not taken here.
+- Engine-service reuse already exists in this stage (a long-lived
+  validator service process serves the cache/authority cases); the
+  remaining process starts are the lifecycle witnesses under test.
+
+Infra changes admitted this wave (none removes a witness):
+the NS17 compose copy-on-write (T-242) removes two full-terrain deep
+copies per merge-dialog decision burst — the only measured redundant
+computation found in D1 profiling. Parallel workers were investigated
+and rejected for this wave: stages share the single game slot, the
+Godot import cache and per-run scratch tokens; parallel headless workers
+would need per-worker import-cache isolation first, and wrong
+synchronization would trade wall time for flaky evidence. Deterministic
+evidence outranks wall time (handoff Wave D3 constraint).
+
+Before/after A/B measurement protocol (recorded at final certification,
+not claimed from host-loaded runs): clean tree, quiet host, NS16 numbers
+above as baseline; NS17 RELEASE summed + `merge-ui`/`semantic-merge`
+stage walls compared like-for-like, host load stated. Any delta within
+host variance is reported as variance, not attributed.
