@@ -121,6 +121,12 @@ $evTimeoutMatch = [regex]::Match($newestCert, '-StageTimeoutMs (\d+)')
 if (-not $evTimeoutMatch.Success) { throw 'Newest EVIDENCE certificate has no StageTimeoutMs invocation to derive from.' }
 $evTimeout = $evTimeoutMatch.Groups[1].Value
 $evGpuText = if ($newestCert -match '-WithGpu') { '-WithGpu ' } else { '' }
+# NS17 final-boundary fix: SKIPPED count is derived from the newest
+# certificate like PASS/timeout/GPU — never hardcoded (the NS16 generator
+# froze SKIPPED=2 in prose while the machine block stayed correct).
+$evSkippedMatch = [regex]::Match($newestCert, 'BLOCKED=0\s+SKIPPED=(\d+)')
+if (-not $evSkippedMatch.Success) { throw 'Newest EVIDENCE certificate has no SKIPPED count to derive from.' }
+$evSkipped = $evSkippedMatch.Groups[1].Value
 
 $block = [ordered]@{
     sourceRevision    = $certFull
@@ -165,8 +171,8 @@ $prose = @(
 $certSentence = @(
     "- **Current certificate ($certShort):** tools/Test-Acceptance.ps1 -Level RELEASE"
     "  ${evGpuText}-StageTimeoutMs $evTimeout on clean $certShort $arrow"
-    "  VERDICT=READY_FOR_RELEASE PASS=$evPass FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2 (the two"
-    "  reason-coded opt-in GAME rows; nativeVerification.status=NOT_REQUESTED,"
+    "  VERDICT=READY_FOR_RELEASE PASS=$evPass FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=$evSkipped (the reason-coded"
+    "  opt-in GAME rows; nativeVerification.status=NOT_REQUESTED,"
     "  syntheticReadiness.strictReleaseReady=true, artifact.verified=true, run"
     "  $CertificateRunId, master godot.log SHA-256"
     "  $CertificateMasterLogSha256). Older certificates are superseded history;"
