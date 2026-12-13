@@ -42,8 +42,9 @@
     {
       "name": "execution-ledgers",
       "version": 1,
-      "description": "Night Shift execution ledgers mapping every handoff clause to a ticket or a terminal disposition; NS16 is the current wave (NS15 retained as the previous certified wave).",
+      "description": "Night Shift execution ledgers mapping every handoff clause to a ticket or a terminal disposition; NS17 is the current wave (NS16 retained as the previous certified wave).",
       "paths": [
+        "docs/NIGHT_SHIFT_17_LEDGER.md",
         "docs/NIGHT_SHIFT_16_LEDGER.md",
         "docs/NIGHT_SHIFT_14_LEDGER.md",
         "docs/NIGHT_SHIFT_15_LEDGER.md",
