@@ -71,15 +71,26 @@ try {
     Assert-Gfx ($g.gpuFailedStages.Count -eq 0) 'No GPU failures expected in the archived shape.'
     Assert-Gfx ($g.headlessStages.Count -eq 2) "headlessStages must list executed headless stages (got $($g.headlessStages -join ','))."
     Assert-Gfx ($g.screenshotsPerformed -eq 19) "screenshotsPerformed must reconcile to 19 (got $($g.screenshotsPerformed))."
-    Assert-Gfx ($g.screenshotReconciliation.onDiskPngs -eq 19) 'On-disk PNG count must be 19.'
+    Assert-Gfx ($g.screenshotReconciliation.onDiskPngs -eq 19) 'RunRoot PNG count must be 19 in this fixture (only IA PNGs exist).'
+    Assert-Gfx ($g.screenshotReconciliation.auditStagePngs -eq 19) 'IA-scoped stage PNG count must be 19.'
     Assert-Gfx ($g.screenshotReconciliation.auditReportPngsSaved -eq 19) 'Audit report pngsSaved must be 19.'
     Assert-Gfx ($g.screenshotReconciliation.interactionAuditStagePngs -eq 19) 'Stage record PNGs must be 19.'
     Assert-Gfx ($g.screenshotReconciliation.ok -eq $true) 'Reconciliation must be ok when all sources agree at 19.'
 
-    # Broken reconciliation: audit report claims 19, disk has 18.
+    # IA-scoped reconciliation must still hold when OTHER stages save PNGs:
+    # runRoot total (19 IA + 7 others = 26) legitimately differs from the
+    # audit count; the three IA sources agreeing at 19 keeps ok=true.
+    $otherDir = Join-Path $runRoot 'workspace-dock-scratch'
+    [IO.Directory]::CreateDirectory($otherDir) | Out-Null
+    for ($i = 1; $i -le 7; $i++) { [IO.File]::WriteAllText((Join-Path $otherDir ('other-{0}.png' -f $i)), 'png') }
+    $gOther = Get-BzmagGraphicsSummary $stages $runRoot
+    Assert-Gfx ($gOther.screenshotReconciliation.runRootPngs -eq 26) 'RunRoot total must include other stages PNGs (26).'
+    Assert-Gfx ($gOther.screenshotReconciliation.ok -eq $true) 'IA-scoped reconciliation (19=19=19) must hold despite other-stage PNGs.'
+
+    # Broken reconciliation: audit report claims 19, IA stage dir has 18.
     Remove-Item -LiteralPath (Join-Path $iaDir 'shot-19.png') -Force
     $g2 = Get-BzmagGraphicsSummary $stages $runRoot
-    Assert-Gfx ($g2.screenshotReconciliation.ok -eq $false) 'Reconciliation must fail when disk (18) disagrees with audit report (19).'
+    Assert-Gfx ($g2.screenshotReconciliation.ok -eq $false) 'Reconciliation must fail when IA disk (18) disagrees with audit report (19).'
     $verdictInfo = [pscustomobject]@{
         verdict = 'READY_FOR_RELEASE'
         counts = [pscustomobject]@{ fail = 0; blocked = 0; timeout = 0 }

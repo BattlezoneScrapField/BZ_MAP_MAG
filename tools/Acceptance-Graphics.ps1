@@ -17,11 +17,16 @@
 #   screenshotsPerformed         - PNG files counted on disk under runRoot
 #   screenshotsSkipped           - captures skipped, from audit reports and
 #                                  headless capturesSkipped log lines
-#   screenshotReconciliation     - per-source counts that must agree:
-#                                  onDisk vs audit-report pngsSaved vs the
-#                                  interaction-audit stage record; when the
-#                                  audit ran, all three must be equal or the
-#                                  report carries reconciliationOk=false.
+#   screenshotReconciliation     - the interaction-audit's OWN counts must
+#                                  agree: audit-report pngsSaved vs the PNGs
+#                                  under its stage dir vs its stage record.
+#                                  Other stages legitimately save PNGs too
+#                                  (workspace-dock, t80-ui…), so the runRoot
+#                                  total is reported as runRootPngs for
+#                                  context but never forced equal to the
+#                                  audit count (found by first NS17 RELEASE:
+#                                  61 runRoot PNGs vs 19 audit PNGs with all
+#                                  three IA sources agreeing at 19).
 
 function Get-BzmagGraphicsSummary([object[]] $Stages, [string] $RunRoot) {
     $capable = @($Stages | Where-Object { [string]$_.graphicsMode -eq 'gpu-backed' })
@@ -35,6 +40,7 @@ function Get-BzmagGraphicsSummary([object[]] $Stages, [string] $RunRoot) {
     $notRun = @($Stages | Where-Object { [string]$_.graphicsMode -eq 'not-run' } | ForEach-Object { [string]$_.name })
 
     $onDisk = 0
+    $auditStagePngs = -1
     $skippedFromReports = 0
     $auditPngs = -1
     $auditScenarios = -1
@@ -49,6 +55,10 @@ function Get-BzmagGraphicsSummary([object[]] $Stages, [string] $RunRoot) {
                 $auditScenarios = [int]$ar.scenarioRows
                 $auditSkipped = [int]$ar.capturesSkipped
                 $skippedFromReports += $auditSkipped
+                # IA-scoped on-disk count: PNGs under the audit report's own
+                # directory tree (its stage dir since the NS17 scratch move).
+                $iaDir = $auditReport.DirectoryName
+                $auditStagePngs = @(Get-ChildItem -LiteralPath $iaDir -Recurse -File -Filter '*.png' -ErrorAction SilentlyContinue).Count
             } catch {}
         }
     }
@@ -63,7 +73,7 @@ function Get-BzmagGraphicsSummary([object[]] $Stages, [string] $RunRoot) {
     $iaPerformed = if ($iaStage) { [int]$iaStage[0].screenshotsPerformed } else { -1 }
     $reconcileParts = @()
     if ($auditPngs -ge 0) { $reconcileParts += $auditPngs }
-    if ($onDisk -gt 0 -or $auditPngs -ge 0) { $reconcileParts += $onDisk }
+    if ($auditStagePngs -ge 0) { $reconcileParts += $auditStagePngs }
     if ($iaPerformed -ge 0 -and $iaStage -and [string]$iaStage[0].status -in $executed) { $reconcileParts += $iaPerformed }
     $reconciliationOk = $true
     if ($reconcileParts.Count -gt 1) {
@@ -82,11 +92,16 @@ function Get-BzmagGraphicsSummary([object[]] $Stages, [string] $RunRoot) {
         screenshotsPerformed = [int]$performed
         screenshotsSkipped = [int]$skipped
         screenshotReconciliation = [ordered]@{
-            onDiskPngs = [int]$onDisk
+            # IA-scoped sources that must agree (see header note).
             auditReportPngsSaved = [int]$auditPngs
+            auditStagePngs = [int]$auditStagePngs
+            interactionAuditStagePngs = [int]$iaPerformed
+            # Context only: every PNG under runRoot + legacy field name kept
+            # for report consumers (now the runRoot total, not IA-scoped).
+            onDiskPngs = [int]$onDisk
+            runRootPngs = [int]$onDisk
             auditReportScenarios = [int]$auditScenarios
             auditReportCapturesSkipped = [int]$auditSkipped
-            interactionAuditStagePngs = [int]$iaPerformed
             stageRecordSum = [int]$stagePerformedSum
             ok = [bool]$reconciliationOk
         }

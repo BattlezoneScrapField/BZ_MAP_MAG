@@ -180,8 +180,13 @@ function Add-StageResult(
     $sha = Get-OptionalFileSha256 $LogPath
     $entry = [ordered]@{
         graphicsMode = $script:CurrentGraphicsMode
-        screenshotsPerformed = $script:StageScreenshotsPerformed
-        screenshotsSkipped = $script:StageScreenshotsSkipped
+        # NS17 Wave C fix: non-Godot stages (build-integrity, GAME skips)
+        # inherit the previous stage's counters unless their runner reset
+        # them; Add-StageResult consumes-on-read so counts can never leak
+        # across stages (found by the first NS17 RELEASE: 19 PNGs recorded
+        # on four stages). Skipped stages record 0 by status.
+        screenshotsPerformed = $(if ($Status -eq 'SKIPPED_WITH_REASON') { 0 } else { $script:StageScreenshotsPerformed })
+        screenshotsSkipped = $(if ($Status -eq 'SKIPPED_WITH_REASON') { 0 } else { $script:StageScreenshotsSkipped })
         name = $Name
         level = $StageLevel
         status = $Status
@@ -195,6 +200,10 @@ function Add-StageResult(
         reason = $Reason
     }
     $stages.Add($entry)
+    # Consume-on-read: a following stage that never resets its counters
+    # (inline PS stages, reason-coded skips) must record 0, not inherit.
+    $script:StageScreenshotsPerformed = 0
+    $script:StageScreenshotsSkipped = 0
     $line = "[{0,-19}] {1,-24} ({2,-11}) exit={3} dur={4:N1}s{5}" -f $Status, $Name, $StageLevel, $ExitCode, $DurationSec, $(if ($Reason) { " — $Reason" } else { '' })
     Write-Output $line
 }
