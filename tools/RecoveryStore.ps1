@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)] [ValidateSet('Add', 'Verify', 'List', 'Retain', 'GcPlan', 'Export', 'Import', 'MigratePlan', 'Migrate')] [string] $Action,
+    [Parameter(Mandatory)] [ValidateSet('Add', 'Verify', 'List', 'Retain', 'GcPlan', 'GcApply', 'Export', 'Import', 'MigratePlan', 'Migrate')] [string] $Action,
     [Parameter(Mandatory)] [string] $Store,
     [string] $Artifact,
     [string] $Source,
@@ -31,7 +31,12 @@ $script:ValidatorSubjectHashCache = @{}
 # canonical loader, so only a recovery the editor can actually open becomes a
 # snapshot. Publication is append-only: verified blobs and the object publish
 # before an immutable manifest. Actual destructive garbage collection and live
-# migration remain separately controlled; GcPlan is a plan only.
+# migration remain separately controlled; GcPlan is a plan only. GcApply
+# (NS16 T-234) is the separately controlled destructive step: it requires
+# -Apply -Confirm, refuses unless enumeration is complete, deletes only
+# unprotected candidate snapshots and blobs no surviving snapshot references,
+# and re-verifies the store afterwards. It must never be pointed at a live
+# user recovery folder by automation without explicit operator authority.
 
 function Get-FileSha256([string] $Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -750,6 +755,69 @@ function Get-GcPlan([string] $Root, [int] $KeepCount) {
     }
 }
 
+# NS16 T-234: guarded GC apply. Recomputes the plan at apply time and refuses
+# unless enumeration is complete (no in-flight staging, every manifest
+# recoverable). Deletes only unprotected candidate snapshots (manifest +
+# object), then recomputes references from survivors and deletes blobs no
+# surviving snapshot references. Protected/retained snapshots and their
+# blobs are never touched. Idempotent: a second apply frees 0 bytes.
+function Invoke-GcApply([string] $Root, [int] $KeepCount) {
+    if ($KeepCount -lt 1) { throw '-Keep must be at least 1.' }
+    $plan = Get-GcPlan $Root $KeepCount
+    if (-not $plan.enumerationComplete) {
+        throw 'GcApply refused: GC enumeration is incomplete (in-flight publication or unrecoverable manifest); orphan/candidate claims are unsafe.'
+    }
+    $snapshots = Get-Snapshots $Root
+    $protected = @{}
+    foreach ($sha in @($plan.protectedSnapshots)) { $protected[[string]$sha] = $true }
+    $deletedSnapshots = @()
+    $freedBytes = [int64]0
+    foreach ($candidate in @($plan.candidateSnapshots)) {
+        $sha = [string]$candidate.artifactSha
+        if ($protected.ContainsKey($sha)) { throw "GcApply refused: candidate $sha is protected." }
+        if ($candidate.retained) { throw "GcApply refused: candidate $sha is retained." }
+        $match = @($snapshots | Where-Object { $_.artifactSha -eq $sha })
+        if ($match.Count -ne 1) { throw "GcApply refused: candidate $sha no longer resolves to exactly one snapshot." }
+        $manifestPath = $match[0].path
+        $objectPath = Get-ObjectPath $Root $sha
+        if (Test-Path -LiteralPath $objectPath -PathType Leaf) { $freedBytes += [int64](Get-Item -LiteralPath $objectPath).Length }
+        if (Test-Path -LiteralPath $manifestPath -PathType Leaf) { $freedBytes += [int64](Get-Item -LiteralPath $manifestPath).Length }
+        Remove-Item -LiteralPath $manifestPath -Force
+        if (Test-Path -LiteralPath $objectPath -PathType Leaf) { Remove-Item -LiteralPath $objectPath -Force }
+        $deletedSnapshots += $sha
+    }
+    $survivors = Get-Snapshots $Root
+    $referenced = @{}
+    foreach ($snapshot in $survivors) {
+        if ($null -eq $snapshot.members) { continue }
+        foreach ($property in @($snapshot.members.PSObject.Properties)) {
+            $referenced[[string]$property.Value.sha256] = $true
+        }
+    }
+    $deletedBlobs = @()
+    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $Root 'blobs') -File -Recurse -Force -ErrorAction SilentlyContinue)) {
+        if (-not $referenced.ContainsKey($file.Name)) {
+            $freedBytes += [int64]$file.Length
+            $deletedBlobs += $file.Name
+            Remove-Item -LiteralPath $file.FullName -Force
+        }
+    }
+    $verify = Verify-Store $Root
+    if (-not $verify.ok) { throw 'GcApply deleted candidates but the surviving store no longer verifies.' }
+    return [ordered]@{
+        schema = 'bzmag.recovery-store-gc-apply/1'
+        root = $Root
+        keep = $KeepCount
+        deletedSnapshots = $deletedSnapshots
+        deletedBlobs = $deletedBlobs
+        freedBytes = $freedBytes
+        enumerationComplete = $true
+        applied = $true
+        destructive = $true
+        note = 'Candidates and unreferenced blobs deleted; protected/retained snapshots untouched. Store re-verified.'
+    }
+}
+
 function Export-Snapshot([string] $Root, [string] $Selector, [string] $DestinationPath) {
     if (-not $DestinationPath) { throw 'Export needs -Destination.' }
     $snapshots = Get-Snapshots $Root
@@ -910,6 +978,11 @@ $result = switch ($Action) {
     'GcPlan' {
         if ($Keep -lt 1) { throw '-Keep must be at least 1.' }
         Get-GcPlan $root $Keep
+    }
+    'GcApply' {
+        if (-not $Apply) { Get-GcPlan $root $Keep }
+        elseif (-not $Confirm) { throw 'GcApply is destructive; rerun with -Apply -Confirm after reviewing the GcPlan.' }
+        else { Invoke-GcApply $root $Keep }
     }
     'Export' {
         if (-not $Artifact) { throw 'Export needs -Artifact (snapshot digest or name).' }

@@ -485,6 +485,33 @@ try {
     $verifyFullAfter = Invoke-Store @{ Action = 'Verify'; Store = $storeFull; Json = $true }
     Assert-Store ($verifyFullAfter.ok -eq $true) 'NS16 G: store did not verify after the exhaustion fault.'
 
+    # NS16 T-234: guarded GC apply on a disposable store. Without -Confirm it
+    # refuses; with -Apply -Confirm it deletes only unprotected candidates
+    # and unreferenced blobs, protected snapshots survive, store verifies,
+    # and a second apply is a no-op. Live recovery folders are never used.
+    $storeApply = Join-Path $fixture 'store-gc-apply'
+    $null = Invoke-Store @{ Action = 'Add'; Store = $storeApply; Artifact = $embeddedA; CanonicalValidator = $canonicalValidator; Json = $true }
+    Start-Sleep -Milliseconds 60
+    $addApplyB = Invoke-Store @{ Action = 'Add'; Store = $storeApply; Artifact = $embeddedB; CanonicalValidator = $canonicalValidator; Json = $true }
+    Start-Sleep -Milliseconds 60
+    $addApplySide = Invoke-Store @{ Action = 'Add'; Store = $storeApply; Artifact = $sidecar; CanonicalValidator = $canonicalValidator; Json = $true }
+    $null = Invoke-Store @{ Action = 'Retain'; Store = $storeApply; Artifact = [string]$addApplySide.artifactSha; Json = $true }
+    $applyNoConfirm = $false
+    try { $null = & $storeTool -Action GcApply -Store $storeApply -Keep 1 -Apply -CanonicalValidator $canonicalValidator -Json } catch { $applyNoConfirm = $true }
+    Assert-Store $applyNoConfirm 'NS16 T-234: GcApply -Apply without -Confirm did not refuse.'
+    $applyPlanOnly = Invoke-Store @{ Action = 'GcApply'; Store = $storeApply; Keep = 1; Json = $true }
+    Assert-Store ($applyPlanOnly.applied -eq $false -and $applyPlanOnly.destructive -eq $false) 'NS16 T-234: GcApply without -Apply was not plan-only.'
+    $applied = Invoke-Store @{ Action = 'GcApply'; Store = $storeApply; Keep = 1; Apply = $true; Confirm = $true; CanonicalValidator = $canonicalValidator; Json = $true }
+    Assert-Store ($applied.applied -eq $true -and $applied.destructive -eq $true) 'NS16 T-234: GcApply did not report applied/destructive.'
+    Assert-Store ((@($applied.deletedSnapshots) | Where-Object { $_ -eq [string]$addApplySide.artifactSha }).Count -eq 0) 'NS16 T-234: GcApply deleted the retained snapshot.'
+    Assert-Store ([int64]$applied.freedBytes -gt 0) 'NS16 T-234: GcApply freed no bytes on a store with candidates.'
+    $verifyApply = Invoke-Store @{ Action = 'Verify'; Store = $storeApply; Json = $true }
+    Assert-Store ($verifyApply.ok -eq $true) 'NS16 T-234: store did not verify after GcApply.'
+    $listApply = Invoke-Store @{ Action = 'List'; Store = $storeApply; Json = $true }
+    Assert-Store (@($listApply.snapshots | Where-Object { $_.artifactSha -eq [string]$addApplySide.artifactSha }).Count -eq 1) 'NS16 T-234: retained snapshot missing after GcApply.'
+    $appliedAgain = Invoke-Store @{ Action = 'GcApply'; Store = $storeApply; Keep = 1; Apply = $true; Confirm = $true; CanonicalValidator = $canonicalValidator; Json = $true }
+    Assert-Store ([int64]$appliedAgain.freedBytes -eq 0 -and @($appliedAgain.deletedSnapshots).Count -eq 0) 'NS16 T-234: second GcApply was not idempotent.'
+
     Write-Output ('PASS: {0} recovery store checks ({1})' -f $checks, $fixture)
 } finally {
     if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction SilentlyContinue }
