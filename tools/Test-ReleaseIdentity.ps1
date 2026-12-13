@@ -129,6 +129,76 @@ if ($certPass) {
     Assert-Identity ($checkpoint -match ("PASS=" + [regex]::Escape($certPass))) "Checkpoint does not state the certificate PASS count $certPass."
 }
 
+# --- NS17 Wave B (T-240): section-scoped current-state validation ------------
+# Document-wide substring checks are not evidence of current-state
+# correctness: the archived NS16 checkpoint passed them while its generated
+# prose named e031245 and a stale run id. Parse the designated generated
+# sections and bind every identity value inside them; historical prose
+# outside the markers carries no current-state authority.
+$script:GenStateOpen = '<!-- bzmag.generated-current-state:begin -->'
+$script:GenStateClose = '<!-- bzmag.generated-current-state:end -->'
+$script:GenCertOpen = '<!-- bzmag.generated-current-certificate:begin -->'
+$script:GenCertClose = '<!-- bzmag.generated-current-certificate:end -->'
+function Get-Section([string] $Text, [string] $Open, [string] $Close, [string] $Label) {
+    $openCount = ([regex]::Matches($Text, [regex]::Escape($Open))).Count
+    $closeCount = ([regex]::Matches($Text, [regex]::Escape($Close))).Count
+    Assert-Identity ($openCount -eq 1 -and $closeCount -eq 1) ("Checkpoint generated section '$Label' must have exactly one begin and one end marker (found begin=$openCount end=$closeCount).")
+    if ($openCount -ne 1 -or $closeCount -ne 1) { return '' }
+    $a = $Text.IndexOf($Open) + $Open.Length
+    $b = $Text.IndexOf($Close)
+    Assert-Identity ($b -gt $a) ("Checkpoint generated section '$Label' end marker does not follow its begin marker.")
+    if ($b -le $a) { return '' }
+    return $Text.Substring($a, $b - $a)
+}
+$blockCount = ([regex]::Matches($checkpoint, '(?m)^<!-- bzmag\.release-certificate:.* -->')).Count
+Assert-Identity ($blockCount -eq 1) "Checkpoint must carry exactly one bzmag.release-certificate block (found $blockCount)."
+$stateSection = Get-Section $checkpoint $script:GenStateOpen $script:GenStateClose 'current-state'
+$certSection = Get-Section $checkpoint $script:GenCertOpen $script:GenCertClose 'current-certificate'
+if ($stateSection) {
+    Assert-Identity ($headFull -match '^[0-9a-f]{40}$') 'git HEAD is not resolvable for the current-state section check.'
+    if ($headFull -match '^[0-9a-f]{40}$') {
+        $headShort = $headFull.Substring(0, 7)
+        Assert-Identity ($stateSection -match ("(?<![0-9a-f])" + [regex]::Escape($headShort) + "(?![0-9a-f])")) "Generated current-state section does not name HEAD $headShort (historical prose is not current-state evidence)."
+    }
+    Assert-Identity ($stateSection -match ("(?<![0-9a-f])" + [regex]::Escape($certShort) + "(?![0-9a-f])")) "Generated current-state section does not name the certified revision $certShort."
+    Assert-Identity ($stateSection.Contains($certFull)) "Generated current-state section does not name the certified full revision $certFull."
+    Assert-Identity ($stateSection.Contains([string] $pointer.buildRevision)) "Generated current-state section does not name the certified artifact $($pointer.buildRevision)."
+    Assert-Identity ($stateSection.Contains([string] $pointer.sourceDigest)) 'Generated current-state section does not name the pointer sourceDigest.'
+    Assert-Identity ($stateSection.Contains([string] $pointer.artifactDigest)) 'Generated current-state section does not name the pointer artifactDigest.'
+    Assert-Identity ($stateSection.Contains([string] $pointer.pckSha256)) 'Generated current-state section does not name the pointer PCK SHA-256.'
+    Assert-Identity ($stateSection.Contains([string] $pointer.exeSha256)) 'Generated current-state section does not name the pointer EXE SHA-256.'
+    Assert-Identity ($stateSection.Contains([string] $pointer.helpersDigest)) 'Generated current-state section does not name the pointer helpers digest.'
+    Assert-Identity ($stateSection -notmatch '\$(headShort|certShort|certFull|pointer|deltaText|CertificateRunId|CertificateMasterLogSha256|evTimeout|evPass)\b') 'Generated current-state section contains a literal unexpanded PowerShell variable reference.'
+}
+if ($certSection) {
+    Assert-Identity ($certSection.Contains("Current certificate ($certShort)")) "Generated current-certificate section does not headline the certified revision $certShort."
+    if ($certRun) {
+        Assert-Identity ($certSection.Contains($certRun)) 'Generated current-certificate section does not name the certificate run id.'
+    }
+    if ($certLog) {
+        Assert-Identity ($certSection.Contains($certLog.ToUpperInvariant()) -or $certSection.Contains($certLog.ToLowerInvariant())) 'Generated current-certificate section does not name the certificate master log SHA-256.'
+    }
+    if ($null -ne $newestCert) {
+        $secTimeout = [regex]::Match($newestCert, '-StageTimeoutMs (\d+)')
+        if ($secTimeout.Success) {
+            Assert-Identity ($certSection.Contains("-StageTimeoutMs $($secTimeout.Groups[1].Value)")) "Generated current-certificate section does not state the certificate StageTimeoutMs $($secTimeout.Groups[1].Value)."
+        }
+        if ($newestCert -match '-WithGpu') {
+            Assert-Identity ($certSection.Contains('-WithGpu')) 'Certificate records -WithGpu but the generated current-certificate section omits it.'
+        }
+        if ($certPass) {
+            Assert-Identity ($certSection.Contains("PASS=$certPass")) "Generated current-certificate section does not state PASS=$certPass."
+        }
+        Assert-Identity ($certSection -match 'FAIL=0 TIMEOUT=0 BLOCKED=0') 'Generated current-certificate section does not state FAIL=0 TIMEOUT=0 BLOCKED=0.'
+        Assert-Identity ($certSection.Contains('VERDICT=READY_FOR_RELEASE')) 'Generated current-certificate section does not state VERDICT=READY_FOR_RELEASE.'
+        Assert-Identity ($certSection.Contains('nativeVerification.status=NOT_REQUESTED') -or $certSection.Contains('NATIVE_NOT_RUN') -or $certSection.Contains('NATIVE_VERIFIED')) 'Generated current-certificate section does not state the native verification status.'
+    }
+    Assert-Identity ($certSection -notmatch '\$(headShort|certShort|certFull|pointer|deltaText|CertificateRunId|CertificateMasterLogSha256|evTimeout|evPass)\b') 'Generated current-certificate section contains a literal unexpanded PowerShell variable reference.'
+}
+# Status derivation, printed for the operator and the contract tail.
+$headCertified = ($headFull -eq $certFull)
+Assert-Identity ($true) ("Status: CERTIFICATE_IDENTITY_VALID; " + $(if ($headCertified) { 'CURRENT_HEAD_CERTIFIED' } else { "CURRENT_HEAD_UNCERTIFIED (HEAD $headFull != certified $certFull; uncertified delta must be exactly named below)" }) + '; NATIVE_NOT_RUN unless the newest certificate records otherwise; PUBLICATION_PENDING (remote publication is never inferred from a local artifact).')
+
 # --- EVIDENCE newest certificate agrees ---------------------------------------
 # The newest certificate section in EVIDENCE (the last T-### G2/final-boundary
 # entry) must name the pointer revision and artifact; older certificates
@@ -143,7 +213,7 @@ for ($i = $evSections.Count - 1; $i -ge 0; $i--) {
 }
 Assert-Identity ($null -ne $newestCert) "EVIDENCE.md has no RELEASE certificate section to validate against the pointer."
 if ($null -ne $newestCert) {
-    Assert-Identity ($newestCert.Contains("``$certShort``") -or $newestCert.Contains($certFull)) "Newest EVIDENCE certificate does not name pointer revision $certShort."
+    Assert-Identity ($newestCert.Contains($certShort) -or $newestCert.Contains($certFull)) "Newest EVIDENCE certificate does not name pointer revision $certShort."
     Assert-Identity ($newestCert.Contains([string] $pointer.buildRevision)) "Newest EVIDENCE certificate does not name the certified artifact $($pointer.buildRevision)."
     $evPassMatch = [regex]::Match($newestCert, 'VERDICT=READY_FOR_RELEASE, PASS=(\d+)')
     Assert-Identity ($evPassMatch.Success) "Newest EVIDENCE certificate has no PASS count."
@@ -194,6 +264,13 @@ foreach ($f in $deltaFiles) {
     if (-not $checkpoint.Contains($f)) { $unnamed += $f }
 }
 Assert-Identity ($unnamed.Count -eq 0) ("Implementation files changed past the certificate are not named in the checkpoint uncertified-delta list: " + ($unnamed -join ', '))
+if ($stateSection) {
+    $unnamedSection = @()
+    foreach ($f in $deltaFiles) {
+        if (-not $stateSection.Contains($f)) { $unnamedSection += $f }
+    }
+    Assert-Identity ($unnamedSection.Count -eq 0) ("Implementation files changed past the certificate are not named inside the generated current-state section: " + ($unnamedSection -join ', '))
+}
 
 # --- A3: working-tree awareness, certificate binding, invocation truth -------
 # An implementation edit in the worktree is an unnamed delta even before it
@@ -237,6 +314,31 @@ if ($null -ne $newestCert) {
     }
 }
 
+# --- NS17 Wave B: acceptance-summary agreement --------------------------------
+# Wave C owns the summary's GPU/screenshot semantics; here the summary must
+# agree with the pointer and the checkpoint certificate on identity facts.
+$summaryPath = Join-Path $Repo 'docs/acceptance-summary.json'
+if (Test-Path -LiteralPath $summaryPath -PathType Leaf) {
+    try {
+        $summary = Get-JsonFile $summaryPath
+        Assert-Identity ([string] $summary.subjectRevision -eq $certFull) 'acceptance-summary subjectRevision != pointer sourceRevision.'
+        Assert-Identity ([string] $summary.artifact.buildRevision -eq [string] $pointer.buildRevision) 'acceptance-summary artifact.buildRevision != pointer buildRevision.'
+        Assert-Identity ([string] $summary.artifact.sourceDigest -eq [string] $pointer.sourceDigest) 'acceptance-summary sourceDigest != pointer sourceDigest.'
+        Assert-Identity ([string] $summary.artifact.artifactDigest -eq [string] $pointer.artifactDigest) 'acceptance-summary artifactDigest != pointer artifactDigest.'
+        Assert-Identity ([string] $summary.run.runId -eq $certRun) 'acceptance-summary runId != checkpoint certificate runId (certificates must not be mixed).'
+        Assert-Identity (([string] $summary.run.masterLogSha256).ToLowerInvariant() -eq ([string] $certLog).ToLowerInvariant()) 'acceptance-summary masterLogSha256 != checkpoint certificate masterLogSha256.'
+        if ($certPass) {
+            Assert-Identity ([int] $summary.counts.pass -eq [int] $certPass) 'acceptance-summary counts.pass != checkpoint passCount.'
+        }
+        Assert-Identity ([string] $summary.verdict -eq 'READY_FOR_RELEASE') 'acceptance-summary verdict is not READY_FOR_RELEASE.'
+        Assert-Identity ($summary.gitDirty -eq $false) 'acceptance-summary gitDirty must be false for the certified run.'
+    } catch {
+        Assert-Identity $false ("acceptance-summary.json is unreadable or malformed: $($_.Exception.Message)")
+    }
+} else {
+    Assert-Identity $false 'docs/acceptance-summary.json missing (AUDAPACK acceptance contract requires it).'
+}
+
 # --- NS14 ledger dispositions match the board ---------------------------------
 if (Test-Path -LiteralPath $ledger14Path -PathType Leaf) {
     $ledger = Get-Content -LiteralPath $ledger14Path -Raw
@@ -258,6 +360,6 @@ if ($script:failures.Count -gt 0) {
     Write-Output 'FAILURES: 1'
     exit 1
 }
-Write-Output "PASS: release identity contract ($($script:assertions) assertions: pointer/manifest agreement, certified revision ancestor of HEAD, checkpoint certificate block, EVIDENCE certificate, uncertified delta named, NS16 exact-delta/worktree/certificate-binding, NS14 ledger dispositions)"
+Write-Output "PASS: release identity contract ($($script:assertions) assertions: pointer/manifest agreement, certified revision ancestor of HEAD, checkpoint certificate block, EVIDENCE certificate, uncertified delta named, NS16 exact-delta/worktree/certificate-binding, NS17 section-scoped current-state + summary agreement, NS14 ledger dispositions)"
 Write-Output 'FAILURES: 0'
 exit 0

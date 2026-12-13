@@ -10,9 +10,9 @@ project audit contract: `.audapack/audit.json`.
 
 ## Live state
 
-<!-- bzmag.release-certificate:{"sourceRevision":"c08c87ddd523899d0fef380ba70634d2e3292a9a","buildRevision":"c08c87d-b0c214f593b2-clean-7fee66db83f0","sourceDigest":"b0c214f593b20e1f4f884b84a525e80c01298803111305a5ef92386ad6e9f895","artifactDigest":"7fee66db83f0065ae5051815f5c40128f297b1765501962001215388e2bd7bca","pckSha256":"ce18b88fcfddc7e9ef38c1482d228e6e57dfd5652b9ba69cc2378c343a867775","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f","passCount":"34","runId":"bzmag-accept-33549e41351a4642a5b9cb13fa638e2a","masterLogSha256":"DF05F18C3CC62A3E6889BC653B78FB6745D78CDCCF5863AC31B184E73B31FD41","uncertifiedDelta":["app/tests/env_and_mission.gd","tools/RecoveryStore.ps1","tools/Test-RecoveryStore.ps1"]} -->
+<!-- bzmag.release-certificate:{"sourceRevision":"c08c87ddd523899d0fef380ba70634d2e3292a9a","buildRevision":"c08c87d-b0c214f593b2-clean-7fee66db83f0","sourceDigest":"b0c214f593b20e1f4f884b84a525e80c01298803111305a5ef92386ad6e9f895","artifactDigest":"7fee66db83f0065ae5051815f5c40128f297b1765501962001215388e2bd7bca","pckSha256":"ce18b88fcfddc7e9ef38c1482d228e6e57dfd5652b9ba69cc2378c343a867775","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f","passCount":"34","runId":"bzmag-accept-33549e41351a4642a5b9cb13fa638e2a","masterLogSha256":"DF05F18C3CC62A3E6889BC653B78FB6745D78CDCCF5863AC31B184E73B31FD41","uncertifiedDelta":["app/tests/env_and_mission.gd","tools/RecoveryStore.ps1","tools/Test-RecoveryStore.ps1","tools/Test-ReleaseCheckpoint.ps1","tools/Update-ReleaseCheckpoint.ps1"]} -->
 <!-- bzmag.generated-current-state:begin -->
-- **Latest source revision:** generated from git at validation time (HEAD begins 7d4f689).
+- **Latest source revision:** generated from git at validation time (HEAD begins fd27c0f).
   **Latest certified implementation revision:** c08c87d (c08c87ddd523899d0fef380ba70634d2e3292a9a).
   **Certified artifact:** c08c87d-b0c214f593b2-clean-7fee66db83f0 — sourceDigest
   b0c214f593b20e1f4f884b84a525e80c01298803111305a5ef92386ad6e9f895, artifactDigest
@@ -21,7 +21,7 @@ project audit contract: `.audapack/audit.json`.
   ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b, helpers
   84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f (see BZ_MAP_MAG.release.json,
   bzmag.release-pointer/2).
-  **Uncertified implementation delta past the certificate:** `app/tests/env_and_mission.gd`, `tools/RecoveryStore.ps1`, `tools/Test-RecoveryStore.ps1`.
+  **Uncertified implementation delta past the certificate:** `app/tests/env_and_mission.gd`, `tools/RecoveryStore.ps1`, `tools/Test-RecoveryStore.ps1`, `tools/Test-ReleaseCheckpoint.ps1`, `tools/Update-ReleaseCheckpoint.ps1`.
 <!-- bzmag.generated-current-state:end -->
 - Product version stays `0.0.1`. Remote publication is `PUBLICATION_PENDING`: local DONE is
   not publication and must not be inferred from completion.
