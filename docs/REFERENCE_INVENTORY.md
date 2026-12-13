@@ -176,3 +176,33 @@ structurally readable and byte-preserved. No genuine-record
 differential exists between two SKY files differing in exactly one
 of these chunks, so no field admission is possible this wave;
 admission needs a before/after genuine pair per chunk.
+
+## NS17 T-249 — SKY chunk-pair census over the full Stock corpus (2026-12-13)
+
+Method: parsed all 68 `.SKY` files under the installed Stock tree
+(`bz2r_res` + `maps`) into chunks; grouped by layout signature
+(tag+size sequence); within each layout group, bucketed files by the
+hash tuple of **all chunks except one target** and looked for buckets
+with ≥2 members whose target-chunk bytes differ. Targets: `NIAR`
+(weather/rain), `TLPS` (rain splat), ` GOF` (layered fog), `TLOB`
+(lightning), `RTAW` (SKY water environment).
+
+Result: **zero differing-only-here pairs for every target.** The
+corpus has exactly two layout signatures (12-chunk ×61, 11-chunk ×7
+without `CVNE`), and inside them the target chunks never vary in
+isolation: whenever a target chunk differs between two files, at
+least one other chunk differs too. The chunks do vary across the
+corpus (distinct byte values: NIAR 15/116 B, TLPS 40/360 B,
+ GOF 9/488 B, TLOB 4/224 B, RTAW 21/36 B; sizes constant per chunk),
+and the datapak presets (`dawn/day/moon/night.sky`) differ in `1YKS`
+as well — they are scene presets, not single-field differentials.
+
+Verdict (honest no-pair-recorded gap): no genuine-record pair in the
+authorized corpus isolates any of the five chunks, so **no new
+writable field is admitted**; the eight verified `1YKS` fields
+remain the only writable surface and the five chunks stay
+byte-preserved read-only. Admission now has a precise precondition:
+a genuine pair (e.g. a map and its variant, or a future Stock file)
+differing in exactly one of these chunks, or an engine-side witness
+that names the fields. SKY `RTAW` remains distinct from terrain/WAT
+authoring. Terrain/WAT unchanged.
