@@ -247,6 +247,36 @@ func run() -> void:
 	var dt := Time.get_ticks_msec() - t0
 	check(not composed_32.is_empty() and dt < 2000, "32-layer composition completed cleanly in %d ms" % dt)
 
+	# NS16 F (T-230): sculpt/color solo parity with shape solo. Solo is a
+	# transient preview: invalid uid refuses, valid uid composes only that
+	# layer into the preview, export still composes every enabled layer,
+	# and sculpt Bake refuses while solo is active.
+	check(doc.add_sculpt_layer() >= 0 and doc.add_sculpt_layer() >= 0,
+		"NS16 F: two sculpt layers created for solo parity")
+	var sculpt_uid_a: int = int((doc.sculpt_layers[0] as Dictionary)["uid"])
+	check(not doc.set_sculpt_solo(999999), "NS16 F: solo of a missing sculpt layer refuses")
+	check(doc.set_sculpt_solo(sculpt_uid_a), "NS16 F: sculpt solo engages")
+	check(doc.set_active_sculpt_layer(0), "NS16 F: soloed sculpt layer activated for fixture deltas")
+	check(doc.sculpt_dab(Vector2(64, 64), 16.0, 2.0, 0), "NS16 F: public sculpt dab commits fixture deltas")
+	var solo_deltas: Dictionary = (doc.sculpt_layers[0] as Dictionary)["deltas"]
+	check(not solo_deltas.is_empty(), "NS16 F: solo fixture stroke left real deltas (%d samples)" % solo_deltas.size())
+	check(doc.sculpt_preview(), "NS16 F: sculpt solo preview composes")
+	check(doc.preview_owner == "sculpt", "NS16 F: sculpt solo preview keeps sculpt ownership")
+	check(not doc.bake_sculpt_layers(), "NS16 F: sculpt Bake refuses while solo is active")
+	doc.clear_preview()
+	check(doc.set_sculpt_solo(0), "NS16 F: sculpt solo exits")
+	check(doc.add_color_layer() >= 0 and doc.add_color_layer() >= 0,
+		"NS16 F: two color layers created for solo parity")
+	var color_uid_a: int = int((doc.color_layers[0] as Dictionary)["uid"])
+	check(not doc.set_color_solo(999999), "NS16 F: solo of a missing color layer refuses")
+	check(doc.set_color_solo(color_uid_a), "NS16 F: color solo engages")
+	check(doc.color_preview(), "NS16 F: color solo preview composes")
+	check(doc.preview_owner == "color", "NS16 F: color solo preview keeps color ownership")
+	check(doc.export_colors() is Dictionary,
+		"NS16 F: export composition still runs while color solo is active")
+	doc.clear_preview()
+	check(doc.set_color_solo(0), "NS16 F: color solo exits")
+
 	print("Unified Non-Destructive Layers suite complete.")
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

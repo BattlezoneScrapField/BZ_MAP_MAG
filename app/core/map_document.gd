@@ -127,6 +127,8 @@ var layer_uids: Array[int] = [1]
 var next_layer_id := 2
 var layer_stack_revision := 0
 var sculpt_layers: Array = []
+## NS16 F (T-230): transient solo previews mirror shape solo; never exported/saved.
+var sculpt_solo_uid := 0
 var next_sculpt_uid := 1
 var active_sculpt_uid := -1
 var sculpt_revision := 0
@@ -148,6 +150,7 @@ var _sculpt_opacity_preview_value := NAN
 var _sculpt_opacity_restore_preview := false
 signal sculpt_layers_changed(selected_uid: int)
 var color_layers: Array = []
+var color_solo_uid := 0
 var next_color_uid := 1
 var active_color_uid := -1
 var color_revision := 0
@@ -515,6 +518,8 @@ func open(path: String) -> bool:
 	shape_groups.clear()
 	next_shape_group_uid = 1
 	shape_solo_uid = 0
+	sculpt_solo_uid = 0
+	color_solo_uid = 0
 	_shape_export_error = ""
 	history_journal.clear()
 	_history_next_id = 1
@@ -1813,7 +1818,7 @@ func show_color_preview(values: Dictionary, repaint: Dictionary = {}) -> bool:
 func color_preview() -> bool:
 	if package == null or color_layers.is_empty():
 		return fail("Create a color layer before previewing.")
-	var edits := ColorLayers.compose_all(package.terrain, color_layers, package.terrain.color_edits)
+	var edits := ColorLayers.compose_all(package.terrain, _color_solo_stack(), package.terrain.color_edits)
 	return show_color_preview(edits)
 
 
@@ -2696,7 +2701,7 @@ func sculpt_preview() -> bool:
 	if _sculpt_live_preview:
 		_clear_sculpt_live_preview()
 	var limit := minf(MAX_EDITOR_ABS_HEIGHT, package.granularity * 32000.0)
-	var values := Sculpt.compose(base_heights, sculpt_layers, limit, edits)
+	var values := Sculpt.compose(base_heights, _sculpt_solo_stack(), limit, edits)
 	if values.is_empty():
 		if _sculpt_composition_active:
 			_mark_empty_sculpt_composition()
@@ -3176,6 +3181,53 @@ func read_shape_layers(raw_layers: Variant, raw_next_uid: Variant) -> bool:
 	shape_revision += 1
 	shape_layers_changed.emit()
 	return true
+
+
+## NS16 F (T-230): sculpt/color solo mirrors shape solo semantics - a
+## transient analysis preview only. Export/save always compose every
+## enabled layer; Bake/commit paths refuse while solo is active.
+func set_sculpt_solo(uid: int) -> bool:
+	if uid != 0 and sculpt_index_by_uid(uid) < 0:
+		return fail("Choose an existing sculpt layer to solo.")
+	if sculpt_solo_uid == uid:
+		return true
+	sculpt_solo_uid = uid
+	sculpt_layers_changed.emit(active_sculpt_uid)
+	if _sculpt_composition_active:
+		sculpt_preview()
+	return true
+
+
+func set_color_solo(uid: int) -> bool:
+	if uid != 0 and color_index_by_uid(uid) < 0:
+		return fail("Choose an existing color layer to solo.")
+	if color_solo_uid == uid:
+		return true
+	color_solo_uid = uid
+	layers_changed.emit(active_color_uid if active_color_uid >= 0 else 0)
+	if _color_composition_active:
+		color_preview()
+	return true
+
+
+func _sculpt_solo_stack() -> Array:
+	if sculpt_solo_uid == 0:
+		return sculpt_layers
+	var solo: Array = []
+	for item: Dictionary in sculpt_layers:
+		if int(item.get("uid", 0)) == sculpt_solo_uid:
+			solo.append(item)
+	return solo
+
+
+func _color_solo_stack() -> Array:
+	if color_solo_uid == 0:
+		return color_layers
+	var solo: Array = []
+	for item: Dictionary in color_layers:
+		if int(item.get("uid", 0)) == color_solo_uid:
+			solo.append(item)
+	return solo
 
 
 # --- Non-destructive Procedural Terrain Shader Graph Layers (W9: R21) ---------
@@ -3787,6 +3839,8 @@ func bake_sculpt_layers() -> bool:
 		return fail("The project changed since the Sculpt Preview. Recompose before Sculpt Bake.")
 	if preview_sculpt_revision != sculpt_revision:
 		return fail("Sculpt layers changed since the preview. Recompose before Sculpt Bake.")
+	if sculpt_solo_uid != 0:
+		return fail("Exit Solo before baking: Bake consumes every layer, but the solo preview contains only one.")
 	var heights := preview_after.duplicate()
 	var history := {"before": preview_before.duplicate(), "after": heights, "materials": {}}
 	for layer: int in package.terrain.material_previews:
