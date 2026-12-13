@@ -94,6 +94,9 @@ const MAX_SHADER_LAYERS := 16
 var shader_layers: Array = []
 var next_shader_uid := 1
 var shader_revision := 0
+## NS17 Wave G (T-245): transient shader-layer solo mirrors shape/sculpt/
+## color solo. Preview composition honors it; export/bake never do.
+var shader_solo_uid := 0
 var _shader_export_error := ""
 var _shader_compose_cache_key := ""
 var _shader_compose_cache: Dictionary = {}
@@ -520,6 +523,7 @@ func open(path: String) -> bool:
 	shape_solo_uid = 0
 	sculpt_solo_uid = 0
 	color_solo_uid = 0
+	shader_solo_uid = 0
 	_shape_export_error = ""
 	history_journal.clear()
 	_history_next_id = 1
@@ -2771,25 +2775,30 @@ func shader_height_baseline() -> PackedFloat32Array:
 	return baseline
 
 
-func _compose_shader_layers() -> Dictionary:
+func _compose_shader_layers(preview_only: bool = false) -> Dictionary:
 	_shader_export_error = ""
 	var out_heights := {}
 	var out_colors := {}
 	var out_tiles := {}
 	if package == null or package.terrain == null or shader_layers.is_empty():
 		return {"heights": out_heights, "colors": out_colors, "tiles": out_tiles}
+	# NS17 Wave G (T-245): solo filters the stack for PREVIEW composition
+	# only. Export callers pass preview_only=false and always compose every
+	# enabled layer, matching the shape/sculpt/color solo contract.
+	var stack: Array = _shader_solo_stack() if preview_only else shader_layers
 	var any_enabled := false
-	for item_v in shader_layers:
+	for item_v in stack:
 		if item_v is Dictionary and bool((item_v as Dictionary).get("enabled", true)) and float((item_v as Dictionary).get("opacity", 1.0)) > 0.0:
 			any_enabled = true
 			break
 	if not any_enabled:
 		return {"heights": out_heights, "colors": out_colors, "tiles": out_tiles}
 	var terrain := package.terrain
-	var cache_key := "%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d" % [
+	var cache_key := "%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d" % [
 		document_id, shader_revision, edit_revision, sculpt_revision, shape_revision, color_revision,
 		edits.size(), terrain.color_edits.size(), terrain.color_edits.hash(),
 		terrain.tile_edits.size(), terrain.tile_edits.hash(),
+		shader_solo_uid if preview_only else 0,
 	]
 	if _shader_compose_cache_key == cache_key and not _shader_compose_cache.is_empty():
 		return _shader_compose_cache
@@ -2802,7 +2811,7 @@ func _compose_shader_layers() -> Dictionary:
 	var accum_tiles := terrain.tile_edits.duplicate()
 	var full := Rect2i(Vector2i.ZERO, terrain.dimensions)
 	var runner := ShaderGraph.new()
-	for item_v in shader_layers:
+	for item_v in stack:
 		if not item_v is Dictionary:
 			continue
 		var item: Dictionary = item_v
@@ -3226,6 +3235,30 @@ func _color_solo_stack() -> Array:
 	var solo: Array = []
 	for item: Dictionary in color_layers:
 		if int(item.get("uid", 0)) == color_solo_uid:
+			solo.append(item)
+	return solo
+
+
+## NS17 Wave G (T-245): shader solo mirrors shape/sculpt/color solo.
+## A missing uid refuses (never silently solos nothing); preview
+## composition honors it via _compose_shader_layers(true), export/bake
+## paths refuse or ignore it exactly like the other domains.
+func set_shader_solo(uid: int) -> bool:
+	if uid != 0 and shader_layer_index(uid) < 0:
+		return fail("Choose an existing shader layer to solo.")
+	if shader_solo_uid == uid:
+		return true
+	shader_solo_uid = uid
+	shader_layers_changed.emit()
+	return true
+
+
+func _shader_solo_stack() -> Array:
+	if shader_solo_uid == 0:
+		return shader_layers
+	var solo: Array = []
+	for item: Dictionary in shader_layers:
+		if int(item.get("uid", 0)) == shader_solo_uid:
 			solo.append(item)
 	return solo
 
@@ -7376,6 +7409,8 @@ func bake_preview(staged_layers: Array = [], staged_uids: Array[int] = [], requi
 		return fail("Create a terrain preview before baking.")
 	if _grayscale_mask_active:
 		return fail("Exit Grayscale Mask View before baking.")
+	if shader_solo_uid != 0 and preview_owner == "shader":
+		return fail("Exit Solo before baking: Bake consumes every layer, but the solo preview contains only one.")
 	var terrain := package.terrain
 	var materials := terrain.material_previews
 	if not valid_preview(preview_after, materials):

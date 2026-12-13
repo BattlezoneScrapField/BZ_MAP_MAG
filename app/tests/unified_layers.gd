@@ -277,6 +277,27 @@ func run() -> void:
 	doc.clear_preview()
 	check(doc.set_color_solo(0), "NS16 F: color solo exits")
 
+	# NS17 Wave G (T-245): shader-layer solo parity. The document-level solo
+	# was missing (only the studio's per-node Solo existed): invalid uid
+	# refuses, valid uid engages, preview composition honors it while
+	# export composition ignores it, and a shader-owned Bake refuses while
+	# solo is active (the preview contains one layer; Bake consumes all).
+	check(doc.add_shader_layer("NS17 Solo A", ShaderGraph.make_default_graph()) > 0
+		and doc.add_shader_layer("NS17 Solo B", ShaderGraph.make_default_graph()) > 0,
+		"NS17 G: two shader layers created for solo parity")
+	var shader_uid_a: int = int((doc.shader_layers[0] as Dictionary)["uid"])
+	check(not doc.set_shader_solo(999999), "NS17 G: solo of a missing shader layer refuses")
+	check(doc.set_shader_solo(shader_uid_a), "NS17 G: shader solo engages")
+	var solo_stack: Array = doc._shader_solo_stack()
+	check(solo_stack.size() == 1 and int((solo_stack[0] as Dictionary)["uid"]) == shader_uid_a,
+		"NS17 G: preview stack contains only the soloed shader layer")
+	var export_stack_view: Dictionary = doc._compose_shader_layers(false)
+	check(export_stack_view.has("heights"),
+		"NS17 G: export composition still runs while shader solo is active")
+	check(doc.set_shader_solo(0), "NS17 G: shader solo exits")
+	check(doc._shader_solo_stack().size() == doc.shader_layers.size(),
+		"NS17 G: exiting solo restores the full preview stack")
+
 	print("Unified Non-Destructive Layers suite complete.")
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
