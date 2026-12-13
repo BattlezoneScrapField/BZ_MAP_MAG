@@ -96,9 +96,33 @@ if ($ancestorResult.Code -ne 0) {
 }
 $deltaFiles = @()
 if ($headFull -ne $certFull) {
-    $deltaResult = Invoke-GitQuiet $Repo @('diff', '--name-only', "$certFull..$headFull", 'app/', 'tools/')
+    # NS18 Wave B (T-251): same scope and machine format as the validator
+    # (tools/Test-ReleaseIdentity.ps1) so declared == computed by
+    # construction: -z name list plus -z name-status (a rename contributes
+    # BOTH paths; --name-only alone silently drops the source path).
+    $deltaScope = @('app/', 'tools/', 'app/export_presets.cfg', 'app/project.godot')
+    $deltaResult = Invoke-GitQuiet $Repo (@('diff', '--name-only', '-z', "$certFull..$headFull", '--') + $deltaScope)
     if ($deltaResult.Code -ne 0) { throw 'git diff for the uncertified delta failed; refusing to guess.' }
-    $deltaFiles = @($deltaResult.Text -split "`r?`n" | Where-Object { $_ -ne '' })
+    $nsResult = Invoke-GitQuiet $Repo (@('diff', '--name-status', '-z', "$certFull..$headFull", '--') + $deltaScope)
+    if ($nsResult.Code -ne 0) { throw 'git diff --name-status for the uncertified delta failed; refusing to guess.' }
+    $deltaSet = @{}
+    foreach ($entry in @(($deltaResult.Text.Trim() -split "`0" | Where-Object { $_ -ne '' } | ForEach-Object { $_.Trim().Replace([char]92, '/') }))) { $deltaSet[$entry] = $true }
+    $nsTokens = @($nsResult.Text.Trim() -split "`0" | Where-Object { $_ -ne '' } | ForEach-Object { $_.Trim() })
+    $ti = 0
+    while ($ti -lt $nsTokens.Count) {
+        $tok = $nsTokens[$ti]
+        if ($tok -match '^[RC]\d*$' -and ($ti + 2) -lt $nsTokens.Count) {
+            $deltaSet[($nsTokens[$ti + 1]).Replace([char]92, '/')] = $true
+            $deltaSet[($nsTokens[$ti + 2]).Replace([char]92, '/')] = $true
+            $ti += 3
+        } elseif ($tok -match '^[MADTUXB]$' -and ($ti + 1) -lt $nsTokens.Count) {
+            $deltaSet[($nsTokens[$ti + 1]).Replace([char]92, '/')] = $true
+            $ti += 2
+        } else {
+            throw "Unparseable git diff --name-status token '$tok'; refusing to guess the delta."
+        }
+    }
+    $deltaFiles = @(($deltaSet.Keys | Sort-Object))
 }
 
 $evidence = Read-Utf8File $evidencePath
@@ -127,6 +151,29 @@ $evGpuText = if ($newestCert -match '-WithGpu') { '-WithGpu ' } else { '' }
 $evSkippedMatch = [regex]::Match($newestCert, 'BLOCKED=0\s+SKIPPED=(\d+)')
 if (-not $evSkippedMatch.Success) { throw 'Newest EVIDENCE certificate has no SKIPPED count to derive from.' }
 $evSkipped = $evSkippedMatch.Groups[1].Value
+# NS18 Wave D (T-251): FAIL/TIMEOUT/BLOCKED counts and the readiness/native/
+# artifact facts are derived from the same newest certificate — never
+# hardcoded (the NS17 sentence froze FAIL=0 TIMEOUT=0 BLOCKED=0,
+# nativeVerification.status=NOT_REQUESTED, syntheticReadiness=true and
+# artifact.verified=true). A certificate that omits any fact fails closed
+# instead of letting the generator invent it.
+function Get-EvidenceCount([string] $Name) {
+    $countMatch = [regex]::Match($newestCert, ($Name + '=(\d+)'))
+    if (-not $countMatch.Success) { throw "Newest EVIDENCE certificate has no $Name count to derive from." }
+    return $countMatch.Groups[1].Value
+}
+$evFail = Get-EvidenceCount 'FAIL'
+$evTimeoutCount = Get-EvidenceCount 'TIMEOUT'
+$evBlocked = Get-EvidenceCount 'BLOCKED'
+$evStrictMatch = [regex]::Match($newestCert, 'strictReleaseReady=(true|false)')
+if (-not $evStrictMatch.Success) { throw 'Newest EVIDENCE certificate has no syntheticReadiness.strictReleaseReady fact to derive from.' }
+$evStrict = $evStrictMatch.Groups[1].Value
+$evNativeMatch = [regex]::Match($newestCert, 'nativeVerification\.status=([A-Z_]+)')
+if (-not $evNativeMatch.Success) { throw 'Newest EVIDENCE certificate has no nativeVerification.status fact to derive from.' }
+$evNative = $evNativeMatch.Groups[1].Value
+$evArtifactVerifiedMatch = [regex]::Match($newestCert, 'artifact\.verified=(true|false)')
+if (-not $evArtifactVerifiedMatch.Success) { throw 'Newest EVIDENCE certificate has no artifact.verified fact to derive from.' }
+$evArtifactVerified = $evArtifactVerifiedMatch.Groups[1].Value
 
 $block = [ordered]@{
     sourceRevision    = $certFull
@@ -171,9 +218,9 @@ $prose = @(
 $certSentence = @(
     "- **Current certificate ($certShort):** tools/Test-Acceptance.ps1 -Level RELEASE"
     "  ${evGpuText}-StageTimeoutMs $evTimeout on clean $certShort $arrow"
-    "  VERDICT=READY_FOR_RELEASE PASS=$evPass FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=$evSkipped (the reason-coded"
-    "  opt-in GAME rows; nativeVerification.status=NOT_REQUESTED,"
-    "  syntheticReadiness.strictReleaseReady=true, artifact.verified=true, run"
+    "  VERDICT=READY_FOR_RELEASE PASS=$evPass FAIL=$evFail TIMEOUT=$evTimeoutCount BLOCKED=$evBlocked SKIPPED=$evSkipped (the reason-coded"
+    "  opt-in GAME rows; nativeVerification.status=$evNative,"
+    "  syntheticReadiness.strictReleaseReady=$evStrict, artifact.verified=$evArtifactVerified, run"
     "  $CertificateRunId, master godot.log SHA-256"
     "  $CertificateMasterLogSha256). Older certificates are superseded history;"
     "  full records in docs/EVIDENCE.md."

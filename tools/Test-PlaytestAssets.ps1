@@ -189,6 +189,76 @@ $afterPublishFailure = & $launcher @common -Mission $source -ValidateOnly
 if ($afterPublishFailure.Compatibility.validationStatus -ne $stock.Compatibility.validationStatus) {
     throw 'The service stopped answering after a forced response-publication failure.'
 }
+# NS18 Wave E (T-252) adversarial publication witnesses against the main
+# service (default 30 s deadline): a partial in-place write that pauses
+# longer than any probe interval and then completes must receive the real
+# validation result, never a permanent Malformed verdict.
+$pauseId = [guid]::NewGuid().ToString('N')
+$pauseRequest = Join-Path $serviceDir ('req-' + $pauseId + '.json')
+$pauseResponse = Join-Path $serviceDir ('res-' + $pauseId + '.json')
+$pausePayload = (@{ mission = $source; options = @{ game = $Game; vrv = $VrvSource } } | ConvertTo-Json -Depth 4 -Compress)
+$pauseStream = [IO.File]::Open($pauseRequest, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::Read)
+try {
+    $pauseBytes = [Text.Encoding]::UTF8.GetBytes($pausePayload)
+    $pauseHead = [int]($pauseBytes.Length / 2)
+    $pauseStream.Write($pauseBytes, 0, $pauseHead)
+    $pauseStream.Flush($true)
+    Start-Sleep -Milliseconds 1500
+    $pauseStream.Write($pauseBytes, $pauseHead, $pauseBytes.Length - $pauseHead)
+    $pauseStream.Flush($true)
+} finally { $pauseStream.Close() }
+$pauseDeadline = [DateTime]::UtcNow.AddSeconds(60)
+while (-not (Test-Path -LiteralPath $pauseResponse -PathType Leaf) -and [DateTime]::UtcNow -lt $pauseDeadline) { Start-Sleep -Milliseconds 50 }
+if (-not (Test-Path -LiteralPath $pauseResponse -PathType Leaf)) { throw 'A paused-then-completed in-place request was never answered.' }
+$pauseRecord = Get-Content -LiteralPath $pauseResponse -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($pauseRecord.PSObject.Properties.Name -contains 'error') { throw 'A paused-then-completed request received a permanent error instead of validation.' }
+if (-not ($pauseRecord.PSObject.Properties.Name -contains 'route') -or [string]$pauseRecord.compatibility.schema -ne 'bzmag.compatibility-result/1') { throw 'A paused-then-completed request did not produce a canonical validation result.' }
+if (@(Select-String -LiteralPath $serviceLog -Pattern 'SCRIPT ERROR' -ErrorAction SilentlyContinue).Count -gt 0) { throw 'The validator service logged a script error for a paused request.' }
+# Duplicate request id: a second req-<id>.json for an already-answered id
+# must be retired idempotently without replacing the first response.
+$dupResponseBefore = [IO.File]::ReadAllText($pauseResponse, [Text.Encoding]::UTF8)
+[IO.File]::WriteAllText($pauseRequest, $pausePayload, [Text.Encoding]::UTF8)
+Start-Sleep -Milliseconds 1200
+if (Test-Path -LiteralPath $pauseRequest -PathType Leaf) { throw 'A duplicate request id was not retired after the first answer.' }
+if (([IO.File]::ReadAllText($pauseResponse, [Text.Encoding]::UTF8)) -ne $dupResponseBefore) { throw 'A duplicate request id replaced the first authoritative response.' }
+# NS18 Wave E bounded cases run against a short-deadline service instance:
+# permanently empty and oversized requests receive bounded terminal errors.
+$advDir = Join-Path ([IO.Path]::GetTempPath()) ('bzmag-adv-service-' + [guid]::NewGuid().ToString('N'))
+$null = [IO.Directory]::CreateDirectory($advDir)
+$env:BZMAG_SERVICE_REQUEST_DEADLINE_MS = '3000'
+$advArgs = "--headless $serviceProject --log-file `"$(Join-Path $advDir 'service.log')`" -- --validate-playtest-service `"$advDir`""
+$advProcess = Microsoft.PowerShell.Management\Start-Process -FilePath $Godot -ArgumentList $advArgs -WorkingDirectory $repo -WindowStyle Hidden -PassThru
+Remove-Item Env:BZMAG_SERVICE_REQUEST_DEADLINE_MS -ErrorAction SilentlyContinue
+$advReady = Join-Path $advDir 'ready'
+$advDeadline = [DateTime]::UtcNow.AddSeconds(90)
+while (-not (Test-Path -LiteralPath $advReady -PathType Leaf) -and [DateTime]::UtcNow -lt $advDeadline -and -not $advProcess.HasExited) { Start-Sleep -Milliseconds 50 }
+if (-not (Test-Path -LiteralPath $advReady -PathType Leaf)) { throw 'The adversarial validator service did not become ready.' }
+try {
+    $emptyId = [guid]::NewGuid().ToString('N')
+    $emptyRequest = Join-Path $advDir ('req-' + $emptyId + '.json')
+    $emptyResponse = Join-Path $advDir ('res-' + $emptyId + '.json')
+    [IO.File]::WriteAllText($emptyRequest, '', [Text.Encoding]::UTF8)
+    $emptyDeadline = [DateTime]::UtcNow.AddSeconds(20)
+    while (-not (Test-Path -LiteralPath $emptyResponse -PathType Leaf) -and [DateTime]::UtcNow -lt $emptyDeadline) { Start-Sleep -Milliseconds 50 }
+    if (-not (Test-Path -LiteralPath $emptyResponse -PathType Leaf)) { throw 'A permanently empty request never received its bounded terminal error.' }
+    $emptyRecord = Get-Content -LiteralPath $emptyResponse -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (-not ($emptyRecord.PSObject.Properties.Name -contains 'error')) { throw 'A permanently empty request did not produce an explicit error response.' }
+    $overId = [guid]::NewGuid().ToString('N')
+    $overRequest = Join-Path $advDir ('req-' + $overId + '.json')
+    $overResponse = Join-Path $advDir ('res-' + $overId + '.json')
+    [IO.File]::WriteAllText($overRequest, ('{"mission":"' + ('x' * (1024 * 1024 + 16)) + '"}'), [Text.Encoding]::UTF8)
+    $overDeadline = [DateTime]::UtcNow.AddSeconds(20)
+    while (-not (Test-Path -LiteralPath $overResponse -PathType Leaf) -and [DateTime]::UtcNow -lt $overDeadline) { Start-Sleep -Milliseconds 50 }
+    if (-not (Test-Path -LiteralPath $overResponse -PathType Leaf)) { throw 'An oversized request never received its bounded terminal error.' }
+    $overRecord = Get-Content -LiteralPath $overResponse -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (-not ($overRecord.PSObject.Properties.Name -contains 'error')) { throw 'An oversized request did not produce an explicit error response.' }
+    if (@(Select-String -LiteralPath (Join-Path $advDir 'service.log') -Pattern 'SCRIPT ERROR' -ErrorAction SilentlyContinue).Count -gt 0) { throw 'The adversarial validator service logged a script error.' }
+} finally {
+    [IO.File]::WriteAllText((Join-Path $advDir 'stop'), 'stop', [Text.Encoding]::UTF8)
+    try { $advProcess.WaitForExit(15000) | Out-Null } catch {}
+    if (-not $advProcess.HasExited) { Stop-Process -Id $advProcess.Id -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $advDir -Recurse -Force -ErrorAction SilentlyContinue
+}
 # Service lifecycle witnesses. A slow service must make the client time out,
 # keep the request record and later publish a response that a new request with a
 # new id cannot consume.

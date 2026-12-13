@@ -1,18 +1,18 @@
 # BZ_MAP_MAG roadmap checkpoint
 
-Updated: 2026-12-12 (NS14/T-194: handoff 79 intake, Wave A audit integrity, Wave E test
-maturity; this file is the one authoritative current-state source — older sections below and
-in `docs/EVIDENCE.md` are the historical record, never current truth by inheritance).
+Updated: 2026-12-13 (NS18/T-251 certification-convergence intake; generated sections below are
+the one authoritative current-state source — older prose is labeled history and never current
+truth by inheritance).
 Long form: `docs/ROADMAP_BZMAG_EXECUTION.md`; evidence ledger: `docs/EVIDENCE.md`; capability
 matrix: `docs/LAYER_CAPABILITY_MATRIX.md`; parity ledger: `docs/EDITOR_PARITY.md`; metrics CSV:
-`docs/ROADMAP_BZMAG_METRICS.csv`; current wave ledger: `docs/NIGHT_SHIFT_15_LEDGER.md`;
+`docs/ROADMAP_BZMAG_METRICS.csv`; current wave ledger: `docs/NIGHT_SHIFT_18_LEDGER.md`;
 project audit contract: `.audapack/audit.json`.
 
 ## Live state
 
-<!-- bzmag.release-certificate:{"sourceRevision":"4e98a3bbe2348ebda485a21fb5adfd5f936ba945","buildRevision":"4e98a3b-cdd2dbc06466-clean-ee564d207e74","sourceDigest":"cdd2dbc06466f5a481fcfa2299b00e02b82a8c166904cdf93f178813554fa85b","artifactDigest":"ee564d207e74fb1c8d463efd50ce8a076aa37fa4ff0bae59a14635a2fe602558","pckSha256":"e573a4ccd33b563a06cce62017f0a9ea244171a7461744c2af11d6baa63beeae","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f","passCount":"35","runId":"bzmag-accept-a665265347174f448e165585db2e5943","masterLogSha256":"1AD1D4C2C4727081C1363FA4ED36B81B96C5DA021DE4A0593C4747AF55AD07D4","uncertifiedDelta":[]} -->
+<!-- bzmag.release-certificate:{"sourceRevision":"4e98a3bbe2348ebda485a21fb5adfd5f936ba945","buildRevision":"4e98a3b-cdd2dbc06466-clean-ee564d207e74","sourceDigest":"cdd2dbc06466f5a481fcfa2299b00e02b82a8c166904cdf93f178813554fa85b","artifactDigest":"ee564d207e74fb1c8d463efd50ce8a076aa37fa4ff0bae59a14635a2fe602558","pckSha256":"e573a4ccd33b563a06cce62017f0a9ea244171a7461744c2af11d6baa63beeae","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f","passCount":"35","runId":"bzmag-accept-a665265347174f448e165585db2e5943","masterLogSha256":"1AD1D4C2C4727081C1363FA4ED36B81B96C5DA021DE4A0593C4747AF55AD07D4","uncertifiedDelta":["app/formats/bzn_objects.gd","app/tests/compatibility_truth.gd"]} -->
 <!-- bzmag.generated-current-state:begin -->
-- **Latest source revision:** generated from git at validation time (HEAD begins 4e98a3b).
+- **Latest source revision:** generated from git at validation time (HEAD begins 2797a88).
   **Latest certified implementation revision:** 4e98a3b (4e98a3bbe2348ebda485a21fb5adfd5f936ba945).
   **Certified artifact:** 4e98a3b-cdd2dbc06466-clean-ee564d207e74 — sourceDigest
   cdd2dbc06466f5a481fcfa2299b00e02b82a8c166904cdf93f178813554fa85b, artifactDigest
@@ -21,17 +21,18 @@ project audit contract: `.audapack/audit.json`.
   ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b, helpers
   84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f (see BZ_MAP_MAG.release.json,
   bzmag.release-pointer/2).
-  **Uncertified implementation delta past the certificate:** none — HEAD implementation equals the certified tree.
+  **Uncertified implementation delta past the certificate:** `app/formats/bzn_objects.gd`, `app/tests/compatibility_truth.gd`.
 <!-- bzmag.generated-current-state:end -->
 - Product version stays `0.0.1`. Remote publication is `PUBLICATION_PENDING`: local DONE is
   not publication and must not be inferred from completion.
-- Verification kinds in force: **SYNTHETIC_VERIFIED** at `e031245` (canonical RELEASE,
-  PASS=34 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2); **GPU_VERIFIED** at `e031245`
-  (gpu-merge-metrics stage PASS in that certificate); **NATIVE_NOT_RUN** for every tree since —
-  no Battlezone process is launched without explicit opt-in; **AUDIT_INCOMPLETE** for SAIPEN
-  protocol history (`PARTIAL_ACCEPTED`, sealed segment `.saipen/logs/LOG-002.md` genuinely
-  absent — see NS14 ledger A2), while the project audit contract `.audapack/audit.json` is
-  complete on its own terms. These five statements are independent; none implies another.
+- Verification kinds (historical certificate context, explicitly dated): the `e031245`
+  certificate was **SYNTHETIC_VERIFIED** + **GPU_VERIFIED** (canonical RELEASE, PASS=34
+  FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2) — superseded by the generated certificate above,
+  which is the current truth. **NATIVE_NOT_RUN** for every tree since — no Battlezone
+  process is launched without explicit opt-in; **AUDIT_INCOMPLETE** for SAIPEN protocol
+  history (`PARTIAL_ACCEPTED`, sealed segment `.saipen/logs/LOG-002.md` genuinely absent —
+  see NS14 ledger A2), while the project audit contract `.audapack/audit.json` is complete
+  on its own terms. These statements are independent; none implies another.
 - Recent history, newest first:
   - T-88 (`0d4275a` and the two fix commits `7566396`/`0d4275a`'s parents): one machine-wide game
     slot for acceptance, standalone Playtest and the TileTexture witness with delegation-aware
@@ -63,7 +64,7 @@ project audit contract: `.audapack/audit.json`.
   1AD1D4C2C4727081C1363FA4ED36B81B96C5DA021DE4A0593C4747AF55AD07D4). Older certificates are superseded history;
   full records in docs/EVIDENCE.md.
 <!-- bzmag.generated-current-certificate:end -->
-- **NS14 additions (now certified at `e031245`):** durable decoder fuzz harness
+- **Historical NS14 additions (certified at `e031245`, superseded as current truth):** durable decoder fuzz harness
   (`app/tests/decoder_fuzz.gd`, `tools/Test-DecoderFuzz.ps1`; seed 20261212 × 300/target =
   1,800 mutants, zero SCRIPT ERROR, log SHA-256
   `5142ab88c252c0dd36c6775a7b43b4c41b8247562210f96e321a045dcb03a159`) and false-green guards

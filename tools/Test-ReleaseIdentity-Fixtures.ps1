@@ -87,24 +87,35 @@ try {
     $baseHead = ((Invoke-Git $fix @('rev-parse', 'HEAD')).Trim())
     $certShort = $baseHead.Substring(0, 7)
 
+    # NS18 fixtures implement the real publication identities (not arbitrary
+    # strings): artifactDigest recomputes from pck/exe/helpers, publicationId
+    # equals buildRevision, and the manifest carries gitHead. The verdict
+    # module is copied into the fixture repo so the validator derives the
+    # known-stage inventory from the same single authority as production.
+    Copy-Item -LiteralPath (Join-Path $Repo 'tools/Acceptance-Verdict.ps1') -Destination (Join-Path $fix 'tools/Acceptance-Verdict.ps1') -Force
     $sourceDigest = 'aaaaaaaaaaaa1111'
-    $artifactDigest = 'bbbbbbbbbbbb2222'
     $pckSha = 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
     $exeSha = 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd'
     $helpersDigest = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
-    $buildRevision = $certShort + '-aaaaaaaaaaaa-clean-bbbbbbbbbbbb'
+    $artifactText = "bzmag-artifact/1`npck:$pckSha`nexe:$exeSha`nhelpers:$helpersDigest"
+    $shaAlg = [Security.Cryptography.SHA256]::Create()
+    try {
+        $artifactDigest = ([BitConverter]::ToString($shaAlg.ComputeHash([Text.Encoding]::UTF8.GetBytes($artifactText)))).Replace('-', '').ToLowerInvariant()
+    } finally { $shaAlg.Dispose() }
+    $buildRevision = $certShort + '-aaaaaaaaaaaa-clean-' + $artifactDigest.Substring(0, 12)
 
     $manifestText = ([ordered]@{
         schema = 'bzmag.build-manifest/5'
         sourceRevision = $baseHead
         buildRevision = $buildRevision
-        publicationId = 'fixture-pub'
+        publicationId = $buildRevision
         sourceDigest = $sourceDigest
         artifactDigest = $artifactDigest
         pckSha256 = $pckSha
         exeSha256 = $exeSha
         helpersDigest = $helpersDigest
         gitDirty = $false
+        gitHead = $baseHead
     } | ConvertTo-Json)
     Write-Utf8 $manPath $manifestText
     $manifestSha = (Get-FileHash -LiteralPath $manPath -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -113,7 +124,7 @@ try {
         schema = 'bzmag.release-pointer/2'
         sourceRevision = $baseHead
         buildRevision = $buildRevision
-        publicationId = 'fixture-pub'
+        publicationId = $buildRevision
         sourceDigest = $sourceDigest
         artifactDigest = $artifactDigest
         pckSha256 = $pckSha
@@ -147,41 +158,113 @@ try {
         '### T-900 fixture certificate (2026-01-01)',
         '',
         '- **Build.** clean `' + $certShort + '` exit 0, artifact `' + $buildRevision + '`.',
-        '- **RELEASE.** `Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000`: **VERDICT=READY_FOR_RELEASE, PASS=34 FAIL=0',
-        '  TIMEOUT=0 BLOCKED=0 SKIPPED=2**; run `' + $runId + '`, master `godot.log` SHA-256 `' + $logHash + '`; nativeVerification.status=NOT_REQUESTED.',
+        '- **RELEASE.** `Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000`: **VERDICT=READY_FOR_RELEASE, PASS=35 FAIL=0',
+        '  TIMEOUT=0 BLOCKED=0 SKIPPED=2**; run `' + $runId + '`, master `godot.log` SHA-256 `' + $logHash + '`; nativeVerification.status=NOT_REQUESTED,',
+        '  `syntheticReadiness.strictReleaseReady=true`, `artifact.verified=true`.',
         ''
     )
     Write-Utf8 $evPath (($evLines -join "`n") + "`n")
 
-    $gen = Invoke-Gen $fix '34' $runId $logHash
+    $gen = Invoke-Gen $fix '35' $runId $logHash
     Assert-Id ($gen.Code -eq 0) "Baseline generation failed: $($gen.Output)"
 
+    # NS18 Wave C: the GREEN fixture implements the complete durable summary
+    # schema (bzmag.acceptance-summary/1) the validator now binds exactly:
+    # pointer copy, artifact copy, graphics partitions, readiness/native
+    # blocks, invocation/level/timeout and a full 37-record stage inventory
+    # whose recomputed aggregates equal every declared aggregate.
+    $fixtureLogSha = 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'
+    $fixtureStages = @()
+    foreach ($stageName in @('acceptance-verdict','acceptance-graphics','bzn-layouts','autosave-store','draft-safety','mask-continuity','t80-texture-thumb-cache','t80-close-guard','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change','conflict-recovery','semantic-merge','merge-ui','object-merge','decoder-fuzz','playtest-assets','run-hygiene','terrain-workflow','compatibility-truth','object-authoring','env-and-mission','t80-wire-static-geometry','t81-wire-progressive','t82-view-mode-rebuild','object-gestures','t80-dock-persistence','perf-and-ui-battery','gpu-merge-metrics','workspace-dock','t80-ui-and-ux','t82-dock-matrix','interaction-audit','build-integrity')) {
+        $fixtureStages += [ordered]@{ name = $stageName; status = 'PASS'; durationSec = 1.0; graphicsMode = 'powershell-no-window'; logSha256 = $fixtureLogSha; exitCode = 0; screenshotsPerformed = 0; screenshotsSkipped = 0 }
+    }
+    $fixtureStages += [ordered]@{ name = 'game-playtest'; status = 'SKIPPED_WITH_REASON'; durationSec = 0; graphicsMode = 'gpu-backed'; logSha256 = ''; exitCode = 0; screenshotsPerformed = 0; screenshotsSkipped = 0 }
+    $fixtureStages += [ordered]@{ name = 'tile-texture-playtest'; status = 'SKIPPED_WITH_REASON'; durationSec = 0; graphicsMode = 'gpu-backed'; logSha256 = ''; exitCode = 0; screenshotsPerformed = 0; screenshotsSkipped = 0 }
     $summary = [ordered]@{
         schema = 'bzmag.acceptance-summary/1'
         subjectRevision = $baseHead
         gitDirty = $false
         verdict = 'READY_FOR_RELEASE'
-        counts = [ordered]@{ pass = 34; fail = 0; timeout = 0; blocked = 0; skipped = 2 }
+        exitCode = 0
+        level = 'RELEASE'
+        invocation = 'tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000'
+        stageTimeoutMs = 480000
+        sourceDigest = $sourceDigest
+        helpersDigest = $helpersDigest
+        counts = [ordered]@{ pass = 35; fail = 0; timeout = 0; blocked = 0; skipped = 2 }
         artifact = [ordered]@{
+            present = $true
+            schema = 'bzmag.build-manifest/5'
             buildRevision = $buildRevision
+            sourceRevision = $baseHead
             sourceDigest = $sourceDigest
             artifactDigest = $artifactDigest
+            pckSha256 = $pckSha
+            exeSha256 = $exeSha
+            helpersDigest = $helpersDigest
             verified = $true
+        }
+        pointer = [ordered]@{
+            schema = 'bzmag.release-pointer/2'
+            buildRevision = $buildRevision
+            publicationId = $buildRevision
+            artifactDigest = $artifactDigest
+            pckSha256 = $pckSha
+            exeSha256 = $exeSha
+            sourceRevision = $baseHead
+            sourceDigest = $sourceDigest
+            helpersDigest = $helpersDigest
+            manifestSha256 = $manifestSha
+        }
+        graphics = [ordered]@{
+            schema = 'bzmag.acceptance-graphics/1'
+            requested = $true
+            effective = $true
+            gpuCapableStages = @('game-playtest', 'tile-texture-playtest')
+            gpuBackedStages = @()
+            gpuSkippedStages = @('game-playtest', 'tile-texture-playtest')
+            gpuFailedStages = @()
+            headlessStages = @()
+            headlessSkippedStages = @()
+            notRunStages = @()
+            screenshotsPerformed = 0
+            screenshotsSkipped = 0
+            screenshotReconciliation = [ordered]@{ auditReportPngsSaved = 0; auditStagePngs = 0; interactionAuditStagePngs = 0; onDiskPngs = 0; runRootPngs = 0; auditReportScenarios = 0; auditReportCapturesSkipped = 0; stageRecordSum = 0; ok = $true }
+        }
+        syntheticReadiness = [ordered]@{
+            schema = 'bzmag.synthetic-readiness/2'
+            profileComplete = $true
+            strictReleaseReady = $true
+            ready = $true
+            missingStages = @()
+            skippedRequiredStages = @()
+            duplicateStages = @()
+            unknownStageNames = @()
+            unexpectedStatuses = @()
+            malformedRecords = @()
+            missingSkipReasons = @()
+            structuralDefects = 0
+        }
+        nativeVerification = [ordered]@{
+            requested = $false
+            status = 'NOT_REQUESTED'
+            stages = [ordered]@{ 'game-playtest' = 'SKIPPED_WITH_REASON'; 'tile-texture-playtest' = 'SKIPPED_WITH_REASON' }
         }
         run = [ordered]@{
             runId = $runId
             masterLogSha256 = $logHash
         }
+        stages = @($fixtureStages)
     }
-    Write-Utf8 $sumPath ($summary | ConvertTo-Json -Depth 4)
+    Write-Utf8 $sumPath ($summary | ConvertTo-Json -Depth 6)
     Invoke-Git $fix @('add', '-A') | Out-Null
     Invoke-Git $fix @('commit', '-qm', 'fixture identity documents') | Out-Null
     $head2 = ((Invoke-Git $fix @('rev-parse', 'HEAD')).Trim())
-    $gen2 = Invoke-Gen $fix '34' $runId $logHash
+    $gen2 = Invoke-Gen $fix '35' $runId $logHash
     Assert-Id ($gen2.Code -eq 0) "Baseline regeneration after identity commit failed: $($gen2.Output)"
     Invoke-Git $fix @('add', '-A') | Out-Null
     Invoke-Git $fix @('commit', '-qm', 'fixture checkpoint regen') | Out-Null
-    $gen2b = Invoke-Gen $fix '34' $runId $logHash
+    $gen2b = Invoke-Gen $fix '35' $runId $logHash
     Assert-Id ($gen2b.Code -eq 0) "Baseline regeneration after regen commit failed: $($gen2b.Output)"
     $head2 = ((Invoke-Git $fix @('rev-parse', 'HEAD')).Trim())
 
@@ -202,6 +285,14 @@ try {
         Write-Utf8 $sumPath $sumGood
         Write-Utf8 $ptrPath $ptrGood
         Write-Utf8 $manPath $manGood
+    }
+    # NS18 Wave A: prove the previously unreachable generated-certificate
+    # assertions actually execute. Redact the entire cert section body but
+    # keep the boundaries: the verdict must FAIL naming the section facts.
+    function Assert-RedOutput([string] $Name, [string] $Needle, [scriptblock] $Mutate) {
+        & $Mutate
+        $r = Invoke-Validator $fix
+        Assert-Id (($r.Code -ne 0) -and ($r.Output.Contains($Needle))) "$Name must FAIL naming '$Needle' (exit $($r.Code))."
     }
 
     $green = Invoke-Validator $fix
@@ -276,11 +367,11 @@ try {
     Invoke-Git $fix @('commit', '-qm', 'uncertified implementation change') | Out-Null
     $r8 = Invoke-Validator $fix
     Assert-Id ($r8.Code -ne 0) 'R8 nonempty actual delta with stale declared delta must FAIL.'
-    $gen3 = Invoke-Gen $fix '34' $runId $logHash
+    $gen3 = Invoke-Gen $fix '35' $runId $logHash
     Assert-Id ($gen3.Code -eq 0) "Regeneration naming the delta must succeed: $($gen3.Output)"
     Invoke-Git $fix @('add', '-A') | Out-Null
     Invoke-Git $fix @('commit', '-qm', 'checkpoint names delta') | Out-Null
-    $gen3b = Invoke-Gen $fix '34' $runId $logHash
+    $gen3b = Invoke-Gen $fix '35' $runId $logHash
     Assert-Id ($gen3b.Code -eq 0) "Post-commit regeneration must succeed: $($gen3b.Output)"
     $cpGood = Read-Utf8 $cpPath
 
@@ -303,11 +394,11 @@ try {
     Invoke-Git $fix @('commit', '-qm', 'delete and move past certificate') | Out-Null
     $r12 = Invoke-Validator $fix
     Assert-Id ($r12.Code -ne 0) 'R12 deleted/moved implementation files past certificate must FAIL until named.'
-    $gen4 = Invoke-Gen $fix '34' $runId $logHash
+    $gen4 = Invoke-Gen $fix '35' $runId $logHash
     Assert-Id ($gen4.Code -eq 0) "Regeneration after delete/move must succeed: $($gen4.Output)"
     Invoke-Git $fix @('add', '-A') | Out-Null
     Invoke-Git $fix @('commit', '-qm', 'checkpoint names delete/move') | Out-Null
-    $gen4b = Invoke-Gen $fix '34' $runId $logHash
+    $gen4b = Invoke-Gen $fix '35' $runId $logHash
     Assert-Id ($gen4b.Code -eq 0) "Post-commit regeneration must succeed: $($gen4b.Output)"
     $cpGood = Read-Utf8 $cpPath
     $green2 = Invoke-Validator $fix
@@ -316,7 +407,7 @@ try {
     # R14: mismatched acceptance summary (pass count).
     Assert-Red 'R14 summary pass count mismatch' {
         $s = Read-Utf8 $sumPath
-        Write-Utf8 $sumPath ($s.Replace('"pass":  34', '"pass":  33').Replace('"pass": 34', '"pass": 33'))
+        Write-Utf8 $sumPath (($s -replace '("pass":\s*)35\b', '${1}34'))
     }
     Restore-Good
 
@@ -331,6 +422,158 @@ try {
         $cp = Read-Utf8 $cpPath
         $cp = $cp.Replace('Latest source revision:**', 'Latest source revision:** $headShort')
         Write-Utf8 $cpPath $cp
+    }
+    Restore-Good
+
+    # --- NS18 Wave A/C mandatory mutation fixtures (handoff §2/§4) ----------
+    # Wrong timeout only inside the generated certificate (correct timeout
+    # survives only in the EVIDENCE history entry): must FAIL.
+    Assert-Red 'M01 wrong timeout only inside generated certificate' {
+        $cp = Read-Utf8 $cpPath
+        Write-Utf8 $cpPath ($cp.Replace('-StageTimeoutMs 480000', '-StageTimeoutMs 600000'))
+    }
+    Restore-Good
+
+    # Correct timeout planted in unrelated history lines while the generated
+    # section is emptied: must FAIL (empty section carries no authority).
+    Assert-RedOutput 'M02 empty certificate section with valid boundaries' 'Generated current-certificate section is empty' {
+        $cp = Read-Utf8 $cpPath
+        $cp = [regex]::Replace($cp, '(?s)(<!-- bzmag.generated-current-certificate:begin -->).*?(<!-- bzmag.generated-current-certificate:end -->)', '$1' + "`n" + '$2')
+        Write-Utf8 $cpPath $cp
+    }
+    Restore-Good
+
+    # FAIL=1 only inside the generated certificate: must FAIL.
+    Assert-Red 'M03 FAIL=1 inside generated certificate' {
+        $cp = Read-Utf8 $cpPath
+        Write-Utf8 $cpPath ($cp.Replace('FAIL=0', 'FAIL=1'))
+    }
+    Restore-Good
+
+    # TIMEOUT=1 only inside the generated certificate: must FAIL.
+    Assert-Red 'M04 TIMEOUT=1 inside generated certificate' {
+        $cp = Read-Utf8 $cpPath
+        Write-Utf8 $cpPath ($cp.Replace('TIMEOUT=0', 'TIMEOUT=1'))
+    }
+    Restore-Good
+
+    # BLOCKED=1 only inside the generated certificate: must FAIL.
+    Assert-Red 'M05 BLOCKED=1 inside generated certificate' {
+        $cp = Read-Utf8 $cpPath
+        Write-Utf8 $cpPath ($cp.Replace('BLOCKED=0', 'BLOCKED=1'))
+    }
+    Restore-Good
+
+    # Wrong PASS only inside the generated certificate: must FAIL.
+    Assert-Red 'M06 wrong PASS inside generated certificate' {
+        $cp = Read-Utf8 $cpPath
+        Write-Utf8 $cpPath ($cp.Replace('PASS=35', 'PASS=34'))
+    }
+    Restore-Good
+
+    # Wrong SKIPPED only inside the generated certificate: must FAIL.
+    Assert-Red 'M07 wrong SKIPPED inside generated certificate' {
+        $cp = Read-Utf8 $cpPath
+        Write-Utf8 $cpPath ($cp.Replace('SKIPPED=2', 'SKIPPED=3'))
+    }
+    Restore-Good
+
+    # Wrong verdict inside the generated certificate: must FAIL.
+    Assert-Red 'M08 wrong verdict inside generated certificate' {
+        $cp = Read-Utf8 $cpPath
+        Write-Utf8 $cpPath ($cp.Replace('VERDICT=READY_FOR_RELEASE', 'VERDICT=NOT_READY'))
+    }
+    Restore-Good
+
+    # Missing -WithGpu inside the generated certificate: must FAIL.
+    Assert-Red 'M09 missing -WithGpu inside generated certificate' {
+        $cp = Read-Utf8 $cpPath
+        Write-Utf8 $cpPath ($cp.Replace('-WithGpu ', ''))
+    }
+    Restore-Good
+
+    # Wrong requested/effective GPU state in the summary: must FAIL.
+    Assert-Red 'M10 summary graphics effective=false' {
+        $s = Read-Utf8 $sumPath
+        Write-Utf8 $sumPath (($s -replace '("effective":\s*)true', '${1}false'))
+    }
+    Restore-Good
+
+    # Incorrect native status in the summary: must FAIL.
+    Assert-Red 'M11 summary native status PASS without request' {
+        $s = Read-Utf8 $sumPath
+        Write-Utf8 $sumPath (($s -replace '"status":\s*"NOT_REQUESTED"', '"status": "PASS"'))
+    }
+    Restore-Good
+
+    # Correct values planted as unrelated lines inside the section while the
+    # authoritative facts are wrong: contradictory duplicates must FAIL.
+    Assert-Red 'M12 duplicated contradictory PASS in certificate section' {
+        $cp = Read-Utf8 $cpPath
+        $cp = $cp.Replace('- **Current certificate', '- PASS=99 planted line. - **Current certificate')
+        Write-Utf8 $cpPath $cp
+    }
+    Restore-Good
+
+    # Duplicated contradictory identity fields in the machine block value
+    # (sourceRevision mutated): must FAIL.
+    Assert-Red 'M13 contradictory machine-block sourceRevision' {
+        $cp = Read-Utf8 $cpPath
+        Write-Utf8 $cpPath ($cp.Replace($baseHead, '2222222222222222222222222222222222222222'))
+    }
+    Restore-Good
+
+    # Missing required machine certificate field: must FAIL.
+    Assert-Red 'M14 missing machine-block runId field' {
+        $cp = Read-Utf8 $cpPath
+        $cp = $cp.Replace('"runId":"' + $runId + '",', '')
+        Write-Utf8 $cpPath $cp
+    }
+    Restore-Good
+
+    # Malformed summary schema: must FAIL.
+    Assert-Red 'M15 malformed summary schema' {
+        $s = Read-Utf8 $sumPath
+        Write-Utf8 $sumPath ($s.Replace('"bzmag.acceptance-summary/1"', '"bzmag.acceptance-summary/99"'))
+    }
+    Restore-Good
+
+    # Missing mandatory summary field (invocation): must FAIL.
+    Assert-Red 'M16 missing mandatory summary invocation' {
+        $s = Read-Utf8 $sumPath
+        $s = [regex]::Replace($s, '"invocation":\s*"[^"]*",?\s*', '')
+        Write-Utf8 $sumPath $s
+    }
+    Restore-Good
+
+    # Stage-record mutation: one PASS stage flipped to FAIL in the summary
+    # records while aggregates still claim PASS: recomputation must FAIL.
+    Assert-Red 'M17 flipped stage status vs aggregates' {
+        $s = Read-Utf8 $sumPath
+        $s = $s.Replace('"name": "draft-safety"', '"name": "draft-safety"').Replace('"name":"draft-safety"', '"name":"draft-safety"')
+        $start = $s.IndexOf('draft-safety')
+        $statusAt = $s.IndexOf('"status"', $start)
+        $tail = $s.Substring($statusAt)
+        $tail = [regex]::Replace($tail, '"PASS"', '"FAIL"', 1)
+        $s = $s.Substring(0, $statusAt) + $tail
+        Write-Utf8 $sumPath $s
+    }
+    Restore-Good
+
+    # GPU partition lie: a backed stage listed as skipped in declared
+    # partitions while records say otherwise: must FAIL.
+    Assert-Red 'M18 GPU partition contradiction' {
+        $s = Read-Utf8 $sumPath
+        # PS5.1 ConvertTo-Json pads differently than PS7; match the bracket.
+        $s = [regex]::Replace($s, '"gpuSkippedStages":\s*\[', [System.Text.RegularExpressions.MatchEvaluator] { param($m) $m.Value + '"draft-safety",' })
+        Write-Utf8 $sumPath $s
+    }
+    Restore-Good
+
+    # Artifact verified=false under a READY verdict: must FAIL.
+    Assert-Red 'M19 artifact.verified false under READY' {
+        $s = Read-Utf8 $sumPath
+        Write-Utf8 $sumPath (($s -replace '("verified":\s*)true', '${1}false'))
     }
     Restore-Good
 

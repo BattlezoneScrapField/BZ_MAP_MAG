@@ -133,7 +133,8 @@ try {
         '- **Build.** `tools/Build-Desktop.ps1` on clean `1111111` exit 0.',
         '- **RELEASE.** `Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000`: **VERDICT=READY_FOR_RELEASE, PASS=34 FAIL=0',
         '  TIMEOUT=0 BLOCKED=0 SKIPPED=2**; run `bzmag-accept-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`, master `godot.log`',
-        '  SHA-256 `BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB`; nativeVerification.status=NOT_REQUESTED.',
+        '  SHA-256 `BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB`; nativeVerification.status=NOT_REQUESTED,',
+        '  `syntheticReadiness.strictReleaseReady=true`, `artifact.verified=true`.',
         ''
     )
     Write-Utf8 $evPath (($evLines -join "`n") + "`n")
@@ -152,6 +153,10 @@ try {
     Assert-Cp (-not $after.Contains('-StageTimeoutMs 111111')) 'GREEN output must not retain the fixture placeholder timeout.'
     Assert-Cp ($after.Contains('-WithGpu')) 'GREEN output must derive -WithGpu from the EVIDENCE certificate.'
     Assert-Cp ($after.Contains('PASS=34')) 'GREEN output must state PASS=34 from the certificate.'
+    Assert-Cp ($after.Contains('FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2')) 'GREEN output must derive the FAIL/TIMEOUT/BLOCKED/SKIPPED tuple from the certificate.'
+    Assert-Cp ($after.Contains('nativeVerification.status=NOT_REQUESTED')) 'GREEN output must derive the native status from the certificate.'
+    Assert-Cp ($after.Contains('syntheticReadiness.strictReleaseReady=true')) 'GREEN output must derive strictReleaseReady from the certificate.'
+    Assert-Cp ($after.Contains('artifact.verified=true')) 'GREEN output must derive artifact.verified from the certificate.'
     Assert-Cp ($after.Contains('Keep this history line byte-identical.')) 'GREEN regeneration must preserve unrelated checkpoint sections.'
     Assert-Cp ($after.Contains($baseHead.Substring(0, 7))) 'GREEN output must name the certified revision.'
 
@@ -173,6 +178,15 @@ try {
     $red3 = Invoke-Gen $fix '34' $runId $logHash
     Assert-Cp ($red3.Code -ne 0) 'Missing EVIDENCE certificate must fail.'
     Assert-Cp ((Hash-Of $cpPath) -eq $hash1) 'Missing-evidence failure must not modify the checkpoint.'
+    Write-Utf8 $evPath $evBackup
+
+    # NS18 Wave D: a certificate missing any derived readiness/native/artifact
+    # fact must fail closed instead of minting hardcoded values.
+    $evNoFacts = $evBackup.Replace('`syntheticReadiness.strictReleaseReady=true`, `artifact.verified=true`.', '')
+    Write-Utf8 $evPath $evNoFacts
+    $redFacts = Invoke-Gen $fix '34' $runId $logHash
+    Assert-Cp ($redFacts.Code -ne 0) 'Certificate without strictReleaseReady/artifact-verified facts must fail closed.'
+    Assert-Cp ((Hash-Of $cpPath) -eq $hash1) 'Missing-facts failure must not modify the checkpoint.'
     Write-Utf8 $evPath $evBackup
 
     $ptrText = [IO.File]::ReadAllText($ptrPath, [Text.Encoding]::UTF8)
