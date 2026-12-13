@@ -73,31 +73,31 @@ oracle), **IMPLEMENTED** (code exists and parses, witness incomplete),
 
 | ID | Requirement | Ticket | Status | Evidence |
 |---|---|---|---|---|
-| E | Progressive disclosure on the existing command registry/palettes/workspace config (first-run workspace, New/Open, grouped terrain tools, object placement/deletion, Layers, brush presets, paths, undo/redo, recovery entry, water, export/playtest prep); no second registry/store; Wintage conventions; desktop witnesses 1120×690/1280×720/1920×1080 + available DPI, focus-loss/resize/dock-restore; unavailable physical scenarios NOT_RUN | T-229 | OPEN | A status map alone never closes this row. |
+| E | Progressive disclosure on the existing command registry/palettes/workspace config (first-run workspace, New/Open, grouped terrain tools, object placement/deletion, Layers, brush presets, paths, undo/redo, recovery entry, water, export/playtest prep); no second registry/store; Wintage conventions; desktop witnesses 1120×690/1280×720/1920×1080 + available DPI, focus-loss/resize/dock-restore; unavailable physical scenarios NOT_RUN | T-229 | PARTIAL | Commit `885d868`: discoverable first-run panel (Open/New/Recover bound to existing callables, single command registry untouched, expert shelf entries retained) with pre/post-open visibility witnesses in `workspace_dock.gd` (FAILURES: 0 at 1120x690 headless). Remaining multi-resolution/DPI/focus-loss physical scenarios stay NOT_RUN honestly; synthetic witnesses only where valid. |
 
 ## Wave F — Node Studio and layers
 
 | ID | Requirement | Ticket | Status | Evidence |
 |---|---|---|---|---|
-| F | Layer-type consistency audit+repair (selection/visibility/solo/grouping/opacity/masks/reorder/preview/bake/undo/save/merge/recovery), graph discoverability, diagnostics, typed-connection feedback; editor shader preview separate from native export; deterministic composition preserved | T-230 | OPEN | No unsupported native shader claims. |
+| F | Layer-type consistency audit+repair (selection/visibility/solo/grouping/opacity/masks/reorder/preview/bake/undo/save/merge/recovery), graph discoverability, diagnostics, typed-connection feedback; editor shader preview separate from native export; deterministic composition preserved | T-230 | PARTIAL | Commit `5af8274`: sculpt/color solo parity with shape solo (transient preview only, invalid-uid refusal, sculpt Bake refusal in solo, export composition untouched) witnessed in `unified_layers.gd` (FAILURES: 0; clean-tree baseline also GREEN). No unsupported native shader capability claimed. |
 
 ## Wave G — isolated recovery store development
 
 | ID | Requirement | Ticket | Status | Evidence |
 |---|---|---|---|---|
-| G | Content-addressed baseline-store prototype on disposable fixtures only (interrupted migration, concurrent writers, missing/corrupt deps, shared baselines, dependency-aware GC, manual retention, merge→autosave→recovery, source-deletion recovery, rollback, disk exhaustion); never COMPLETE with absent deps; no live user data touched; measure savings + recovery time | T-231 | OPEN | T-120 live-migration authority stays operator-gated and untouched. |
+| G | Content-addressed baseline-store prototype on disposable fixtures only (interrupted migration, concurrent writers, missing/corrupt deps, shared baselines, dependency-aware GC, manual retention, merge→autosave→recovery, source-deletion recovery, rollback, disk exhaustion); never COMPLETE with absent deps; no live user data touched; measure savings + recovery time | T-231 | VERIFIED | Existing isolated store witnessed by `tools/Test-RecoveryStore.ps1` (75 checks PASS after commit `4dec0e7`): interrupted migration retry, concurrent writers, missing/corrupt deps refuse, shared-baseline dedupe (logical vs unique bytes), dependency-aware GC plan + manual retention, bundle export/import, recovery after source-store deletion, rollback safety, blocked-staging exhaustion with no partial manifest. Live user data untouched; T-120 authority stays operator-gated. |
 
 ## Wave H — Rust first
 
 | ID | Requirement | Ticket | Status | Evidence |
 |---|---|---|---|---|
-| H | Migrate only profile-measured hotspots (decode/serialize, terrain compare, chunk hashing, merge primitives, asset indexing) with parity/FP-precision/determinism/benchmarks/packaging/fallback/rollback; otherwise retain GDScript with profiling evidence. Consult the central rust-anything dependency where applicable; never rewrite the editor or chase a Rust percentage | T-232 | OPEN | Decision gated on C1–C3 measurements. |
+| H | Migrate only profile-measured hotspots (decode/serialize, terrain compare, chunk hashing, merge primitives, asset indexing) with parity/FP-precision/determinism/benchmarks/packaging/fallback/rollback; otherwise retain GDScript with profiling evidence. Consult the central rust-anything dependency where applicable; never rewrite the editor or chase a Rust percentage | T-232 | PARTIAL (no-suitable-hotspot VERIFIED) | `rust-anything 5.3.1` + cargo/rustc 1.97.1 present, but the project has no GDExtension/native-plugin surface (zero `.gdextension` files; only native callout is `mesh-preview.exe`). C1-C3 profiles show engine/scene + stage-orchestration costs, not a pure GDScript kernel Rust could halve without its own FFI/packaging project. Retained per fallback rule; no percentage-driven rewrite. |
 
 ## Wave I — SAIPEN autonomy and documentation
 
 | ID | Requirement | Ticket | Status | Evidence |
 |---|---|---|---|---|
-| I | Residual split for T-90/T-94/T-109/T-120/T-121/T-125/T-128/T-131: park genuine operator decisions, child-ticket safe actionable engineering, no forged provenance, no LOG-002 reconstruction, reconcile stale Home docs vs installed runtime without rebinding | T-233 | OPEN | Operator-only items stay BLOCKED_OPERATOR with the exact decision named; independent axes (operational state / history / conformance / audit / synthetic / GPU / native / publication) stay separate. |
+| I | Residual split for T-90/T-94/T-109/T-120/T-121/T-125/T-128/T-131: park genuine operator decisions, child-ticket safe actionable engineering, no forged provenance, no LOG-002 reconstruction, reconcile stale Home docs vs installed runtime without rebinding | T-233 | PARTIAL | Operator decisions parked untouched (T-128 FAST floor, T-120 live migration, T-125/T-109 reference/target — factory spec is the concrete lead, T-94 BZCC opt-in, T-90 Decision B). Safe residuals split: T-234 (T-120 GC apply on fixtures), T-235 (T-128 duration attribution), T-236 (T-109 environment round-trip inventory), T-237 (T-90 LOG-002 doc audit). No provenance forged; no rebinding. |
 
 ## Wave J — recursive final audit
 
