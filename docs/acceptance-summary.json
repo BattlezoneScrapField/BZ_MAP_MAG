@@ -1,0 +1,377 @@
+{
+  "schema": "bzmag.acceptance-summary/1",
+  "wave": "NS16",
+  "subjectRevision": "c08c87ddd523899d0fef380ba70634d2e3292a9a",
+  "gitDirty": false,
+  "artifact": {
+    "present": true,
+    "schema": "bzmag.build-manifest/5",
+    "buildRevision": "c08c87d-b0c214f593b2-clean-7fee66db83f0",
+    "sourceRevision": "c08c87ddd523899d0fef380ba70634d2e3292a9a",
+    "sourceDigest": "b0c214f593b20e1f4f884b84a525e80c01298803111305a5ef92386ad6e9f895",
+    "artifactDigest": "7fee66db83f0065ae5051815f5c40128f297b1765501962001215388e2bd7bca",
+    "pckSha256": "ce18b88fcfddc7e9ef38c1482d228e6e57dfd5652b9ba69cc2378c343a867775",
+    "exeSha256": "ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b",
+    "helpersDigest": "84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f",
+    "godotVersion": "4.7.2.stable.official.ed1daf0bf",
+    "buildEnvironment": {
+      "godotVersion": "4.7.2.stable.official.ed1daf0bf",
+      "godotExecutableSha256": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424",
+      "exportTemplateSha256": "d34d36f3be1a6c49c56525ae86469b92e4f417ddf0b43cf00dd80c385c4b0562",
+      "importDigest": "d63a79ee6ff1f9cfd157c8212e858b79d76b0b27b028ae112e4497cd8cf65348",
+      "powershellVersion": "5.1.26100.9818",
+      "osVersion": "Microsoft Windows NT 10.0.26200.0"
+    },
+    "verified": true
+  },
+  "invocation": "tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000",
+  "stageTimeoutMs": 480000,
+  "level": "RELEASE",
+  "graphics": {
+    "requested": true,
+    "effective": true,
+    "gpuBackedStages": [
+      "terrain-workflow",
+      "perf-and-ui-battery",
+      "gpu-merge-metrics",
+      "workspace-dock",
+      "t80-ui-and-ux",
+      "t82-dock-matrix",
+      "interaction-audit",
+      "build-integrity",
+      "game-playtest",
+      "tile-texture-playtest"
+    ],
+    "headlessStages": [
+      "draft-safety",
+      "mask-continuity",
+      "t80-texture-thumb-cache",
+      "t80-close-guard",
+      "t81-focus-loss",
+      "t81-open-cancel",
+      "t81-asset-truth",
+      "external-change",
+      "conflict-recovery",
+      "semantic-merge",
+      "merge-ui",
+      "object-merge",
+      "compatibility-truth",
+      "object-authoring",
+      "env-and-mission",
+      "t80-wire-static-geometry",
+      "t81-wire-progressive",
+      "t82-view-mode-rebuild",
+      "object-gestures",
+      "t80-dock-persistence"
+    ],
+    "screenshotsPerformed": 0,
+    "screenshotsSkipped": 0
+  },
+  "verdict": "READY_FOR_RELEASE",
+  "exitCode": 0,
+  "counts": {
+    "pass": 34,
+    "fail": 0,
+    "timeout": 0,
+    "blocked": 0,
+    "skipped": 2
+  },
+  "syntheticReadiness": {
+    "schema": "bzmag.synthetic-readiness/2",
+    "profileComplete": true,
+    "strictReleaseReady": true,
+    "ready": true,
+    "missingStages": [],
+    "skippedRequiredStages": [],
+    "duplicateStages": [],
+    "unknownStageNames": [],
+    "unexpectedStatuses": [],
+    "malformedRecords": [],
+    "missingSkipReasons": [],
+    "structuralDefects": 0
+  },
+  "nativeVerification": {
+    "requested": false,
+    "status": "NOT_REQUESTED",
+    "stages": {
+      "game-playtest": "SKIPPED_WITH_REASON",
+      "tile-texture-playtest": "SKIPPED_WITH_REASON"
+    }
+  },
+  "sourceDigest": "b0c214f593b20e1f4f884b84a525e80c01298803111305a5ef92386ad6e9f895",
+  "helpersDigest": "84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f",
+  "run": {
+    "reportPath": "V:/_TEMP_/bzmag-release-ns16.json",
+    "masterLog": "V:/_TEMP_/bzmag-accept-33549e41351a4642a5b9cb13fa638e2a/godot.log",
+    "masterLogSha256": "DF05F18C3CC62A3E6889BC653B78FB6745D78CDCCF5863AC31B184E73B31FD41",
+    "runId": "bzmag-accept-33549e41351a4642a5b9cb13fa638e2a"
+  },
+  "interactionAudit": {
+    "mode": "gpu",
+    "scenarioRows": 19,
+    "pngsSaved": 19,
+    "capturesSkipped": 0,
+    "pngConcatSha256": "8d71688a378c16bc0245f9eebdf1c4ff8d2939e29ff95651f3ebe9b3c5c42396",
+    "reportPath": "V:/_TEMP_/bzmag-accept-33549e41351a4642a5b9cb13fa638e2a/interaction-audit-scratch/audit-report.json"
+  },
+  "summedPassDurationSec": 1599.6,
+  "stages": [
+    {
+      "name": "acceptance-verdict",
+      "status": "PASS",
+      "durationSec": 2.12,
+      "graphicsMode": "powershell-no-window",
+      "logSha256": "c1094721b792bb635457beb2c7a98c877b1f5d88bf86e82494ee572ce4c20e72"
+    },
+    {
+      "name": "bzn-layouts",
+      "status": "PASS",
+      "durationSec": 1.42,
+      "graphicsMode": "powershell-no-window",
+      "logSha256": "76c65aee32c53ed3c407baefc833975890993519a72e2f39abd1510133e47a87"
+    },
+    {
+      "name": "autosave-store",
+      "status": "PASS",
+      "durationSec": 55.81,
+      "graphicsMode": "powershell-no-window",
+      "logSha256": "9723db4a0b247b1a9bade9265fba1b3805644243c4c811225a3122799e498f06"
+    },
+    {
+      "name": "draft-safety",
+      "status": "PASS",
+      "durationSec": 120.93,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "73ef0ec0e136ced36446202a15f0de3aeea781183d2a833c36d5b99b111db796"
+    },
+    {
+      "name": "mask-continuity",
+      "status": "PASS",
+      "durationSec": 12.25,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "315227088459b52fd43602a9b5f610de74700f50fbba32fa7b4f7c804c2eaf76"
+    },
+    {
+      "name": "t80-texture-thumb-cache",
+      "status": "PASS",
+      "durationSec": 1.61,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "a8808d9ff936b13c65d583a0903e164f08b9b9bc0270540ad49b4e3f03733bf7"
+    },
+    {
+      "name": "t80-close-guard",
+      "status": "PASS",
+      "durationSec": 11.98,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "3c484a9129cee133e90e38e5b351a20095b61295fe4e63f4c2f54768e779bfb1"
+    },
+    {
+      "name": "t81-focus-loss",
+      "status": "PASS",
+      "durationSec": 11.73,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "4d39d511c3c88bddfd1d0b96090886a8a812c2d5265e2e2394db767465133bfa"
+    },
+    {
+      "name": "t81-open-cancel",
+      "status": "PASS",
+      "durationSec": 53.39,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "c033169d74f78685df3194e8e216c201bc267c4262a40a5eed83990ceacb3c2b"
+    },
+    {
+      "name": "t81-asset-truth",
+      "status": "PASS",
+      "durationSec": 1.59,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "d3ed6fd404c1f4c00075a9f8a91a1ceed420c5d89479e9488686a82e2a0c9a4d"
+    },
+    {
+      "name": "external-change",
+      "status": "PASS",
+      "durationSec": 0.58,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "91e309051e4cf1994b085caa4a84b125aae74577676d82c627fd6509ede5ee43"
+    },
+    {
+      "name": "conflict-recovery",
+      "status": "PASS",
+      "durationSec": 25.21,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "beb265676961cb622b2a881a53af9d86eb438b610a0c266c0bb104be0a96f16f"
+    },
+    {
+      "name": "semantic-merge",
+      "status": "PASS",
+      "durationSec": 145.4,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "abd0087f3004b3b9f2703ca0705daea447a4f4b1eb457d9146a9146739fa3d94"
+    },
+    {
+      "name": "merge-ui",
+      "status": "PASS",
+      "durationSec": 244.27,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "05e876191dd8db543d314d89f7399b98f35e6f6bd6f801dcd7f02ee294a1e589"
+    },
+    {
+      "name": "object-merge",
+      "status": "PASS",
+      "durationSec": 74.71,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "4879c47fed3708abc30093b8d85bea029fcb11b4f958fc3fa1b87f198994faec"
+    },
+    {
+      "name": "decoder-fuzz",
+      "status": "PASS",
+      "durationSec": 58.22,
+      "graphicsMode": "powershell-no-window",
+      "logSha256": "1a93957efd0c5dfc701507babe8b24626c6f8fc1de8cc8410a29adbb5c077d69"
+    },
+    {
+      "name": "playtest-assets",
+      "status": "PASS",
+      "durationSec": 221.38,
+      "graphicsMode": "powershell-no-window",
+      "logSha256": "b00f29fcd8cc6e4f51538f008534e00def29ac6e253d91df5af5ddea3c391d0c"
+    },
+    {
+      "name": "run-hygiene",
+      "status": "PASS",
+      "durationSec": 33.94,
+      "graphicsMode": "powershell-no-window",
+      "logSha256": "90aa0277c09915a8eacc911a0e0c905c5a5ee0f553627f3413f46c7a7fdd8610"
+    },
+    {
+      "name": "terrain-workflow",
+      "status": "PASS",
+      "durationSec": 111.35,
+      "graphicsMode": "gpu-backed",
+      "logSha256": "86fd0c9f1bfebba2b6cc10b86536fd59d38582cc58287fd114cea57efc5b729c"
+    },
+    {
+      "name": "compatibility-truth",
+      "status": "PASS",
+      "durationSec": 73.78,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "ab7ed5f368fbbcfab8988b3da61f90a03ed5109b225041027688da1858b9652f"
+    },
+    {
+      "name": "object-authoring",
+      "status": "PASS",
+      "durationSec": 19.81,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "8865abb528b3d6a16ebb5c2c1a47d7ea9fbd727543bb36573fd4aecc45b11969"
+    },
+    {
+      "name": "env-and-mission",
+      "status": "PASS",
+      "durationSec": 16.11,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "dfb3a470214fde588b7bd184ba8354eec58e4ae3c85b32c8dce85d5cb59c6e9e"
+    },
+    {
+      "name": "t80-wire-static-geometry",
+      "status": "PASS",
+      "durationSec": 16.47,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "53276d2ceb3240276aaa17fce06822db16ac37088cdb1d6b7493e552c9c44761"
+    },
+    {
+      "name": "t81-wire-progressive",
+      "status": "PASS",
+      "durationSec": 14.01,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "3190bfee934329fe4e4b0a6cc0e19ee171ec98416e6222d15c6254fead6005a6"
+    },
+    {
+      "name": "t82-view-mode-rebuild",
+      "status": "PASS",
+      "durationSec": 17.81,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "12a4f4094d07c8c51aed0ce6556ac5402dc30879a4e2ef64bf58c9ad29125c87"
+    },
+    {
+      "name": "object-gestures",
+      "status": "PASS",
+      "durationSec": 5.36,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "49581a203de1b3b4c1edb4ae1c6f4aa971d4a7654c8bb531d13b2d1a8b666f30"
+    },
+    {
+      "name": "t80-dock-persistence",
+      "status": "PASS",
+      "durationSec": 7.83,
+      "graphicsMode": "headless-state-only",
+      "logSha256": "ba8ec6cc8c7a6decf5ccde312fe859d2b2aa2b57cf1acb431c75d72807f38f69"
+    },
+    {
+      "name": "perf-and-ui-battery",
+      "status": "PASS",
+      "durationSec": 61.08,
+      "graphicsMode": "gpu-backed",
+      "logSha256": "adbcd1e595e2638f445d1ca2755b8cc56fdeef59db49dfdb9f63a7e24e6a2e98"
+    },
+    {
+      "name": "gpu-merge-metrics",
+      "status": "PASS",
+      "durationSec": 14.12,
+      "graphicsMode": "gpu-backed",
+      "logSha256": "a1baf2b83ae85083d005f43de9334e4752ca3f5f47fb0fa133de0dc71953be60"
+    },
+    {
+      "name": "workspace-dock",
+      "status": "PASS",
+      "durationSec": 103.31,
+      "graphicsMode": "gpu-backed",
+      "logSha256": "014e1500012bd8062a55b244635d270dc2e044774509d24f86a5dd88bdb706a1"
+    },
+    {
+      "name": "t80-ui-and-ux",
+      "status": "PASS",
+      "durationSec": 24.03,
+      "graphicsMode": "gpu-backed",
+      "logSha256": "a16361d93f0c1eb8dd1f6161fc8608e25ea1b28827323dc019971bb0fb7d5e57"
+    },
+    {
+      "name": "t82-dock-matrix",
+      "status": "PASS",
+      "durationSec": 7.86,
+      "graphicsMode": "gpu-backed",
+      "logSha256": "974345c4441b2711c496c9f8115b70de296918421f091d9337b4a526f97a5f43"
+    },
+    {
+      "name": "interaction-audit",
+      "status": "PASS",
+      "durationSec": 21.06,
+      "graphicsMode": "gpu-backed",
+      "logSha256": "33954b89b2e654a4c51f79ec77d13987a3afbceaf63fe73b8fbb6fae7f9c7356"
+    },
+    {
+      "name": "build-integrity",
+      "status": "PASS",
+      "durationSec": 9.04,
+      "graphicsMode": "gpu-backed",
+      "logSha256": "cafd5c40f0b25c5f53313ab01853eea298b38936850e46f0e3fd04244599e437"
+    },
+    {
+      "name": "game-playtest",
+      "status": "SKIPPED_WITH_REASON",
+      "durationSec": 0,
+      "graphicsMode": "gpu-backed",
+      "logSha256": ""
+    },
+    {
+      "name": "tile-texture-playtest",
+      "status": "SKIPPED_WITH_REASON",
+      "durationSec": 0,
+      "graphicsMode": "gpu-backed",
+      "logSha256": ""
+    }
+  ],
+  "pointer": {
+    "buildRevision": "c08c87d-b0c214f593b2-clean-7fee66db83f0",
+    "manifestSha256": "26d62d5dcc8e04a1f2fcca82e170b38f49494ecea79c12611c07b58251baf598"
+  },
+  "note": "Compact durable summary (NS16 A4). Full report + master log retained under the run root named above; AUDAPACK completeness is verified against this file plus EVIDENCE T-216 entry, independent of SAIPEN history."
+}
