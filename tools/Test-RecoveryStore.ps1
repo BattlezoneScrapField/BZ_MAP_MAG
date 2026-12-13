@@ -450,6 +450,41 @@ try {
     $verifyBad = Invoke-Store @{ Action = 'Verify'; Store = $storeA; Json = $true }
     Assert-Store ($verifyBad.ok -eq $false -and @($verifyBad.problems).Count -ge 1) 'Verify did not report a corrupted blob.'
 
+    # NS16 G (T-231): recovery after source deletion. The exported bundle is
+    # self-contained: deleting the store it came from must not affect an
+    # independent import, and the imported snapshot must verify.
+    $storeSrc = Join-Path $fixture 'store-srcdel'
+    $addSrc = Invoke-Store @{ Action = 'Add'; Store = $storeSrc; Artifact = $embeddedA; CanonicalValidator = $canonicalValidator; Json = $true }
+    $bundleSrc = Join-Path $fixture 'bundle-srcdel'
+    $null = Invoke-Store @{ Action = 'Export'; Store = $storeSrc; Artifact = [string]$addSrc.artifactSha; Destination = $bundleSrc; CanonicalValidator = $canonicalValidator; Json = $true }
+    Remove-Item -LiteralPath $storeSrc -Recurse -Force
+    $storeAfterDel = Join-Path $fixture 'store-afterdel'
+    $importAfterDel = Invoke-Store @{ Action = 'Import'; Store = $storeAfterDel; Bundle = $bundleSrc; CanonicalValidator = $canonicalValidator; Json = $true }
+    Assert-Store ($importAfterDel.existing -eq $false) 'NS16 G: import after source-store deletion did not publish.'
+    $verifyAfterDel = Invoke-Store @{ Action = 'Verify'; Store = $storeAfterDel; Json = $true }
+    Assert-Store ($verifyAfterDel.ok -eq $true) 'NS16 G: snapshot recovered after source deletion did not verify.'
+
+    # NS16 G (T-231): disk exhaustion shape - a read-only staging tree makes
+    # Add fail before any manifest exists, and the store stays verifiable.
+    $storeFull = Join-Path $fixture 'store-full'
+    $null = Invoke-Store @{ Action = 'Add'; Store = $storeFull; Artifact = $embeddedA; CanonicalValidator = $canonicalValidator; Json = $true }
+    $verifyFullBefore = Invoke-Store @{ Action = 'Verify'; Store = $storeFull; Json = $true }
+    Assert-Store ($verifyFullBefore.ok -eq $true) 'NS16 G: exhaustion fixture store did not verify before the fault.'
+    $stagingFull = Join-Path $storeFull 'staging'
+    # Exhaustion shape: the staging path itself is blocked by a file, so no
+    # publication can stage. (A read-only directory attribute does not stop
+    # Windows directory creation and would be a false witness.)
+    Remove-Item -LiteralPath $stagingFull -Recurse -Force
+    [IO.File]::WriteAllText($stagingFull, 'blocked', [Text.Encoding]::UTF8)
+    $fullRefused = $false
+    try { $null = & $storeTool -Action Add -Store $storeFull -Artifact $embeddedB -CanonicalValidator $canonicalValidator -Json } catch { $fullRefused = $true }
+    Assert-Store $fullRefused 'NS16 G: Add with blocked staging did not fail.'
+    Remove-Item -LiteralPath $stagingFull -Force
+    $listFull = Invoke-Store @{ Action = 'List'; Store = $storeFull; Json = $true }
+    Assert-Store (@($listFull.snapshots).Count -eq 1) 'NS16 G: the failed exhaustion Add left a snapshot manifest.'
+    $verifyFullAfter = Invoke-Store @{ Action = 'Verify'; Store = $storeFull; Json = $true }
+    Assert-Store ($verifyFullAfter.ok -eq $true) 'NS16 G: store did not verify after the exhaustion fault.'
+
     Write-Output ('PASS: {0} recovery store checks ({1})' -f $checks, $fixture)
 } finally {
     if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction SilentlyContinue }
