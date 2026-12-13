@@ -941,6 +941,79 @@ func run() -> void:
 				check(t213_found, "T-213: the exported package contains the new turret class")
 				check(t213_matches, "T-213: the exported turret keeps its edited position")
 
+		# --- T-248 (NS17): wingman from-scratch reconstruction -------------------
+		# The wingman (craft) builder is admitted on the five genuine Stock
+		# plgr.bzn 1192 records (ivmbike/ivmisl/ivscout/ivtank/ivintc). Each is
+		# rebuilt through the production builder and must be byte-identical
+		# inside the record boundary. 1192-only; engine load NOT_RUN.
+		for wing_odf in ["ivmbike", "ivmisl", "ivscout", "ivtank", "ivintc"]:
+			check(BznObjects.supports_native_new_class(wing_odf, 1192), "T-248: wingman %s is admitted on its verified 1192 layout" % wing_odf)
+			check(not BznObjects.supports_native_new_class(wing_odf, 1196), "T-248: the wingman builder refuses the unwitnessed 1196 layout (%s)" % wing_odf)
+		check(BznObjects.build_native_class_block("ivmbike", 0, "", Transform3D.IDENTITY, 77, 0, 1196).is_empty(), "T-248: the builder refuses the unverified layout")
+		var wing_seen := 0
+		for wing_entry in plgr_objects.objects:
+			var wing_entry_odf := String(wing_entry.get("odf", "")).to_lower()
+			if wing_entry_odf in ["ivmbike", "ivmisl", "ivscout", "ivtank", "ivintc"]:
+				wing_seen += 1
+				var rebuilt_wing := BznObjects.build_native_class_block(wing_entry_odf, int(wing_entry["sequence"]), String(wing_entry.get("label", "")), wing_entry["transform"], int(wing_entry.get("flag8", 0)), int(wing_entry.get("team", 0)), 1192)
+				var original_wing: PackedByteArray = plgr_bytes.slice(int(wing_entry["start"]), int(wing_entry["end"]))
+				check(not rebuilt_wing.is_empty(), "T-248: the wingman %s builds from scratch" % wing_entry_odf)
+				check(rebuilt_wing == original_wing, "T-248: the %s wingman record is byte-identical inside the native record boundary (%d bytes)" % [wing_entry_odf, original_wing.size()])
+		check(wing_seen >= 5, "T-248: the fixture contains all five genuine wingman records (saw %d)" % wing_seen)
+		# Lifecycle on the Stock 1192 document (mirrors the turret block):
+		# place, edit, duplicate, delete, undo/redo, save/reopen,
+		# export/reimport. Engine load stays NOT_RUN.
+		var t248_doc := Document.new()
+		var t248_open: bool = t248_doc.open(plgr_bzn_path)
+		check(t248_open, "T-248: a Stock document opens for placement: " + t248_doc.error)
+		if t248_open:
+			var t248_dims: Vector2i = t248_doc.package.terrain.dimensions
+			var t248_sample := 10 * t248_dims.x + 10
+			var t248_position := Vector3(20.0, float(t248_doc.package.terrain.heights[t248_sample]), 20.0)
+			var t248_base_count: int = t248_doc.object_count()
+			var t248_view: int = t248_doc.place_native_object("ivmbike", t248_position, 1, "")
+			check(t248_view >= 0, "T-248: the wingman is placed from scratch: " + t248_doc.error)
+			check(t248_doc.object_count() == t248_base_count + 1, "T-248: placement adds exactly one object")
+			var t248_moved := t248_position + Vector3(2.0, 0.0, 0.0)
+			t248_doc.set_object_transform(t248_view, Transform3D(Basis.IDENTITY, t248_moved))
+			check(t248_doc.object_transform(t248_view).origin.distance_to(t248_moved) < 0.001, "T-248: the wingman is editable")
+			var t248_dup: int = t248_doc.duplicate_object(t248_view, t248_position + Vector3(4.0, 0.0, 0.0))
+			check(t248_dup >= 0 and t248_doc.object_odf(t248_dup) == "ivmbike", "T-248: the wingman is duplicable")
+			check(t248_doc.remove_object(t248_dup), "T-248: the wingman is deletable")
+			check(t248_doc.object_count() == t248_base_count + 1, "T-248: deletion removes the duplicate")
+			t248_doc.undo()
+			check(t248_doc.object_count() == t248_base_count + 2, "T-248: undo restores the deleted duplicate")
+			t248_doc.redo()
+			check(t248_doc.object_count() == t248_base_count + 1, "T-248: redo deletes it again")
+			var t248_project := scratch.path_join("t248-project.bzmag")
+			var t248_snapshot := Snapshots.new()
+			check(t248_snapshot.save_project(t248_doc, t248_project), "T-248: the wingman saves in a project: " + t248_snapshot.error)
+			var t248_saved := Document.new()
+			var t248_saved_ok: bool = t248_saved.open(t248_project)
+			check(t248_saved_ok, "T-248: the saved project reopens: " + t248_saved.error)
+			if t248_saved_ok:
+				var t248_saved_found := false
+				for t248_view2 in t248_saved.object_count():
+					if t248_saved.object_odf(t248_view2) == "ivmbike" and t248_saved.object_position(t248_view2).distance_to(t248_moved) < 0.001:
+						t248_saved_found = true
+				check(t248_saved_found, "T-248: the saved project keeps the wingman and its edit")
+			var t248_out := scratch.path_join("t248-export")
+			var t248_writer := Snapshots.new()
+			check(t248_writer.export_native(t248_doc, t248_out), "T-248: the wingman exports natively: " + t248_writer.error)
+			var t248_reopen := Document.new()
+			var t248_reopen_ok: bool = t248_reopen.open(t248_out.path_join("plgr.bzn"))
+			check(t248_reopen_ok, "T-248: the export reopens: " + t248_reopen.error)
+			if t248_reopen_ok:
+				var t248_found := false
+				var t248_matches := false
+				for t248_view3 in t248_reopen.object_count():
+					if t248_reopen.object_odf(t248_view3) == "ivmbike":
+						t248_found = true
+						if t248_reopen.object_position(t248_view3).distance_to(t248_moved) < 0.001:
+							t248_matches = true
+				check(t248_found, "T-248: the exported package contains the new wingman class")
+				check(t248_matches, "T-248: the exported wingman keeps its edited position")
+
 	# T-187: a user-chosen BZN is refused by its FILE length before parsing.
 	var huge_bzn := scratch.path_join("t187-huge-input.bzn")
 	var huge_bzn_out := FileAccess.open(huge_bzn, FileAccess.WRITE)

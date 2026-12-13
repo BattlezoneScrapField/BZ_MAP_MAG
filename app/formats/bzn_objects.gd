@@ -539,6 +539,126 @@ const VERIFIED_NATIVE_CLASSES := {
 		"gameplayBehavior": "NOT_RUN",
 		"evidence": "Stock plgr.bzn 1192 genuine turret record (315 B, direct differential tail walk); from-scratch rebuild byte-identical in compatibility_truth.gd T-213 (NS15 cc-resolve); engine load and runtime behavior not witnessed (native run needs explicit operator authorization)",
 	},
+	"ivmbike": {
+		"odf": "ivmbike",
+		"builder": "wingman",
+		"classLabel": "wingman",
+		"displayName": "Mortar Bike",
+		"category": "Vehicle",
+		"faction": "ISDF",
+		"defaultTeam": 1,
+		"unitName": "Mortar Bike",
+		"mass": 1742.46276855469,
+		"inertiaA": 101995.9453125,
+		"inertiaB": 5631.21484375,
+		"healthPool": 1000.0,
+		"energyPool": 1000.0,
+		"thirdPool": 3.0,
+		"powerFlags": 3,
+		"trailByte": 4,
+		"vectorsHex": ["aa0020345578243700000000", "000000000000000090a8be2a", "000020acd1ff472b00000000"],
+		"versions": [1192],
+		"binaryMatch": "BINARY_DIFF_VERIFIED",
+		"engineLoad": "NOT_RUN",
+		"gameplayBehavior": "NOT_RUN",
+		"evidence": "Stock plgr.bzn 1192 genuine wingman record (321 B, differential tail walk NS17 T-248); from-scratch rebuild byte-identical in compatibility_truth.gd; engine load/behavior NOT_RUN (native run needs explicit operator authorization)",
+	},
+	"ivmisl": {
+		"odf": "ivmisl",
+		"builder": "wingman",
+		"classLabel": "wingman",
+		"displayName": "Missile Scout",
+		"category": "Vehicle",
+		"faction": "ISDF",
+		"defaultTeam": 1,
+		"unitName": "Missile Scout",
+		"mass": 13666.5419921875,
+		"inertiaA": 50705.52734375,
+		"inertiaB": 169041.6875,
+		"healthPool": 2500.0,
+		"energyPool": 2500.0,
+		"thirdPool": 1.0,
+		"powerFlags": 3,
+		"trailByte": 5,
+		"vectorsHex": ["9fff9fb43a6ba5b700000000", "0000000000000000768efbaa", "00000000ffff47b800000000"],
+		"versions": [1192],
+		"binaryMatch": "BINARY_DIFF_VERIFIED",
+		"engineLoad": "NOT_RUN",
+		"gameplayBehavior": "NOT_RUN",
+		"evidence": "Stock plgr.bzn 1192 genuine wingman record (322 B, differential tail walk NS17 T-248); from-scratch rebuild byte-identical in compatibility_truth.gd; engine load/behavior NOT_RUN (native run needs explicit operator authorization)",
+	},
+	"ivscout": {
+		"odf": "ivscout",
+		"builder": "wingman",
+		"classLabel": "wingman",
+		"displayName": "Scout",
+		"category": "Vehicle",
+		"faction": "ISDF",
+		"defaultTeam": 1,
+		"unitName": "Scout",
+		"mass": 5725.951171875,
+		"inertiaA": 279101.90625,
+		"inertiaB": 39265.48046875,
+		"healthPool": 1500.0,
+		"energyPool": 1500.0,
+		"thirdPool": 1.0,
+		"powerFlags": 3,
+		"trailByte": 9,
+		"vectorsHex": ["37002034da3c70b600000000", "00000000000000002a15d329", "000080aafeffbfb600000000"],
+		"versions": [1192],
+		"binaryMatch": "BINARY_DIFF_VERIFIED",
+		"engineLoad": "NOT_RUN",
+		"gameplayBehavior": "NOT_RUN",
+		"evidence": "Stock plgr.bzn 1192 genuine wingman record (315 B, differential tail walk NS17 T-248); from-scratch rebuild byte-identical in compatibility_truth.gd; engine load/behavior NOT_RUN (native run needs explicit operator authorization)",
+	},
+	"ivtank": {
+		"odf": "ivtank",
+		"builder": "wingman",
+		"classLabel": "wingman",
+		"displayName": "Sabre",
+		"category": "Vehicle",
+		"faction": "ISDF",
+		"defaultTeam": 1,
+		"unitName": "Sabre",
+		"mass": 13076.2099609375,
+		"inertiaA": 59181.0,
+		"inertiaB": 144904.8125,
+		"healthPool": 2200.0,
+		"energyPool": 2200.0,
+		"thirdPool": 5.0,
+		"powerFlags": 3,
+		"trailByte": 255,
+		"vectorsHex": ["f800a0b410b98d3700000000", "0000000000000000801e53aa", "0000002b0100383800000000"],
+		"versions": [1192],
+		"binaryMatch": "BINARY_DIFF_VERIFIED",
+		"engineLoad": "NOT_RUN",
+		"gameplayBehavior": "NOT_RUN",
+		"evidence": "Stock plgr.bzn 1192 genuine wingman record (314 B, differential tail walk NS17 T-248); from-scratch rebuild byte-identical in compatibility_truth.gd; engine load/behavior NOT_RUN (native run needs explicit operator authorization)",
+	},
+	"ivintc": {
+		"odf": "ivintc",
+		"builder": "wingman",
+		"classLabel": "wingman",
+		"displayName": "Interceptor",
+		"category": "Vehicle",
+		"faction": "ISDF",
+		"defaultTeam": 1,
+		"unitName": "Interceptor",
+		"mass": 16519.3828125,
+		"inertiaA": 23158.13671875,
+		"inertiaB": 219474.859375,
+		"healthPool": 2000.0,
+		"energyPool": 2000.0,
+		"thirdPool": 0.0,
+		"powerFlags": 3,
+		"trailByte": 255,
+		"vectorsHex": ["700120345d1d353800000000", "0000000000000000db33c62f", "0000a6ad00004eb900000000"],
+		"versions": [1192],
+		"binaryMatch": "BINARY_DIFF_VERIFIED",
+		"engineLoad": "NOT_RUN",
+		"gameplayBehavior": "NOT_RUN",
+		"evidence": "Stock plgr.bzn 1192 genuine wingman record (320 B, differential tail walk NS17 T-248); from-scratch rebuild byte-identical in compatibility_truth.gd; engine load/behavior NOT_RUN (native run needs explicit operator authorization)",
+	},
 }
 
 
@@ -652,7 +772,63 @@ static func build_native_class_block(odf: String, sequence: int, label: String, 
 		return out
 	if builder == "turret":
 		return _build_turret_block(spec, canonical_odf, sequence, label, transform, pointer_id, team, bzn_version)
+	if builder == "wingman":
+		return _build_wingman_block(spec, canonical_odf, sequence, label, transform, pointer_id, team, bzn_version)
 	return PackedByteArray()
+
+
+## Wingman (craft) body tail (NS17 T-248). Derived by differential walk of
+## the five genuine Stock plgr.bzn 1192 records (ivmbike/ivmisl/ivscout/
+## ivtank/ivintc, 314-322 B): prologue (4,4)=0, three (5,4) floats
+## (health/ammo/third pools, per-stem), (2,1)=6 pilot-name LENGTH byte,
+## (2,6) "ispilo" pilot string, then the mass block with TWO inertia
+## values (1.0, mass, 1/mass, 1/A, A, B, 1/B), three NON-zero (9,12)
+## vectors (replayed byte-exact per stem via vectorsHex until their
+## fields get semantics), name string, the shared 0x6c flag block with
+## powerFlags=3, a per-stem trail byte (4/5/9/255/255), zeros, pointer
+## slot, ending (1,1)=1,(2,1)=1. 1192-only; engine load NOT_RUN.
+static func _build_wingman_block(spec: Dictionary, canonical_odf: String, sequence: int, label: String, transform: Transform3D, pointer_id: int, team: int, bzn_version: int) -> PackedByteArray:
+	var out := _build_common_header(canonical_odf, sequence, label, transform, pointer_id, team)
+	var mass := float(spec["mass"])
+	var inertia_a := float(spec["inertiaA"])
+	var inertia_b := float(spec["inertiaB"])
+	out.append_array(tag_record(4, u32(0)))
+	out.append_array(tag_record(5, f32(float(spec.get("healthPool", 0.0)))))
+	out.append_array(tag_record(5, f32(float(spec.get("energyPool", 0.0)))))
+	out.append_array(tag_record(5, f32(float(spec.get("thirdPool", 0.0)))))
+	var pilot := "ispilo"
+	out.append_array(tag_record(2, PackedByteArray([pilot.length()])))
+	out.append_array(tag_record(2, pilot.to_ascii_buffer()))
+	var inv_mass := 1.0 / maxf(mass, 0.0001)
+	out.append_array(tag_record(5, f32(1.0)))
+	out.append_array(tag_record(5, f32(mass)))
+	out.append_array(tag_record(5, f32(inv_mass)))
+	out.append_array(tag_record(5, f32(1.0 / maxf(inertia_a, 0.0001))))
+	out.append_array(tag_record(5, f32(inertia_a)))
+	out.append_array(tag_record(5, f32(inertia_b)))
+	out.append_array(tag_record(5, f32(1.0 / maxf(inertia_b, 0.0001))))
+	var vectors_hex: Array = spec.get("vectorsHex", [])
+	for vh in vectors_hex:
+		var payload := PackedByteArray()
+		var hex_text := String(vh)
+		for i in range(0, hex_text.length(), 2):
+			payload.append(hex_text.substr(i, 2).hex_decode()[0])
+		out.append_array(tag_record(9, payload))
+	out.append_array(string_record(String(spec["unitName"])))
+	out.append_array(tag_record(2, PackedByteArray([0x6c])))
+	out.append_array(tag_record(3, PackedByteArray([0xff, 0xff])))
+	out.append_array(tag_record(4, u32(65535)))
+	out.append_array(tag_record(3, u16(int(spec.get("powerFlags", 0)))))
+	var trail_byte := clampi(int(spec.get("trailByte", 0xff)), 0, 255)
+	out.append_array(tag_record(2, PackedByteArray([trail_byte])))
+	out.append_array(tag_record(4, u32(0)))
+	out.append_array(tag_record(2, PackedByteArray([0])))
+	out.append_array(tag_record(4, u32(0)))
+	out.append_array(tag_record(8, u32(0)))
+	out.append_array(tag_record(4, u32(0)))
+	out.append_array(tag_record(1, PackedByteArray([1])))
+	out.append_array(tag_record(2, PackedByteArray([1])))
+	return out
 
 
 ## Turret body tail (NS15 cc-resolve, T-213). Derived by direct differential

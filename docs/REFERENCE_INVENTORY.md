@@ -79,7 +79,7 @@ admission → byte-identical reconstruction → lifecycle → capability matrix)
 |---|---|---|---|
 | plant | Brave 1196: 16 (mopalm02 ×6 @278 B, mograss02 ×10 @279 B); Stock 1192 plgr: 0 | One distinct tail signature across all 16; record bytes differ only by ODF-name length (278 vs 279). The tail is exactly the verified `i76building` GameObject tail — both ODFs are even labeled `plant` in their baked ODF headers (`mopalm02.odf`, `mograss02.odf` under `bz2r_res/baked/Worlds/Mire/Props/`), yet the binary layout is the already-verified I76Building shape, and both stems are already registered writers (`mograss02` 1196-only, `mopalm02` 1192+1196 BINARY_DIFF_VERIFIED). | **No new class.** `plant` is a counterexample to label-driven admission: the ODF `classLabel` does not select the binary builder. The two genuine plant ODFs in fixtures already author through the verified i76building builder; remaining plant ODFs (46 pool) stay `[VIEW]`/`[CLONE]` until each stem gets its own reconstruction proof. |
 | factory | Stock 1192 plgr: 1 (`ibfact`, 304 B) | Single record; tail starts `(5,4)` + extra `(1,1),(4,4),(4,4)` prefix block before the mass/inertia float run — a factory-specific prefix the verified `building_25` tail does not have; tail is ~29 B longer than the building_25 shape at equal ODF-name length. | **Candidate, not admitted.** Genuine record + boundaries exist; needs differential reconstruction of the prefix block and suffix (pointer semantics, version admission 1192) before any writer. n=1 in fixtures — a second genuine factory record (different stem/map) is required to prove the shape is class-stable, not stem-specific. |
-| turret | Stock 1192 plgr: 2 (`ibgtow` 313 B, `ibgtoww1` 315 B) | Two stems, one distinct tail signature; record bytes differ only by ODF-name length (313 vs 315). Full tail walk (NS15 cc-resolve): `(2,1)=0` building byte, `(4,4)=0`, three `(5,4)` floats (10000.0/10000.0/0.0 — health/energy pools in both records), `(2,1)=0`, then the shared GameObject mass/inertia/vector block, `Gun Tower` name string, flag byte `0x4c`, `0xffff` pair, powerFlags=1, trail `0xff`, post-trail pair `(4,4)=1,(2,1)=17`, zeros, pointer slot, ending `(1,1)=1,(2,1)=1`. Mass/inertia differ per stem (ibgtow 1774993.75/416851008.0; ibgtoww1 2563827.5/780746688.0) and are registered per-stem. | **ADMITTED (NS15 cc-resolve, T-213).** `turret` builder registered for `ibgtow` + `ibgtoww1`, 1192-only, `binaryMatch=BINARY_DIFF_VERIFIED` (both genuine records rebuild byte-identical in `compatibility_truth.gd`), `engineLoad=NOT_RUN`, `gameplayBehavior=NOT_RUN` — engine witness still needs explicit operator authorization. Object Browser/Attributes lifecycle proven (place/edit/duplicate/delete/undo/redo/save/reopen/export/reimport in the same oracle). Updated census: 16 verified ODFs / 10 labels; 58 uncovered. |
+| turret | Stock 1192 plgr: 2 (`ibgtow` 313 B, `ibgtoww1` 315 B) | Two stems, one distinct tail signature; record bytes differ only by ODF-name length (313 vs 315). Full tail walk (NS15 cc-resolve): `(2,1)=0` building byte, `(4,4)=0`, three `(5,4)` floats (10000.0/10000.0/0.0 — health/energy pools in both records), `(2,1)=0`, then the shared GameObject mass/inertia/vector block, `Gun Tower` name string, flag byte `0x4c`, `0xffff` pair, powerFlags=1, trail `0xff`, post-trail pair `(4,4)=1,(2,1)=17`, zeros, pointer slot, ending `(1,1)=1,(2,1)=1`. Mass/inertia differ per stem (ibgtow 1774993.75/416851008.0; ibgtoww1 2563827.5/780746688.0) and are registered per-stem. | **ADMITTED (NS15 cc-resolve, T-213).** `turret` builder registered for `ibgtow` + `ibgtoww1`, 1192-only, `binaryMatch=BINARY_DIFF_VERIFIED` (both genuine records rebuild byte-identical in `compatibility_truth.gd`), `engineLoad=NOT_RUN`, `gameplayBehavior=NOT_RUN` — engine witness still needs explicit operator authorization. Object Browser/Attributes lifecycle proven (place/edit/duplicate/delete/undo/redo/save/reopen/export/reimport in the same oracle). Updated census at that time: 16 verified ODFs / 10 labels; 58 uncovered (superseded by T-248 below). |
 | wingman | Stock 1192 plgr: 5 (`ivmbike`, `ivmisl`, `ivscout`, `ivtank`, `ivintc`) | Three tail signatures across five stems — differences are the unit-name string length only (signatures agree modulo the `(2,N)` name record). All five open with `(4,4)` + three floats before the zero-length length-prefixed pair the verified tail lacks; longer suffix (~33 B). | **Candidate, not admitted.** Unit records: sequence/pointer-identity semantics (the `(4,4)` head field) must be established before authoring; a wingman is a controllable vehicle, so a wrong tail is a runtime-behavior risk, not just a visual one. Needs reconstruction + engine-load witness (native runtime stays NOT_RUN without operator authorization). |
 | terrain | 0 records in both fixtures (66 ODF pool) | No genuine record in authorized fixtures. | **Blocked on reference.** Unblock is the T-125/T-109 condition (genuine same-stem record with verified boundaries). Stays `[VIEW]`. |
 | objectspawn | 0 records in both fixtures (74–75 ODF pool) | No genuine record in authorized fixtures; mission-semantics risk is the highest of the set. | **Blocked on reference.** Never synthesize from ODF name alone. Stays `[VIEW]`. |
@@ -206,3 +206,25 @@ a genuine pair (e.g. a map and its variant, or a future Stock file)
 differing in exactly one of these chunks, or an engine-side witness
 that names the fields. SKY `RTAW` remains distinct from terrain/WAT
 authoring. Terrain/WAT unchanged.
+
+## NS17 T-248 — Wingman ADMITTED (2026-12-13)
+
+Differential rebuild witness completed: all five genuine Stock plgr.bzn
+1192 wingman records (`ivmbike` 321 B, `ivmisl` 322 B, `ivscout` 315 B,
+`ivtank` 314 B, `ivintc` 320 B) rebuild **byte-identical** through the
+production `wingman` builder in `app/formats/bzn_objects.gd`, witnessed
+in `app/tests/compatibility_truth.gd` (T-248 block, `FAILURES: 0`
+headless, incl. place/edit/duplicate/delete/undo/redo/save/reopen/
+export/reimport lifecycle on the Stock document). Derived shape:
+prologue `(4,4)=0` + three pool floats + `(2,1)=6` pilot-length byte +
+`(2,6)` "ispilo", mass block with two inertia values, three non-zero
+`(9,12)` vectors replayed byte-exact per stem (`vectorsHex`;
+field semantics still open), shared 0x6c flag block powerFlags=3,
+per-stem trail byte (4/5/9/255/255), ending `(1,1)=1,(2,1)=1`.
+1192-only; 1196 refused. `engineLoad=NOT_RUN`,
+`gameplayBehavior=NOT_RUN` — a wingman is a controllable vehicle, so
+runtime behavior remains unwitnessed until an authorized BZCC run;
+native authoring admission is about bytes + lifecycle, not gameplay.
+Updated census: **21 verified ODFs / 11 labels**; 57 uncovered.
+ObjectSpawn/WpnPower remain 0 genuine records; Factory remains
+unadmitted (pointer-word semantics + second record needed).

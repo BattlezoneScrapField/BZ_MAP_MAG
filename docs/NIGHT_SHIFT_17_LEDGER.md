@@ -53,3 +53,20 @@ not granted; 180 s stays an objective), T-121/T-131 umbrellas over the
 same. `SAIPEN_HISTORY_PARTIAL_ACCEPTED` (LOG-002 genuinely absent).
 Remote publication: `PUBLICATION_PENDING` — local artifact publication is
 not remote publication.
+
+## Post-certification addendum (T-248/T-249 follow-ups, after 4e98a3b)
+
+- **T-249 (SKY census, commit `de21ccc`):** 68-file Stock census —
+  zero isolating chunk pairs for NIAR/TLPS/GOF/TLOB/RTAW; no new
+  writable field admitted; 8 `1YKS` fields stand.
+- **T-248 (Wingman admission):** all five genuine plgr 1192 wingman
+  records rebuild byte-identical through the production `wingman`
+  builder (specs + `_build_wingman_block` in
+  `app/formats/bzn_objects.gd`); lifecycle witnessed in
+  `compatibility_truth.gd` T-248 block (place/edit/duplicate/delete/
+  undo/redo/save/reopen/export/reimport, FAILURES: 0). 1192-only;
+  `engineLoad/gameplayBehavior=NOT_RUN`. Census now **21 verified
+  ODFs / 11 labels** (57 uncovered). Factory still unadmitted
+  (pointer-word semantics + second genuine record needed).
+  These follow-ups ride the next rebuild+RELEASE boundary; the
+  4e98a3b certificate does not cover them.
