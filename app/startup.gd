@@ -253,9 +253,12 @@ func _run_validation_service(args: PackedStringArray) -> void:
 				request_handle.close()
 			elif request_handle != null:
 				request_handle.close()
-			if request_text.is_empty() and not deadline_hit:
-				state["retries"] = int(state.get("retries", 0)) + 1
-				continue
+			# NOTE: no empty-text short-circuit here. PS WriteAllText(UTF8)
+			# emits a BOM; get_as_text() may then yield "" for a short
+			# malformed file, and retrying on empty starved the request
+			# forever (FAST-route evidence: 5/5 probes unanswered while
+			# RELEASE passed intermittently). Empty content flows into the
+			# bounded grace/deadline logic below like any truncated input.
 			# JSON.new().parse() instead of JSON.parse_string(): the latter
 			# logs an engine ERROR per failed parse, and this loop retries
 			# incomplete requests every pass -- the log would flood with
@@ -286,9 +289,14 @@ func _run_validation_service(args: PackedStringArray) -> void:
 				var since_seen_ms := now_ms - int(state.get("first_seen_ms", now_ms))
 				var grace_ms := 600
 				var pause_horizon_ms := 2500
-				var truncated := request_text.strip_edges().is_empty() or not request_text.strip_edges().ends_with("}")
-				if not deadline_hit and truncated:
-					continue
+				# Both truncated-looking ('{"mission":' -- a finished bad
+				# file AND a mid-write pause look identical) and
+				# complete-looking malformed content answer after the same
+				# combined grace: stable past the grace AND seen past the
+				# pause horizon. Waiting for the full 30 s deadline on
+				# truncated content races the client's own 30 s wait and
+				# loses under load (FAST-route evidence). The deadline
+				# remains the outer bound for genuinely stuck writers.
 				if not deadline_hit and (stable_ms < grace_ms or since_seen_ms < pause_horizon_ms):
 					continue
 				result = {"error": "Malformed validator service request."}
