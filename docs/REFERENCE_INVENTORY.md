@@ -97,3 +97,82 @@ that passes byte reconstruction but has no engine witness keeps its
 matrices are unchanged by this probe — no class was admitted — and the
 Object Browser keeps reporting every candidate above as
 `[VIEW]`/`[CLONE]`/`[MISS]` exactly as before.
+
+## NS17 Wave E — Factory + Drop Off differential walk (2026-12-13, T-244)
+
+Re-walked with the production `BznPaths`/`BznObjects` readers (Godot
+headless probe, `FAILURES: 0`, both tails fully consumed):
+
+- **`ibfact` (factory), 304 B, start 1170, seq 8388619, team 0, flag8=4.**
+  Tail: `(5,4)=0.0`, `(1,1)=0`, `(4,4)=0`, `(4,4)=0x0090000c`,
+  `(2,1)=0`, then the shared GameObject float block
+  (1.0, mass 11852039.0, 1/mass, 0, 1e30, inertia 10701527040.0,
+  1/inertia), 3× zero `(9,12)` vectors, `(2,1)=7` + `(2,7)` "Factory",
+  flag block 0x6c/0xffff/0xffff/powerFlags=3/trail 0xff, `(4,4)=0`,
+  `(2,1)=0`, `(4,4)=0`, `(8,4)=0` (pointer slot), `(4,4)=0`, ending
+  `(1,1)=1,(2,1)=1`. Fully walked: 202/202 tail bytes.
+- **Pointer word decoded: `0x0090000c` = high16 0x0090 (144) << 16 |
+  low16 12.** The NS16 reading holds exactly: low 16 bits are the
+  companion drop-off *sequence*. Corroboration: `ibrecy` (312 B) shows
+  the same host shape — two-float prologue `(5,4)=3.0,(5,4)=0.0`,
+  `(1,1)=0`, `(4,4)=0`, `(4,4)=0x0070000a` (low16 10), mass block
+  (mass 6246761.0), name "Recycler", powerFlags=3, same ending
+  `(1,1)=1,(2,1)=1`. Two hosts, same word shape, different low words.
+- **Companion `ipdrop` in plgr is the Armory's, not the Factory's:**
+  339 B, seq 19, label "autonav", flag8=12, name "Armory Drop Off",
+  prologue `(2,32)` fixed string + `(4,4)=0xffffffff`, no `(1,1)=1`
+  ending (ends `(1,1)=0`). So the factory's low-word 12 does **not**
+  resolve to the `ipdrop` record that follows the factory in the file
+  (flag8=12 does, which is exactly how it could be mistaken for one);
+  nor does it equal the factory's own sequence low bits (11). 12 is
+  most plausibly a *team/slot index* into a drop-off table whose
+  semantics one record cannot pin down. The NS16 companion hypothesis
+  ("12 = the following ipdrop") is therefore **not** corroborated:
+  the following ipdrop is the Armory's drop-off (name + label), and
+  its sequence is 19.
+- **Admission verdict: still NOT admitted.** Missing for a writer:
+  (1) pointer-word semantics (144<<16 | 12: two unknown fields);
+  (2) a second genuine factory record with a different pointer word
+  to prove the shape is class-stable; (3) companion create/delete/
+  remap lifecycle (does placing a factory allocate a drop-off?
+  sequence allocation rule unknown). Internally the factory tail is
+  already expressible from the verified building tail + prologue +
+  ending byte, so the blocker is semantics, not bytes. Record stays
+  read/clone-only; `ipdrop` likewise (its builder shape differs:
+  `(2,32)` prologue string, no building byte, `(1,1)=0` ending).
+
+## NS17 Wave E — Wingman / ObjectSpawn / WpnPower census refresh (T-244)
+
+Probe rerun 2026-12-13 (production readers, asset-index labels):
+plgr 1192 `wingman` = 5 genuine records (`ivmbike`, `ivmisl`,
+`ivscout`, `ivtank`, `ivintc`; 314–322 B, tail signatures share the
+`(4,4),(5,4)×3,(2,1),(2,6)` unit prologue). That is genuine-record
+evidence the NS16 note lacked (it counted only conversion stems):
+the five share one tail shape, so a *craft-family* builder is now
+reconstruction-feasible in principle. Still **not admitted**: no
+byte-identical from-scratch rebuild witness exists yet, owners/
+sequence semantics unwalked, and a serializer from ODF class labels
+alone remains forbidden. Next step is a turret-style differential
+rebuild witness (`compatibility_truth.gd` pattern) — filed as the
+Wingman follow-up, not done by inference.
+`objectspawn` 0 and `wpnpower` 0 genuine records in both fixtures —
+unchanged, nothing invented. Coverage stays 10/68 labels,
+16 verified ODF stems; `engineLoad=NOT_RUN` for everything here.
+
+## NS17 Wave E — SKY uninterpreted chunks (T-244, read-only inventory)
+
+`plgr.SKY` (7068 B, layout `sky-v1-7068`) chunk census re-verified:
+`_YKS` header, `1YKS` 212 (8 writable fields in force: fogColor,
+fogStart, fogEnd, visibilityRange, sunPeriod, sunAngle, sunColor,
+ambientColor), `EMOD` 1808 (dome), `NIAR` 116 (rain precipitation),
+`TLPS` 360 (rain splat), ` GOF` 488 (multi-layer fog), `RRIM` 8
+(reflection/mirror), `RATS` 64 (starfield), `TRPS` 3596 (sky
+sprites), `RTAW` 36 (water environment), `TLOB` 224 (lightning
+bolts), `_VNE` 32 + `CVNE` 16 (environment params/color). The eight
+`1YKS` fields remain the only writable surface; weather (`NIAR`/
+`TLPS`), layered fog (` GOF`), lightning (`TLOB`) and SKY water
+environment (`RTAW` — distinct from terrain/WAT authoring) stay
+structurally readable and byte-preserved. No genuine-record
+differential exists between two SKY files differing in exactly one
+of these chunks, so no field admission is possible this wave;
+admission needs a before/after genuine pair per chunk.
