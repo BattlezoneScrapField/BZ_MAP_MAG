@@ -450,7 +450,11 @@ func _merge_preview_surface_chunks(previous: Dictionary, current: Dictionary) ->
 
 func apply_merge_preview(preview: Dictionary) -> void:
 	var previous_preview := merge_preview
-	merge_preview = preview.duplicate(true) if not preview.is_empty() else {}
+	# NS17 D2 (T-242): shallow copy. The preview arrays are read-only here;
+	# the composed producer (semantic_merge) already copy-on-writes the
+	# lanes it edits, so a deep copy per decision burst would only re-copy
+	# whole terrains the producer just avoided copying.
+	merge_preview = preview.duplicate() if not preview.is_empty() else {}
 	_apply_preview_instances()
 	_apply_preview_paths()
 	var surface := _merge_preview_surface_chunks(previous_preview, merge_preview)

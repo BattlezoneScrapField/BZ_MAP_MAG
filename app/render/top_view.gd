@@ -141,7 +141,9 @@ func apply_merge_overlay(status: Dictionary) -> void:
 ## Composed preview from the merge dialog. Passing an empty dictionary restores
 ## the committed document rendering. A preview never mutates the document.
 func apply_merge_preview(preview: Dictionary) -> void:
-	merge_preview = preview.duplicate(true) if not preview.is_empty() else {}
+	# NS17 D2 (T-242): shallow copy; preview arrays are read-only here and
+	# the producer copy-on-writes edited lanes (see terrain_view twin).
+	merge_preview = preview.duplicate() if not preview.is_empty() else {}
 	_markers_valid = false
 	queue_redraw()
 	if document != null:

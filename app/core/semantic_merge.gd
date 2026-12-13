@@ -1455,6 +1455,13 @@ static func _candidate_native_problem(captured: Dictionary, bzn_name: String, ve
 ## One side of the four-way comparison. The document and its native bytes are
 ## never touched; these are the exact plan arrays for Original, Local or
 ## External, with that side's deleted objects removed.
+## NS17 D2 (T-242): a composed preview is consumed read-only by the views
+## (Top View and Terrain View duplicate it shallowly on apply and never
+## write through it), so the side arrays can alias the plan without copying
+## whole terrains per decision burst. The only mutation below is the
+## deletion erase, which needs an owned objects dictionary: shallow-copy
+## that map (values are immutable Transform3D/point arrays) and leave the
+## large packed arrays and weights untouched.
 static func _compose_side(plan: Dictionary, mode: String) -> Dictionary:
 	var heights := PackedFloat32Array()
 	var colours := PackedInt32Array()
@@ -1465,26 +1472,26 @@ static func _compose_side(plan: Dictionary, mode: String) -> Dictionary:
 	var deleted: Array = []
 	match mode:
 		"original":
-			heights = (plan.get("baselineHeights", PackedFloat32Array()) as PackedFloat32Array).duplicate()
-			colours = (plan.get("baselineColors", PackedInt32Array()) as PackedInt32Array).duplicate()
-			tiles = (plan.get("tileBaseline", []) as Array).duplicate()
-			weights = (plan.get("weightBaseline", []) as Array).duplicate(true)
+			heights = plan.get("baselineHeights", PackedFloat32Array())
+			colours = plan.get("baselineColors", PackedInt32Array())
+			tiles = plan.get("tileBaseline", [])
+			weights = plan.get("weightBaseline", [])
 			objects = (plan.get("objectBaseline", {}) as Dictionary).duplicate()
-			paths = (plan.get("pathBaseline", {}) as Dictionary).duplicate(true)
+			paths = plan.get("pathBaseline", {})
 		"local":
-			heights = (plan.get("localHeights", PackedFloat32Array()) as PackedFloat32Array).duplicate()
-			colours = (plan.get("localColors", PackedInt32Array()) as PackedInt32Array).duplicate()
-			tiles = (plan.get("tileLocal", []) as Array).duplicate()
-			weights = (plan.get("weightLocal", []) as Array).duplicate(true)
+			heights = plan.get("localHeights", PackedFloat32Array())
+			colours = plan.get("localColors", PackedInt32Array())
+			tiles = plan.get("tileLocal", [])
+			weights = plan.get("weightLocal", [])
 			objects = (plan.get("objectLocal", {}) as Dictionary).duplicate()
-			paths = (plan.get("pathLocal", {}) as Dictionary).duplicate(true)
+			paths = plan.get("pathLocal", {})
 		"external":
-			heights = (plan.get("externalHeights", PackedFloat32Array()) as PackedFloat32Array).duplicate()
-			colours = (plan.get("externalColors", PackedInt32Array()) as PackedInt32Array).duplicate()
-			tiles = (plan.get("tileExternal", []) as Array).duplicate()
-			weights = (plan.get("weightExternal", []) as Array).duplicate(true)
+			heights = plan.get("externalHeights", PackedFloat32Array())
+			colours = plan.get("externalColors", PackedInt32Array())
+			tiles = plan.get("tileExternal", [])
+			weights = plan.get("weightExternal", [])
 			objects = (plan.get("objectExternal", {}) as Dictionary).duplicate()
-			paths = (plan.get("pathExternal", {}) as Dictionary).duplicate(true)
+			paths = plan.get("pathExternal", {})
 		_:
 			return {}
 	if mode != "original":
@@ -1528,19 +1535,32 @@ static func compose_visual(plan: Dictionary, decisions: Dictionary, view_mode: S
 	var mode := String(view_mode).to_lower()
 	if mode == "original" or mode == "local" or mode == "external":
 		return _compose_side(plan, mode)
-	var heights: PackedFloat32Array = (plan.get("merged", PackedFloat32Array()) as PackedFloat32Array).duplicate()
+	# NS17 D2 (T-242): sparse copy-on-write. The composed arrays alias the
+	# plan until the first external decision actually writes a lane; a burst
+	# of local decisions (the common case) then copies nothing. Views treat
+	# the returned arrays as read-only (see _compose_side note).
+	var heights: PackedFloat32Array = plan.get("merged", PackedFloat32Array())
+	var heights_copied := false
 	var external_heights: PackedFloat32Array = plan.get("externalHeights", PackedFloat32Array())
 	for raw_key in plan.get("conflicts", []):
 		var index := int(raw_key)
 		if String(decisions.get(index, "")) == "external" and index >= 0 and index < external_heights.size():
+			if not heights_copied:
+				heights = heights.duplicate()
+				heights_copied = true
 			heights[index] = external_heights[index]
-	var colours: PackedInt32Array = (plan.get("mergedColors", PackedInt32Array()) as PackedInt32Array).duplicate()
+	var colours: PackedInt32Array = plan.get("mergedColors", PackedInt32Array())
+	var colours_copied := false
 	var external_colours: PackedInt32Array = plan.get("externalColors", PackedInt32Array())
 	for raw_key in plan.get("colourConflicts", []):
 		var index := int(raw_key)
 		if String(decisions.get("c:%d" % index, "")) == "external" and index >= 0 and index < external_colours.size():
+			if not colours_copied:
+				colours = colours.duplicate()
+				colours_copied = true
 			colours[index] = external_colours[index]
-	var tiles: Array = (plan.get("tileMerged", []) as Array).duplicate()
+	var tiles: Array = plan.get("tileMerged", [])
+	var tiles_copied := false
 	var external_tiles: Array = plan.get("tileExternal", [])
 	for raw_key in plan.get("tileConflicts", []):
 		var text := String(raw_key)
@@ -1548,10 +1568,13 @@ static func compose_visual(plan: Dictionary, decisions: Dictionary, view_mode: S
 		var lane := int(text.substr(1, colon - 1))
 		var block := int(text.substr(colon + 1))
 		if String(decisions.get(raw_key, "")) == "external" and block >= 0 and block < external_tiles.size() and block < tiles.size():
+			if not tiles_copied:
+				tiles = tiles.duplicate()
+				tiles_copied = true
 			var shift := lane * 4
 			var external_nibble := (int(external_tiles[block]) >> shift) & 15
 			tiles[block] = (int(tiles[block]) & ~(15 << shift)) | (external_nibble << shift)
-	var weights: Array = (plan.get("weightMerged", []) as Array).duplicate(true)
+	var weights: Array = (plan.get("weightMerged", []) as Array).duplicate()
 	var external_weights: Array = plan.get("weightExternal", [])
 	for raw_key in plan.get("weightConflicts", []):
 		var text := String(raw_key)
@@ -1561,7 +1584,7 @@ static func compose_visual(plan: Dictionary, decisions: Dictionary, view_mode: S
 		var lane_index := lane - 1
 		if String(decisions.get(raw_key, "")) == "external" and lane_index >= 0 and lane_index < external_weights.size() and lane_index < weights.size():
 			var external_bytes: PackedByteArray = external_weights[lane_index]
-			var merged_bytes: PackedByteArray = weights[lane_index]
+			var merged_bytes: PackedByteArray = (weights[lane_index] as PackedByteArray).duplicate()
 			if index >= 0 and index < external_bytes.size() and index < merged_bytes.size():
 				merged_bytes[index] = external_bytes[index]
 				weights[lane_index] = merged_bytes

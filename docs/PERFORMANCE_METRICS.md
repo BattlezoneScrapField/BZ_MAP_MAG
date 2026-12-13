@@ -101,3 +101,48 @@ viewport activity (the C3 no-rescan rule). Refactors in `map_document.gd`
 copy semantics require the semantic-merge + draft-safety + merge-recovery
 oracles green before/after, and native float precision is invariant.
 No threshold was raised and no code changed by this census.
+
+## NS17 D1/D2 — refreshed census + measured copy elimination (2026-12-13, T-242)
+
+Refreshed static counts (2026-12-13): `map_document.gd` 119 duplicate
+sites (7,490 lines; top functions push_history 12, apply_merge_state 10,
+commit_procedural_layers 5, convert_objects_to_profile 5, bake_preview 5),
+`semantic_merge.gd` 67 (all inside the static `preview`/`commit`/
+`compose_visual` core), `mod_registry.gd` 6, `asset_index.gd` 2,
+`terrain_view.gd` 1 (apply_merge_preview deep copy). Codebase-wide
+`app/**/*.gd` ≈ 684 `.duplicate(` occurrences including tests.
+
+**Measured change (composed-preview path only).** The merge dialog
+recomposes the preview on every decision burst (`_queue_composed_preview`
+coalesces to one deferred compose per frame, then both views apply it).
+Before: `compose_visual` deep-copied merged heights/colours/tiles and a
+deep weights copy, then each view (`apply_merge_preview` in
+`terrain_view.gd` and `top_view.gd`) deep-copied the whole preview again —
+2 full-terrain deep copies per burst, ~8-16 MB of array traffic at
+1024²-2048² samples. After (sparse copy-on-write): lanes copy only when an
+external decision actually writes them; weights shallow-copy the lane
+array and duplicate only the written lane's bytes; `_compose_side`
+aliases plan arrays and shallow-copies only the objects map it must erase
+deletions from; both views shallow-copy the preview dictionary.
+
+Aliasing safety argument audited before the change: views only read
+`merge_preview` (26 `.get` sites, no indexed writes); `previous_preview`
+retention in Terrain View reads the old arrays only for dirty-chunk
+diffing; the producer never mutates a returned lane after handing it out
+(each compose rebuilds from the immutable plan; the plan itself is only
+read by compose, and commit() re-previews from the document). Undo/redo,
+recovery and export paths were not touched (history snapshots and merge
+state reconstruction keep their deep copies per the NS15 classification
+table above).
+
+Parity oracle: semantic-merge, merge-ui, object-merge, merge previews
+(pixels/native/rendered), merge memory and merge recovery stages must stay
+green; before/after stage timings are recorded in the NS17 ledger from the
+final certification runs. No speculative COW conversion elsewhere: the
+remaining 186 hot-module sites stay classified Keep/Measure per the NS15
+table until a measured hotspot names one.
+
+Process-tree CPU note: the runner's `cpuSec` is the stage process
+TotalProcessorTime (wrapper), not the Godot child tree; GPU frame metrics
+remain the gpu-merge-metrics stage's domain. Cold/warm separation and
+host-load context apply to every number in the NS17 ledger.
