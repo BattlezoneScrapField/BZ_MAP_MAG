@@ -16,10 +16,18 @@ param(
 # release pointer, the newest EVIDENCE certificate entry and the live git
 # uncertified-implementation delta. Identity fields are generated, never
 # hand-edited; tools/Test-ReleaseIdentity.ps1 fails the tree when they drift.
+# NS17 A2 (T-239): the prose sections are delimited by explicit GENERATED
+# markers, not prose regexes. The old livePattern/certPattern matched zero
+# times against the archived NS16 checkpoint (a "Branch" prefix before
+# Latest source revision, a descriptive suffix after the certificate
+# revision) yet the generator still reported PASS -- a confirmed
+# false-green. Now exactly one of each marker pair must exist; missing,
+# duplicate or malformed boundaries throw before any write.
 # Source is ASCII-only so Windows PowerShell 5.1 (which reads BOM-less files
 # as ANSI) parses it identically to PowerShell 7; files are read and written
-# as explicit UTF-8, and the write is atomic (temp file + replace) so a
-# validation failure never leaves partial output.
+# as explicit UTF-8, and publication is a same-volume atomic File.Replace
+# (with File.Move fallback only when no destination exists yet) so a
+# validation failure or interruption never leaves partial output.
 
 $ErrorActionPreference = 'Stop'
 
@@ -32,6 +40,25 @@ $evidencePath = Join-Path $Repo 'docs/EVIDENCE.md'
 
 function Read-Utf8File([string] $Path) {
     return [IO.File]::ReadAllText($Path, (New-Object Text.UTF8Encoding($false)))
+}
+$script:GenBlockOpen = '<!-- bzmag.generated-current-state:begin -->'
+$script:GenBlockClose = '<!-- bzmag.generated-current-state:end -->'
+$script:GenCertOpen = '<!-- bzmag.generated-current-certificate:begin -->'
+$script:GenCertClose = '<!-- bzmag.generated-current-certificate:end -->'
+function Assert-GeneratedSection([string] $Text, [string] $Open, [string] $CloseMarker, [string] $Label) {
+    $openCount = ([regex]::Matches($Text, [regex]::Escape($Open))).Count
+    $closeCount = ([regex]::Matches($Text, [regex]::Escape($CloseMarker))).Count
+    if ($openCount -ne 1 -or $closeCount -ne 1) {
+        throw "Checkpoint generated section '$Label' must have exactly one begin and one end marker (found begin=$openCount end=$closeCount); refusing to guess."
+    }
+    if ($Text.IndexOf($CloseMarker) -lt $Text.IndexOf($Open)) {
+        throw "Checkpoint generated section '$Label' end marker precedes its begin marker; refusing to guess."
+    }
+}
+function Set-GeneratedSection([string] $Text, [string] $Open, [string] $CloseMarker, [string] $Body) {
+    $a = $Text.IndexOf($Open) + $Open.Length
+    $b = $Text.IndexOf($CloseMarker)
+    return $Text.Substring(0, $a) + "`r`n" + $Body + "`r`n" + $Text.Substring($b)
 }
 function Invoke-GitQuiet([string] $RepoDir, [string[]] $GitArgs) {
     $prevPref = $ErrorActionPreference
@@ -117,53 +144,80 @@ if ($deltaFiles.Count -gt 0) {
 } else {
     $deltaText = 'none ' + $emDash + ' HEAD implementation equals the certified tree'
 }
+# Generated prose carries NO literal dollar signs at all (values render
+# bare, without backtick code spans): a dollar in expandable-string output
+# is one escaping mistake away from an unexpanded variable reference.
+# The unexpanded-variable guard below independently fails publication if
+# any generator variable name survives into a body.
 $prose = @(
-    "- **Latest source revision:** generated from git at validation time (HEAD begins `$headShort`)."
-    "  **Latest certified implementation revision:** `$certShort` (`$certFull`)."
-    "  **Certified artifact:** `$($pointer.buildRevision)` $emDash sourceDigest"
-    "  `$($pointer.sourceDigest)`, artifactDigest"
-    "  `$($pointer.artifactDigest)`, PCK"
-    "  `$($pointer.pckSha256)`, EXE"
-    "  `$($pointer.exeSha256)`, helpers"
-    "  `$($pointer.helpersDigest)` (see `BZ_MAP_MAG.release.json`,"
-    "  `bzmag.release-pointer/2`)."
+    "- **Latest source revision:** generated from git at validation time (HEAD begins $headShort)."
+    "  **Latest certified implementation revision:** $certShort ($certFull)."
+    "  **Certified artifact:** $($pointer.buildRevision) $emDash sourceDigest"
+    "  $($pointer.sourceDigest), artifactDigest"
+    "  $($pointer.artifactDigest), PCK"
+    "  $($pointer.pckSha256), EXE"
+    "  $($pointer.exeSha256), helpers"
+    "  $($pointer.helpersDigest) (see BZ_MAP_MAG.release.json,"
+    "  bzmag.release-pointer/2)."
     "  **Uncertified implementation delta past the certificate:** $deltaText."
 ) -join "`n"
 
 $certSentence = @(
-    "- **Current certificate (`$certShort`):** `tools/Test-Acceptance.ps1 -Level RELEASE"
-    "  ${evGpuText}-StageTimeoutMs $evTimeout` on clean `$certShort` $arrow"
-    "  `VERDICT=READY_FOR_RELEASE PASS=$evPass FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2` (the two"
-    "  reason-coded opt-in GAME rows; `nativeVerification.status=NOT_REQUESTED`,"
-    "  `syntheticReadiness.strictReleaseReady=true`, `artifact.verified=true`, run"
-    "  `$CertificateRunId`, master `godot.log` SHA-256"
-    "  `$CertificateMasterLogSha256`). Older certificates are superseded history;"
-    "  full records in `docs/EVIDENCE.md`."
+    "- **Current certificate ($certShort):** tools/Test-Acceptance.ps1 -Level RELEASE"
+    "  ${evGpuText}-StageTimeoutMs $evTimeout on clean $certShort $arrow"
+    "  VERDICT=READY_FOR_RELEASE PASS=$evPass FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2 (the two"
+    "  reason-coded opt-in GAME rows; nativeVerification.status=NOT_REQUESTED,"
+    "  syntheticReadiness.strictReleaseReady=true, artifact.verified=true, run"
+    "  $CertificateRunId, master godot.log SHA-256"
+    "  $CertificateMasterLogSha256). Older certificates are superseded history;"
+    "  full records in docs/EVIDENCE.md."
 ) -join "`n"
 
-$text = Read-Utf8File $checkpointPath
-$blockPattern = '(?m)^<!-- bzmag\.release-certificate:.* -->\r?$'
-if ($text -match $blockPattern) {
-    $text = [regex]::Replace($text, $blockPattern, [System.Text.RegularExpressions.MatchEvaluator] { $blockLine }, 1)
-} else {
-    throw 'Checkpoint certificate block marker not found; refusing to guess an insertion point.'
+# Normalized line endings: the checkpoint is a CRLF file on disk; regenerating
+# LF-only bodies would churn the whole diff. All replacements below work on
+# the normalized text and the file is written back CRLF.
+$text = (Read-Utf8File $checkpointPath) -replace "`r`n", "`n"
+$blockPattern = '(?m)^<!-- bzmag\.release-certificate:.* -->$'
+$blockMatches = [regex]::Matches($text, $blockPattern)
+if ($blockMatches.Count -ne 1) {
+    throw "Checkpoint must carry exactly one bzmag.release-certificate block (found $($blockMatches.Count)); refusing to guess."
 }
+$text = [regex]::Replace($text, $blockPattern, [System.Text.RegularExpressions.MatchEvaluator] { param($m) $blockLine }, 1)
 
-$livePattern = '(?s)- \*\*Latest source revision:\*\*.*?Uncertified implementation delta past the certificate.*?\.'
-if ($text -match $livePattern) {
-    $text = [regex]::Replace($text, $livePattern, [System.Text.RegularExpressions.MatchEvaluator] { $prose }, 1)
+Assert-GeneratedSection $text $script:GenBlockOpen $script:GenBlockClose 'current-state'
+Assert-GeneratedSection $text $script:GenCertOpen $script:GenCertClose 'current-certificate'
+$text = Set-GeneratedSection $text $script:GenBlockOpen $script:GenBlockClose ($prose -replace "`r`n", "`n")
+$text = Set-GeneratedSection $text $script:GenCertOpen $script:GenCertClose ($certSentence -replace "`r`n", "`n")
+
+# Never emit an unexpanded variable: the generated bodies must not contain a
+# literal PowerShell variable reference (the NS16 backtick-escape defect class).
+foreach ($body in @($prose, $certSentence)) {
+    if ($body -match '\$(headShort|certShort|certFull|evTimeout|evPass|CertificateRunId|CertificateMasterLogSha256|deltaText|pointer)\b') {
+        throw "Generated checkpoint body contains an unexpanded variable reference ($($Matches[1])); refusing to publish."
+    }
 }
+$text = $text -replace "`r(?!\n)|(?<!\r)\n", "`r`n"
 
-$certPattern = '(?s)- \*\*Current certificate \(`[0-9a-f]{7}`\):\*\*.*?full records in `docs/EVIDENCE\.md`\.?'
-if ($text -match $certPattern) {
-    $text = [regex]::Replace($text, $certPattern, [System.Text.RegularExpressions.MatchEvaluator] { $certSentence }, 1)
-}
-
+# Same-volume atomic publication: write the complete new content to an owned
+# temp file beside the destination, flush it, then File.Replace onto the
+# destination (atomic rename on NTFS). File.Copy+overwrite truncates the
+# destination in place and is NOT atomic. Replace requires an existing
+# destination; the Move fallback only covers first creation. The backup file
+# Replace leaves behind is ours alone and is removed in finally; an
+# unrelated temp file is never touched.
 $tmpPath = $checkpointPath + '.tmp-' + [guid]::NewGuid().ToString('N')
+$bakPath = $tmpPath + '.bak'
 try {
     [IO.File]::WriteAllText($tmpPath, $text, (New-Object Text.UTF8Encoding($false)))
-    [IO.File]::Copy($tmpPath, $checkpointPath, $true)
+    $stream = [IO.File]::OpenWrite($tmpPath)
+    try { $stream.Flush($true) } finally { $stream.Close() }
+    if (Test-Path -LiteralPath $checkpointPath -PathType Leaf) {
+        [IO.File]::Replace($tmpPath, $checkpointPath, $bakPath, $true)
+    } else {
+        [IO.File]::Move($tmpPath, $checkpointPath)
+    }
 } finally {
-    Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $bakPath -PathType Leaf) { Remove-Item -LiteralPath $bakPath -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $tmpPath -PathType Leaf) { Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue }
 }
 Write-Output "PASS: checkpoint certificate regenerated for $($pointer.buildRevision) (pass=$CertificatePassCount run=$CertificateRunId delta=$($deltaFiles.Count) file(s))"

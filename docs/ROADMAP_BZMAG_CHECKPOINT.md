@@ -11,21 +11,18 @@ project audit contract: `.audapack/audit.json`.
 ## Live state
 
 <!-- bzmag.release-certificate:{"sourceRevision":"c08c87ddd523899d0fef380ba70634d2e3292a9a","buildRevision":"c08c87d-b0c214f593b2-clean-7fee66db83f0","sourceDigest":"b0c214f593b20e1f4f884b84a525e80c01298803111305a5ef92386ad6e9f895","artifactDigest":"7fee66db83f0065ae5051815f5c40128f297b1765501962001215388e2bd7bca","pckSha256":"ce18b88fcfddc7e9ef38c1482d228e6e57dfd5652b9ba69cc2378c343a867775","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f","passCount":"34","runId":"bzmag-accept-33549e41351a4642a5b9cb13fa638e2a","masterLogSha256":"DF05F18C3CC62A3E6889BC653B78FB6745D78CDCCF5863AC31B184E73B31FD41","uncertifiedDelta":["app/tests/env_and_mission.gd","tools/RecoveryStore.ps1","tools/Test-RecoveryStore.ps1"]} -->
-- Branch `main`. **Latest source revision:** generated from git at validation time (HEAD begins `e031245`).
-  **Latest certified implementation revision:** `e031245` (`e0312452fe885c05c1238139504b25fba3f5c167`).
-  **Certified artifact:** `e031245-24ee12639694-clean-6c4c1b7d219f` — sourceDigest
-  `24ee1263969431a90e7da2dd80a2b46771feab3fd16ecc048f8a756fbb201b8c`, artifactDigest
-  `6c4c1b7d219ff94ba7571770050b9fbf758432aaa9584cb526b99fd85383e0a0`, PCK
-  `4676a9ef6f5303281b79411e7b8bcc7879f20a994a417b2e8f7b03fcfdb1987b`, EXE
-  `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`, helpers
-  `455036ae71a618d590a585fc49000fd5f5e7d8a38449d9ef59fa19239992b790` (see
-  `BZ_MAP_MAG.release.json`, `bzmag.release-pointer/2`).
-  **Uncertified implementation delta past the certificate:** none — HEAD implementation equals the certified tree.
-  Prior certificates `1febb25` (artifact `1febb25-f308033af859-clean-f0938d71180a`, PASS=34),
-  `be9d389` (artifact `be9d389-f308033af859-clean-f0938d71180a`, PASS=34),
-  `4ceedfa` (artifact `4ceedfa-3ef7b815c6ee-clean-ca61acbc4305`, PASS=32)
-  and `b9ee7f3` are superseded as current truth and kept as history. Any further
-  source change needs its own rebuild + canonical RELEASE.
+<!-- bzmag.generated-current-state:begin -->
+- **Latest source revision:** generated from git at validation time (HEAD begins 7d4f689).
+  **Latest certified implementation revision:** c08c87d (c08c87ddd523899d0fef380ba70634d2e3292a9a).
+  **Certified artifact:** c08c87d-b0c214f593b2-clean-7fee66db83f0 — sourceDigest
+  b0c214f593b20e1f4f884b84a525e80c01298803111305a5ef92386ad6e9f895, artifactDigest
+  7fee66db83f0065ae5051815f5c40128f297b1765501962001215388e2bd7bca, PCK
+  ce18b88fcfddc7e9ef38c1482d228e6e57dfd5652b9ba69cc2378c343a867775, EXE
+  ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b, helpers
+  84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f (see BZ_MAP_MAG.release.json,
+  bzmag.release-pointer/2).
+  **Uncertified implementation delta past the certificate:** `app/tests/env_and_mission.gd`, `tools/RecoveryStore.ps1`, `tools/Test-RecoveryStore.ps1`.
+<!-- bzmag.generated-current-state:end -->
 - Product version stays `0.0.1`. Remote publication is `PUBLICATION_PENDING`: local DONE is
   not publication and must not be inferred from completion.
 - Verification kinds in force: **SYNTHETIC_VERIFIED** at `e031245` (canonical RELEASE,
@@ -56,18 +53,16 @@ project audit contract: `.audapack/audit.json`.
 
 ## Verification snapshot
 
-- **Current certificate (`e031245`, NS15 cc-resolve final):** `tools/Test-Acceptance.ps1 -Level RELEASE
-  -WithGpu -StageTimeoutMs 600000` on clean `e031245` →
-  `VERDICT=READY_FOR_RELEASE PASS=34 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2` (the two
-  reason-coded opt-in GAME rows; `nativeVerification.status=NOT_REQUESTED`,
-  `syntheticReadiness.strictReleaseReady=true`, `artifact.verified=true`, run
-  `bzmag-accept-63ead3905f1747e89bf1e95c13f779d1`, master `godot.log` SHA-256
-  `55FC684F6881EBF66A275DACB7157FEF0A383B77C1E63A9BFB532464456934B6`). The same artifact
-  also certifies `READY_FOR_RELEASE` without `-WithGpu` (run
-  `bzmag-accept-9a22f52072334feb8e05b43d69a43ce5`, master
-  `1CC0A037D42D96E36F79CB10D3B4E896BEAA4122E9975F9D1EB128CEBECDF0ED`). Prior certificates
-  `1febb25`, `be9d389`, `4ceedfa` and `b9ee7f3` are superseded history; full records in
-  `docs/EVIDENCE.md` T-193, T-202, T-206, T-211, T-213 cc-resolve and T-214 entries.
+<!-- bzmag.generated-current-certificate:begin -->
+- **Current certificate (c08c87d):** tools/Test-Acceptance.ps1 -Level RELEASE
+  -WithGpu -StageTimeoutMs 480000 on clean c08c87d →
+  VERDICT=READY_FOR_RELEASE PASS=34 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2 (the two
+  reason-coded opt-in GAME rows; nativeVerification.status=NOT_REQUESTED,
+  syntheticReadiness.strictReleaseReady=true, artifact.verified=true, run
+  bzmag-accept-33549e41351a4642a5b9cb13fa638e2a, master godot.log SHA-256
+  DF05F18C3CC62A3E6889BC653B78FB6745D78CDCCF5863AC31B184E73B31FD41). Older certificates are superseded history;
+  full records in docs/EVIDENCE.md.
+<!-- bzmag.generated-current-certificate:end -->
 - **NS14 additions (now certified at `e031245`):** durable decoder fuzz harness
   (`app/tests/decoder_fuzz.gd`, `tools/Test-DecoderFuzz.ps1`; seed 20261212 × 300/target =
   1,800 mutants, zero SCRIPT ERROR, log SHA-256

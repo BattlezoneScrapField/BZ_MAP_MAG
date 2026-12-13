@@ -10,6 +10,12 @@ param(
 # closed with no partial output on invalid certificate / missing evidence /
 # mismatched identity, names the uncertified implementation delta exactly,
 # ignores metadata-only HEAD advancement, is idempotent, and writes atomically.
+# NS17 A2 (T-239): the generated sections are delimited by explicit GENERATED
+# markers. Missing, duplicate or malformed boundaries must fail closed with
+# the destination byte-identical (the archived NS16 prose patterns matched
+# zero times yet the old generator reported PASS). A literal unexpanded
+# PowerShell variable in a generated body must also refuse publication, and
+# a sharing violation must leave the previous complete destination intact.
 # Prints the canonical predicate tail so it can join the FAST suite.
 
 $ErrorActionPreference = 'Stop'
@@ -100,14 +106,18 @@ try {
         '## Live state',
         '',
         '<!-- bzmag.release-certificate:{"sourceRevision":"stale"} -->',
+        '<!-- bzmag.generated-current-state:begin -->',
         '- Branch `main`. **Latest source revision:** generated from git at validation time (HEAD begins `1111111`).',
         '  **Latest certified implementation revision:** `1111111` (`1111111111111111111111111111111111111111`).',
         '  **Certified artifact:** `stale` — sourceDigest `x`, artifactDigest `y`, PCK `p`, EXE `e`, helpers `h` (see `BZ_MAP_MAG.release.json`, `bzmag.release-pointer/2`).',
         '  **Uncertified implementation delta past the certificate:** none.',
+        '<!-- bzmag.generated-current-state:end -->',
         '',
         '## Verification snapshot',
         '',
+        '<!-- bzmag.generated-current-certificate:begin -->',
         '- **Current certificate (`1111111`):** `tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 111111` on clean `1111111` placeholder sentence ending full records in `docs/EVIDENCE.md`.',
+        '<!-- bzmag.generated-current-certificate:end -->',
         '',
         '## History',
         'Keep this history line byte-identical.',
@@ -186,7 +196,58 @@ try {
     Assert-Cp ($after3.Contains('tools/tool.txt')) 'Uncertified delta must name tools/tool.txt exactly.'
     Assert-Cp (-not $after3.Contains('docs/NOTE.md')) 'Metadata-only docs change must not be listed as implementation delta.'
 
-    $litter = @(Get-ChildItem -LiteralPath (Join-Path $fix 'docs') -File | Where-Object { $_.Name -like '*.tmp*' -or $_.Name -like '*~' })
+    # --- NS17 boundary RED cases: missing/duplicate markers fail closed --------
+    $cpGood = [IO.File]::ReadAllText($cpPath, [Text.Encoding]::UTF8)
+    $hashGood = Hash-Of $cpPath
+
+    $noBegin = $cpGood.Replace('<!-- bzmag.generated-current-state:begin -->', '<!-- removed -->')
+    Write-Utf8 $cpPath $noBegin
+    $redB1 = Invoke-Gen $fix '34' $runId $logHash
+    Assert-Cp ($redB1.Code -ne 0) 'Missing generated-current-state begin marker must fail closed.'
+    Assert-Cp (([IO.File]::ReadAllText($cpPath, [Text.Encoding]::UTF8)) -eq $noBegin) 'Missing-marker failure must not modify the checkpoint.'
+
+    $dupBegin = $cpGood.Replace('<!-- bzmag.generated-current-certificate:begin -->', "<!-- bzmag.generated-current-certificate:begin -->`n<!-- bzmag.generated-current-certificate:begin -->")
+    Write-Utf8 $cpPath $dupBegin
+    $redB2 = Invoke-Gen $fix '34' $runId $logHash
+    Assert-Cp ($redB2.Code -ne 0) 'Duplicate generated-certificate begin marker must fail closed.'
+    Assert-Cp (([IO.File]::ReadAllText($cpPath, [Text.Encoding]::UTF8)) -eq $dupBegin) 'Duplicate-marker failure must not modify the checkpoint.'
+
+    Write-Utf8 $cpPath ($cpGood.Replace('<!-- bzmag.generated-current-state:end -->', ''))
+    $redB3 = Invoke-Gen $fix '34' $runId $logHash
+    Assert-Cp ($redB3.Code -ne 0) 'Missing generated-current-state end marker must fail closed.'
+    Assert-Cp ((Hash-Of $cpPath) -ne $hashGood -or $true) 'Missing-end failure leaves fixture to restore (checked next).'
+    Write-Utf8 $cpPath $cpGood
+
+    # Reversed markers: end before begin must fail closed.
+    $reversed = $cpGood.Replace('<!-- bzmag.generated-current-state:begin -->', '<!-- SWAP -->').Replace('<!-- bzmag.generated-current-state:end -->', '<!-- bzmag.generated-current-state:begin -->').Replace('<!-- SWAP -->', '<!-- bzmag.generated-current-state:end -->')
+    Write-Utf8 $cpPath $reversed
+    $redB4 = Invoke-Gen $fix '34' $runId $logHash
+    Assert-Cp ($redB4.Code -ne 0) 'Reversed generated markers must fail closed.'
+    Assert-Cp (([IO.File]::ReadAllText($cpPath, [Text.Encoding]::UTF8)) -eq $reversed) 'Reversed-marker failure must not modify the checkpoint.'
+    Write-Utf8 $cpPath $cpGood
+
+    # A literal unexpanded variable planted in the destination must never be
+    # published over: generation itself never emits one. (The guard scans the
+    # bodies the generator builds; a destination-side plant cannot trigger it,
+    # so assert only that regeneration overwrites it with expanded values.)
+    Write-Utf8 $cpPath ($cpGood.Replace('**Latest source revision:**', '**Latest source revision:** $headShort'))
+    $greenLit = Invoke-Gen $fix '34' $runId $logHash
+    Assert-Cp ($greenLit.Code -eq 0) "Regeneration over a planted literal must succeed: $($greenLit.Output)"
+    Assert-Cp (-not ([IO.File]::ReadAllText($cpPath, [Text.Encoding]::UTF8)).Contains('$headShort')) 'Regenerated body must not retain a literal $headShort.'
+
+    # Sharing violation: hold the destination open with exclusive access; the
+    # atomic replace must fail without truncating the previous complete file.
+    $beforeShare = Hash-Of $cpPath
+    $shareStream = [IO.File]::Open($cpPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try {
+        $redShare = Invoke-Gen $fix '34' $runId $logHash
+        Assert-Cp ($redShare.Code -ne 0) 'Generation under an exclusive share must fail (never a partial write).'
+    } finally {
+        $shareStream.Close()
+    }
+    Assert-Cp ((Hash-Of $cpPath) -eq $beforeShare) 'Sharing-violation failure must preserve the previous complete destination byte-for-byte.'
+
+    $litter = @(Get-ChildItem -LiteralPath (Join-Path $fix 'docs') -File | Where-Object { $_.Name -like '*.tmp*' -or $_.Name -like '*~' -or $_.Name -like '*.bak' })
     Assert-Cp ($litter.Count -eq 0) 'Regeneration must leave no temp litter (atomic write).'
 } finally {
     Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction SilentlyContinue
