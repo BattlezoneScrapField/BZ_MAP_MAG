@@ -351,6 +351,24 @@ function Write-BzmagValidatorCacheEntry([string] $CacheFile, [string] $SubjectKe
     }
 }
 
+# NS16 B3 (T-222): bounded retry for genuinely transient sharing violations
+# only (antivirus/indexer briefly holding a just-published JSON). A missing or
+# malformed file never retries into a fabricated result: every attempt re-reads
+# the exact path, and exhausting the budget throws with the path named.
+function Read-BzmagJsonShared([string] $Path) {
+    $lastError = $null
+    for ($attempt = 1; $attempt -le 6; $attempt++) {
+        try {
+            return (Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json)
+        } catch {
+            $lastError = $_.Exception.Message
+            if ($_.Exception -isnot [IO.IOException] -and $_.Exception -isnot [UnauthorizedAccessException]) { throw }
+            Start-Sleep -Milliseconds (50 * $attempt)
+        }
+    }
+    throw "Unreadable JSON after bounded retries: $Path ($lastError)"
+}
+
 function Get-ValidatedPackage([string] $MissionPath) {
     $validationWatch = [Diagnostics.Stopwatch]::StartNew()
     $root = Split-Path -Parent $PSScriptRoot
@@ -543,7 +561,7 @@ function Get-ValidatedPackage([string] $MissionPath) {
                 # call uses a fresh id, so a late response cannot be mistaken for it.
                 throw "Playtest validator service timed out after $ValidatorTimeoutMs ms; request kept at $requestPath."
             }
-            $parsed = Get-Content -LiteralPath $responsePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $parsed = Read-BzmagJsonShared $responsePath
             $serviceSchemaValid = $null -ne $parsed -and $parsed -is [System.Management.Automation.PSCustomObject] `
                 -and ($parsed.PSObject.Properties.Name -contains 'route') `
                 -and [string]$parsed.route -in 'native','convert' `
@@ -591,7 +609,7 @@ function Get-ValidatedPackage([string] $MissionPath) {
             $detail = if (Test-Path -LiteralPath $log) { (Get-Content -LiteralPath $log -Tail 6) -join ' ' }
             throw "Playtest package validator failed (exit=$($process.ExitCode), scriptErrors=$scriptErrors). $detail"
         }
-        $parsed = Get-Content -LiteralPath $response -Raw -Encoding UTF8 | ConvertFrom-Json
+        $parsed = Read-BzmagJsonShared $response
         if ($cacheFile) {
             Invoke-BzmagValidatorPublishBarrier
             # Publish only when the exact subject that was validated still has

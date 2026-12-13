@@ -214,15 +214,22 @@ func _run_validation_service(args: PackedStringArray) -> void:
 
 
 func _write_json_atomic(path: String, value: Variant) -> bool:
-	var stage := path + ".tmp"
+	# NS16 B3 (T-222): atomic publication. Stage to a unique sibling temp
+	# file (never a fixed '<path>.tmp' two publishers could share), write
+	# once, flush/close, then rename over the destination in a single step.
+	# DirAccess.rename_absolute replaces an existing destination on Windows,
+	# so no remove-then-rename window exists where a reader can observe a
+	# missing or partial response. Readers still re-read obsessively on a
+	# transient sharing violation (see Start-Playtest client) because
+	# antivirus/indexer handles can briefly hold a renamed file open.
+	var stage := path + ".tmp-" + str(Time.get_ticks_usec())
 	var file := FileAccess.open(stage, FileAccess.WRITE)
 	if file == null:
 		printerr("SERVICE_PUBLISH_OPEN_FAILED path=%s" % stage)
 		return false
 	file.store_string(JSON.stringify(value))
+	file.flush()
 	file.close()
-	if FileAccess.file_exists(path):
-		DirAccess.remove_absolute(path)
 	var rename_error := DirAccess.rename_absolute(stage, path)
 	if rename_error != OK:
 		printerr("SERVICE_PUBLISH_RENAME_FAILED path=%s error=%d" % [path, rename_error])

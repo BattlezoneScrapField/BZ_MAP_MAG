@@ -160,6 +160,9 @@ $fixtureHashes = [ordered]@{
 }
 
 $stages = [System.Collections.Generic.List[object]]::new()
+$script:CurrentGraphicsMode = 'not-run'
+$script:StageScreenshotsPerformed = 0
+$script:StageScreenshotsSkipped = 0
 
 function Add-StageResult(
     [string] $Name,
@@ -175,6 +178,9 @@ function Add-StageResult(
 ) {
     $sha = Get-OptionalFileSha256 $LogPath
     $entry = [ordered]@{
+        graphicsMode = $script:CurrentGraphicsMode
+        screenshotsPerformed = $script:StageScreenshotsPerformed
+        screenshotsSkipped = $script:StageScreenshotsSkipped
         name = $Name
         level = $StageLevel
         status = $Status
@@ -207,6 +213,9 @@ function Invoke-GodotScriptStage(
     }
     $stageDir = (New-Item -ItemType Directory -Path (Join-Path $runRoot $Name) -Force).FullName
     $logFile = Join-Path $stageDir 'godot.log'
+    $script:CurrentGraphicsMode = if ($UseGpu) { 'gpu-backed' } else { 'headless-state-only' }
+    $script:StageScreenshotsPerformed = 0
+    $script:StageScreenshotsSkipped = 0
     $mode = if ($UseGpu) { '--resolution 1280x720' } else { '--headless' }
     $quotedArgs = ($ScriptArgs | ForEach-Object { '"{0}"' -f $_ }) -join ' '
     $argLine = "$mode --path `"$app`" --log-file `"$logFile`" --script $ScriptRes -- $quotedArgs"
@@ -233,6 +242,11 @@ function Invoke-GodotScriptStage(
             $failLines = @($lines | Where-Object { $_ -match '^FAIL:|SCRIPT ERROR|^ERROR:|FAILURES:' } | Select-Object -First 4) -join ' | '
             if ($failLines) { $failLines } else { "ExitCode=$($proc.ExitCode)" }
         }
+    $script:StageScreenshotsPerformed = @(Get-ChildItem -LiteralPath $stageDir -Recurse -File -Filter '*.png' -ErrorAction SilentlyContinue).Count
+    if ($script:CurrentGraphicsMode -eq 'headless-state-only') {
+        $skippedMatch = [regex]::Matches(($lines -join "`n"), 'capturesSkipped=(\d+)')
+        if ($skippedMatch.Count -gt 0) { $script:StageScreenshotsSkipped = [int]$skippedMatch[$skippedMatch.Count - 1].Groups[1].Value }
+    }
     Add-StageResult $Name $StageLevel $(if ($ok) { 'PASS' } else { 'FAIL' }) $(if ($timedOut) { 124 } else { $proc.ExitCode }) $cmdDisplay $sw.Elapsed.TotalSeconds $logFile $reason $cpuSec $peakBytes
 }
 
@@ -259,6 +273,9 @@ function Invoke-PsScriptStage(
 ) {
     if ($StageTimeoutMs -le 0) { $StageTimeoutMs = $script:StageTimeoutMs }
     $stageDir = (New-Item -ItemType Directory -Path (Join-Path $runRoot $Name) -Force).FullName
+    $script:CurrentGraphicsMode = 'powershell-no-window'
+    $script:StageScreenshotsPerformed = 0
+    $script:StageScreenshotsSkipped = 0
     $logFile = Join-Path $stageDir 'stage.log'
     $psExe = (Get-Command powershell.exe).Source
     $allArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath) + $ArgsList
@@ -323,14 +340,20 @@ function Invoke-PsScriptStage(
     Add-StageResult $Name $StageLevel $(if ($timedOut) { 'TIMEOUT' } elseif ($ok) { 'PASS' } else { 'FAIL' }) $exitCode $cmdDisplay $sw.Elapsed.TotalSeconds $logFile $reason $cpuSec $peakBytes
 }
 
-$useGpuEffective = [bool]$WithGpu -or ($Level -in 'GUI','PERFORMANCE','RELEASE')
+$gpuRequested = [bool]$WithGpu
+# NS16 B1 (T-220): requested and effective graphics modes are separate facts.
+# Effective GPU stays mandatory for GUI/PERFORMANCE/RELEASE so strict RELEASE
+# readiness still requires GPU-backed stages; FAST/INTEGRATION without -WithGpu
+# is the explicit independently testable headless/synthetic route. Neither bit
+# alone claims GPU-backed execution: stages record their own mode (below).
+$useGpuEffective = $gpuRequested -or ($Level -in 'GUI','PERFORMANCE','RELEASE')
 $runCore = $Level -in 'FAST','INTEGRATION','GUI','RELEASE'
 $runIntegration = $Level -in 'INTEGRATION','GUI','RELEASE'
 $runPerf = $Level -in 'GUI','PERFORMANCE','RELEASE'
 $runBuild = $Level -in 'INTEGRATION','GUI','RELEASE'
 $runGame = $withGameSlot
 
-Write-Output "BZ_MAP_MAG Canonical Acceptance Runner | Level=$Level | GPU=$useGpuEffective | Head=$($gitInfo.head.Substring(0, [Math]::Min(7, $gitInfo.head.Length))) | Dirty=$($gitInfo.dirty) | Run=$runRoot"
+Write-Output "BZ_MAP_MAG Canonical Acceptance Runner | Level=$Level | GPU=$useGpuEffective | GPURequested=$gpuRequested | Head=$($gitInfo.head.Substring(0, [Math]::Min(7, $gitInfo.head.Length))) | Dirty=$($gitInfo.dirty) | Run=$runRoot"
 
 # 1. FAST: BZN Layouts, Autosave Store, Playtest Asset Safety, Run Hygiene
 if ($runCore) {
@@ -767,6 +790,18 @@ $report = [ordered]@{
     generatedAtUtc = [DateTime]::UtcNow.ToString('o')
     level = $Level
     gpuEnabled = $useGpuEffective
+    # NS16 B1 (T-220): switch-as-passed vs enforced mode vs what stages actually
+    # executed. gpuEnabled stays the effective bit for report/2 compatibility.
+    graphics = [ordered]@{
+        requested = $gpuRequested
+        effective = $useGpuEffective
+        gpuBackedStages = @($stages | Where-Object { $_.graphicsMode -eq 'gpu-backed' } | ForEach-Object { [string]$_.name })
+        headlessStages = @($stages | Where-Object { $_.graphicsMode -eq 'headless-state-only' } | ForEach-Object { [string]$_.name })
+        screenshotsPerformed = [int](($stages | ForEach-Object { [int]$_.screenshotsPerformed } | Measure-Object -Sum).Sum)
+        screenshotsSkipped = [int](($stages | ForEach-Object { [int]$_.screenshotsSkipped } | Measure-Object -Sum).Sum)
+    }
+    stageTimeoutMs = $StageTimeoutMs
+    invocation = "tools/Test-Acceptance.ps1 -Level $Level$(if ($gpuRequested) { ' -WithGpu' }) -StageTimeoutMs $StageTimeoutMs"
     verdict = $verdict
     exitCode = $outcome.exitCode
     sourceRevision = $gitInfo.head
@@ -835,7 +870,7 @@ $reportJson = $report | ConvertTo-Json -Depth 6
 
 $logSummary = @(
     "BZ_MAP_MAG Acceptance Report ($verdict)"
-    "Level=$Level GPU=$useGpuEffective Head=$($gitInfo.head) Dirty=$($gitInfo.dirty) SourceDigest=$srcDigest"
+    "Level=$Level GPU=$useGpuEffective GPURequested=$gpuRequested Head=$($gitInfo.head) Dirty=$($gitInfo.dirty) SourceDigest=$srcDigest"
     "Artifact=$($artifact.buildRevision) Pck=$($artifact.pckSha256) Exe=$($artifact.exeSha256) Verified=$($artifact.verified)"
     "Counts: PASS=$($counts.pass) FAIL=$($counts.fail) TIMEOUT=$($counts.timeout) BLOCKED=$($counts.blocked) SKIPPED=$($counts.skipped)"
     "Policy: exit=$($outcome.exitCode) record=$($outcome.runRecordVerdict) receipt=$($outcome.receiptResult) structuralDefects=$($verdictInfo.structuralDefects)"
