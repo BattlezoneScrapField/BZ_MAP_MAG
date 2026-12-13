@@ -434,7 +434,13 @@ if ($runIntegration) {
         $ctScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'compatibility-truth-scratch') -Force).FullName
         $ctArgs = @($braveBzn, $blankBzn, $ctScratch, $Game)
         if ($VrvSource -and (Test-Path -LiteralPath $VrvSource -PathType Container)) { $ctArgs += $VrvSource }
-        Invoke-GodotScriptStage 'compatibility-truth' 'INTEGRATION' 'res://tests/compatibility_truth.gd' $ctArgs $false 240000
+        # NS18: measured justification for the stage exception -- the oracle
+        # walks the full Stock corpus + T-248 wingman lifecycle; quiet-host
+        # wall was 45.49 s (NS17) but loaded-host runs exceed 240 s (NS18
+        # attempt 1 timeout with the tail complete). 420000 matches the
+        # merge-ui exception class; the canonical 480000 suite timeout is
+        # unchanged and this stage must still finish inside it.
+        Invoke-GodotScriptStage 'compatibility-truth' 'INTEGRATION' 'res://tests/compatibility_truth.gd' $ctArgs $false 420000
     }
 
     if (-not (Test-Path -LiteralPath $plgrBzn -PathType Leaf) -or -not (Test-Path -LiteralPath $Game -PathType Container)) {

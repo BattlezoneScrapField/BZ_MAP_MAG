@@ -167,11 +167,6 @@ func _run_validation_service(args: PackedStringArray) -> void:
 	AssetIndex.clear_cache()
 	AssetIndex.begin_stamp_session()
 	while not FileAccess.file_exists(stop_path):
-		# Prune state for files that vanished (answered elsewhere or removed
-		# by a client): bounded dictionaries must not retain dead names.
-		for state_name in request_state.keys():
-			if not FileAccess.file_exists(dir.path_join(state_name)):
-				request_state.erase(state_name)
 		for name in DirAccess.get_files_at(dir):
 			if not name.begins_with("req-") or not name.ends_with(".json"):
 				continue
@@ -199,6 +194,12 @@ func _run_validation_service(args: PackedStringArray) -> void:
 				publish_attempts.erase(name)
 				continue
 			var now_ms := Time.get_ticks_msec()
+			# Reap vanished files inline (no per-pass directory scans): state
+			# for a request that disappeared without an answer is dropped so
+			# a later reuse of the name starts a fresh bounded window.
+			for state_name in request_state.keys():
+				if state_name != name and not FileAccess.file_exists(dir.path_join(state_name)):
+					request_state.erase(state_name)
 			if not request_state.has(name):
 				if request_state.size() >= SERVICE_REQUEST_STATE_MAX:
 					var oldest_name := ""
@@ -217,8 +218,7 @@ func _run_validation_service(args: PackedStringArray) -> void:
 			if probe_handle == null:
 				# Vanished or unreadable mid-probe: drop the probe state; a
 				# later reappearance starts a fresh bounded window.
-				if deadline_hit:
-					request_state.erase(name)
+				request_state.erase(name)
 				continue
 			var probe_size := probe_handle.get_length()
 			probe_handle.close()
@@ -243,6 +243,9 @@ func _run_validation_service(args: PackedStringArray) -> void:
 				# finish before an unparseable stable file is retried below.
 				continue
 			var result: Dictionary = {"error": "Malformed validator service request."}
+			# An in-place writer holding the file open must not black out the
+			# consumer: a failed READ open retries on the next pass without
+			# resetting the deadline anchor (NS18 RELEASE attempt 1).
 			var request_text := ""
 			var request_handle := FileAccess.open(request, FileAccess.READ)
 			if request_handle != null and request_handle.get_length() <= SERVICE_REQUEST_MAX_BYTES:
@@ -250,6 +253,9 @@ func _run_validation_service(args: PackedStringArray) -> void:
 				request_handle.close()
 			elif request_handle != null:
 				request_handle.close()
+			if request_text.is_empty() and not deadline_hit:
+				state["retries"] = int(state.get("retries", 0)) + 1
+				continue
 			# JSON.new().parse() instead of JSON.parse_string(): the latter
 			# logs an engine ERROR per failed parse, and this loop retries
 			# incomplete requests every pass -- the log would flood with
@@ -263,12 +269,27 @@ func _run_validation_service(args: PackedStringArray) -> void:
 					parsed = json_parser.data
 					parse_ok = true
 			if not parse_ok:
-				# Incomplete or vanished content: retry until the deadline,
-				# then answer with the bounded terminal Malformed response.
-				# Never publish a permanent Malformed verdict merely because
-				# the size stopped changing briefly.
+				# Incomplete content retries until the deadline. The grace
+				# clock is (first_seen, stable_since): a request answered
+				# Malformed must be BOTH unparseable-stable for the full
+				# grace AND past the writer-pause horizon, so a writer that
+				# pauses mid-write longer than any probe interval is never
+				# condemned (paused-writer witness, NS18 Wave E). Content
+				# that still looks truncated (no closing brace) waits for
+				# the deadline; complete-looking malformed content answers
+				# after the grace. RELEASE attempt 1 starved on the first
+				# version (truncated branch never fell through); attempt 2
+				# condemned the paused writer on the second (grace too
+				# short vs a 1.5 s pause). Both clocks together bound it.
 				state["retries"] = int(state.get("retries", 0)) + 1
-				if not deadline_hit:
+				var stable_ms := now_ms - int(state.get("stable_since_ms", now_ms))
+				var since_seen_ms := now_ms - int(state.get("first_seen_ms", now_ms))
+				var grace_ms := 600
+				var pause_horizon_ms := 2500
+				var truncated := request_text.strip_edges().is_empty() or not request_text.strip_edges().ends_with("}")
+				if not deadline_hit and truncated:
+					continue
+				if not deadline_hit and (stable_ms < grace_ms or since_seen_ms < pause_horizon_ms):
 					continue
 				result = {"error": "Malformed validator service request."}
 				request_state.erase(name)

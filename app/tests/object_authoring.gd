@@ -89,10 +89,14 @@ func run() -> void:
 		"Object Browser exposes ibpgen (ISDF Power Generator) as VERIFIED_NEW_CLASS")
 	check(by_stem.has("npscrx") and String(by_stem["npscrx"]["capability"]) == ObjectBrowser.CAP_NEW_CLASS,
 		"Object Browser exposes npscrx (Loose Scrap) as VERIFIED_NEW_CLASS")
-	check(by_stem.has("ivscout") and String(by_stem["ivscout"]["capability"]) == ObjectBrowser.CAP_TEMPLATE_CLONE,
-		"Object Browser exposes existing in-map ivscout as TEMPLATE_CLONE_ONLY")
-	check(by_stem.has("ivtank") and String(by_stem["ivtank"]["capability"]) == ObjectBrowser.CAP_PREVIEW_ONLY,
-		"Object Browser marks unverified new class ivtank honestly as PREVIEW_ONLY_UNSUPPORTED")
+	# NS18 Wave H (T-254): the five wingman stems graduated from template-clone /
+	# preview-only to verified 1192 writers (T-248 byte-identical reconstruction).
+	# ivscout/ivtank now surface as VERIFIED_NEW_CLASS via the verified-class
+	# loop; their in-map templates no longer shadow them as clone-only rows.
+	check(by_stem.has("ivscout") and String(by_stem["ivscout"]["capability"]) == ObjectBrowser.CAP_NEW_CLASS,
+		"Object Browser exposes ivscout as VERIFIED_NEW_CLASS (T-248 wingman writer, 1192)")
+	check(by_stem.has("ivtank") and String(by_stem["ivtank"]["capability"]) == ObjectBrowser.CAP_NEW_CLASS,
+		"Object Browser exposes ivtank as VERIFIED_NEW_CLASS (T-248 wingman writer, 1192)")
 	check(not by_stem.has("ivtank_vsr") and not by_stem.has("vrv_sndpoint"),
 		"Stock Object Browser strictly excludes VSR/VRV ODFs even when installed")
 
@@ -217,9 +221,12 @@ func run() -> void:
 	browser.rebuild_list()
 	browser.hide()
 
-	# Step 3: Refusal on unverified new class (NEVER generic blob!)
-	check(editor.document.place_native_object("ivtank", Vector3(0.0, 100.0, 0.0), 1) < 0,
-		"place_native_object refuses unverified class ivtank without generic blob fallback")
+	# Step 3: Refusal on unverified new class (NEVER generic blob!). ivtank is
+	# verified since T-248, so the refusal witness uses a genuinely
+	# unverified stem; the wingman placement itself is witnessed in
+	# compatibility_truth.gd (T-248 lifecycle).
+	check(editor.document.place_native_object("zzunverified", Vector3(0.0, 100.0, 0.0), 1) < 0,
+		"place_native_object refuses unverified class zzunverified without generic blob fallback")
 
 	# Step 4: Place 4 brand-new verified Stock classes onto terrain through editor placement flow
 	var placed_specs := [
