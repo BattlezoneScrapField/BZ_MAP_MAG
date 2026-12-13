@@ -224,3 +224,28 @@ policy's honest-conclusion path, not a rejection of Rust: the first
 kernel that produces a measured hotspot with a before/after benchmark
 pair enters `analyze → record` immediately. GDScript Nit=false: the
 editor remains GDScript/PowerShell by evidence, not by inertia.
+
+## NS18 Wave G — recorded comparison, attribution withheld (2026-12-13, T-253)
+
+Observed (not attributed): NS17 final RELEASE summed PASS 1041.0 s vs NS16
+1599.6 s (about -34.9%); NS17 FAST summed 990.7 s vs NS16 FAST 1020.8 s
+(about -2.9%). Host conditions differ between the recorded runs, so neither
+delta is attributed to code changes here; the handoff's own arithmetic is
+carried as variance until T-256 runs controlled alternating A/B pairs on
+equivalent fixtures and host conditions.
+
+NS17 RELEASE stage walls (from `docs/acceptance-summary.json`, carried as
+the attribution baseline for T-255/T-256): playtest-assets 157.47 s,
+merge-ui 128.83 s, semantic-merge 108.75 s, draft-safety 88.81 s,
+workspace-dock 67.87 s, terrain-workflow 64.71 s, object-merge 55.04 s,
+compatibility-truth 45.49 s, decoder-fuzz 44.68 s, autosave-store 36.67 s.
+
+Residual obligations (successors, not closures): T-255 deep profiling
+(process-tree CPU distinct from the PowerShell wrapper `cpuSec`, main-thread
+stalls, peak memory, copied bytes, child startup cost, disk IO, host load,
+cold vs warm) and T-256 controlled A/B incl. the NS17 sparse-CoW compose
+improvement and the 44-document-open semantic-merge fixture question
+(reusable immutable baselines / content-addressed storage / per-case
+overlays are candidate treatments; no witness may be removed -- T-128
+blocks witness reduction only, not optimization). The 180 s figure remains
+an objective under T-128, never a coverage-cut permission.
