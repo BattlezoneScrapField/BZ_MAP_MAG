@@ -3,17 +3,23 @@ param(
     [string] $Repo = '',
     # Certificate facts recorded by the canonical RELEASE run on the exact
     # pointer identity. Required: a checkpoint certificate block must never
-    # be minted from prose memory.
-    [Parameter(Mandatory = $true)] [string] $PassCount,
-    [Parameter(Mandatory = $true)] [string] $RunId,
-    [Parameter(Mandatory = $true)] [string] $MasterLogSha256
+    # be minted from prose memory. The timeout and graphics mode are NOT
+    # parameters: they are derived from the newest EVIDENCE certificate so
+    # generated prose can never disagree with the recorded invocation.
+    [Parameter(Mandatory = $true)] [string] $CertificatePassCount,
+    [Parameter(Mandatory = $true)] [string] $CertificateRunId,
+    [Parameter(Mandatory = $true)] [string] $CertificateMasterLogSha256
 )
 
-# NS15 A1 (T-209): regenerates the machine-read certificate block and the
+# NS16 A2 (T-217): regenerates the machine-read certificate block and the
 # prose certificate sentence in docs/ROADMAP_BZMAG_CHECKPOINT.md from the
 # release pointer, the newest EVIDENCE certificate entry and the live git
 # uncertified-implementation delta. Identity fields are generated, never
 # hand-edited; tools/Test-ReleaseIdentity.ps1 fails the tree when they drift.
+# Source is ASCII-only so Windows PowerShell 5.1 (which reads BOM-less files
+# as ANSI) parses it identically to PowerShell 7; files are read and written
+# as explicit UTF-8, and the write is atomic (temp file + replace) so a
+# validation failure never leaves partial output.
 
 $ErrorActionPreference = 'Stop'
 
@@ -24,59 +30,51 @@ $checkpointPath = Join-Path $Repo 'docs/ROADMAP_BZMAG_CHECKPOINT.md'
 $pointerPath = Join-Path $Repo 'BZ_MAP_MAG.release.json'
 $evidencePath = Join-Path $Repo 'docs/EVIDENCE.md'
 
-$pointer = (Get-Content -LiteralPath $pointerPath -Raw -Encoding UTF8 | ConvertFrom-Json)
-$certFull = [string] $pointer.sourceRevision
-$certShort = $certFull.Substring(0, 7)
+function Read-Utf8File([string] $Path) {
+    return [IO.File]::ReadAllText($Path, (New-Object Text.UTF8Encoding($false)))
+}
+function Invoke-GitQuiet([string] $RepoDir, [string[]] $GitArgs) {
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $text = & git -C $RepoDir @GitArgs 2>$null | Out-String
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $prevPref
+    return @{ Text = $text; Code = $code }
+}
 
-if ($PassCount -notmatch '^\d+$') { throw "PassCount must be numeric: $PassCount" }
-if ($RunId -notmatch '^bzmag-accept-[0-9a-f]{32}$') { throw "RunId must be bzmag-accept-<32hex>: $RunId" }
-$MasterLogSha256 = $MasterLogSha256.ToUpperInvariant()
-if ($MasterLogSha256 -notmatch '^[0-9A-F]{64}$') { throw "MasterLogSha256 must be a 64-hex SHA-256." }
-
-$headFull = (& git -C $Repo rev-parse HEAD 2>$null | Out-String).Trim()
-$headShort = if ($headFull.Length -ge 7) { $headFull.Substring(0, 7) } else { $headFull }
-$deltaFiles = @()
-if ($headFull -match '^[0-9a-f]{40}$' -and $headFull -ne $certFull) {
-    & git -C $Repo merge-base --is-ancestor $certFull $headFull 2>$null
-    if ($LASTEXITCODE -eq 0) {
-        $deltaFiles = @(& git -C $Repo diff --name-only "$certFull..$headFull" 'app/' 'tools/' 2>$null)
+foreach ($required in @($pointerPath, $evidencePath, $checkpointPath)) {
+    if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+        throw "Required checkpoint input is missing: $required"
     }
 }
+$pointer = (Read-Utf8File $pointerPath | ConvertFrom-Json)
+$certFull = [string] $pointer.sourceRevision
+if ($certFull -notmatch '^[0-9a-f]{40}$') { throw "Pointer sourceRevision is not a full git SHA: $certFull" }
+$certShort = $certFull.Substring(0, 7)
 
-$block = [ordered]@{
-    sourceRevision    = $certFull
-    buildRevision     = [string] $pointer.buildRevision
-    sourceDigest      = [string] $pointer.sourceDigest
-    artifactDigest    = [string] $pointer.artifactDigest
-    pckSha256         = [string] $pointer.pckSha256
-    exeSha256         = [string] $pointer.exeSha256
-    helpersDigest     = [string] $pointer.helpersDigest
-    passCount         = $PassCount
-    runId             = $RunId
-    masterLogSha256   = $MasterLogSha256
-    uncertifiedDelta  = @($deltaFiles)
+if ($CertificatePassCount -notmatch '^\d+$') { throw "CertificatePassCount must be numeric: $CertificatePassCount" }
+if ($CertificateRunId -notmatch '^bzmag-accept-[0-9a-f]{32}$') { throw "CertificateRunId must be bzmag-accept-<32hex>: $CertificateRunId" }
+$CertificateMasterLogSha256 = $CertificateMasterLogSha256.ToUpperInvariant()
+if ($CertificateMasterLogSha256 -notmatch '^[0-9A-F]{64}$') { throw 'CertificateMasterLogSha256 must be a 64-hex SHA-256.' }
+
+$headResult = Invoke-GitQuiet $Repo @('rev-parse', 'HEAD')
+$headFull = $headResult.Text.Trim()
+if ($headResult.Code -ne 0 -or $headFull -notmatch '^[0-9a-f]{40}$') {
+    throw 'git HEAD is not resolvable; refusing to mint a checkpoint block.'
 }
-$blockLine = '<!-- bzmag.release-certificate:' + ($block | ConvertTo-Json -Compress) + ' -->'
-
-$deltaText = if ($deltaFiles.Count -gt 0) {
-    ($deltaFiles | ForEach-Object { "`$_`" }) -join ', '
-} else {
-    'none — HEAD implementation equals the certified tree'
+$headShort = $headFull.Substring(0, 7)
+$ancestorResult = Invoke-GitQuiet $Repo @('merge-base', '--is-ancestor', $certFull, $headFull)
+if ($ancestorResult.Code -ne 0) {
+    throw "Certified revision $certShort is not an ancestor of HEAD; refusing to mint a checkpoint block."
 }
-$prose = @(
-    "- **Latest source revision:** generated from git at validation time (HEAD begins `$headShort`)."
-    "  **Latest certified implementation revision:** `$certShort` (`$certFull`)."
-    "  **Certified artifact:** `$($pointer.buildRevision)` — sourceDigest"
-    "  `$($pointer.sourceDigest)`, artifactDigest"
-    "  `$($pointer.artifactDigest)`, PCK"
-    "  `$($pointer.pckSha256)`, EXE"
-    "  `$($pointer.exeSha256)`, helpers"
-    "  `$($pointer.helpersDigest)` (see `BZ_MAP_MAG.release.json`,"
-    "  `bzmag.release-pointer/2`)."
-    "  **Uncertified implementation delta past the certificate:** $deltaText."
-) -join "`n"
+$deltaFiles = @()
+if ($headFull -ne $certFull) {
+    $deltaResult = Invoke-GitQuiet $Repo @('diff', '--name-only', "$certFull..$headFull", 'app/', 'tools/')
+    if ($deltaResult.Code -ne 0) { throw 'git diff for the uncertified delta failed; refusing to guess.' }
+    $deltaFiles = @($deltaResult.Text -split "`r?`n" | Where-Object { $_ -ne '' })
+}
 
-$evidence = Get-Content -LiteralPath $evidencePath -Raw
+$evidence = Read-Utf8File $evidencePath
 $evSections = [regex]::Matches($evidence, '(?m)^### T-\d+.*?(?=^### T-\d+|\z)', [System.Text.RegularExpressions.RegexOptions]::Singleline)
 $newestCert = $null
 for ($i = $evSections.Count - 1; $i -ge 0; $i--) {
@@ -89,22 +87,64 @@ if ($null -eq $newestCert) { throw 'EVIDENCE.md has no RELEASE certificate secti
 $evPassMatch = [regex]::Match($newestCert, 'VERDICT=READY_FOR_RELEASE, PASS=(\d+)')
 if (-not $evPassMatch.Success) { throw 'Newest EVIDENCE certificate has no PASS count to regenerate from.' }
 $evPass = $evPassMatch.Groups[1].Value
-if ($PassCount -ne $evPass) { throw "PassCount $PassCount disagrees with the newest EVIDENCE certificate PASS=$evPass; refusing to mint a checkpoint block." }
+if ($CertificatePassCount -ne $evPass) { throw "CertificatePassCount $CertificatePassCount disagrees with the newest EVIDENCE certificate PASS=$evPass; refusing to mint a checkpoint block." }
+if (-not $newestCert.Contains($CertificateRunId)) { throw 'Newest EVIDENCE certificate does not record the certificate run id; refusing to mint a checkpoint block.' }
+if (-not $newestCert.Contains($CertificateMasterLogSha256)) { throw 'Newest EVIDENCE certificate does not record the certificate master log hash; refusing to mint a checkpoint block.' }
+$evTimeoutMatch = [regex]::Match($newestCert, '-StageTimeoutMs (\d+)')
+if (-not $evTimeoutMatch.Success) { throw 'Newest EVIDENCE certificate has no StageTimeoutMs invocation to derive from.' }
+$evTimeout = $evTimeoutMatch.Groups[1].Value
+$evGpuText = if ($newestCert -match '-WithGpu') { '-WithGpu ' } else { '' }
+
+$block = [ordered]@{
+    sourceRevision    = $certFull
+    buildRevision     = [string] $pointer.buildRevision
+    sourceDigest      = [string] $pointer.sourceDigest
+    artifactDigest    = [string] $pointer.artifactDigest
+    pckSha256         = [string] $pointer.pckSha256
+    exeSha256         = [string] $pointer.exeSha256
+    helpersDigest     = [string] $pointer.helpersDigest
+    passCount         = $CertificatePassCount
+    runId             = $CertificateRunId
+    masterLogSha256   = $CertificateMasterLogSha256
+    uncertifiedDelta  = @($deltaFiles)
+}
+$blockLine = '<!-- bzmag.release-certificate:' + ($block | ConvertTo-Json -Compress) + ' -->'
+
+$emDash = [char]0x2014
+$arrow = [char]0x2192
+if ($deltaFiles.Count -gt 0) {
+    $deltaText = ($deltaFiles | ForEach-Object { '`' + $_ + '`' }) -join ', '
+} else {
+    $deltaText = 'none ' + $emDash + ' HEAD implementation equals the certified tree'
+}
+$prose = @(
+    "- **Latest source revision:** generated from git at validation time (HEAD begins `$headShort`)."
+    "  **Latest certified implementation revision:** `$certShort` (`$certFull`)."
+    "  **Certified artifact:** `$($pointer.buildRevision)` $emDash sourceDigest"
+    "  `$($pointer.sourceDigest)`, artifactDigest"
+    "  `$($pointer.artifactDigest)`, PCK"
+    "  `$($pointer.pckSha256)`, EXE"
+    "  `$($pointer.exeSha256)`, helpers"
+    "  `$($pointer.helpersDigest)` (see `BZ_MAP_MAG.release.json`,"
+    "  `bzmag.release-pointer/2`)."
+    "  **Uncertified implementation delta past the certificate:** $deltaText."
+) -join "`n"
+
 $certSentence = @(
     "- **Current certificate (`$certShort`):** `tools/Test-Acceptance.ps1 -Level RELEASE"
-    "  -WithGpu -StageTimeoutMs 480000` on clean `$certShort` →"
+    "  ${evGpuText}-StageTimeoutMs $evTimeout` on clean `$certShort` $arrow"
     "  `VERDICT=READY_FOR_RELEASE PASS=$evPass FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2` (the two"
     "  reason-coded opt-in GAME rows; `nativeVerification.status=NOT_REQUESTED`,"
     "  `syntheticReadiness.strictReleaseReady=true`, `artifact.verified=true`, run"
-    "  `$RunId`, master `godot.log` SHA-256"
-    "  `$MasterLogSha256`). Older certificates are superseded history;"
+    "  `$CertificateRunId`, master `godot.log` SHA-256"
+    "  `$CertificateMasterLogSha256`). Older certificates are superseded history;"
     "  full records in `docs/EVIDENCE.md`."
 ) -join "`n"
 
-$text = Get-Content -LiteralPath $checkpointPath -Raw
-
-if ($text -match '(?m)^<!-- bzmag\.release-certificate:.* -->$') {
-    $text = [regex]::Replace($text, '(?m)^<!-- bzmag\.release-certificate:.* -->$', [System.Text.RegularExpressions.MatchEvaluator] { $blockLine }, 1)
+$text = Read-Utf8File $checkpointPath
+$blockPattern = '(?m)^<!-- bzmag\.release-certificate:.* -->\r?$'
+if ($text -match $blockPattern) {
+    $text = [regex]::Replace($text, $blockPattern, [System.Text.RegularExpressions.MatchEvaluator] { $blockLine }, 1)
 } else {
     throw 'Checkpoint certificate block marker not found; refusing to guess an insertion point.'
 }
@@ -119,5 +159,11 @@ if ($text -match $certPattern) {
     $text = [regex]::Replace($text, $certPattern, [System.Text.RegularExpressions.MatchEvaluator] { $certSentence }, 1)
 }
 
-Set-Content -LiteralPath $checkpointPath -Value $text -Encoding UTF8 -NoNewline
-Write-Output "PASS: checkpoint certificate regenerated for $($pointer.buildRevision) (pass=$PassCount run=$RunId delta=$($deltaFiles.Count) file(s))"
+$tmpPath = $checkpointPath + '.tmp-' + [guid]::NewGuid().ToString('N')
+try {
+    [IO.File]::WriteAllText($tmpPath, $text, (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::Copy($tmpPath, $checkpointPath, $true)
+} finally {
+    Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
+}
+Write-Output "PASS: checkpoint certificate regenerated for $($pointer.buildRevision) (pass=$CertificatePassCount run=$CertificateRunId delta=$($deltaFiles.Count) file(s))"
