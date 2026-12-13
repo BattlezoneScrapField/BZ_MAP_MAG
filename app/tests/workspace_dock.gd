@@ -134,6 +134,19 @@ func run() -> void:
 		await process_frame
 	check(not editor.first_run_panel.visible and not editor.empty_state_hint.visible,
 		"NS16 E: first-run panel and empty hint hide once a map is loaded")
+	# NS17 Wave F (T-245): the opened-document workflow strip takes over from
+	# the first-run panel and walks sculpt → paint → place → paths →
+	# environment → water → layers → playtest through existing callables.
+	check(editor.workflow_panel != null and editor.workflow_panel.visible,
+		"NS17 F: workflow strip is visible once a map is loaded")
+	check(editor.workflow_buttons.size() == 8
+		and editor.workflow_buttons.has("sculpt") and editor.workflow_buttons.has("paint")
+		and editor.workflow_buttons.has("place") and editor.workflow_buttons.has("paths")
+		and editor.workflow_buttons.has("environment") and editor.workflow_buttons.has("water")
+		and editor.workflow_buttons.has("layers") and editor.workflow_buttons.has("playtest"),
+		"NS17 F: workflow strip offers all eight beginner steps")
+	check(_visible_tool_windows(editor).is_empty(),
+		"NS17 F: workflow strip opens no modal Window")
 	check(editor.views.visible and editor.scene_view.visible and editor.top.visible,
 		"3D and 2D viewports are both visible in center workspace")
 	check(editor.scene_view.size.x >= 200.0 and editor.top.size.x >= 120.0,

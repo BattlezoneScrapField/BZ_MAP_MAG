@@ -253,6 +253,8 @@ var first_run_panel: PanelContainer = null
 var first_run_open_btn: Button = null
 var first_run_new_btn: Button = null
 var first_run_recover_btn: Button = null
+var workflow_panel: PanelContainer = null
+var workflow_buttons: Dictionary = {}
 var toolbar_buttons: Array[Button] = []
 var confirmation := ConfirmationDialog.new()
 var merge_dialog := MergeDialog.new()
@@ -1240,6 +1242,88 @@ func _build_first_run_panel(colors: Dictionary) -> void:
 	tools_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(tools_hint)
 	center.add_child(first_run_panel)
+	_build_workflow_panel(center)
+
+
+## NS17 Wave F (T-245): the opened-document beginner workflow strip. The
+## first-run panel retires once a map opens; this compact strip stays in
+## the viewport corner and walks the same task order (sculpt → paint →
+## place → attributes → paths → environment/water → layers → playtest)
+## through existing editor callables only. Progressive disclosure: one row
+## of step buttons, tooltips carry the detail, no modal wizard, no second
+## command registry. Undo/redo and recovery stay on their existing
+## controls (toolbar + Recover Autosave on the first-run panel).
+func _build_workflow_panel(center: Container) -> void:
+	workflow_panel = PanelContainer.new()
+	workflow_panel.name = "WorkflowPanel"
+	workflow_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 6)
+	workflow_panel.add_child(margin)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 3)
+	margin.add_child(col)
+	var caption := Label.new()
+	caption.text = "Workflow: sculpt → paint → place → edit → paths → environment → layers → playtest"
+	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(caption)
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 4)
+	row.add_theme_constant_override("v_separation", 3)
+	col.add_child(row)
+	var steps := [
+		["sculpt", "Sculpt", "Terrain tools: Brush and Slope Studio (top shelf)", func(): open_slope_studio()],
+		["paint", "Paint", "Textures panel: preview/paint native TRN tile textures", func(): toggle_textures()],
+		["place", "Place", "Object Browser: place objects on the terrain", func(): open_object_browser()],
+		["paths", "Paths", "Path Inspector (top shelf): select, edit and create splines", func(): _focus_path_inspector()],
+		["environment", "Environment", "Environment Studio: sky, fog and lighting (SKY)", func(): open_environment_studio()],
+		["water", "Water", "Water editor: native WAT paint (terrain water)", func(): toggle_water_edit()],
+		["layers", "Layers", "Layers panel (left dock): sculpt, color, shape and shader layers", func(): _focus_layers_panel()],
+		["playtest", "Playtest", "Prepare and launch a playtest (existing playtest setup)", func(): show_playtest_setup()],
+	]
+	for spec in steps:
+		var key := String(spec[0])
+		var btn := Button.new()
+		btn.name = "Workflow" + key.capitalize()
+		btn.text = String(spec[1])
+		btn.tooltip_text = String(spec[2])
+		btn.mouse_filter = Control.MOUSE_FILTER_STOP
+		btn.pressed.connect(spec[3])
+		row.add_child(btn)
+		workflow_buttons[key] = btn
+	workflow_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	workflow_panel.visible = false
+	center.add_child(workflow_panel)
+
+
+func _sync_workflow_panel() -> void:
+	if workflow_panel != null:
+		workflow_panel.visible = (document != null and first_run_panel != null and not first_run_panel.visible)
+
+
+## NS17 Wave F helpers: workflow steps route through the same shelf
+## buttons and tools-panel actions the expert UI already uses (no new
+## activation paths to keep in sync).
+func _focus_path_inspector() -> void:
+	if edit_path_button != null:
+		edit_path_button.button_pressed = true
+		edit_path_button.emit_signal("toggled", true)
+
+
+func _focus_layers_panel() -> void:
+	# Layers live in the left dock zone (registered panel "layers"). The
+	# dock layout has no show_panel API; re-docking to the panel's current
+	# zone is its public reveal path (it re-parents, selects the tab and
+	# refreshes zone visibility) without inventing a second surface.
+	if dock_layout != null:
+		var zone := dock_layout.panel_zone("layers")
+		if not zone.is_empty() and zone != "floating":
+			dock_layout.move_panel_to_zone("layers", zone)
+			return
+	if layers_panel != null:
+		layers_panel.visible = true
+		layers_panel.grab_focus()
 
 
 func _sync_first_run_panel() -> void:
@@ -3384,6 +3468,7 @@ func sync_actions() -> void:
 	if empty_state_hint != null:
 		empty_state_hint.visible = (document == null)
 	_sync_first_run_panel()
+	_sync_workflow_panel()
 	update_focus_label()
 	sync_tool_shelf()
 	sync_custom_palettes()
