@@ -7678,3 +7678,34 @@ the honest failed attempts:
   through `VERIFIED_NATIVE_CLASSES` mechanically. Engine load and
   runtime behavior remain `NOT_RUN` — a BZCC launch needs explicit
   operator authorization and was not performed.
+
+### T-208 cc-resolve final boundary — certify e031245 (2026-12-13)
+
+- **Build.** `tools/Build-Desktop.ps1 -Godot … -RequireClean -ToRoot`
+  on clean `e031245` exit 0. Publication
+  `e031245-24ee12639694-clean-6c4c1b7d219f` (sourceDigest `24ee1263…`,
+  artifactDigest `6c4c1b7d…`, PCK `4676a9ef…`, EXE `ae29b51b…` unchanged
+  engine binary, helpersDigest `455036ae…`).
+- **RELEASE with GPU.** `Test-Acceptance.ps1 -Level RELEASE -WithGpu
+  -StageTimeoutMs 600000`: **VERDICT=READY_FOR_RELEASE, PASS=34 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=2**; run
+  `bzmag-accept-63ead3905f1747e89bf1e95c13f779d1`, master `godot.log`
+  SHA-256 `55FC684F6881EBF66A275DACB7157FEF0A383B77C1E63A9BFB532464456934B6`;
+  summed stage duration 1922.3 s; `syntheticReadiness.strictReleaseReady=true`,
+  `artifact.verified=true`, `nativeVerification.status=NOT_REQUESTED`.
+  `compatibility-truth` (with T-213 turret block), `decoder-fuzz`,
+  `interaction-audit` (19 PNGs) and `gpu-merge-metrics` PASS inside the
+  certificate. No Battlezone process launched.
+- **RELEASE without GPU.** `Test-Acceptance.ps1 -Level RELEASE
+  -StageTimeoutMs 600000` attempt 1 `NOT_READY PASS=33 FAIL=1` solely
+  `playtest-assets` concurrent-validation failure (host-bound, recorded
+  honestly); attempt 2 **VERDICT=READY_FOR_RELEASE, PASS=34 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=2** on the same artifact; run
+  `bzmag-accept-9a22f52072334feb8e05b43d69a43ce5`, master `godot.log`
+  SHA-256 `1CC0A037D42D96E36F79CB10D3B4E896BEAA4122E9975F9D1EB128CEBECDF0ED`;
+  summed 1591.1 s.
+- **Status.** SYNTHETIC_VERIFIED + GPU_VERIFIED at `e031245`;
+  NATIVE_NOT_RUN; PUBLICATION_PENDING; AUDIT_INCOMPLETE (protocol,
+  `PARTIAL_ACCEPTED` history). Checkpoint certificate hand-synced to
+  the pointer (generator parse defect disclosed E-2715 stands) and
+  validated by `tools/Test-ReleaseIdentity.ps1` (52 assertions).
