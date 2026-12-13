@@ -159,15 +159,83 @@ if ($certLog) {
 }
 
 # --- uncertified implementation delta past the certificate is named ----------
+# NS16 A3 (T-218): exact equality between the computed implementation delta
+# (certified..HEAD over app/ + tools/) and the machine-read declared list in
+# the checkpoint certificate block. The old substring check passed vacuously
+# whenever a changed path appeared anywhere else in the prose, and never
+# detected a declared entry the tree does not contain.
 $deltaFiles = @()
+$deltaOk = $true
 if ($ancestor -and $headFull -ne $certFull) {
-    $deltaFiles = @(& git -C $Repo diff --name-only "$certFull..$headFull" 'app/' 'tools/' 2>$null)
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $deltaText = (& git -C $Repo diff --name-only "$certFull..$headFull" 'app/' 'tools/' 2>$null | Out-String)
+    $deltaCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevPref
+    if ($deltaCode -ne 0) { $deltaOk = $false }
+    $deltaFiles = @($deltaText -split "`r?`n" | Where-Object { $_ -ne '' } | ForEach-Object { $_.Replace([char]92, '/') })
 }
+Assert-Identity $deltaOk 'git diff for the uncertified implementation delta failed (fail-closed).'
+$declaredDelta = @()
+if ($null -ne $blockJson -and $null -ne $blockJson.PSObject.Properties['uncertifiedDelta']) {
+    $declaredDelta = @($blockJson.uncertifiedDelta | ForEach-Object { ([string] $_).Replace([char]92, '/') })
+}
+$computedSorted = @($deltaFiles | Sort-Object)
+$declaredSorted = @($declaredDelta | Sort-Object)
+$exactDelta = ($computedSorted.Count -eq $declaredSorted.Count)
+if ($exactDelta) {
+    for ($di = 0; $di -lt $computedSorted.Count; $di++) {
+        if ($computedSorted[$di] -ne $declaredSorted[$di]) { $exactDelta = $false; break }
+    }
+}
+Assert-Identity $exactDelta ("Checkpoint uncertifiedDelta [declared: " + ($declaredSorted -join ', ') + "] != computed implementation delta [computed: " + ($computedSorted -join ', ') + "].")
 $unnamed = @()
 foreach ($f in $deltaFiles) {
-    if (-not $checkpoint.Contains($f.Replace('\', '/'))) { $unnamed += $f }
+    if (-not $checkpoint.Contains($f)) { $unnamed += $f }
 }
 Assert-Identity ($unnamed.Count -eq 0) ("Implementation files changed past the certificate are not named in the checkpoint uncertified-delta list: " + ($unnamed -join ', '))
+
+# --- A3: working-tree awareness, certificate binding, invocation truth -------
+# An implementation edit in the worktree is an unnamed delta even before it
+# is committed; documentation/SAIPEN metadata edits are regenerable and do
+# notumber the certified identity.
+$implDirty = @()
+$prevPref = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+$porcelain = (& git -C $Repo status --porcelain 2>$null | Out-String)
+$porcelainCode = $LASTEXITCODE
+$ErrorActionPreference = $prevPref
+Assert-Identity ($porcelainCode -eq 0) 'git status --porcelain failed; working-tree state is unknown (fail-closed).'
+if ($porcelainCode -eq 0) {
+    foreach ($line in ($porcelain -split "`r?`n")) {
+        if ($line.Length -lt 4) { continue }
+        $rel = $line.Substring(3).Trim().Replace([char]92, '/')
+        if ($rel -like 'app/*' -or $rel -like 'tools/*') { $implDirty += $rel }
+    }
+}
+Assert-Identity ($implDirty.Count -eq 0) ("Working tree carries uncommitted implementation changes past the certificate: " + ($implDirty -join ', ') + ". Commit them (they join the named delta) or revert them; never certify around them.")
+
+# Run id, master log hash and PASS count must belong to the SAME newest
+# certificate section, and that section must record the actual canonical
+# invocation (timeout + graphics mode) the prose claims.
+if ($null -ne $newestCert) {
+    if ($certRun) {
+        Assert-Identity ($newestCert.Contains($certRun)) 'Newest EVIDENCE certificate does not record the checkpoint run id (certificates must not be mixed).'
+    }
+    if ($certLog) {
+        Assert-Identity ($newestCert.Contains($certLog.ToUpperInvariant()) -or $newestCert.Contains($certLog.ToLowerInvariant())) 'Newest EVIDENCE certificate does not record the checkpoint master log hash (certificates must not be mixed).'
+    }
+    $certTimeoutMatch = [regex]::Match($newestCert, '-StageTimeoutMs (\d+)')
+    Assert-Identity ($certTimeoutMatch.Success) 'Newest EVIDENCE certificate records no StageTimeoutMs invocation.'
+    if ($certTimeoutMatch.Success) {
+        $evTimeout = $certTimeoutMatch.Groups[1].Value
+        Assert-Identity ($checkpoint.Contains("-StageTimeoutMs $evTimeout")) "Checkpoint does not state the certificate StageTimeoutMs $evTimeout."
+    }
+    $evGpu = ($newestCert -match '-WithGpu')
+    if ($evGpu) {
+        Assert-Identity ($checkpoint.Contains('-WithGpu')) 'Certificate was recorded with -WithGpu but the checkpoint prose omits it.'
+    }
+}
 
 # --- NS14 ledger dispositions match the board ---------------------------------
 if (Test-Path -LiteralPath $ledger14Path -PathType Leaf) {
@@ -190,6 +258,6 @@ if ($script:failures.Count -gt 0) {
     Write-Output 'FAILURES: 1'
     exit 1
 }
-Write-Output "PASS: release identity contract ($($script:assertions) assertions: pointer/manifest agreement, certified revision ancestor of HEAD, checkpoint certificate block, EVIDENCE certificate, uncertified delta named, NS14 ledger dispositions)"
+Write-Output "PASS: release identity contract ($($script:assertions) assertions: pointer/manifest agreement, certified revision ancestor of HEAD, checkpoint certificate block, EVIDENCE certificate, uncertified delta named, NS16 exact-delta/worktree/certificate-binding, NS14 ledger dispositions)"
 Write-Output 'FAILURES: 0'
 exit 0
