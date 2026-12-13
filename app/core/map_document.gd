@@ -6849,6 +6849,19 @@ func preview_slope_shape(params: Dictionary, batch := {}) -> bool:
 	return show_preview(values, {}, "slope")
 
 
+## Preview baseline for read-only VRV shape evaluation. With no active
+## preview this is the live terrain array itself (VrvShapes never mutates
+## its input: smooth copies before blurring, rough/relief only read), so a
+## preview click costs zero full-terrain copies. With an active preview a
+## copy carries the preview overlay exactly as before.
+func _vrv_preview_baseline(_region: Rect2i) -> PackedFloat32Array:
+	if not has_preview():
+		return package.terrain.heights
+	var baseline := package.terrain.heights.duplicate()
+	for index: int in preview_before:
+		baseline[index] = float(preview_before[index])
+	return baseline
+
 func preview_vrv_shape(op: String, params: Dictionary, region: Rect2i = Rect2i()) -> bool:
 	if not _admit_tool_preview("vrv"):
 		return fail("Finish the current gesture or preview before shaping terrain.")
@@ -6859,10 +6872,11 @@ func preview_vrv_shape(op: String, params: Dictionary, region: Rect2i = Rect2i()
 	# Repeated Preview must evaluate against the committed surface, never
 	# against the currently displayed preview. Otherwise each click compounds
 	# displacement from the previous evaluation.
-	var baseline := terrain.heights.duplicate()
-	if has_preview():
-		for index: int in preview_before:
-			baseline[index] = float(preview_before[index])
+	# NS16 C2 (T-224): with no active preview the baseline is the live
+	# terrain array itself (VrvShapes never mutates its input), so a
+	# preview costs zero full-terrain copies; the copy+overlay path is
+	# retained only while a preview is active.
+	var baseline := _vrv_preview_baseline(region)
 	var values: Dictionary = {}
 	match op:
 		"smooth":
