@@ -8006,3 +8006,30 @@ the honest failed attempts:
   NS19 subject**; attempt-5 `0e70837` above is superseded history for
   the identical implementation plus the stage bound. Checkpoint
   regenerated for 74a85f2 and identity-validated.
+
+### T-262 (NS20 final boundary) — certification at 4b000a9 (2026-12-14)
+
+- **Build.** `tools/Build-Desktop.ps1 -RequireClean -ToRoot` exit 0;
+  artifact `4b000a9-3164b5810d82-clean-8762a21ba6e7`.
+- **RELEASE.** `Test-Acceptance.ps1 -Level RELEASE -WithGpu
+  -StageTimeoutMs 480000`: **VERDICT=READY_FOR_RELEASE, PASS=38 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=2**; run
+  `bzmag-accept-bcbd75a414224f0681a951713be8c48d`, master `godot.log`
+  SHA-256
+  `B752DD1AA1F7AF2C99F52036E94F1B84468DFDD5FA6828DA4FC631BE4CBF98B1`;
+  summed PASS 1505.4 s (loaded host);
+  `syntheticReadiness.strictReleaseReady=true`,
+  `artifact.verified=true`, `nativeVerification.status=NOT_REQUESTED`.
+  New stages `gui-journey` PASS (30.16 s); `failures[]` inventory
+  present and empty. No Battlezone process launched. Compact summary:
+  `docs/acceptance-summary.json`.
+- **Supersession.** NS19 attempt-6 subject `74a85f2` is superseded by
+  `4b000a9` (NS20 drain bound + failures inventory + gui-journey).
+  The handoff-85 archive snapshot (`0e70837`, CURRENT_FAIL at audit
+  time) was already recertified through `74a85f2` live before this
+  shift; its failed suite stage (playtest-assets saturation) was
+  recovered from the original report and root-caused in Wave A.
+- **Status.** SYNTHETIC_VERIFIED + GPU_VERIFIED at `4b000a9`;
+  identity validator PASS (EXACT_HEAD_CERTIFIED there,
+  IMPLEMENTATION_EQUIVALENT after records); NATIVE_NOT_RUN;
+  PUBLICATION_PENDING; AUDIT_INCOMPLETE (PARTIAL_ACCEPTED history).
