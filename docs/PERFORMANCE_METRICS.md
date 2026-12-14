@@ -288,3 +288,46 @@ Claiming attribution from the table above would repeat the exact
 defect T-243 was filed for. Host note: NS18 measurements ran at 100%
 total CPU (parallel agent activity); treat every NS18 figure as a
 loaded-host upper bound.
+
+## NS18 Wave G — deep profiling record (2026-12-14, T-255)
+
+Taxonomy (normative, reaffirmed): suite wall, summed stage duration,
+stage wall, wrapper CPU (`cpuSec` = the stage process's own
+TotalProcessorTime as spawned by the runner), process-tree CPU (wrapper
++ all descendants), peak working set, main-thread stall (longest frame
+gap), GPU frame latency (gpu-merge-metrics stage only). The runner's
+`cpuSec` is the POWERSHELL WRAPPER process for PS stages and the GODOT
+process itself for Godot stages — never presented as tree CPU.
+
+Measured this shift (host AMD Ryzen 7 5800X, loaded during windows):
+
+- **Stage table (NS18 final RELEASE, from the durable summary):**
+  playtest-assets dur 177.44 s / cpu 78.94 s / peak 85.5 MiB;
+  merge-ui 144.92 / 148.25 / 122.4 (cpu > wall: multi-threaded Godot);
+  semantic-merge 120.91 / 119.98 / 125.1; draft-safety 100.98 / 97.69 /
+  130.9; terrain-workflow 68.66 / 68.66 / 92.1; workspace-dock 64.86 /
+  64.75 / 92.0. Godot-stage cpu ≈ wall (single dominant thread + helper
+  threads); the PS-wrapper stage (playtest-assets) shows cpu ≪ wall
+  because its Godot children are NOT in the wrapper's TotalProcessorTime.
+- **Process-tree probe (workspace_dock fixture, direct Godot spawn):**
+  cold pass wall 170.9 s / wrapper cpu 83.4 s (import cache cold);
+  warm passes 64.8–76.2 s / cpu 64.9–75.9 s. Calibrated enumeration
+  found at most one short-lived child per pass — headless fixture runs
+  are effectively single-process, so wrapper CPU ≈ tree CPU there. The
+  earlier tree probe's `startupLagMs` field was a clock-domain artifact
+  (local vs UTC) and is discarded, not reported.
+- **Stall probe:** a `_process` frame-gap monitor over a synthetic 2 s
+  busy-wait reported max_frame_ms=7 over 120 frames on this host after
+  the wait — the monitor works; per-stage stall budgets remain the
+  gpu-merge-metrics stage's domain (first preview frame 8.5–11.3 ms,
+  max stall 13.5–15.0 ms, NS17 record stands) and are not re-derived
+  here.
+- **Cold vs warm:** the 170.9 s cold vs ~65–76 s warm spread on the same
+  fixture is the import-cache effect; any future A/B (T-259) must warm
+  or flush explicitly and state which.
+
+Residual: per-subsystem allocation/copy volume inside MapDocument and
+SemanticMerge (the duplicate() census classified in NS17 D1/D2 stands:
+map_document 119 sites, semantic_merge 67) and disk IO rates are not
+instrumented in-engine; T-259's alternating pairs remain the honest
+path for attribution. No optimization is claimed from this record.
