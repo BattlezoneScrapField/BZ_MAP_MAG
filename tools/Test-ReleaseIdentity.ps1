@@ -549,7 +549,16 @@ if ($certPass) {
 if ($stateSection) {
     Assert-Identity $headOk 'git HEAD is not resolvable for the current-state section check.'
     if ($headOk) {
-        Assert-Identity ($stateSection -match ("(?<![0-9a-f])" + [regex]::Escape($headShort) + "(?![0-9a-f])")) "Generated current-state section does not name HEAD $headShort (historical prose is not current-state evidence)."
+        # The generated section names the HEAD it was generated against.
+        # After the certification docs commit, HEAD advances metadata-only
+        # past the certificate (IMPLEMENTATION_EQUIVALENT); the section
+        # then legitimately names the certified revision, and the derived
+        # status line -- not this prose -- carries the live HEAD relation.
+        # The failure that matters is a section naming NEITHER as its
+        # latest-source revision.
+        $namesHead = ($stateSection -match ("(?<![0-9a-f])" + [regex]::Escape($headShort) + "(?![0-9a-f])"))
+        $namesCertAsLatest = ($stateSection -match ("Latest source revision:\*\* [^\r\n]*(?<![0-9a-f])" + [regex]::Escape($certShort) + "(?![0-9a-f])"))
+        Assert-Identity ($namesHead -or $namesCertAsLatest) "Generated current-state section does not name HEAD $headShort nor the certified revision $certShort as latest source (historical prose is not current-state evidence)."
     }
     Assert-Identity ($stateSection -match ("(?<![0-9a-f])" + [regex]::Escape($certShort) + "(?![0-9a-f])")) "Generated current-state section does not name the certified revision $certShort."
     Assert-Identity ($stateSection.Contains($certFull)) "Generated current-state section does not name the certified full revision $certFull."
