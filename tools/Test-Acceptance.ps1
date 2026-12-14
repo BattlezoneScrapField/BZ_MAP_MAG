@@ -588,6 +588,15 @@ if ($runIntegration -or $runPerf) {
         if ($VrvSource -and (Test-Path -LiteralPath $VrvSource -PathType Container)) { $wdArgs += $VrvSource }
         Invoke-GodotScriptStage 'workspace-dock' 'GUI' 'res://tests/workspace_dock.gd' $wdArgs $useGpuEffective 240000
     }
+    # NS19 Wave E: end-to-end beginner journey from a blank BZN (create ->
+    # sculpt -> layers -> nodes -> objects -> paths -> save/reopen ->
+    # isolated native export/reimport), independent of the game fixtures.
+    if (-not (Test-Path -LiteralPath $blankBzn -PathType Leaf)) {
+        Add-StageResult 'beginner-journey' 'GUI' 'BLOCKED' -1 'res://tests/beginner_journey.gd' 0 '' 'Missing blank-map fixture.'
+    } else {
+        $bjScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'beginner-journey-scratch') -Force).FullName
+        Invoke-GodotScriptStage 'beginner-journey' 'GUI' 'res://tests/beginner_journey.gd' @($blankBzn, $bjScratch) $false 300000
+    }
     if (-not (Test-Path -LiteralPath $plgrBzn -PathType Leaf) -or -not (Test-Path -LiteralPath $braveBzn -PathType Leaf) -or -not (Test-Path -LiteralPath $Game -PathType Container)) {
         Add-StageResult 't80-ui-and-ux' 'GUI' 'BLOCKED' -1 'res://tests/t80_ui_and_ux.gd' 0 '' 'Missing plgr.bzn, Brave or game dir.'
     } else {

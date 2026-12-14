@@ -158,14 +158,14 @@ try {
         '### T-900 fixture certificate (2026-01-01)',
         '',
         '- **Build.** clean `' + $certShort + '` exit 0, artifact `' + $buildRevision + '`.',
-        '- **RELEASE.** `Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000`: **VERDICT=READY_FOR_RELEASE, PASS=36 FAIL=0',
+        '- **RELEASE.** `Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000`: **VERDICT=READY_FOR_RELEASE, PASS=37 FAIL=0',
         '  TIMEOUT=0 BLOCKED=0 SKIPPED=2**; run `' + $runId + '`, master `godot.log` SHA-256 `' + $logHash + '`; nativeVerification.status=NOT_REQUESTED,',
         '  `syntheticReadiness.strictReleaseReady=true`, `artifact.verified=true`.',
         ''
     )
     Write-Utf8 $evPath (($evLines -join "`n") + "`n")
 
-    $gen = Invoke-Gen $fix '36' $runId $logHash
+    $gen = Invoke-Gen $fix '37' $runId $logHash
     Assert-Id ($gen.Code -eq 0) "Baseline generation failed: $($gen.Output)"
 
     # NS18 Wave C: the GREEN fixture implements the complete durable summary
@@ -175,7 +175,7 @@ try {
     # whose recomputed aggregates equal every declared aggregate.
     $fixtureLogSha = 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'
     $fixtureStages = @()
-    foreach ($stageName in @('acceptance-verdict','acceptance-graphics','bzn-layouts','autosave-store','draft-safety','mask-continuity','t80-texture-thumb-cache','t80-close-guard','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change','conflict-recovery','semantic-merge','merge-ui','object-merge','decoder-fuzz','playtest-assets','run-hygiene','terrain-workflow','compatibility-truth','object-authoring','env-and-mission','t80-wire-static-geometry','t81-wire-progressive','t82-view-mode-rebuild','object-gestures','t80-dock-persistence','perf-and-ui-battery','gpu-merge-metrics','stall-calibration','workspace-dock','t80-ui-and-ux','t82-dock-matrix','interaction-audit','build-integrity')) {
+    foreach ($stageName in @('acceptance-verdict','acceptance-graphics','bzn-layouts','autosave-store','draft-safety','mask-continuity','t80-texture-thumb-cache','t80-close-guard','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change','conflict-recovery','semantic-merge','merge-ui','object-merge','decoder-fuzz','playtest-assets','run-hygiene','terrain-workflow','compatibility-truth','object-authoring','env-and-mission','t80-wire-static-geometry','t81-wire-progressive','t82-view-mode-rebuild','object-gestures','t80-dock-persistence','perf-and-ui-battery','gpu-merge-metrics','stall-calibration','workspace-dock','beginner-journey','t80-ui-and-ux','t82-dock-matrix','interaction-audit','build-integrity')) {
         $fixtureStages += [ordered]@{ name = $stageName; status = 'PASS'; durationSec = 1.0; graphicsMode = 'powershell-no-window'; logSha256 = $fixtureLogSha; exitCode = 0; screenshotsPerformed = 0; screenshotsSkipped = 0 }
     }
     $fixtureStages += [ordered]@{ name = 'game-playtest'; status = 'SKIPPED_WITH_REASON'; durationSec = 0; graphicsMode = 'gpu-backed'; logSha256 = ''; exitCode = 0; screenshotsPerformed = 0; screenshotsSkipped = 0 }
@@ -191,7 +191,7 @@ try {
         stageTimeoutMs = 480000
         sourceDigest = $sourceDigest
         helpersDigest = $helpersDigest
-        counts = [ordered]@{ pass = 36; fail = 0; timeout = 0; blocked = 0; skipped = 2 }
+        counts = [ordered]@{ pass = 37; fail = 0; timeout = 0; blocked = 0; skipped = 2 }
         artifact = [ordered]@{
             present = $true
             schema = 'bzmag.build-manifest/5'
@@ -260,11 +260,11 @@ try {
     Invoke-Git $fix @('add', '-A') | Out-Null
     Invoke-Git $fix @('commit', '-qm', 'fixture identity documents') | Out-Null
     $head2 = ((Invoke-Git $fix @('rev-parse', 'HEAD')).Trim())
-    $gen2 = Invoke-Gen $fix '36' $runId $logHash
+    $gen2 = Invoke-Gen $fix '37' $runId $logHash
     Assert-Id ($gen2.Code -eq 0) "Baseline regeneration after identity commit failed: $($gen2.Output)"
     Invoke-Git $fix @('add', '-A') | Out-Null
     Invoke-Git $fix @('commit', '-qm', 'fixture checkpoint regen') | Out-Null
-    $gen2b = Invoke-Gen $fix '36' $runId $logHash
+    $gen2b = Invoke-Gen $fix '37' $runId $logHash
     Assert-Id ($gen2b.Code -eq 0) "Baseline regeneration after regen commit failed: $($gen2b.Output)"
     $head2 = ((Invoke-Git $fix @('rev-parse', 'HEAD')).Trim())
 
@@ -367,11 +367,11 @@ try {
     Invoke-Git $fix @('commit', '-qm', 'uncertified implementation change') | Out-Null
     $r8 = Invoke-Validator $fix
     Assert-Id ($r8.Code -ne 0) 'R8 nonempty actual delta with stale declared delta must FAIL.'
-    $gen3 = Invoke-Gen $fix '36' $runId $logHash
+    $gen3 = Invoke-Gen $fix '37' $runId $logHash
     Assert-Id ($gen3.Code -eq 0) "Regeneration naming the delta must succeed: $($gen3.Output)"
     Invoke-Git $fix @('add', '-A') | Out-Null
     Invoke-Git $fix @('commit', '-qm', 'checkpoint names delta') | Out-Null
-    $gen3b = Invoke-Gen $fix '36' $runId $logHash
+    $gen3b = Invoke-Gen $fix '37' $runId $logHash
     Assert-Id ($gen3b.Code -eq 0) "Post-commit regeneration must succeed: $($gen3b.Output)"
     $cpGood = Read-Utf8 $cpPath
 
@@ -394,11 +394,11 @@ try {
     Invoke-Git $fix @('commit', '-qm', 'delete and move past certificate') | Out-Null
     $r12 = Invoke-Validator $fix
     Assert-Id ($r12.Code -ne 0) 'R12 deleted/moved implementation files past certificate must FAIL until named.'
-    $gen4 = Invoke-Gen $fix '36' $runId $logHash
+    $gen4 = Invoke-Gen $fix '37' $runId $logHash
     Assert-Id ($gen4.Code -eq 0) "Regeneration after delete/move must succeed: $($gen4.Output)"
     Invoke-Git $fix @('add', '-A') | Out-Null
     Invoke-Git $fix @('commit', '-qm', 'checkpoint names delete/move') | Out-Null
-    $gen4b = Invoke-Gen $fix '36' $runId $logHash
+    $gen4b = Invoke-Gen $fix '37' $runId $logHash
     Assert-Id ($gen4b.Code -eq 0) "Post-commit regeneration must succeed: $($gen4b.Output)"
     $cpGood = Read-Utf8 $cpPath
     $green2 = Invoke-Validator $fix
@@ -407,7 +407,7 @@ try {
     # R14: mismatched acceptance summary (pass count).
     Assert-Red 'R14 summary pass count mismatch' {
         $s = Read-Utf8 $sumPath
-        Write-Utf8 $sumPath (($s -replace '("pass":\s*)36\b', '${1}34'))
+        Write-Utf8 $sumPath (($s -replace '("pass":\s*)37\b', '${1}34'))
     }
     Restore-Good
 
@@ -467,7 +467,7 @@ try {
     # Wrong PASS only inside the generated certificate: must FAIL.
     Assert-Red 'M06 wrong PASS inside generated certificate' {
         $cp = Read-Utf8 $cpPath
-        Write-Utf8 $cpPath ($cp.Replace('PASS=36', 'PASS=34'))
+        Write-Utf8 $cpPath ($cp.Replace('PASS=37', 'PASS=34'))
     }
     Restore-Good
 
@@ -641,7 +641,7 @@ try {
     Write-Utf8 (Join-Path $fix 'docs/ns19-spare.md') 'spare metadata file'
     Invoke-Git $fix @('add', 'docs/ns19-spare.md') | Out-Null
     Invoke-Git $fix @('commit', '-qm', 'ns19 spare metadata file') | Out-Null
-    $genN07 = Invoke-Gen $fix '36' $runId $logHash
+    $genN07 = Invoke-Gen $fix '37' $runId $logHash
     Assert-Id ($genN07.Code -eq 0) "N07 regeneration after spare commit must succeed: $($genN07.Output)"
     $cpGood = Read-Utf8 $cpPath
     Invoke-Git $fix @('mv', 'docs/ns19-spare.md', 'app/ns19-spare.md') | Out-Null
