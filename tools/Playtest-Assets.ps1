@@ -124,7 +124,16 @@ function Add-BzmagDependencyTree([System.Collections.Generic.List[string]] $Part
     return [pscustomobject]@{ complete = $true; reason = ''; count = $count }
 }
 
-function Get-BzmagAppSourceDigest([string] $AppDir) {
+# Versioned source identity (NS19 Wave A3, F84-04). The v2 input set is
+# every build-affecting file under app/ except the documented non-inputs:
+# app/.godot/** (import cache, covered by the import digest/build env)
+# and app/tests/** (export-filtered out, never packed). Denylist admission
+# -- a NEW resource type is digested by default instead of silently
+# excluded the way .png/.ico/.uid were under the old extension allowlist.
+# Get-BzmagAppSourceDigestV1 preserves the historical algorithm verbatim
+# (extension allowlist, no schema line) so historical manifests verify
+# under their own algorithm and are never reinterpreted under v2.
+function Get-BzmagAppSourceDigestV1([string] $AppDir) {
     if (-not (Test-Path -LiteralPath $AppDir -PathType Container)) { return '' }
     $resolvedApp = (Resolve-Path -LiteralPath $AppDir).Path.TrimEnd('\','/')
     $allowedExts = @('.gd','.tscn','.gdshader','.godot','.cfg','.ttf','.import')
@@ -140,6 +149,29 @@ function Get-BzmagAppSourceDigest([string] $AppDir) {
     }
     $parts.Sort([StringComparer]::Ordinal)
     return Get-StringSha256 ($parts -join "`n")
+}
+function Get-BzmagAppSourceDigestV2Files([string] $AppDir) {
+    $resolvedApp = (Resolve-Path -LiteralPath $AppDir).Path.TrimEnd('\','/')
+    $files = Get-ChildItem -LiteralPath $resolvedApp -Recurse -File | Where-Object {
+        $rel = $_.FullName.Substring($resolvedApp.Length + 1).Replace('\','/')
+        (-not $rel.StartsWith('.godot/')) -and (-not $rel.StartsWith('tests/'))
+    }
+    $rows = [System.Collections.Generic.List[object]]::new()
+    foreach ($f in $files) {
+        $rel = $f.FullName.Substring($resolvedApp.Length + 1).Replace('\','/')
+        $hash = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        $rows.Add([pscustomobject]@{ Path = $rel; Hash = $hash })
+    }
+    return [object[]] $rows.ToArray()
+}
+function Get-BzmagAppSourceDigestV2([string] $AppDir) {
+    if (-not (Test-Path -LiteralPath $AppDir -PathType Container)) { return '' }
+    $rows = Get-BzmagAppSourceDigestV2Files $AppDir
+    $sorted = @($rows | ForEach-Object { "$($_.Path):$($_.Hash)" } | Sort-Object)
+    return Get-StringSha256 (('bzmag-source-digest/2') + "`n" + ($sorted -join "`n"))
+}
+function Get-BzmagAppSourceDigest([string] $AppDir) {
+    return Get-BzmagAppSourceDigestV2 $AppDir
 }
 
 function Get-BzmagImportDigest([string] $AppDir) {

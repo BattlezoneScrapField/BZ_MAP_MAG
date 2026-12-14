@@ -84,7 +84,11 @@ function Get-GitStateInfo([string] $RepoRoot) {
 }
 
 $gitInfo = Get-GitStateInfo $repo
-$srcDigest = Get-BzmagAppSourceDigest $app
+# NS19 Wave A3: the summary sourceDigest is the CURRENT (v2) algorithm.
+# A historical manifest/pointer digest verifies under V1 only; binding it
+# as the current digest would silently reinterpret it under v2 (never).
+$srcDigest = Get-BzmagAppSourceDigestV2 $app
+$srcDigestV1 = Get-BzmagAppSourceDigestV1 $app
 $helperProv = Get-BzmagHelperProvenance $repo
 
 # Artifact identity is a separate fact from source identity: Godot's import
@@ -103,6 +107,7 @@ $artifact = [ordered]@{
     helpersDigest = ''
     godotVersion = ''
     buildEnvironment = $null
+    sourceDigestV1Match = $false
     verified = $false
 }
 $rootManifest = Join-Path $repo 'BZ_MAP_MAG.manifest.json'
@@ -124,6 +129,7 @@ if (Test-Path -LiteralPath $rootManifest -PathType Leaf) {
         $rootExe = Join-Path $repo 'BZ_MAP_MAG.exe'
         $livePck = if (Test-Path -LiteralPath $rootPck -PathType Leaf) { (Get-FileHash -LiteralPath $rootPck -Algorithm SHA256).Hash.ToLowerInvariant() } else { '' }
         $liveExe = if (Test-Path -LiteralPath $rootExe -PathType Leaf) { (Get-FileHash -LiteralPath $rootExe -Algorithm SHA256).Hash.ToLowerInvariant() } else { '' }
+        $artifact.sourceDigestV1Match = $artifact.sourceDigest -and ($artifact.sourceDigest -eq $srcDigestV1)
         $artifact.verified = $artifact.sourceDigest -and ($artifact.sourceDigest -eq $srcDigest) -and
             $artifact.pckSha256 -and ($artifact.pckSha256 -eq $livePck) -and
             $artifact.exeSha256 -and ($artifact.exeSha256 -eq $liveExe) -and
@@ -559,7 +565,7 @@ if ($runBuild) {
         $man = Get-Content -LiteralPath $rootMan -Raw -Encoding UTF8 | ConvertFrom-Json
         $rel = Get-Content -LiteralPath $rootRel -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($man.schema -notin @('bzmag.build-manifest/3', 'bzmag.build-manifest/4', 'bzmag.build-manifest/5')) { throw "Unexpected manifest schema: $($man.schema)" }
-        if ($man.sourceDigest -ne $srcDigest) { throw "Stale BZ_MAP_MAG.pck: manifest sourceDigest $($man.sourceDigest) != live $srcDigest" }
+        if ($man.sourceDigest -ne $srcDigest) { throw "Stale BZ_MAP_MAG.pck: manifest sourceDigest $($man.sourceDigest) != live current (v2) $srcDigest (historical v1 live: $srcDigestV1)" }
         if ($man.helpersDigest -ne $helperProv.Digest) { throw "Stale helpersDigest: manifest $($man.helpersDigest) != live $($helperProv.Digest)" }
         # Verify the complete publication graph, not only the root files: the
         # pointer, the immutable release directory, its manifest, and every
