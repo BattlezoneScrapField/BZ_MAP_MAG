@@ -1,8 +1,9 @@
 # NIGHT SHIFT 19 ledger — SAIHANDOFF-BZ_MAP_MAG-84 (MODE 2)
 
-Subject: T-260 (SRC-091). Certified implementation `412a4bd`
-(artifact `412a4bd-9d0ad668311c-clean-698caf6ecb32`, sourceDigest V2
-`9d0ad668311c…`). Policy QUALITY > TIME; recursive convergence.
+Subject: T-260 (SRC-091). Certified implementation `0e70837`
+(artifact `0e70837-3164b5810d82-clean-8762a21ba6e7`, sourceDigest V2;
+`412a4bd` was superseded by the saturation bound, see boundary below).
+Policy QUALITY > TIME; recursive convergence.
 
 ## Wave dispositions
 
@@ -47,14 +48,20 @@ Subject: T-260 (SRC-091). Certified implementation `412a4bd`
 
 - Canonical: `Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000`
   → READY_FOR_RELEASE PASS=37 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2,
-  run `bzmag-accept-af3f2417455f4fdeadf2e052d98e1915`, master SHA-256
-  `F323D58CE64CBFCC76CCA0ABF7B257F7682B0DF6D916AF51F9840829DDECA197`,
-  summed PASS 1828.8 s (loaded host).
+  run `bzmag-accept-af265fa02472463caebb5972f67458b1`, master SHA-256
+  `19551CF90440C05F1F950FEF7EE5086619363AD4AB7B394DE5468BDE23FA363D`,
+  summed PASS 1727.0 s (loaded host).
 - Attempts: 1 NOT_READY (33/4: V1/V2 alias incoherence, Get-FileHash
   session, shared-lock) → 2 NOT_READY (36/1: inline-if hash parse) →
   3 NOT_READY (36/1: t82 wall-gap) → 4 READY. No witness weakened.
+- Supersession: the declared-suite INTEGRATION run on the attempt-4
+  tree (`412a4bd`) failed saturation (76/257 lost at the 150 s witness
+  deadline; sequential ~0.55 s validations inside one unbroken pass).
+  Fixed by the bounded pass + measured-cost deadline (`0e70837`) and
+  recertified as attempt 5 above. `412a4bd` remains history, never the
+  current certificate.
 - Identity: 640 assertions PASS PS7 (and fixtures PS5.1+PS7);
-  EXACT_HEAD_CERTIFIED at `412a4bd`, IMPLEMENTATION_EQUIVALENT after
+  EXACT_HEAD_CERTIFIED at `0e70837`, IMPLEMENTATION_EQUIVALENT after
   the records commit — never conflated.
 - Native verification: NOT_REQUESTED (no game launched).
   Remote publication: PUBLICATION_PENDING.
