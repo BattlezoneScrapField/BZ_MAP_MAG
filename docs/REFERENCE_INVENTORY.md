@@ -228,3 +228,33 @@ native authoring admission is about bytes + lifecycle, not gameplay.
 Updated census: **21 verified ODFs / 11 labels**; 57 uncovered.
 ObjectSpawn/WpnPower remain 0 genuine records; Factory remains
 unadmitted (pointer-word semantics + second record needed).
+
+## NS18 Wave I — Factory second-record search, corpus-wide (2026-12-14, T-258)
+
+Wide census over every `.bzn` in the installed BZ2R tree, `map_references/`
+and the VRV reference checkout (956 files total; 383 at version 1192, 59 at
+1196, the rest pre-1192 / text / unparseable headers):
+
+- `ibfact`/`ibrecy` byte occurrences at 1192/1196: exactly **3 files** —
+  `maps/Missions/Instant/PLGR/plgr.bzn`, `plgr-stage/plgr.bzn` and
+  `vrv-native-export/plgr.bzn` — all three **byte-identical**
+  (SHA-256 `ce7cbd1b6145c456…`, 30,763 B). They are one genuine record
+  stored three times, not three records.
+- Every other `ibfact` occurrence sits in a pre-1192 layout (1183–1189) or
+  the 1200 text layout, which the production readers refuse
+  (`supports_object_table`/`supports_path_table` are 1192/1196-only);
+  decoding those layouts to harvest records would require admitting an
+  unverified layout admission the project has explicitly declined
+  (1197 object tables stay out until verified; the same discipline
+  applies a fortiori to 118x).
+- **Verdict: no second genuine Factory record exists in the authorized
+  corpus.** The single `ibfact` record (304 B, seq 8388619) plus its
+  `ibrecy` corroboration remain the only host evidence; the pointer
+  word `0x0090000c` semantics stay unresolved (144<<16 | 12, most
+  plausibly a team/slot index — one record cannot pin it). **No Factory
+  writer is admitted.** Admission precondition unchanged: a second
+  genuine 1192/1196 factory record with a different pointer word, or an
+  engine-side field witness. The corrected NS17 finding stands
+  untouched: the plgr `ipdrop` is the Armory's (seq 19); the companion
+  hypothesis stays disproved. ObjectSpawn/WpnPower likewise remain at
+  zero genuine records. Coverage unchanged: 21 verified ODFs / 11 labels.
