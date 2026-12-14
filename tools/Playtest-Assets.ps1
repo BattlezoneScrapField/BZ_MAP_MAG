@@ -167,8 +167,12 @@ function Get-BzmagAppSourceDigestV2Files([string] $AppDir) {
 function Get-BzmagAppSourceDigestV2([string] $AppDir) {
     if (-not (Test-Path -LiteralPath $AppDir -PathType Container)) { return '' }
     $rows = Get-BzmagAppSourceDigestV2Files $AppDir
-    $sorted = @($rows | ForEach-Object { "$($_.Path):$($_.Hash)" } | Sort-Object)
-    return Get-StringSha256 (('bzmag-source-digest/2') + "`n" + ($sorted -join "`n"))
+    # Ordinal sort (Review I): bare Sort-Object is culture-sensitive and
+    # would make the digest locale-dependent across machines.
+    $parts = [System.Collections.Generic.List[string]]::new()
+    foreach ($row in $rows) { $parts.Add("$($row.Path):$($row.Hash)") }
+    $parts.Sort([StringComparer]::Ordinal)
+    return Get-StringSha256 (('bzmag-source-digest/2') + "`n" + ($parts -join "`n"))
 }
 function Get-BzmagAppSourceDigest([string] $AppDir) {
     return Get-BzmagAppSourceDigestV2 $AppDir

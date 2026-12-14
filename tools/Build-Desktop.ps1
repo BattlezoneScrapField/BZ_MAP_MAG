@@ -55,10 +55,12 @@ $log = Join-Path $stage 'export.log'
 # NS19 Wave A2 (F84-03): build provenance is fail-closed. The import exit
 # code and diagnostic output are captured and a failed import aborts the
 # build BEFORE export -- stale cached resources must never silently
-# substitute for a failed import. A source fingerprint brackets the whole
-# import/export/manifest sequence: a mutation in between is detected and
-# aborts instead of publishing a manifest that describes other bytes.
-$sourceFingerprintBefore = Get-BzmagAppSourceDigestV2 $app
+# substitute for a failed import. The source fingerprint baseline is
+# taken AFTER import (Review I): import legitimately writes .uid/.import
+# sidecars into the V2-admitted set, so bracketing the import itself
+# would brick builds on trees missing generated sidecars. The bracket
+# then covers export+icon+manifest creation, where a mutation means the
+# manifest would describe other bytes than the pack.
 # Re-import project resources (including embedded Verdana_m1 bitmap strikes) before pack export.
 $importLog = Join-Path $stage 'import.log'
 $importCmd = "--headless --path `"$app`" --log-file `"$importLog`" --import"
@@ -66,6 +68,7 @@ $importProc = Start-Process -FilePath $Godot -ArgumentList $importCmd -WindowSty
 if ($importProc.ExitCode -ne 0) {
     throw "Godot import failed (exit $($importProc.ExitCode)); refusing to export from a possibly stale import cache. See $importLog"
 }
+$sourceFingerprintBefore = Get-BzmagAppSourceDigestV2 $app
 $command = "--headless --path `"$app`" --log-file `"$log`" --export-pack `"Windows Desktop`" `"$pack`""
 $process = Start-Process -FilePath $Godot -ArgumentList $command -WindowStyle Hidden -PassThru -Wait
 if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $pack -PathType Leaf)) {

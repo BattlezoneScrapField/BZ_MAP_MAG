@@ -879,6 +879,10 @@ if (Test-Path -LiteralPath $ledger14Path -PathType Leaf) {
     }
 }
 $identityValid = ($script:failures.Count -eq 0)
+# Review I: refresh AFTER the ledger assertions above -- a failure added
+# there must also revoke EXACT_HEAD_CERTIFIED, never emit it beside
+# CERTIFICATE_IDENTITY_INVALID.
+$exactHeadCertified = $certMatchesHead -and $identityValid -and ($implDirty.Count -eq 0)
 
 # ===========================================================================
 # Phase 9 -- structured status emission + canonical predicate tail
@@ -890,8 +894,11 @@ if ($exactHeadCertified) {
 } elseif ($implEquivalent) {
     Write-Status "IMPLEMENTATION_EQUIVALENT (HEAD $headFull differs from certified $certFull; metadata-only delta, implementation digest unchanged)"
 } else {
-    Write-Status "CURRENT_IMPLEMENTATION_UNCERTIFIED (HEAD $headFull != certified $certFull; uncertified delta: $(if ($computedSorted.Count) { $computedSorted -join ', ' } else { '<none computed>' }))"
-    if ($certMatchesHead) { Write-Status "CURRENT_IMPLEMENTATION_UNCERTIFIED (HEAD matches the certificate but the current implementation tree is not the certified clean tree; uncommitted implementation: $($implDirty -join ', '))" }
+    if ($certMatchesHead) {
+        Write-Status "CURRENT_IMPLEMENTATION_UNCERTIFIED (HEAD matches the certificate but the current implementation tree is not the certified clean tree; uncommitted implementation: $($implDirty -join ', '))"
+    } else {
+        Write-Status "CURRENT_IMPLEMENTATION_UNCERTIFIED (HEAD $headFull != certified $certFull; uncertified delta: $(if ($computedSorted.Count) { $computedSorted -join ', ' } else { '<none computed>' }))"
+    }
 }
 if ($implDirty.Count -gt 0) { Write-Status "WORKTREE_DIRTY (implementation: $($implDirty -join ', '))" }
 if ($metadataOnlyDirty) { Write-Status "METADATA_ONLY_DIRTY (non-implementation paths: $($metadataDirty -join ', '))" }

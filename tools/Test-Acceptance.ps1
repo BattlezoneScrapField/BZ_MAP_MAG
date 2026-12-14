@@ -74,18 +74,27 @@ function Get-BzmagProcessTreeIds([int] $RootId) {
     }
     return [int[]] $ids.ToArray()
 }
-function Sample-BzmagProcessTree($RootProcess) {
+function Sample-BzmagProcessTree($RootProcess, $SeenCpu) {
+    # $SeenCpu is a hashtable pid -> last cumulative TotalProcessorTime:
+    # tree CPU ACCUMULATES each member's lifetime total once (Review II:
+    # sequential children must sum, not max). A member that exits between
+    # polls contributes its last sampled total via $SeenCpu retention.
     $result = [pscustomobject]@{ CpuSec = 0.0; WorkingSetBytes = 0L; Members = 0 }
     try {
         foreach ($id in @(Get-BzmagProcessTreeIds $RootProcess.Id)) {
             try {
                 $p = Get-Process -Id $id -ErrorAction Stop
-                $result.CpuSec += $p.TotalProcessorTime.TotalSeconds
-                $result.WorkingSetBytes += [long]$p.WorkingSet64
-                $result.Members++
+                try {
+                    $SeenCpu[$id] = $p.TotalProcessorTime.TotalSeconds
+                    $result.WorkingSetBytes += [long]$p.WorkingSet64
+                    $result.Members++
+                } finally { $p.Dispose() }
             } catch {}
         }
     } catch {}
+    $sum = 0.0
+    foreach ($v in $SeenCpu.Values) { $sum += [double]$v }
+    $result.CpuSec = $sum
     return $result
 }
 # PeakWorkingSet64 is only readable while the process object is alive; after
@@ -110,17 +119,28 @@ function Wait-BzmagStageExit($Process, [int] $TimeoutMs, [ref] $PeakBytes) {
 # working set and the last sampled tree CPU. Used by both stage runners.
 function Wait-BzmagStageExitTree($Process, [int] $TimeoutMs, [ref] $PeakBytes, [ref] $TreePeakBytes, [ref] $TreeCpuSec) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    while (-not $Process.WaitForExit(250)) {
-        $tree = Sample-BzmagProcessTree $Process
-        if ($tree.WorkingSetBytes -gt $TreePeakBytes.Value) { $TreePeakBytes.Value = $tree.WorkingSetBytes }
-        if ($tree.CpuSec -gt $TreeCpuSec.Value) { $TreeCpuSec.Value = $tree.CpuSec }
+    $seenCpu = @{}
+    $pollsSinceSample = 0
+    while (-not $Process.WaitForExit(100)) {
+        if ($clock.ElapsedMilliseconds -ge $TimeoutMs) { return $false }
+        # Sample the tree every ~1 s, not every 250 ms poll (Review II):
+        # a full Win32_Process enumeration per poll costs hundreds of ms
+        # and perturbs the stage being measured. The timeout check runs
+        # BEFORE sampling so a slow query cannot overshoot the deadline.
+        $pollsSinceSample++
+        if ($pollsSinceSample -ge 10) {
+            $pollsSinceSample = 0
+            $tree = Sample-BzmagProcessTree $Process $seenCpu
+            if ($tree.WorkingSetBytes -gt $TreePeakBytes.Value) { $TreePeakBytes.Value = $tree.WorkingSetBytes }
+            if ($tree.CpuSec -gt $TreeCpuSec.Value) { $TreeCpuSec.Value = $tree.CpuSec }
+        }
         try {
             $sample = [long]$Process.PeakWorkingSet64
             if ($sample -gt $PeakBytes.Value) { $PeakBytes.Value = $sample }
         } catch {}
         if ($clock.ElapsedMilliseconds -ge $TimeoutMs) { return $false }
     }
-    $tree = Sample-BzmagProcessTree $Process
+    $tree = Sample-BzmagProcessTree $Process $seenCpu
     if ($tree.WorkingSetBytes -gt $TreePeakBytes.Value) { $TreePeakBytes.Value = $tree.WorkingSetBytes }
     if ($tree.CpuSec -gt $TreeCpuSec.Value) { $TreeCpuSec.Value = $tree.CpuSec }
     try {
@@ -367,6 +387,10 @@ function Invoke-PsScriptStage(
     $script:StageScreenshotsSkipped = 0
     $logFile = Join-Path $stageDir 'stage.log'
     $psExe = (Get-Command powershell.exe).Source
+    # NS19 Review: prefer pwsh 7 when present -- stages call Get-FileHash
+    # (absent in the 5.1 compat session some hosts resolve) and modern APIs.
+    $pwshCmd = Get-Command pwsh -ErrorAction SilentlyContinue
+    if ($pwshCmd) { $psExe = $pwshCmd.Source }
     $allArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath) + $ArgsList
     $cmdDisplay = "powershell " + (($allArgs | ForEach-Object { Quote-PsNativeArgument $_ }) -join ' ')
     $outFile = Join-Path $stageDir 'stdout.log'

@@ -398,13 +398,19 @@ function Get-ValidatedPackage([string] $MissionPath) {
                 throw 'Stale or unverified packaged validator: BZ_MAP_MAG.manifest.json is missing. Rebuild with tools/Build-Desktop.ps1 -ToRoot or pass -Godot.'
             }
             $manifest = Get-Content -LiteralPath $manifestFile -Raw -Encoding UTF8 | ConvertFrom-Json
-            $liveDigest = Get-BzmagAppSourceDigest $app
+            # NS19 Review I: historical manifests verify under V1 only;
+            # current manifests under V2. Accept the manifest's own
+            # algorithm -- never force a V1 digest through V2 (or back).
+            $liveDigestV1 = Get-BzmagAppSourceDigestV1 $app
+            $liveDigestV2 = Get-BzmagAppSourceDigestV2 $app
+            $liveDigest = $liveDigestV2
             $livePckHash = (Get-FileHash -LiteralPath $pckFile -Algorithm SHA256).Hash.ToLowerInvariant()
             $liveExeHash = (Get-FileHash -LiteralPath $validator -Algorithm SHA256).Hash.ToLowerInvariant()
             $liveHelperProv = Get-BzmagHelperProvenance $root
             $exeMismatch = ($manifest.PSObject.Properties.Name -contains 'exeSha256') -and $manifest.exeSha256 -and ($manifest.exeSha256 -ne $liveExeHash)
             $helperMismatch = ($manifest.PSObject.Properties.Name -contains 'helpersDigest') -and $manifest.helpersDigest -and ($manifest.helpersDigest -ne $liveHelperProv.Digest)
-            if ($manifest.sourceDigest -ne $liveDigest -or $manifest.pckSha256 -ne $livePckHash -or $exeMismatch -or $helperMismatch) {
+            $digestOk = ([string]$manifest.sourceDigest -eq $liveDigestV2) -or ([string]$manifest.sourceDigest -eq $liveDigestV1)
+            if (-not $digestOk -or $manifest.pckSha256 -ne $livePckHash -or $exeMismatch -or $helperMismatch) {
                 throw 'Stale or unverified packaged validator: BZ_MAP_MAG.pck, BZ_MAP_MAG.exe or runtime helpers do not match live workspace sources. Rebuild with tools/Build-Desktop.ps1 -ToRoot or pass -Godot.'
             }
             $validatorIdentity = "packaged|$liveExeHash|$livePckHash"

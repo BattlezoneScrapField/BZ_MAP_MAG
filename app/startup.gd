@@ -187,7 +187,30 @@ func _run_validation_service(args: PackedStringArray) -> void:
 		request_deadline_ms = maxi(1000, int(deadline_env))
 	AssetIndex.clear_cache()
 	AssetIndex.begin_stamp_session()
+	var sweep_counter := 0
 	while not FileAccess.file_exists(stop_path):
+		# Retention sweeps run ONCE per directory pass (Review II): the
+		# answered/anchor/reap scans used to repeat per request file, so
+		# flood traffic multiplied sweep cost quadratically. The counter
+		# also bounds publish_attempts for externally deleted requests.
+		sweep_counter += 1
+		var sweep_now := Time.get_ticks_msec()
+		for answered_id in answered_at_ms.keys():
+			if sweep_now - int(answered_at_ms[answered_id]) >= SERVICE_ANSWERED_RETENTION_MS:
+				answered_at_ms.erase(answered_id)
+				answered_ids.erase(answered_id)
+		for anchor_id in request_anchors.keys():
+			var anchor_seen := int(request_anchors[anchor_id])
+			var anchor_state_name := "req-%s.json" % anchor_id
+			var terminal := answered_at_ms.has(anchor_id) or (sweep_now - anchor_seen >= request_deadline_ms + SERVICE_ANSWERED_RETENTION_MS and not request_state.has(anchor_state_name))
+			if terminal and request_anchors.size() > SERVICE_ANCHOR_MAX:
+				request_anchors.erase(anchor_id)
+		for state_name in request_state.keys():
+			if not FileAccess.file_exists(dir.path_join(state_name)):
+				request_state.erase(state_name)
+		for attempt_name in publish_attempts.keys():
+			if not FileAccess.file_exists(dir.path_join(attempt_name)):
+				publish_attempts.erase(attempt_name)
 		for name in DirAccess.get_files_at(dir):
 			if not name.begins_with("req-") or not name.ends_with(".json"):
 				continue
@@ -217,28 +240,11 @@ func _run_validation_service(args: PackedStringArray) -> void:
 				publish_attempts.erase(name)
 				continue
 			var now_ms := Time.get_ticks_msec()
-			# Bounded retention sweeps (F84-09): answered marks expire past
-			# the retention horizon; anchors are pruned only when terminal
-			# (answered-and-expired, or past deadline + retention with no
-			# tracked state). Neither sweep ever touches an in-flight
-			# request's anchor, so deadlines cannot be renewed by pressure.
-			for answered_id in answered_at_ms.keys():
-				if now_ms - int(answered_at_ms[answered_id]) >= SERVICE_ANSWERED_RETENTION_MS:
-					answered_at_ms.erase(answered_id)
-					answered_ids.erase(answered_id)
-			for anchor_id in request_anchors.keys():
-				var anchor_seen := int(request_anchors[anchor_id])
-				var anchor_state_name := "req-%s.json" % anchor_id
-				var terminal := answered_at_ms.has(anchor_id) or (now_ms - anchor_seen >= request_deadline_ms + SERVICE_ANSWERED_RETENTION_MS and not request_state.has(anchor_state_name))
-				if terminal and request_anchors.size() > SERVICE_ANCHOR_MAX:
-					request_anchors.erase(anchor_id)
-			# Reap vanished files inline (no per-pass directory scans): the
-			# TRACKED state for a vanished request is dropped, but its
-			# anchor persists -- a reappearing name resumes its original
-			# deadline instead of minting a fresh window (F84-02).
-			for state_name in request_state.keys():
-				if state_name != name and not FileAccess.file_exists(dir.path_join(state_name)):
-					request_state.erase(state_name)
+			# Retention sweeps + vanished-file reaping now run once per
+			# directory pass above (Review II); the TRACKED state for a
+			# vanished request is dropped there, but its anchor persists --
+			# a reappearing name resumes its original deadline instead of
+			# minting a fresh window (F84-02).
 			if not request_anchors.has(id):
 				# Admission: the tracked window is bounded. Past the cap a
 				# NEW id is refused with an explicit bounded terminal
@@ -250,7 +256,16 @@ func _run_validation_service(args: PackedStringArray) -> void:
 					if _write_json_atomic(response_path, saturated):
 						answered_ids[id] = true
 						answered_at_ms[id] = now_ms
+						publish_attempts.erase(name)
 						DirAccess.remove_absolute(request)
+					else:
+						# Bounded like every other publication path: count the
+						# failed refusal write toward the attempt budget so a
+						# permanently unwritable response path cannot spin
+						# the saturation refusal forever (client timeout and
+						# the retained request stay the failure signal).
+						publish_attempts[name] = attempt + 1
+						printerr("SERVICE_PUBLISH_FAILED request=%s attempt=%d; keeping the request record" % [name, attempt + 1])
 					continue
 				request_anchors[id] = now_ms
 			if not request_state.has(name):
@@ -371,6 +386,15 @@ func _run_validation_service(args: PackedStringArray) -> void:
 					var registry_key := game_dir + "|" + vrv_dir
 					var registry: ModRegistry = registries.get(registry_key, null)
 					if registry == null:
+						# Bounded registry cache (Review II): a client can mint
+						# unbounded distinct (game,vrv) keys, each retaining a
+						# discovered ModRegistry for the service lifetime.
+						# Past the cap the OLDEST cached registry is dropped
+						# (discovery is re-runnable; no request state depends
+						# on it), keeping cache memory bounded.
+						if registries.size() >= 8:
+							var oldest_key := String(registries.keys()[0])
+							registries.erase(oldest_key)
 						registry = ModRegistry.new()
 						if not game_dir.is_empty():
 							registry.discover_installed(game_dir, vrv_dir)
