@@ -7929,3 +7929,43 @@ the honest failed attempts:
   still fail the invariant. Physical DPI / focus-loss / multi-monitor
   scenarios remain NOT_RUN (no physical desktop in this harness) and
   stay tracked as NOT_RUN — never claimed by these synthetic witnesses.
+
+### T-260 (NS19 final boundary) — certification at 412a4bd (2026-12-14)
+
+- **Build.** `tools/Build-Desktop.ps1 -RequireClean -ToRoot` (Godot
+  4.7.2) exit 0; artifact `412a4bd-9d0ad668311c-clean-698caf6ecb32`,
+  sourceDigest (V2) `9d0ad668311ca27fabea440709f56460be3c9dc1feab5b68cac73fa54fa829cd`.
+  The pre-NS19 V1 digest `ba1ded43c2c6…` recomputed byte-for-byte under
+  the preserved V1 algorithm before recertification (Test-SourceDigest).
+- **RELEASE.** `tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu
+  -StageTimeoutMs 480000`: **VERDICT=READY_FOR_RELEASE, PASS=37 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=2** (the two reason-coded opt-in GAME
+  rows); run `bzmag-accept-af3f2417455f4fdeadf2e052d98e1915`, master
+  `godot.log` SHA-256
+  `F323D58CE64CBFCC76CCA0ABF7B257F7682B0DF6D916AF51F9840829DDECA197`;
+  summed PASS duration 1828.8 s (loaded host; not attributed).
+  `syntheticReadiness.strictReleaseReady=true`,
+  `artifact.verified=true`, `nativeVerification.status=NOT_REQUESTED`.
+  Graphics: requested=true effective=true; 8 GPU-backed stages PASS;
+  interaction-audit 19 PNGs performed, 0 skipped. New stages this
+  shift: `stall-calibration` (PERFORMANCE) and `beginner-journey`
+  (GUI), both PASS. Process-tree facts landed per stage
+  (`treeCpuSec`/`peakTreeWorkingSetMB`): e.g. playtest-assets wrapped
+  CPU 89.03 s vs tree 297.47 s — the wrapper figure is never the total.
+  No Battlezone process launched. Compact summary:
+  `docs/acceptance-summary.json`.
+- **Attempt history (honest).** Attempt 1 NOT_READY PASS=33 FAIL=4
+  (packaged-validator V1/V2 alias incoherence; autosave/playtest-assets
+  Get-FileHash absence under the 5.1 compat session; run-hygiene
+  shared-lock unavailable). Attempt 2 PASS=36 FAIL=1 (inline-if hash
+  expression parse failure in the stage shell). Attempt 3 PASS=36
+  FAIL=1 (t82 wall-gap frame measurement counted host descheduling,
+  566 ms, while the production 3 ms budget held). Attempt 4 READY
+  after the three repairs (`12d6e3b`, `4010a43`, `a5dcff9`, `412a4bd`).
+  No witness was weakened at any attempt; the t82 change measures the
+  same production budget in-engine instead of wall-clock gaps.
+- **Status.** SYNTHETIC_VERIFIED + GPU_VERIFIED at `412a4bd`;
+  EXACT_HEAD_CERTIFIED for `412a4bd` only (validator re-run after the
+  records commits must still say so via IMPLEMENTATION_EQUIVALENT);
+  NATIVE_NOT_RUN; PUBLICATION_PENDING; AUDIT_INCOMPLETE (protocol,
+  `PARTIAL_ACCEPTED` history, LOG-002 absent and accepted).

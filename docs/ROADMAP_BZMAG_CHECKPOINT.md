@@ -10,16 +10,16 @@ project audit contract: `.audapack/audit.json`.
 
 ## Live state
 
-<!-- bzmag.release-certificate:{"sourceRevision":"129e63f2bef8dfe905d459884e52ed7bbaf3ce22","buildRevision":"129e63f-ba1ded43c2c6-clean-a92ad6d0bb1b","sourceDigest":"ba1ded43c2c644264f128573fffba77e56125aeae67f9b78e7f21b3628ad0def","artifactDigest":"a92ad6d0bb1b654317c18518aef7fec55903039d4b992922372d15da3bde0146","pckSha256":"e04f44fd53e67b1a365168bf7ee1f37316e86f8bcabb2c73bcfdebea026ef3f8","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f","passCount":"35","runId":"bzmag-accept-f25a136fa5c843ad80378e825cdafe16","masterLogSha256":"BAA07E29E56333E4352D0358732D0AAB6C1D2AF6DF21F103F295DBF16B037B55","uncertifiedDelta":[]} -->
+<!-- bzmag.release-certificate:{"sourceRevision":"412a4bd05bc1725efcae1b8a9a508c6797a33552","buildRevision":"412a4bd-9d0ad668311c-clean-698caf6ecb32","sourceDigest":"9d0ad668311ca27fabea440709f56460be3c9dc1feab5b68cac73fa54fa829cd","artifactDigest":"698caf6ecb321144792b5d29afab514472d8b9c3f768ca6c85e69b93ba75b3f8","pckSha256":"26f552d1c01a2740824c1817de842476f4ef2e755ff4bdd1d25a05c6fb9b499d","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"9489b4832157353700ed0c5f8ad17efb63b837a4e97eab64e39e20374c73b0c3","passCount":"37","runId":"bzmag-accept-af3f2417455f4fdeadf2e052d98e1915","masterLogSha256":"F323D58CE64CBFCC76CCA0ABF7B257F7682B0DF6D916AF51F9840829DDECA197","uncertifiedDelta":[]} -->
 <!-- bzmag.generated-current-state:begin -->
-- **Latest source revision:** generated from git at validation time (HEAD begins 129e63f).
-  **Latest certified implementation revision:** 129e63f (129e63f2bef8dfe905d459884e52ed7bbaf3ce22).
-  **Certified artifact:** 129e63f-ba1ded43c2c6-clean-a92ad6d0bb1b — sourceDigest
-  ba1ded43c2c644264f128573fffba77e56125aeae67f9b78e7f21b3628ad0def, artifactDigest
-  a92ad6d0bb1b654317c18518aef7fec55903039d4b992922372d15da3bde0146, PCK
-  e04f44fd53e67b1a365168bf7ee1f37316e86f8bcabb2c73bcfdebea026ef3f8, EXE
+- **Latest source revision:** generated from git at validation time (HEAD begins 412a4bd).
+  **Latest certified implementation revision:** 412a4bd (412a4bd05bc1725efcae1b8a9a508c6797a33552).
+  **Certified artifact:** 412a4bd-9d0ad668311c-clean-698caf6ecb32 — sourceDigest
+  9d0ad668311ca27fabea440709f56460be3c9dc1feab5b68cac73fa54fa829cd, artifactDigest
+  698caf6ecb321144792b5d29afab514472d8b9c3f768ca6c85e69b93ba75b3f8, PCK
+  26f552d1c01a2740824c1817de842476f4ef2e755ff4bdd1d25a05c6fb9b499d, EXE
   ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b, helpers
-  84e0a361a999e117480afc8d7dba2bd69ebb73821d36cbb36c7274967f4e787f (see BZ_MAP_MAG.release.json,
+  9489b4832157353700ed0c5f8ad17efb63b837a4e97eab64e39e20374c73b0c3 (see BZ_MAP_MAG.release.json,
   bzmag.release-pointer/2).
   **Uncertified implementation delta past the certificate:** none — HEAD implementation equals the certified tree.
 <!-- bzmag.generated-current-state:end -->
@@ -55,13 +55,13 @@ project audit contract: `.audapack/audit.json`.
 ## Verification snapshot
 
 <!-- bzmag.generated-current-certificate:begin -->
-- **Current certificate (129e63f):** tools/Test-Acceptance.ps1 -Level RELEASE
-  -WithGpu -StageTimeoutMs 480000 on clean 129e63f →
-  VERDICT=READY_FOR_RELEASE PASS=35 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2 (the reason-coded
+- **Current certificate (412a4bd):** tools/Test-Acceptance.ps1 -Level RELEASE
+  -WithGpu -StageTimeoutMs 480000 on clean 412a4bd →
+  VERDICT=READY_FOR_RELEASE PASS=37 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2 (the reason-coded
   opt-in GAME rows; nativeVerification.status=NOT_REQUESTED,
   syntheticReadiness.strictReleaseReady=true, artifact.verified=true, run
-  bzmag-accept-f25a136fa5c843ad80378e825cdafe16, master godot.log SHA-256
-  BAA07E29E56333E4352D0358732D0AAB6C1D2AF6DF21F103F295DBF16B037B55). Older certificates are superseded history;
+  bzmag-accept-af3f2417455f4fdeadf2e052d98e1915, master godot.log SHA-256
+  F323D58CE64CBFCC76CCA0ABF7B257F7682B0DF6D916AF51F9840829DDECA197). Older certificates are superseded history;
   full records in docs/EVIDENCE.md.
 <!-- bzmag.generated-current-certificate:end -->
 - **Historical NS14 additions (certified at `e031245`, superseded as current truth):** durable decoder fuzz harness
