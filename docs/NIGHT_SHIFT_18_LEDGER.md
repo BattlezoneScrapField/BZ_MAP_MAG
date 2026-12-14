@@ -72,14 +72,31 @@ itself lives in the central runtime.
 
 ## Final boundary (filled at certification)
 
-- Implementation commits: `fab5e34` (Waves A–E) + this ledger + perf/
-  audapack record commits.
-- Rebuild: `tools/Build-Desktop.ps1 -Godot … -RequireClean -ToRoot` on the
-  exact certified subject (recorded in the T-250 EVIDENCE entry).
-- Canonical: `Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000`.
-- Headless route run separately; checkpoint regenerated post-certification
-  docs commit + identity validated; no implementation changes after
-  certification without rebuild+recertification.
+- Implementation commits: `fab5e34` (Waves A–E), `aebcfef` (records),
+  `902139b` + `0b03850` (attempt-2/3 fixes), `129e63f` (validator
+  metadata-only allowance), `e408a92` (this boundary's records).
+- Certified subject: `129e63f` — artifact
+  `129e63f-ba1ded43c2c6-clean-a92ad6d0bb1b`, sourceDigest `ba1ded43c2c6…`
+  (identical implementation delta to `0b03850`; the `129e63f` commit is
+  tools-validator-only). Rebuilt clean with `-RequireClean -ToRoot`.
+- Canonical: `Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000`
+  → READY_FOR_RELEASE PASS=35 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2, run
+  `bzmag-accept-f25a136fa5c843ad80378e825cdafe16`, master SHA-256
+  `BAA07E29E56333E4352D0358732D0AAB6C1D2AF6DF21F103F295DBF16B037B55`,
+  summed PASS 1134.1 s (loaded host; not attributed vs NS17).
+- Headless route: PASS_PARTIAL PASS=19 FAIL=0, run
+  `bzmag-accept-f7918456f1614f6db94b961d9154a0f2`, master SHA-256
+  `486E034C58753DAF7BBAC60763761DC6716D1CB88027217ADAB6F67FD403C391`.
+- Checkpoint regenerated; `tools/Test-ReleaseIdentity.ps1` 622 assertions
+  PASS with `IMPLEMENTATION_EQUIVALENT` after the docs commit (exact
+  HEAD differs by documentation only; never reported as
+  `EXACT_HEAD_CERTIFIED`). No implementation changes after certification
+  without rebuild+recertification.
+- Attempt history: attempt 1 NOT_READY (service deadline race, stale
+  wingman oracle, stage timeout); attempt 2 FAST-route deadline race
+  reproduced 5/5 in isolation and fixed by grace unification; attempt 3
+  (`902139b`) READY but superseded by the validator-allowance
+  recertification. No witness weakened at any attempt.
 
 ## Operator-parked (unchanged, not suppressed work)
 
