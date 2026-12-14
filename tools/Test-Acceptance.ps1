@@ -958,6 +958,36 @@ $script:GraphicsSummary = Get-BzmagGraphicsSummary $stages.ToArray() $runRoot
 $outcome = Get-BzmagAcceptanceOutcome $verdictInfo -GraphicsReconciliationOk ([bool]$script:GraphicsSummary.screenshotReconciliation.ok)
 $verdict = $outcome.verdict
 
+# Structured failure inventory (NS20 Wave C, F85-03): every non-PASS,
+# non-skip stage gets a bounded machine-readable record so a compact
+# archive can diagnose a failed mandatory verification without the
+# original temp directory. Fields: stage, status, exitCode, timeout,
+# classification, logSha256, bounded diagnostic excerpt. Classification
+# is mechanical from status/reason text, never invented per-stage.
+$failureInventory = @()
+foreach ($stageEntry in $stages) {
+    if ($stageEntry.status -in @('PASS', 'SKIPPED_WITH_REASON')) { continue }
+    $classText = [string]$stageEntry.reason
+    $classification = if ($stageEntry.status -eq 'TIMEOUT') { 'TIMEOUT' }
+        elseif ($classText -match 'OUTPUT_DRAIN_TRUNCATED') { 'OUTPUT_TRUNCATED' }
+        elseif ($classText -match 'Missing|not found|No such') { 'MISSING_DEPENDENCY' }
+        elseif ($classText -match 'SCRIPT ERROR') { 'SCRIPT_ERROR' }
+        elseif ($classText -match 'FAIL') { 'ASSERTION' }
+        else { 'OTHER' }
+    $excerpt = ($classText -replace '[
+]+', ' ')
+    if ($excerpt.Length -gt 300) { $excerpt = $excerpt.Substring(0, 300) }
+    $failureInventory += [ordered]@{
+        stage = $stageEntry.name
+        status = $stageEntry.status
+        exitCode = $stageEntry.exitCode
+        timeout = ($stageEntry.status -eq 'TIMEOUT')
+        classification = $classification
+        logSha256 = $stageEntry.logSha256
+        diagnostic = $excerpt
+    }
+}
+
 $report = [ordered]@{
     schema = 'bzmag.acceptance-report/2'
     generatedAtUtc = [DateTime]::UtcNow.ToString('o')
@@ -1003,6 +1033,7 @@ $report = [ordered]@{
     }
     fixtureHashes = $fixtureHashes
     counts = $counts
+    failures = @($failureInventory)
     runRoot = $runRoot
     stages = $stages
     # Readiness is split into the two facts a consumer actually needs: the
