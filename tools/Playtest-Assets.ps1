@@ -133,6 +133,14 @@ function Add-BzmagDependencyTree([System.Collections.Generic.List[string]] $Part
 # Get-BzmagAppSourceDigestV1 preserves the historical algorithm verbatim
 # (extension allowlist, no schema line) so historical manifests verify
 # under their own algorithm and are never reinterpreted under v2.
+function Get-BzmagFileSha256Compat {
+    param([Parameter(ValueFromPipeline = $true)][string] $Path)
+    process {
+        if (Get-Command Get-FileHash -ErrorAction SilentlyContinue) {
+            (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+        } else { (Get-BzmagSha256 $Path) }
+    }
+}
 function Get-BzmagAppSourceDigestV1([string] $AppDir) {
     if (-not (Test-Path -LiteralPath $AppDir -PathType Container)) { return '' }
     $resolvedApp = (Resolve-Path -LiteralPath $AppDir).Path.TrimEnd('\','/')
