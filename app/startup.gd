@@ -188,7 +188,9 @@ func _run_validation_service(args: PackedStringArray) -> void:
 	AssetIndex.clear_cache()
 	AssetIndex.begin_stamp_session()
 	var sweep_counter := 0
+	var validated_this_pass := 0
 	while not FileAccess.file_exists(stop_path):
+		validated_this_pass = 0
 		# Retention sweeps run ONCE per directory pass (Review II): the
 		# answered/anchor/reap scans used to repeat per request file, so
 		# flood traffic multiplied sweep cost quadratically. The counter
@@ -212,6 +214,12 @@ func _run_validation_service(args: PackedStringArray) -> void:
 			if not FileAccess.file_exists(dir.path_join(attempt_name)):
 				publish_attempts.erase(attempt_name)
 		for name in DirAccess.get_files_at(dir):
+			# Flood bound: after several full validations in one pass, break
+			# to the delay/stop check instead of draining the whole queue
+			# in one pass. Remaining files keep their anchors and are
+			# served next pass -- admission order changes, deadlines do not.
+			if validated_this_pass >= 8:
+				break
 			if not name.begins_with("req-") or not name.ends_with(".json"):
 				continue
 			var attempt := int(publish_attempts.get(name, 0))
@@ -402,6 +410,7 @@ func _run_validation_service(args: PackedStringArray) -> void:
 					options["_registry"] = registry
 					var started := Time.get_ticks_msec()
 					var outcome: Variant = PlaytestValidation.validate(mission, options)
+					validated_this_pass += 1
 					var elapsed := Time.get_ticks_msec() - started
 					print("SERVICE_VALIDATE mission=%s ms=%d" % [mission.get_file(), elapsed])
 					if outcome is Dictionary:

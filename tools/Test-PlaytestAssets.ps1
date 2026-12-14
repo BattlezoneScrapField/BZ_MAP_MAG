@@ -275,7 +275,11 @@ try {
         }
         [IO.File]::WriteAllText((Join-Path $advDir ('req-' + $satId + '.json')), $satPayload, [Text.Encoding]::UTF8)
     }
-    $satDeadline = [DateTime]::UtcNow.AddSeconds(150)
+    # NS19 follow-up: 257 sequential ~0.5 s validations need ~130 s of
+    # pure service time on a quiet host and more under suite load; the
+    # deadline bounds TOTAL drain time, sized from the measured per-
+    # validation cost, not from an optimistic guess.
+    $satDeadline = [DateTime]::UtcNow.AddSeconds(600)
     $satPending = @($satIds)
     while ($satPending.Count -gt 0 -and [DateTime]::UtcNow -lt $satDeadline) {
         Start-Sleep -Milliseconds 200
