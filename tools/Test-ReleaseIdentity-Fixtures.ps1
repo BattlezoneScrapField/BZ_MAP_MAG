@@ -577,6 +577,103 @@ try {
     }
     Restore-Good
 
+    # --- NS19 Wave A1 (F84-01): independent dirty facts --------------------
+    # At this point HEAD (head2) differs from the certificate (baseHead) by
+    # metadata-only commits; the tree is clean, so the baseline above is
+    # IMPLEMENTATION_EQUIVALENT, never EXACT_HEAD_CERTIFIED. Mutations below
+    # pin the independent facts: an altered implementation must never be
+    # reported as certified, whatever HEAD says.
+
+    # N01: clean tree past the certificate with a NAMED implementation delta
+    # (R8-R12 commits) -> CURRENT_IMPLEMENTATION_UNCERTIFIED, and neither
+    # EXACT_HEAD_CERTIFIED nor CERTIFIED_COMMIT_MATCHES_HEAD.
+    $n01 = Invoke-Validator $fix
+    Assert-Id (($n01.Code -eq 0) -and ($n01.Output.Contains('CURRENT_IMPLEMENTATION_UNCERTIFIED')) -and (-not $n01.Output.Contains('EXACT_HEAD_CERTIFIED')) -and (-not $n01.Output.Contains('CERTIFIED_COMMIT_MATCHES_HEAD'))) "N01 clean tree with named delta must be CURRENT_IMPLEMENTATION_UNCERTIFIED only: $($n01.Output.Substring([Math]::Max(0, $n01.Output.Length - 600)))"
+
+    # N02: modified tracked implementation file -> FAIL, WORKTREE_DIRTY, and
+    # no unqualified certification status of any kind.
+    Write-Utf8 (Join-Path $fix 'app/keep.txt') 'ns19 dirty tracked edit'
+    $n02 = Invoke-Validator $fix
+    Assert-Id (($n02.Code -ne 0) -and ($n02.Output.Contains('WORKTREE_DIRTY')) -and (-not $n02.Output.Contains('EXACT_HEAD_CERTIFIED'))) 'N02 modified tracked implementation file must FAIL as WORKTREE_DIRTY without EXACT_HEAD_CERTIFIED.'
+    Invoke-Git $fix @('checkout', '--', 'app/keep.txt') | Out-Null
+
+    # N03: staged implementation modification -> FAIL + WORKTREE_DIRTY.
+    Write-Utf8 (Join-Path $fix 'app/keep.txt') 'ns19 staged edit'
+    Invoke-Git $fix @('add', 'app/keep.txt') | Out-Null
+    $n03 = Invoke-Validator $fix
+    Assert-Id (($n03.Code -ne 0) -and ($n03.Output.Contains('WORKTREE_DIRTY'))) 'N03 staged implementation modification must FAIL as WORKTREE_DIRTY.'
+    Invoke-Git $fix @('reset', '-q', 'HEAD', '--', 'app/keep.txt') | Out-Null
+    Invoke-Git $fix @('checkout', '--', 'app/keep.txt') | Out-Null
+
+    # N04: untracked implementation file -> FAIL + WORKTREE_DIRTY.
+    Write-Utf8 (Join-Path $fix 'app/ns19-untracked.txt') 'untracked'
+    $n04 = Invoke-Validator $fix
+    Assert-Id (($n04.Code -ne 0) -and ($n04.Output.Contains('WORKTREE_DIRTY'))) 'N04 untracked implementation file must FAIL as WORKTREE_DIRTY.'
+    Remove-Item -LiteralPath (Join-Path $fix 'app/ns19-untracked.txt') -Force
+
+    # N05: deleted (unstaged) implementation file -> FAIL + WORKTREE_DIRTY.
+    Remove-Item -LiteralPath (Join-Path $fix 'app/keep.txt') -Force
+    $n05 = Invoke-Validator $fix
+    Assert-Id (($n05.Code -ne 0) -and ($n05.Output.Contains('WORKTREE_DIRTY'))) 'N05 deleted implementation file must FAIL as WORKTREE_DIRTY.'
+    Invoke-Git $fix @('checkout', '--', 'app/keep.txt') | Out-Null
+
+    # N06: staged rename FROM implementation scope TO metadata scope ->
+    # the source endpoint is implementation dirtiness; must FAIL (the old
+    # parser consumed the source token and lost this fact).
+    Invoke-Git $fix @('mv', 'app/keep.txt', 'docs/keep-moved.txt') | Out-Null
+    $n06 = Invoke-Validator $fix
+    Assert-Id (($n06.Code -ne 0) -and ($n06.Output.Contains('WORKTREE_DIRTY')) -and ($n06.Output.Contains('app/keep.txt'))) 'N06 rename out of implementation scope must FAIL naming the implementation source endpoint.'
+    Invoke-Git $fix @('reset', '-q', 'HEAD') | Out-Null
+    Invoke-Git $fix @('checkout', '--', '.') | Out-Null
+    Remove-Item -LiteralPath (Join-Path $fix 'docs/keep-moved.txt') -Force -ErrorAction SilentlyContinue
+
+    # N07: staged rename INTO implementation scope -> destination endpoint
+    # is implementation dirtiness; must FAIL. The source is a spare docs
+    # file (renaming EVIDENCE.md itself would break the validator's own
+    # inputs before the fact could be reported).
+    # The spare source for the rename-into-scope mutation is a tracked
+    # docs file no validator input reads. It is COMMITTED (one spare
+    # commit), the checkpoint is regenerated and left as WORKTREE dirt
+    # exactly like the R12 green2 cadence (section names current HEAD),
+    # and $cpGood snapshots that regenerated worktree state. The staged
+    # rename then layers on top; reset+checkout must NOT touch the
+    # checkpoint -- restore it from $cpGood afterwards.
+    Write-Utf8 (Join-Path $fix 'docs/ns19-spare.md') 'spare metadata file'
+    Invoke-Git $fix @('add', 'docs/ns19-spare.md') | Out-Null
+    Invoke-Git $fix @('commit', '-qm', 'ns19 spare metadata file') | Out-Null
+    $genN07 = Invoke-Gen $fix '35' $runId $logHash
+    Assert-Id ($genN07.Code -eq 0) "N07 regeneration after spare commit must succeed: $($genN07.Output)"
+    $cpGood = Read-Utf8 $cpPath
+    Invoke-Git $fix @('mv', 'docs/ns19-spare.md', 'app/ns19-spare.md') | Out-Null
+    $n07 = Invoke-Validator $fix
+    Assert-Id (($n07.Code -ne 0) -and ($n07.Output.Contains('WORKTREE_DIRTY')) -and ($n07.Output.Contains('app/ns19-spare.md'))) 'N07 rename into implementation scope must FAIL naming the implementation destination endpoint.'
+    Invoke-Git $fix @('reset', '-q', 'HEAD') | Out-Null
+    Invoke-Git $fix @('checkout', '--', 'docs/ns19-spare.md') | Out-Null
+    Remove-Item -LiteralPath (Join-Path $fix 'app/ns19-spare.md') -Force -ErrorAction SilentlyContinue
+    Write-Utf8 $cpPath $cpGood
+
+    # N08: documentation-only uncommitted change -> METADATA_ONLY_DIRTY, no
+    # WORKTREE_DIRTY, validator still green (metadata dirt never blocks).
+    # The dirt is a NEW docs file: appending to EVIDENCE.md would change a
+    # validator input instead of pure metadata dirt. The section check
+    # accepts HEAD named anywhere in the generated section, so no regen
+    # is needed for uncommitted dirt (HEAD itself does not move).
+    Write-Utf8 (Join-Path $fix 'docs/ns19-dirt.md') "ns19 metadata dirt`n"
+    $n08 = Invoke-Validator $fix
+    Assert-Id (($n08.Code -eq 0) -and ($n08.Output.Contains('METADATA_ONLY_DIRTY')) -and (-not $n08.Output.Contains('WORKTREE_DIRTY'))) "N08 documentation-only dirt must pass as METADATA_ONLY_DIRTY (exit $($n08.Code)); inner failures: $(($n08.Output -split "`n" | Where-Object { $_ -like 'FAIL:*' }) -join ' | ')"
+    Remove-Item -LiteralPath (Join-Path $fix 'docs/ns19-dirt.md') -Force
+    Restore-Good
+
+    # N09: invalid certificate with matching HEAD semantics -- corrupt the
+    # pointer while HEAD still descends from the certificate: the status
+    # block must report CERTIFICATE_IDENTITY_INVALID and must never emit
+    # EXACT_HEAD_CERTIFIED (validity is independent of HEAD equality).
+    Assert-RedOutput 'N09 invalid certificate never EXACT_HEAD_CERTIFIED' 'CERTIFICATE_IDENTITY_INVALID' {
+        $p = Read-Utf8 $ptrPath
+        Write-Utf8 $ptrPath ($p.Replace($pckSha, '9999999999999999999999999999999999999999999999999999999999999999'))
+    }
+    Restore-Good
+
     $final = Invoke-Validator $fix
     Assert-Id ($final.Code -eq 0) "Final GREEN after restorations must pass: $($final.Output)"
 } finally {

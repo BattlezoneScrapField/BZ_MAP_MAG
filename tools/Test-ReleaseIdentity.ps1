@@ -465,12 +465,19 @@ Assert-Identity $deltaOk 'git diff for the uncertified implementation delta fail
 # in-scope: app/.godot/** is cache (importDigest-covered); any other ignored
 # file under app/|tools/ is reported as an observation, not a delta fact.
 $implDirty = @()
+$metadataDirty = @()
 $statusRes = Invoke-GitRaw @('status', '--porcelain=v1', '-z', '--untracked-files=all')
 Assert-Identity ($statusRes.Code -eq 0) 'git status failed; working-tree state is unknown (fail-closed).'
 if ($statusRes.Code -eq 0) {
     # Porcelain v1 -z entries are XY<SP>path NUL. Never Trim() a token: the
     # leading space of an untracked/staged entry is structural (Substring(3)
     # would otherwise land one character into the path).
+    # NS19 Wave A1 (F84-01): a rename/copy carries the SOURCE path as the
+    # second NUL token; BOTH endpoints join the dirtiness facts (renaming
+    # out of implementation scope must not launder the removal, renaming
+    # in must not hide the addition). Any other entry consumes no extra
+    # token -- the old unconditional skip on [RC] in XY misaligned the
+    # stream after a rename and could swallow a following entry.
     $statusText = $statusRes.Text.TrimEnd("`r", "`n")
     $rawTokens = @($statusText -split "`0" | Where-Object { $_ -ne '' })
     $ti = 0
@@ -479,14 +486,21 @@ if ($statusRes.Code -eq 0) {
         if ($tok.Length -ge 4 -and $tok[2] -eq ' ') {
             $xy = $tok.Substring(0, 2)
             $rel = $tok.Substring(3).Replace([char]92, '/')
-            $isImpl = ($rel -like 'app/*' -or $rel -like 'tools/*' -or $rel -eq 'app/export_presets.cfg' -or $rel -eq 'app/project.godot')
-            if ($isImpl -and $rel -notlike 'app/.godot/*') { $implDirty += $rel }
-            if ($xy -match '[RC]') { $ti++ }
+            $implPaths = @()
+            if ($rel -like 'app/*' -or $rel -like 'tools/*' -or $rel -eq 'app/export_presets.cfg' -or $rel -eq 'app/project.godot') { $implPaths += $rel }
+            if ($xy -match '[RC]' -and ($ti + 1) -lt $rawTokens.Count) {
+                $srcRel = ([string] $rawTokens[$ti + 1]).Replace([char]92, '/')
+                if ($srcRel -like 'app/*' -or $srcRel -like 'tools/*' -or $srcRel -eq 'app/export_presets.cfg' -or $srcRel -eq 'app/project.godot') { $implPaths += $srcRel }
+                $ti++
+            }
+            if ($implPaths.Count -gt 0) { $implDirty += $implPaths }
+            elseif ($xy -ne '!!') { $metadataDirty += $rel }
         }
         $ti++
     }
 }
-$implDirty = @($implDirty | Sort-Object -Unique)
+$implDirty = @($implDirty | Where-Object { $_ -notlike 'app/.godot/*' } | Sort-Object -Unique)
+$metadataDirty = @($metadataDirty | Sort-Object -Unique)
 
 # ===========================================================================
 # Phase 3 -- pointer <-> manifest agreement + internal identity recomputation
@@ -836,9 +850,18 @@ Assert-Identity ($implDirty.Count -eq 0) ("Working tree carries uncommitted impl
 # mechanically empty implementation delta while HEAD differs from the
 # certificate (documentation/metadata-only commits); an exact HEAD match is
 # EXACT_HEAD_CERTIFIED. Neither is ever upgraded by prose.
+# NS19 Wave A1 (F84-01): the facts are independent. CERTIFIED_COMMIT_MATCHES_HEAD
+# is a pure HEAD-equality fact; EXACT_HEAD_CERTIFIED additionally requires a
+# valid certificate AND a clean implementation tree -- a matching HEAD with
+# uncommitted implementation changes is never an exact certificate of the
+# CURRENT implementation. WORKTREE_DIRTY / METADATA_ONLY_DIRTY describe the
+# tree regardless of certificate validity.
 $headCertified = ($headFull -eq $certFull)
 $implEquivalent = (-not $headCertified) -and $ancestor -and ($deltaFiles.Count -eq 0) -and ($implDirty.Count -eq 0)
 $identityValid = ($script:failures.Count -eq 0)
+$certMatchesHead = $headCertified
+$exactHeadCertified = $certMatchesHead -and $identityValid -and ($implDirty.Count -eq 0)
+$metadataOnlyDirty = ($implDirty.Count -eq 0) -and ($metadataDirty.Count -gt 0)
 
 # --- NS14 ledger dispositions match the board ---------------------------------
 if (Test-Path -LiteralPath $ledger14Path -PathType Leaf) {
@@ -861,14 +884,17 @@ $identityValid = ($script:failures.Count -eq 0)
 # Phase 9 -- structured status emission + canonical predicate tail
 # ===========================================================================
 Write-Status $(if ($identityValid) { 'CERTIFICATE_IDENTITY_VALID' } else { 'CERTIFICATE_IDENTITY_INVALID' })
-if ($headCertified) {
+if ($certMatchesHead) { Write-Status 'CERTIFIED_COMMIT_MATCHES_HEAD' }
+if ($exactHeadCertified) {
     Write-Status 'EXACT_HEAD_CERTIFIED'
 } elseif ($implEquivalent) {
     Write-Status "IMPLEMENTATION_EQUIVALENT (HEAD $headFull differs from certified $certFull; metadata-only delta, implementation digest unchanged)"
 } else {
-    Write-Status "CURRENT_IMPLEMENTATION_UNCERTIFIED (HEAD $headFull != certified $certFull; uncertified delta: $(if ($computedSorted.Count) { $computedSorted -join ', ' } else { '<none computed>' }))" 
+    Write-Status "CURRENT_IMPLEMENTATION_UNCERTIFIED (HEAD $headFull != certified $certFull; uncertified delta: $(if ($computedSorted.Count) { $computedSorted -join ', ' } else { '<none computed>' }))"
+    if ($certMatchesHead) { Write-Status "CURRENT_IMPLEMENTATION_UNCERTIFIED (HEAD matches the certificate but the current implementation tree is not the certified clean tree; uncommitted implementation: $($implDirty -join ', '))" }
 }
 if ($implDirty.Count -gt 0) { Write-Status "WORKTREE_DIRTY (implementation: $($implDirty -join ', '))" }
+if ($metadataOnlyDirty) { Write-Status "METADATA_ONLY_DIRTY (non-implementation paths: $($metadataDirty -join ', '))" }
 if ($metadataOnly) { Write-Status 'METADATA_ONLY_REVISION' }
 if ($evNative -eq 'PASS') {
     Write-Status 'NATIVE_VERIFIED'
