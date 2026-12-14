@@ -7890,3 +7890,19 @@ the honest failed attempts:
   (`0b03850`) and recertified as above. No witness was weakened; the
   compatibility-truth stage timeout exception (420000) carries its
   measured justification in `tools/Test-Acceptance.ps1`.
+- **Recertification (0b03850 → 129e63f tools-only boundary).** The
+  metadata-only HEAD-advance allowance in `tools/Test-ReleaseIdentity.ps1`
+  (commit `129e63f`, validator only, no editor/runtime change) was rebuilt
+  clean (`129e63f-ba1ded43c2c6-clean-a92ad6d0bb1b`, sourceDigest unchanged
+  `ba1ded43…`) and recertified canonically:
+  **VERDICT=READY_FOR_RELEASE PASS=35 FAIL=0 TIMEOUT=0 BLOCKED=0
+  SKIPPED=2**, run `bzmag-accept-f25a136fa5c843ad80378e825cdafe16`,
+  master SHA-256
+  `BAA07E29E56333E4352D0358732D0AAB6C1D2AF6DF21F103F295DBF16B037B55`,
+  summed PASS 1134.1 s (loaded host), reconciliation ok=true, 19 PNGs.
+  Headless route: PASS_PARTIAL PASS=19, run
+  `bzmag-accept-f7918456f1614f6db94b961d9154a0f2`, master SHA-256
+  `486E034C58753DAF7BBAC60763761DC6716D1CB88027217ADAB6F67FD403C391`.
+  **129e63f is the final certified NS18 subject**; the 0b03850 paragraph
+  above is superseded history for the identical implementation delta.
+  Checkpoint regenerated for 129e63f and identity-validated.
