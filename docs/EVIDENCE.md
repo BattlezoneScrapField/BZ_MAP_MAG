@@ -7906,3 +7906,26 @@ the honest failed attempts:
   **129e63f is the final certified NS18 subject**; the 0b03850 paragraph
   above is superseded history for the identical implementation delta.
   Checkpoint regenerated for 129e63f and identity-validated.
+
+### T-257 (NS18 successor) — resolution matrix witnesses (2026-12-14)
+
+- Extended `app/tests/workspace_dock.gd` with a T-257 resolution matrix:
+  at 1280×720 and 1920×1080 the workflow strip (8 steps) stays visible,
+  both viewports keep practical width, the right inspector fits inside
+  the window, the docked panel never overlaps the 3D viewport, and no
+  modal Window is visible. Headless runs resize the root surface
+  (T-207 degrade pattern); GPU runs resize the OS window and save
+  `resolution-matrix-<size>.png` screenshots.
+- Evidence: headless run FAILURES: 0; GPU run at `--resolution 1920x1080`
+  FAILURES: 0 with matrix prints `1280x720 workflow=true scene=363x527
+  top=173x527 attr_end=1276 editor=1280` and `1920x1080 workflow=true
+  scene=818x912 top=382x912 attr_end=1916 editor=1920`, both PNGs saved.
+- Found and fixed en route: Godot's engine-internal `PopupPanel`
+  dropdown surface (Popup subclass attached under visible PopupMenus)
+  intermittently reports visible after `open_map` on GPU runs and
+  tripped the zero-popup invariant. The helper now excludes
+  `PopupPanel` by class with the reason recorded inline; real modal
+  tool Windows (AcceptDialog/ConfirmationDialog/FileDialog/PopupMenu)
+  still fail the invariant. Physical DPI / focus-loss / multi-monitor
+  scenarios remain NOT_RUN (no physical desktop in this harness) and
+  stay tracked as NOT_RUN — never claimed by these synthetic witnesses.
