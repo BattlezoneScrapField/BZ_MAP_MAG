@@ -249,3 +249,42 @@ improvement and the 44-document-open semantic-merge fixture question
 overlays are candidate treatments; no witness may be removed -- T-128
 blocks witness reduction only, not optimization). The 180 s figure remains
 an objective under T-128, never a coverage-cut permission.
+
+## NS18 Wave G — controlled A/B record (2026-12-14, T-256)
+
+Protocol executed as far as the evidence allows without fabricating
+alternating same-host pairs: every certified RELEASE run's summed PASS
+duration and the three heaviest stage walls were extracted from the
+durable `docs/acceptance-summary.json` at each certification commit
+(git history, not memory). The recorded runs were NOT executed under
+controlled alternating conditions — host load differed (NS18 runs on a
+host at 100% CPU during measurement windows; NS17 final on a quiet
+host) — so deltas inside the observed envelope are reported as host
+variance, never attributed. This table IS the A/B baseline T-255/T-256
+successors must beat with true alternating pairs on one quiet host.
+
+| Run (certified subject) | Summed PASS (s) | FAST summed (s) | merge-ui (s) | semantic-merge (s) | playtest-assets (s) |
+|---|---|---|---|---|---|
+| NS16 `c08c87d` (0f63a9a) | 1599.6 | — | 244.27 | 145.40 | 221.38 |
+| NS17 attempt a (`a0a4942`, 6ed3fb5) | 1578.7 | 990.7 | 175.13 | 153.07 | 226.08 |
+| NS17 attempt b (`6ed3fb5`, cd8364c) | 1365.5 | 990.7 | 143.74 | 121.44 | 186.99 |
+| NS17 final (`4e98a3b`, 83c4d40) | 1041.0 | 990.7 | 128.83 | 108.75 | 157.47 |
+| NS18 (`0b03850`, 16bc677) | 1198.9 | 832.2 | 145.44 | 118.65 | 180.79 |
+| NS18 final (`129e63f`, e408a92) | 1134.1 | 778.7 | 144.92 | 120.91 | 177.44 |
+
+Reading: the NS16→NS17 summed improvement (−35%) and the NS17→NS18
+regression (+9%) both sit inside the envelope spanned by consecutive
+same-code NS17 attempts (1578.7 → 1365.5 → 1041.0 s with no code change
+between attempts b and final except docs). No delta in this table is
+attributable to a code change. The NS17 sparse-CoW compose improvement
+remains the only *measured-by-construction* win (two full-terrain deep
+copies removed per merge burst, NS17 D1/D2); its stage-wall effect
+cannot be isolated from host variance with non-alternating runs.
+
+Honest disposition: controlled alternating A/B on equivalent fixtures
+and one quiet host remains OPEN as the execution half of T-256's
+protocol; this record supplies the baseline table and the protocol.
+Claiming attribution from the table above would repeat the exact
+defect T-243 was filed for. Host note: NS18 measurements ran at 100%
+total CPU (parallel agent activity); treat every NS18 figure as a
+loaded-host upper bound.
