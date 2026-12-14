@@ -14,6 +14,10 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Publication.ps1')
 $repo = Split-Path -Parent $PSScriptRoot
 $app = Join-Path $repo 'app'
+# Mandatory build dependencies fail explicitly (F84-03): a missing Godot
+# binary must name itself, never surface as a raw Start-Process error
+# deep inside the staging sequence.
+if (-not (Test-Path -LiteralPath $Godot -PathType Leaf)) { throw "Missing mandatory build dependency: Godot executable '$Godot'." }
 $runtimeHelpers = @('Start-Playtest.ps1','Playtest-Assets.ps1','Run-Ownership.ps1','Acceptance-Lock.ps1','Find-Bzcc.ps1','New-FlatTerrainSnapshot.ps1','Publication.ps1')
 if (-not $WindowsReleaseTemplate) {
     $candidate = Join-Path $env:APPDATA 'Godot\export_templates\4.7.2.stable\windows_release_x86_64.exe'
@@ -48,9 +52,20 @@ $pack = Join-Path $stage 'BZ_MAP_MAG.pck'
 $stageExe = Join-Path $stage 'BZ_MAP_MAG.exe'
 $manifestPath = Join-Path $stage 'BZ_MAP_MAG.manifest.json'
 $log = Join-Path $stage 'export.log'
+# NS19 Wave A2 (F84-03): build provenance is fail-closed. The import exit
+# code and diagnostic output are captured and a failed import aborts the
+# build BEFORE export -- stale cached resources must never silently
+# substitute for a failed import. A source fingerprint brackets the whole
+# import/export/manifest sequence: a mutation in between is detected and
+# aborts instead of publishing a manifest that describes other bytes.
+$sourceFingerprintBefore = Get-BzmagAppSourceDigestV2 $app
 # Re-import project resources (including embedded Verdana_m1 bitmap strikes) before pack export.
-$importCmd = "--headless --path `"$app`" --import"
-$null = Start-Process -FilePath $Godot -ArgumentList $importCmd -WindowStyle Hidden -PassThru -Wait
+$importLog = Join-Path $stage 'import.log'
+$importCmd = "--headless --path `"$app`" --log-file `"$importLog`" --import"
+$importProc = Start-Process -FilePath $Godot -ArgumentList $importCmd -WindowStyle Hidden -PassThru -Wait -ErrorAction Stop
+if ($importProc.ExitCode -ne 0) {
+    throw "Godot import failed (exit $($importProc.ExitCode)); refusing to export from a possibly stale import cache. See $importLog"
+}
 $command = "--headless --path `"$app`" --log-file `"$log`" --export-pack `"Windows Desktop`" `"$pack`""
 $process = Start-Process -FilePath $Godot -ArgumentList $command -WindowStyle Hidden -PassThru -Wait
 if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $pack -PathType Leaf)) {
@@ -91,10 +106,28 @@ if ((Test-Path -LiteralPath $iconIco -PathType Leaf) -and (Test-Path -LiteralPat
         throw "Packaged EXE icon does not match app/assets/icon.ico byte-for-byte. See $verifyLog"
     }
 }
-$gitHead = try { (& git -C $repo rev-parse HEAD 2>$null | Out-String).Trim() } catch { '' }
-$gitShort = if ($gitHead.Length -ge 7) { $gitHead.Substring(0, 7) } else { 'nogit' }
-$dirtyRaw = try { @(& git -C $repo status --porcelain 2>$null | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) } catch { @() }
-$gitDirty = ($dirtyRaw.Count -gt 0)
+# Fail-closed git identity (F84-03): an unresolvable HEAD or a failed
+# status query is UNKNOWN dirtiness, never "clean". -RequireClean refuses;
+# a non-clean build records the unknown state in the manifest instead of
+# stamping a clean-looking identity onto unidentified source.
+$gitHead = ''
+$gitHeadOk = $false
+try {
+    $gitHead = (& git -C $repo rev-parse HEAD 2>$null | Out-String).Trim()
+    $gitHeadOk = ($LASTEXITCODE -eq 0) -and ($gitHead -match '^[0-9a-f]{40}$')
+} catch { $gitHeadOk = $false }
+$gitShort = if ($gitHeadOk) { $gitHead.Substring(0, 7) } else { 'nogit' }
+$dirtyRaw = @()
+$gitStatusOk = $false
+try {
+    $dirtyRaw = @(& git -C $repo status --porcelain 2>$null | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $gitStatusOk = ($LASTEXITCODE -eq 0)
+} catch { $gitStatusOk = $false }
+$gitDirty = ($dirtyRaw.Count -gt 0) -or (-not $gitHeadOk) -or (-not $gitStatusOk)
+$gitIdentityUnknown = (-not $gitHeadOk) -or (-not $gitStatusOk)
+if ($RequireClean -and $gitIdentityUnknown) {
+    throw "Refusing clean release build: git identity is UNKNOWN (headOk=$gitHeadOk statusOk=$gitStatusOk). A failed identity discovery never satisfies -RequireClean."
+}
 if ($RequireClean -and $gitDirty) {
     throw "Refusing clean release build: working tree has $($dirtyRaw.Count) uncommitted change(s). Commit or stash before building with -RequireClean."
 }
@@ -107,10 +140,24 @@ if ($gitDirty) {
         $dirtyFingerprint = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($diffBlob))).Replace('-', '').ToLowerInvariant()
     } finally { $sha.Dispose() }
 }
-$godotVer = try { (& $Godot --version 2>$null | Out-String).Trim() } catch { '4.7.2.stable' }
-$godotExeHash = try { (Get-FileHash -LiteralPath $Godot -Algorithm SHA256).Hash.ToLowerInvariant() } catch { '' }
+# Mandatory build dependencies fail explicitly (F84-03): an unreadable
+# Godot binary or export template is a failed build, not a manifest with
+# empty identity fields.
+if (-not (Test-Path -LiteralPath $Godot -PathType Leaf)) { throw "Missing mandatory build dependency: Godot executable '$Godot'." }
+if (-not (Test-Path -LiteralPath $WindowsReleaseTemplate -PathType Leaf)) { throw "Missing mandatory build dependency: Windows export template '$WindowsReleaseTemplate'." }
+$sourceFingerprintAfterExport = Get-BzmagAppSourceDigestV2 $app
+if ($sourceFingerprintAfterExport -ne $sourceFingerprintBefore) {
+    throw "Source mutated during build: app source digest changed between import start ($sourceFingerprintBefore) and export completion ($sourceFingerprintAfterExport). Refusing to publish a manifest describing other bytes."
+}
+$godotVer = (& $Godot --version 2>$null | Out-String).Trim()
+if (-not $godotVer) { throw 'Godot --version produced no output; refusing to stamp an empty build identity.' }
+$godotExeHash = (Get-FileHash -LiteralPath $Godot -Algorithm SHA256).Hash.ToLowerInvariant()
+if (-not $godotExeHash) { throw 'Could not hash the Godot executable; refusing to stamp an empty build identity.' }
 $templateHash = try { (Get-FileHash -LiteralPath $WindowsReleaseTemplate -Algorithm SHA256).Hash.ToLowerInvariant() } catch { '' }
 $srcDigest = Get-BzmagAppSourceDigest $app
+if ($srcDigest -ne $sourceFingerprintBefore) {
+    throw "Source mutated during build: app source digest changed between import start ($sourceFingerprintBefore) and manifest creation ($srcDigest). Refusing to publish a manifest describing other bytes."
+}
 $impDigest = Get-BzmagImportDigest $app
 $helperProv = Get-BzmagHelperProvenance $repo
 $pckHash = (Get-FileHash -LiteralPath $pack -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -139,6 +186,7 @@ $manifest = [ordered]@{
     exeSha256 = $exeHash
     gitHead = $gitHead
     gitDirty = $gitDirty
+    gitIdentityUnknown = $gitIdentityUnknown
     gitDirtyCount = $dirtyRaw.Count
     dirtyFingerprint = $dirtyFingerprint
     godotVersion = $godotVer
