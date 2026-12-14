@@ -152,7 +152,7 @@ Run on demand for the surface they cover; not in the RELEASE inventory.
 |---|---|
 | `benchmark.gd` | measurement harness; output is data, not a verdict |
 
-## PowerShell runners (`tools/Test-*.ps1`, 21)
+## PowerShell runners (`tools/Test-*.ps1`, 28)
 
 | Runner | Class | Godot stage predicate |
 |---|---|---|
@@ -173,3 +173,16 @@ Run on demand for the surface they cover; not in the RELEASE inventory.
 | Test-RecoveryStore.ps1 | Extended | canonical predicate on template run (NS14 E3) |
 | Test-ReleaseStore.ps1 | Extended | FA
 ...[truncated 1109 chars]
+## NS19 additions (2026-12-14)
+
+| Runner / script | Class | Predicate |
+|---|---|---|
+| Test-SourceDigest.ps1 | Extended (pure asserts, no Godot) | V1 historical recompute on live tree; V2 png/ico/uid/new-type mutation sensitivity; tests/.godot non-inputs |
+| Test-BuildProvenance.ps1 | Extended (fake-Godot fixtures, no real export) | import-failure abort + pointer preserved; missing-dependency explicit failure; mid-build mutation detection |
+| Test-MergeAB.ps1 | Benchmark driver (not a verdict stage) | cross-variant full-lane digest parity; envelope-bound variance verdicts |
+| `app/tests/stall_calibration.gd` | Mandatory (PERFORMANCE stage `stall-calibration`) | known injected stalls 16..2000 ms detected in containing gaps |
+| `app/tests/merge_ab_bench.gd` | Benchmark (driven by Test-MergeAB) | lane digests + alias-mutation regressions |
+| `app/tests/beginner_journey.gd` | Mandatory (GUI stage `beginner-journey`) | create→sculpt→layers→nodes→objects→paths→save/reopen→export/reimport FAILURES: 0 |
+
+Stage inventory after NS19: 37 synthetic PASS + 2 reason-coded GAME
+skips = 39 known identities (was 35/37). PS runner count 28.

@@ -104,11 +104,14 @@ project audit contract: `.audapack/audit.json`.
   provenance finding on `E-134` (`.saipen/logs/LOG-001.md:135`). T-87 closed it as an immutable
   historical artifact; repair would need an operator-carrier Decision B capsule or rewriting sealed
   history. `saipen recover` is CLEAN. DONE does not equal CONFORMANCE_PASS.
-- **SAIPEN runtime home:** `.saipen/STATE.md` names
-  `C:/ProgramData/SAI/SAIPEN/runtime/4826b5d10ff7a0ba`, which no longer exists; the installed runtime
-  directories are `c0aa5c18ae6c1320`/`cca796768e359782` and the launcher used
-  `C:/Users/vacster/AppData/Local/saipen/scheduled-source`. The route works, the pinned home is
-  stale; rebinding is an engine-side decision, not product code.
+- **SAIPEN runtime home (NS19, live fact):** `.saipen/STATE.md` names
+  `V:/___VAC/__K/__CODE/_AI_STUFF_AGENTIC/_SAIPEN` and the launcher path resolves there;
+  `saipen continue --json` reports that same home as authoritative. The former
+  `C:/ProgramData/SAI/SAIPEN/runtime/4826b5d10ff7a0ba` pin (and the
+  `c0aa5c18ae6c1320`/`cca796768e359782` runtime directories) are historical prose
+  from earlier shifts, kept here only as history — they describe no live route.
+  The 216 s figure above remains the historical Playtest Assets stage floor,
+  never the FAST suite duration (NS19 Wave D restates the same taxonomy).
 - **Cross-account slot:** both locks live in `C:\ProgramData\BZ_MAP_MAG` with a `BUILTIN\Users:Modify`
   inheriting ACE, and same-account process races are proven. A literal second Windows account was not
   available to execute the end-to-end case.
