@@ -103,6 +103,23 @@ const SERVICE_REQUEST_MAX_BYTES := 1024 * 1024
 const SERVICE_REQUEST_DEADLINE_MS := 30000
 const SERVICE_PUBLISH_MAX_ATTEMPTS := 5
 const SERVICE_REQUEST_STATE_MAX := 256
+# NS19 Wave B (F84-02/F84-09): admission and retention bounds. The tracked
+# window holds at most SERVICE_REQUEST_STATE_MAX in-flight requests;
+# beyond it, new names are refused EXPLICITLY (a bounded terminal
+# saturation response, never silent eviction of an admitted request).
+# first_seen anchors live in a separate bounded map that NEVER loses an
+# entry to admission pressure: evicting the oldest in-flight request and
+# recreating it later used to reset its deadline indefinitely. The anchor
+# map is capped larger and pruned only when its entry is terminal
+# (answered or past deadline+retention), so a deadline is monotonic for
+# the life of an id. answered_ids is likewise retained with a bounded
+# horizon: an id stays answered for SERVICE_ANSWERED_RETENTION_MS after
+# its answer (and while its response file may still be consumed); past
+# the horizon the id may be reused, which is the documented lifecycle --
+# idempotency is preserved inside the retention window, not forever.
+const SERVICE_ANCHOR_MAX := 4096
+const SERVICE_ANSWERED_RETENTION_MS := 120000
+const SERVICE_SATURATION_ERROR := "Validator service saturated: request refused at admission."
 
 
 ## Test-harness validation service. One headless process answers request files
@@ -160,6 +177,10 @@ func _run_validation_service(args: PackedStringArray) -> void:
 	# flood of abandoned names cannot grow service state without bound.
 	var request_state := {}
 	var answered_ids := {}
+	# id -> first_seen_ms anchors (monotonic deadlines, F84-02) and
+	# id -> answered_at_ms marks (bounded retention horizon, F84-09).
+	var request_anchors := {}
+	var answered_at_ms := {}
 	var request_deadline_ms := SERVICE_REQUEST_DEADLINE_MS
 	var deadline_env := OS.get_environment("BZMAG_SERVICE_REQUEST_DEADLINE_MS")
 	if not deadline_env.is_empty():
@@ -189,35 +210,58 @@ func _run_validation_service(args: PackedStringArray) -> void:
 			var response_path := dir.path_join("res-%s.json" % id)
 			if FileAccess.file_exists(response_path):
 				answered_ids[id] = true
+				if not answered_at_ms.has(id):
+					answered_at_ms[id] = Time.get_ticks_msec()
 				DirAccess.remove_absolute(request)
 				request_state.erase(name)
 				publish_attempts.erase(name)
 				continue
 			var now_ms := Time.get_ticks_msec()
-			# Reap vanished files inline (no per-pass directory scans): state
-			# for a request that disappeared without an answer is dropped so
-			# a later reuse of the name starts a fresh bounded window.
+			# Bounded retention sweeps (F84-09): answered marks expire past
+			# the retention horizon; anchors are pruned only when terminal
+			# (answered-and-expired, or past deadline + retention with no
+			# tracked state). Neither sweep ever touches an in-flight
+			# request's anchor, so deadlines cannot be renewed by pressure.
+			for answered_id in answered_at_ms.keys():
+				if now_ms - int(answered_at_ms[answered_id]) >= SERVICE_ANSWERED_RETENTION_MS:
+					answered_at_ms.erase(answered_id)
+					answered_ids.erase(answered_id)
+			for anchor_id in request_anchors.keys():
+				var anchor_seen := int(request_anchors[anchor_id])
+				var anchor_state_name := "req-%s.json" % anchor_id
+				var terminal := answered_at_ms.has(anchor_id) or (now_ms - anchor_seen >= request_deadline_ms + SERVICE_ANSWERED_RETENTION_MS and not request_state.has(anchor_state_name))
+				if terminal and request_anchors.size() > SERVICE_ANCHOR_MAX:
+					request_anchors.erase(anchor_id)
+			# Reap vanished files inline (no per-pass directory scans): the
+			# TRACKED state for a vanished request is dropped, but its
+			# anchor persists -- a reappearing name resumes its original
+			# deadline instead of minting a fresh window (F84-02).
 			for state_name in request_state.keys():
 				if state_name != name and not FileAccess.file_exists(dir.path_join(state_name)):
 					request_state.erase(state_name)
-			if not request_state.has(name):
+			if not request_anchors.has(id):
+				# Admission: the tracked window is bounded. Past the cap a
+				# NEW id is refused with an explicit bounded terminal
+				# response instead of evicting an admitted request (whose
+				# deadline would be silently recreated on reappearance).
 				if request_state.size() >= SERVICE_REQUEST_STATE_MAX:
-					var oldest_name := ""
-					var oldest_seen := now_ms
-					for state_name in request_state.keys():
-						var state_seen := int(request_state[state_name].get("first_seen_ms", now_ms))
-						if oldest_name.is_empty() or state_seen < oldest_seen:
-							oldest_name = state_name
-							oldest_seen = state_seen
-					if not oldest_name.is_empty():
-						request_state.erase(oldest_name)
-				request_state[name] = {"first_seen_ms": now_ms, "size": -1, "stable_since_ms": now_ms, "retries": 0}
+					print("SERVICE_REQUEST_SATURATED request=%s tracked=%d" % [name, request_state.size()])
+					var saturated: Dictionary = {"error": SERVICE_SATURATION_ERROR}
+					if _write_json_atomic(response_path, saturated):
+						answered_ids[id] = true
+						answered_at_ms[id] = now_ms
+						DirAccess.remove_absolute(request)
+					continue
+				request_anchors[id] = now_ms
+			if not request_state.has(name):
+				request_state[name] = {"first_seen_ms": int(request_anchors[id]), "size": -1, "stable_since_ms": now_ms, "retries": 0}
 			var state: Dictionary = request_state[name]
 			var deadline_hit := now_ms - int(state.get("first_seen_ms", now_ms)) >= request_deadline_ms
 			var probe_handle := FileAccess.open(request, FileAccess.READ)
 			if probe_handle == null:
-				# Vanished or unreadable mid-probe: drop the probe state; a
-				# later reappearance starts a fresh bounded window.
+				# Vanished or unreadable mid-probe: drop the probe state but
+				# KEEP the anchor; an unreadable request cannot reset its
+				# own deadline by disappearing and returning (F84-02).
 				request_state.erase(name)
 				continue
 			var probe_size := probe_handle.get_length()
@@ -228,6 +272,7 @@ func _run_validation_service(args: PackedStringArray) -> void:
 				var oversized: Dictionary = {"error": "Validator service request exceeds the size bound."}
 				if _write_json_atomic(response_path, oversized):
 					answered_ids[id] = true
+					answered_at_ms[id] = now_ms
 					publish_attempts.erase(name)
 					DirAccess.remove_absolute(request)
 				else:
@@ -303,7 +348,7 @@ func _run_validation_service(args: PackedStringArray) -> void:
 				request_state.erase(name)
 				print("SERVICE_REQUEST_INCOMPLETE request=%s retries=%d deadline_ms=%d" % [name, int(state.get("retries", 0)), request_deadline_ms])
 				parsed = null
-				_publish_service_result(dir, name, id, request, result, publish_attempts, answered_ids, parsed)
+				_publish_service_result(dir, name, id, request, result, publish_attempts, answered_ids, parsed, answered_at_ms)
 				continue
 			request_state.erase(name)
 			if parsed is Dictionary and parsed.has("mission"):
@@ -339,7 +384,7 @@ func _run_validation_service(args: PackedStringArray) -> void:
 						result = outcome
 					else:
 						result = {"error": "Validator produced no result for this subject."}
-			_publish_service_result(dir, name, id, request, result, publish_attempts, answered_ids, parsed)
+			_publish_service_result(dir, name, id, request, result, publish_attempts, answered_ids, parsed, answered_at_ms)
 		OS.delay_msec(20)
 	get_tree().quit()
 
@@ -349,7 +394,7 @@ func _run_validation_service(args: PackedStringArray) -> void:
 ## request record retired without touching the first response. A failed
 ## publication keeps the request record and counts toward the bounded
 ## publish-attempt budget; the client timeout remains the failure signal.
-func _publish_service_result(dir: String, name: String, id: String, request: String, result: Dictionary, publish_attempts: Dictionary, answered_ids: Dictionary, parsed: Variant) -> void:
+func _publish_service_result(dir: String, name: String, id: String, request: String, result: Dictionary, publish_attempts: Dictionary, answered_ids: Dictionary, parsed: Variant, answered_at_ms: Dictionary = {}) -> void:
 	if answered_ids.has(id):
 		DirAccess.remove_absolute(request)
 		publish_attempts.erase(name)
@@ -370,6 +415,7 @@ func _publish_service_result(dir: String, name: String, id: String, request: Str
 		published = _write_json_atomic(dir.path_join("res-%s.json" % id), result)
 	if published:
 		answered_ids[id] = true
+		answered_at_ms[id] = Time.get_ticks_msec()
 		publish_attempts.erase(name)
 		DirAccess.remove_absolute(request)
 	else:

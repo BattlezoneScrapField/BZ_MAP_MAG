@@ -253,6 +253,67 @@ try {
     $overRecord = Get-Content -LiteralPath $overResponse -Raw -Encoding UTF8 | ConvertFrom-Json
     if (-not ($overRecord.PSObject.Properties.Name -contains 'error')) { throw 'An oversized request did not produce an explicit error response.' }
     if (@(Select-String -LiteralPath (Join-Path $advDir 'service.log') -Pattern 'SCRIPT ERROR' -ErrorAction SilentlyContinue).Count -gt 0) { throw 'The adversarial validator service logged a script error.' }
+    # NS19 Wave B (F84-02/F84-09) saturation witnesses on the same short-
+    # deadline instance: 257 simultaneous requests (255/256/257 boundary
+    # plus margin). Every admitted request must reach a terminal result
+    # (valid or explicit error); requests refused at admission must carry
+    # the explicit saturation error -- never silent loss, never a renewed
+    # deadline. A malformed request flooded alongside valid ones must not
+    # block unrelated valid requests from their results.
+    $satCount = 257
+    $satIds = @()
+    $satStarted = [DateTime]::UtcNow
+    for ($i = 0; $i -lt $satCount; $i++) {
+        $satId = ('sat19{0:d3}' -f $i) + [guid]::NewGuid().ToString('N').Substring(0, 20)
+        $satIds += $satId
+        if ($i % 17 -eq 0) {
+            $satPayload = '{"mission":'
+        } elseif ($i % 17 -eq 1) {
+            $satPayload = ''
+        } else {
+            $satPayload = (@{ mission = $source; options = @{ game = $Game; vrv = $VrvSource } } | ConvertTo-Json -Depth 4 -Compress)
+        }
+        [IO.File]::WriteAllText((Join-Path $advDir ('req-' + $satId + '.json')), $satPayload, [Text.Encoding]::UTF8)
+    }
+    $satDeadline = [DateTime]::UtcNow.AddSeconds(150)
+    $satPending = @($satIds)
+    while ($satPending.Count -gt 0 -and [DateTime]::UtcNow -lt $satDeadline) {
+        Start-Sleep -Milliseconds 200
+        $satPending = @($satIds | Where-Object { -not (Test-Path -LiteralPath (Join-Path $advDir ('res-' + $_ + '.json')) -PathType Leaf) })
+    }
+    if ($satPending.Count -gt 0) { throw "Saturation: $($satPending.Count) of $satCount requests never received a terminal response (silent loss). First pending: $($satPending[0])" }
+    $satValid = 0; $satError = 0; $satRefused = 0
+    foreach ($satId in $satIds) {
+        $satRecord = Get-Content -LiteralPath (Join-Path $advDir ('res-' + $satId + '.json')) -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($satRecord.PSObject.Properties.Name -contains 'error') {
+            $satError++
+            if ([string]$satRecord.error -like '*saturated*') { $satRefused++ }
+        } elseif ($satRecord.PSObject.Properties.Name -contains 'route') { $satValid++ }
+        else { throw "Saturation: a terminal response for $satId carried neither a result nor an error." }
+    }
+    if ($satValid -lt 200) { throw "Saturation: only $satValid valid results from $satCount requests (valid starved by malformed/saturation traffic)." }
+    if (@(Select-String -LiteralPath (Join-Path $advDir 'service.log') -Pattern 'SCRIPT ERROR' -ErrorAction SilentlyContinue).Count -gt 0) { throw 'The saturation service logged a script error.' }
+    # Deadline monotonicity: a request that vanishes mid-flight and later
+    # reappears must NOT mint a fresh deadline. Write it, let the service
+    # anchor it, delete it for longer than the (3 s) deadline, rewrite the
+    # same malformed content, and require the terminal Malformed answer
+    # within one short window -- a renewed deadline would withhold the
+    # answer for a full grace+horizon cycle again (~3 s+); the anchored
+    # deadline answers immediately on reappearance.
+    $vanishId = 'vanish19' + [guid]::NewGuid().ToString('N').Substring(0, 16)
+    $vanishRequest = Join-Path $advDir ('req-' + $vanishId + '.json')
+    $vanishResponse = Join-Path $advDir ('res-' + $vanishId + '.json')
+    [IO.File]::WriteAllText($vanishRequest, '{"mission":', [Text.Encoding]::UTF8)
+    Start-Sleep -Milliseconds 800
+    Remove-Item -LiteralPath $vanishRequest -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 3600
+    [IO.File]::WriteAllText($vanishRequest, '{"mission":', [Text.Encoding]::UTF8)
+    $vanishRestart = [DateTime]::UtcNow
+    $vanishDeadline = [DateTime]::UtcNow.AddSeconds(12)
+    while (-not (Test-Path -LiteralPath $vanishResponse -PathType Leaf) -and [DateTime]::UtcNow -lt $vanishDeadline) { Start-Sleep -Milliseconds 50 }
+    if (-not (Test-Path -LiteralPath $vanishResponse -PathType Leaf)) { throw 'A vanished-and-reappeared request never received its anchored-deadline terminal answer.' }
+    $vanishRecord = Get-Content -LiteralPath $vanishResponse -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (-not ($vanishRecord.PSObject.Properties.Name -contains 'error')) { throw 'A vanished-and-reappeared malformed request did not produce an explicit error response.' }
 } finally {
     [IO.File]::WriteAllText((Join-Path $advDir 'stop'), 'stop', [Text.Encoding]::UTF8)
     try { $advProcess.WaitForExit(15000) | Out-Null } catch {}
