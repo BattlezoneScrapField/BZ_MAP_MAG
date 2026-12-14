@@ -10,14 +10,14 @@ project audit contract: `.audapack/audit.json`.
 
 ## Live state
 
-<!-- bzmag.release-certificate:{"sourceRevision":"412a4bd05bc1725efcae1b8a9a508c6797a33552","buildRevision":"412a4bd-9d0ad668311c-clean-698caf6ecb32","sourceDigest":"9d0ad668311ca27fabea440709f56460be3c9dc1feab5b68cac73fa54fa829cd","artifactDigest":"698caf6ecb321144792b5d29afab514472d8b9c3f768ca6c85e69b93ba75b3f8","pckSha256":"26f552d1c01a2740824c1817de842476f4ef2e755ff4bdd1d25a05c6fb9b499d","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"9489b4832157353700ed0c5f8ad17efb63b837a4e97eab64e39e20374c73b0c3","passCount":"37","runId":"bzmag-accept-af3f2417455f4fdeadf2e052d98e1915","masterLogSha256":"F323D58CE64CBFCC76CCA0ABF7B257F7682B0DF6D916AF51F9840829DDECA197","uncertifiedDelta":[]} -->
+<!-- bzmag.release-certificate:{"sourceRevision":"0e7083760a10d2424cea7ed980440db90262d0bf","buildRevision":"0e70837-3164b5810d82-clean-8762a21ba6e7","sourceDigest":"3164b5810d82df1eb90cafdb646053cad4be3e682e49d0273bb54ed0e6273e3d","artifactDigest":"8762a21ba6e712d6c4d9861e8b9feef46e0a65435698d14b321c18f252b062d3","pckSha256":"396de2300419868107414d328b266c9a8a2798694fab9598414dc238147fe78d","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"9489b4832157353700ed0c5f8ad17efb63b837a4e97eab64e39e20374c73b0c3","passCount":"37","runId":"bzmag-accept-af265fa02472463caebb5972f67458b1","masterLogSha256":"19551CF90440C05F1F950FEF7EE5086619363AD4AB7B394DE5468BDE23FA363D","uncertifiedDelta":[]} -->
 <!-- bzmag.generated-current-state:begin -->
-- **Latest source revision:** generated from git at validation time (HEAD begins 412a4bd).
-  **Latest certified implementation revision:** 412a4bd (412a4bd05bc1725efcae1b8a9a508c6797a33552).
-  **Certified artifact:** 412a4bd-9d0ad668311c-clean-698caf6ecb32 — sourceDigest
-  9d0ad668311ca27fabea440709f56460be3c9dc1feab5b68cac73fa54fa829cd, artifactDigest
-  698caf6ecb321144792b5d29afab514472d8b9c3f768ca6c85e69b93ba75b3f8, PCK
-  26f552d1c01a2740824c1817de842476f4ef2e755ff4bdd1d25a05c6fb9b499d, EXE
+- **Latest source revision:** generated from git at validation time (HEAD begins 0e70837).
+  **Latest certified implementation revision:** 0e70837 (0e7083760a10d2424cea7ed980440db90262d0bf).
+  **Certified artifact:** 0e70837-3164b5810d82-clean-8762a21ba6e7 — sourceDigest
+  3164b5810d82df1eb90cafdb646053cad4be3e682e49d0273bb54ed0e6273e3d, artifactDigest
+  8762a21ba6e712d6c4d9861e8b9feef46e0a65435698d14b321c18f252b062d3, PCK
+  396de2300419868107414d328b266c9a8a2798694fab9598414dc238147fe78d, EXE
   ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b, helpers
   9489b4832157353700ed0c5f8ad17efb63b837a4e97eab64e39e20374c73b0c3 (see BZ_MAP_MAG.release.json,
   bzmag.release-pointer/2).
@@ -55,13 +55,13 @@ project audit contract: `.audapack/audit.json`.
 ## Verification snapshot
 
 <!-- bzmag.generated-current-certificate:begin -->
-- **Current certificate (412a4bd):** tools/Test-Acceptance.ps1 -Level RELEASE
-  -WithGpu -StageTimeoutMs 480000 on clean 412a4bd →
+- **Current certificate (0e70837):** tools/Test-Acceptance.ps1 -Level RELEASE
+  -WithGpu -StageTimeoutMs 480000 on clean 0e70837 →
   VERDICT=READY_FOR_RELEASE PASS=37 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2 (the reason-coded
   opt-in GAME rows; nativeVerification.status=NOT_REQUESTED,
   syntheticReadiness.strictReleaseReady=true, artifact.verified=true, run
-  bzmag-accept-af3f2417455f4fdeadf2e052d98e1915, master godot.log SHA-256
-  F323D58CE64CBFCC76CCA0ABF7B257F7682B0DF6D916AF51F9840829DDECA197). Older certificates are superseded history;
+  bzmag-accept-af265fa02472463caebb5972f67458b1, master godot.log SHA-256
+  19551CF90440C05F1F950FEF7EE5086619363AD4AB7B394DE5468BDE23FA363D). Older certificates are superseded history;
   full records in docs/EVIDENCE.md.
 <!-- bzmag.generated-current-certificate:end -->
 - **Historical NS14 additions (certified at `e031245`, superseded as current truth):** durable decoder fuzz harness

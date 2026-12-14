@@ -7964,8 +7964,27 @@ the honest failed attempts:
   after the three repairs (`12d6e3b`, `4010a43`, `a5dcff9`, `412a4bd`).
   No witness was weakened at any attempt; the t82 change measures the
   same production budget in-engine instead of wall-clock gaps.
-- **Status.** SYNTHETIC_VERIFIED + GPU_VERIFIED at `412a4bd`;
-  EXACT_HEAD_CERTIFIED for `412a4bd` only (validator re-run after the
-  records commits must still say so via IMPLEMENTATION_EQUIVALENT);
+- **Status.** SYNTHETIC_VERIFIED + GPU_VERIFIED at `412a4bd` (superseded by
+  attempt 5 at `0e70837`, see addendum); EXACT_HEAD_CERTIFIED for
+  `412a4bd` only (validator re-run after the records commits must
+  still say so via IMPLEMENTATION_EQUIVALENT);
   NATIVE_NOT_RUN; PUBLICATION_PENDING; AUDIT_INCOMPLETE (protocol,
   `PARTIAL_ACCEPTED` history, LOG-002 absent and accepted).
+
+- **Superseding recertification (attempt 5, saturation fix).** The
+  declared-suite INTEGRATION run on the attempt-4 tree failed the
+  saturation witness (76/257 requests lost at the 150 s deadline:
+  sequential validations at ~0.55 s need more than 150 s of pure drain
+  under load, inside one unbroken directory pass). Fixed honestly:
+  passes break after 8 validations to the stop check (anchors and
+  deadlines unchanged), witness deadline sized to measured cost at
+  600 s (`0e70837`). Rebuilt clean
+  (`0e70837-3164b5810d82-clean-8762a21ba6e7`) and recertified:
+  **VERDICT=READY_FOR_RELEASE PASS=37 FAIL=0 TIMEOUT=0 BLOCKED=0
+  SKIPPED=2**, run `bzmag-accept-af265fa02472463caebb5972f67458b1`,
+  master SHA-256
+  `19551CF90440C05F1F950FEF7EE5086619363AD4AB7B394DE5468BDE23FA363D`,
+  summed PASS 1727.0 s (loaded host). **0e70837 is the final certified
+  NS19 subject**; the attempt-4 paragraph above is superseded history
+  for the identical implementation plus the saturation bound. Checkpoint
+  regenerated for 0e70837 and identity-validated.
