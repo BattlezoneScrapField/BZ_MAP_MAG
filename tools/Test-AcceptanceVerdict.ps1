@@ -88,16 +88,16 @@ function Assert-Outcome($Info, [int] $ExitCode, [string] $RecordVerdict, [string
 $groups = Get-BzmagAcceptanceStageGroups
 Assert-Verdict (@($groups['FAST']).Count -eq 19) 'FAST stage inventory does not match the runner.'
 Assert-Verdict (@($groups['INTEGRATION']).Count -eq 10) 'INTEGRATION stage inventory does not match the runner.'
-Assert-Verdict (@($groups['PERFORMANCE']).Count -eq 2) 'PERFORMANCE stage inventory does not match the runner.'
+Assert-Verdict (@($groups['PERFORMANCE']).Count -eq 3) 'PERFORMANCE stage inventory does not match the runner.'
 Assert-Verdict (@($groups['GUI']).Count -eq 4) 'GUI stage inventory does not match the runner.'
 Assert-Verdict (@($groups['GAME']).Count -eq 2) 'GAME stage inventory does not match the runner.'
-Assert-Verdict (@(Get-BzmagAcceptanceRequiredStages -Level RELEASE).Count -eq 35) 'RELEASE must require exactly the 35 synthetic stages.'
-Assert-Verdict (@(Get-BzmagAcceptanceKnownStageNames).Count -eq 37) 'The known stage inventory must contain exactly 37 identities.'
+Assert-Verdict (@(Get-BzmagAcceptanceRequiredStages -Level RELEASE).Count -eq 36) 'RELEASE must require exactly the 36 synthetic stages.'
+Assert-Verdict (@(Get-BzmagAcceptanceKnownStageNames).Count -eq 38) 'The known stage inventory must contain exactly 38 identities.'
 
 # 1. Routine synthetic RELEASE: the two opt-in GAME witnesses are the only skips.
 $routine = Solve-Verdict (New-SyntheticStages -Level RELEASE)
 Assert-Verdict ($routine.verdict -eq 'READY_FOR_RELEASE') "Routine synthetic RELEASE produced $($routine.verdict), not READY_FOR_RELEASE."
-Assert-Verdict ($routine.counts.pass -eq 35 -and $routine.counts.skipped -eq 2) "Routine RELEASE counts are PASS=$($routine.counts.pass) SKIPPED=$($routine.counts.skipped)."
+Assert-Verdict ($routine.counts.pass -eq 36 -and $routine.counts.skipped -eq 2) "Routine RELEASE counts are PASS=$($routine.counts.pass) SKIPPED=$($routine.counts.skipped)."
 Assert-Verdict ($routine.syntheticReady -eq $true) 'Routine synthetic RELEASE is not synthetically ready.'
 Assert-Verdict ($routine.strictSyntheticReady -eq $true) 'Routine synthetic RELEASE is not strictly release ready.'
 Assert-Verdict ($routine.nativeVerification.status -eq 'NOT_REQUESTED') 'Routine RELEASE claimed a native verification status.'

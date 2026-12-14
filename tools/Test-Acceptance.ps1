@@ -495,9 +495,13 @@ if ($runPerf) {
         $gmScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'gpu-metrics-scratch') -Force).FullName
         Invoke-GodotScriptStage 'gpu-merge-metrics' 'PERFORMANCE' 'res://tests/gpu_merge_metrics.gd' @($braveBzn, $gmScratch) $useGpuEffective 300000
     }
+    # NS19 Wave C1 (F84-05): calibrated stall detector -- knows its
+    # injected delays, so a monitor that misses them goes RED here.
+    Invoke-GodotScriptStage 'stall-calibration' 'PERFORMANCE' 'res://tests/stall_calibration.gd' @() $false 120000
 } else {
     Add-StageResult 'perf-and-ui-battery' 'PERFORMANCE' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Omitted for level '$Level'; run with -Level GUI, PERFORMANCE or RELEASE."
     Add-StageResult 'gpu-merge-metrics' 'PERFORMANCE' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Omitted for level '$Level'; run with -Level GUI, PERFORMANCE or RELEASE."
+    Add-StageResult 'stall-calibration' 'PERFORMANCE' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Omitted for level '$Level'; run with -Level PERFORMANCE or RELEASE."
 }
 
 if ($runIntegration -or $runPerf) {
