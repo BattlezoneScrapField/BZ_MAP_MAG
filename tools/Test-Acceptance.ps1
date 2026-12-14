@@ -100,6 +100,22 @@ function Sample-BzmagProcessTree($RootProcess, $SeenCpu) {
 # PeakWorkingSet64 is only readable while the process object is alive; after
 # exit it is empty on this host. Poll while waiting so the reported peak is a
 # measurement rather than a zero placeholder.
+# Bounded output-drain wait (NS20 Wave D, F85-06): a descendant that
+# inherits the wrapper's stdout/stderr pipe handles keeps ReadToEndAsync
+# incomplete long after the wrapper exits; an unbounded GetResult() then
+# outlives the stage timeout entirely. Waits at most $DrainMs.
+function Wait-BzmagDrainTask($Task, [int] $DrainMs) {
+    if ($null -eq $Task) { return [pscustomobject]@{ Completed = $true; Text = '' } }
+    try {
+        if ($Task.Wait($DrainMs)) {
+            return [pscustomobject]@{ Completed = $true; Text = [string]$Task.GetAwaiter().GetResult() }
+        }
+    } catch {
+        return [pscustomobject]@{ Completed = $true; Text = '' }
+    }
+    return [pscustomobject]@{ Completed = $false; Text = '' }
+}
+
 function Wait-BzmagStageExit($Process, [int] $TimeoutMs, [ref] $PeakBytes) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while (-not $Process.WaitForExit(250)) {
@@ -432,8 +448,16 @@ function Invoke-PsScriptStage(
     $exitCode = if ($timedOut) { 124 } else { $proc.ExitCode }
     $cpuSec = 0.0
     try { $cpuSec = $proc.TotalProcessorTime.TotalSeconds } catch {}
-    [IO.File]::WriteAllText($outFile, $stdoutTask.GetAwaiter().GetResult(), [Text.Encoding]::UTF8)
-    [IO.File]::WriteAllText($errFile, $stderrTask.GetAwaiter().GetResult(), [Text.Encoding]::UTF8)
+    # Bounded drain (NS20 Wave D, F85-06): 10 s per stream past process
+    # exit. A descendant holding the pipe open makes the drain
+    # incomplete -- recorded as truncated output (never a PASS); the
+    # stage log marker below makes the truncation explicit.
+    $drainBudgetMs = 10000
+    $stdoutDrain = Wait-BzmagDrainTask $stdoutTask $drainBudgetMs
+    $stderrDrain = Wait-BzmagDrainTask $stderrTask $drainBudgetMs
+    $drainTruncated = (-not $stdoutDrain.Completed) -or (-not $stderrDrain.Completed)
+    [IO.File]::WriteAllText($outFile, $stdoutDrain.Text, [Text.Encoding]::UTF8)
+    [IO.File]::WriteAllText($errFile, $stderrDrain.Text, [Text.Encoding]::UTF8)
     $proc.Dispose()
     $sw.Stop()
     $textLines = @()
@@ -443,8 +467,10 @@ function Invoke-PsScriptStage(
         }
     }
     [IO.File]::WriteAllLines($logFile, $textLines, [Text.Encoding]::UTF8)
-    $ok = (-not $timedOut) -and ($exitCode -eq 0)
-    $reason = if ($timedOut) {
+    $ok = (-not $timedOut) -and ($exitCode -eq 0) -and (-not $drainTruncated)
+    $reason = if ($drainTruncated) {
+        "OUTPUT_DRAIN_TRUNCATED after ${drainBudgetMs} ms (descendant holds pipe); output incomplete, never PASS"
+    } elseif ($timedOut) {
         "TIMEOUT after $StageTimeoutMs ms; stage command: $cmdDisplay"
     } elseif ($ok) {
         $tail = @($textLines | Where-Object { $_ -match '^PASS:|FAILURES: 0' } | Select-Object -Last 2) -join ' | '
