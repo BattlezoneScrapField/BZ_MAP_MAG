@@ -331,3 +331,37 @@ SemanticMerge (the duplicate() census classified in NS17 D1/D2 stands:
 map_document 119 sites, semantic_merge 67) and disk IO rates are not
 instrumented in-engine; T-259's alternating pairs remain the honest
 path for attribution. No optimization is claimed from this record.
+
+## NS18 Wave G — alternating same-host A/B execution (2026-12-14, T-259)
+
+True alternating pairs on one host, warm process, equivalent fixtures.
+Variant A = pre-CoW `semantic_merge.gd` (93f5271^); variant B = current
+CoW production file. Fixture: Brave package, 256 injected height
+conflicts at spaced indices, `preview()` plan, then 500 `compose_visual`
+calls with alternating local/external decisions (128 external writes per
+call — the worst case for CoW, which must copy once per lane). Parity:
+composed-heights digest identical across variants
+(`heights_n=1048576 hsum=182290557.40361` both sides).
+
+| Rep | Variant | Host load before (%) | 500 calls (ms) |
+|---|---|---|---|
+| 1 | A-before | 35.7 | 482 |
+| 2 | B-after | 33.5 | 514 |
+| 3 | A-before | 37.0 | 536 |
+| 4 | B-after | 35.2 | 559 |
+| 5 | A-before | 55.7 | 562 |
+| 6 | B-after | 27.1 | 554 |
+
+Means: A 527 ms, B 542 ms — delta +2.9% for B, well inside the
+within-variant envelope (A spread 482–562 ms = 16% peak-to-peak at loads
+27–56%). **Verdict: variance, not attributed.** Host was loaded
+(27–56% total CPU sampled before each rep; other agent activity present),
+so this run cannot certify a quiet-host delta either way; it does prove
+the protocol end-to-end (alternation, per-rep load capture, parity
+digest) and bounds the CoW compose cost at ~1 ms/call worst-case on this
+fixture. The CoW win shape is architectural (zero copies on
+local-decision bursts; one copy per written lane otherwise) — its
+wall-clock effect at stage scale stays below same-host noise on this
+host and must not be quoted as a percentage saving. A quiet-host rerun
+remains possible with the staged bench (`V:/_TEMP_/bzmag-t259-ab/`,
+bench script + before/after files retained there for reuse).
