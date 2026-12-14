@@ -515,7 +515,14 @@ if ($runCore) {
         # game; it measures ~230 s on the reference host, so the FAST default of
         # 240 s sits inside normal variance. Give it its own bound instead of
         # letting load turn a slow pass into a TIMEOUT.
-        Invoke-PsScriptStage 'playtest-assets' 'FAST' (Join-Path $PSScriptRoot 'Test-PlaytestAssets.ps1') @('-Game', $Game, '-Godot', $Godot, '-VrvSource', $VrvSource) 480000
+        # NS19 measured justification for 900000: attempt-5 RELEASE measured
+        # 302.4 s PASS; the declared-suite INTEGRATION run on the same tree
+        # under heavier concurrent load reached the 480 s bound mid-sequence
+        # (validations at 6-10 s under load) and TIMEOUTed with the tail
+        # incomplete. 900 s matches the terrain-workflow class; the canonical
+        # 480000 suite timeout parameter is unchanged and this stage must
+        # still finish inside it on the reference host.
+        Invoke-PsScriptStage 'playtest-assets' 'FAST' (Join-Path $PSScriptRoot 'Test-PlaytestAssets.ps1') @('-Game', $Game, '-Godot', $Godot, '-VrvSource', $VrvSource) 900000
     }
     Invoke-PsScriptStage 'run-hygiene' 'FAST' (Join-Path $PSScriptRoot 'Test-RunHygiene.ps1') @()
 } else {
