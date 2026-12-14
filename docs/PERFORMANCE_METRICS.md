@@ -418,3 +418,32 @@ overhead is visible in stage wall vs tree CPU deltas on the next
 canonical run. Prioritized stages (playtest-assets, merge-ui,
 semantic-merge, draft-safety, workspace-dock) gain tree numbers at the
 NS19 canonical RELEASE; until then no tree figure is quoted for them.
+
+## NS20 Wave E — top-stage profile from certified attempt 5 (2026-12-14)
+
+Attempt-5 RELEASE (summed PASS 1727.0 s, loaded host) per-stage:
+
+| Stage | Wall s | % summed | Wrapper CPU s | Tree CPU s | Peak tree MB |
+|---|---|---|---|---|---|
+| playtest-assets | 302.42 | 17.5 | 83.23 | 286.16 | 897.6 |
+| merge-ui | 177.26 | 10.3 | 171.25 | 171.09 | 501.8 |
+| semantic-merge | 153.62 | 8.9 | 131.73 | 131.22 | 2196.7 |
+| draft-safety | 114.77 | 6.6 | 106.30 | 105.77 | 521.6 |
+| terrain-workflow | 112.35 | 6.5 | 101.11 | 100.98 | 1433.5 |
+| workspace-dock | 110.25 | 6.4 | 101.59 | 101.19 | 698.0 |
+
+Top three = 36.7% of summed PASS duration on this run (47.2% on the
+handoff's NS19 run — host variance dominates cross-run comparison, so
+no percentage is attributed). Findings that survive variance:
+playtest-assets wall (302 s) tracks TREE cpu (286 s), not wrapper CPU
+(83 s) — its cost is Godot-child validation work, already amortized by
+the validator service; further wins need fewer validations or cheaper
+ones, both witness-risky. Semantic-merge peak tree memory 2196.7 MiB
+is the suite outlier (full-document copies per case) — the copy-volume
+hotspot for any future CoW/incremental work. Merge-ui CPU ≈ wall
+(single-threaded GDScript). No acceleration is claimed from this
+profile; E5's accelerated route remains unbuilt because a safe route
+needs the full witness-inventory comparison first, and the tree-CPU
+instrumentation now exists to design it honestly. FAST <=180 s stays
+an objective on parked T-128; the summed FAST figure is 776+ s, and
+the historical 216 s is the playtest-assets stage floor only.
