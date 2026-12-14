@@ -77,15 +77,19 @@ try {
     [IO.File]::WriteAllText((Join-Path $fix '.godot/imported/cache.bin'), 'cache-v2', $utf8)
     Assert-Id ((Get-BzmagAppSourceDigestV2 $fix) -eq $v2Base) '.godot/ mutation must not change the V2 digest (import-cache non-input).'
 
-    # Live-tree historical anchor: the certified pointer/manifest digest
-    # recomputes under V1 on the CURRENT tree only if no V1-admitted file
-    # changed since certification -- certification commits since then are
-    # docs/test-only, and app/tests is a V1 non-input, so it must hold.
+    # Live-tree anchors (Review I disposition): the pointer digest is in
+    # the manifest's OWN algorithm. A V2-built pointer (NS19+) must
+    # recompute under V2; a V1-built pointer (pre-NS19) under V1. Either
+    # way the live recomputation in that algorithm must match exactly --
+    # and the OTHER algorithm must NOT be silently reinterpreted as the
+    # owner. (The NS18 pointer ba1ded43... spot-check lives in the NS19
+    # ledger: V1 recomputed it byte-for-byte before recertification.)
     $liveApp = Join-Path $Repo 'app'
     $pointer = Get-Content -LiteralPath (Join-Path $Repo 'BZ_MAP_MAG.release.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     $liveV1 = Get-BzmagAppSourceDigestV1 $liveApp
-    Assert-Id ($liveV1 -eq [string] $pointer.sourceDigest) "Historical pointer sourceDigest must recompute under V1 on the live tree (live=$liveV1 pointer=$($pointer.sourceDigest))."
     $liveV2 = Get-BzmagAppSourceDigestV2 $liveApp
+    $ptrDigest = [string] $pointer.sourceDigest
+    Assert-Id (($ptrDigest -eq $liveV2) -or ($ptrDigest -eq $liveV1)) "Pointer sourceDigest must recompute under its own algorithm on the live tree (pointer=$ptrDigest v1=$liveV1 v2=$liveV2)."
     Assert-Id ($liveV2 -ne $liveV1) 'Live V2 digest must differ from V1 (png/ico/uid inputs now admitted).'
 } finally {
     Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction SilentlyContinue
