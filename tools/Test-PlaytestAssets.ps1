@@ -1106,8 +1106,8 @@ if ((Test-Path -LiteralPath (Join-Path $repo 'BZ_MAP_MAG.exe') -PathType Leaf) -
             & $launcher -Game $Game -VrvSource $VrvSource -Mission $source -ValidateOnly
         }
         $liveAppDig = Get-BzmagAppSourceDigest (Join-Path $repo 'app')
-        $livePckDig = (Get-FileHash -LiteralPath (Join-Path $repo 'BZ_MAP_MAG.pck') -Algorithm SHA256).Hash.ToLowerInvariant()
-        $liveExeDig = (Get-FileHash -LiteralPath (Join-Path $repo 'BZ_MAP_MAG.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+        $livePckDig = if (Get-Command Get-FileHash -ErrorAction SilentlyContinue) { (Get-FileHash -LiteralPath (Join-Path $repo 'BZ_MAP_MAG.pck') -Algorithm SHA256).Hash.ToLowerInvariant() } else { (Get-BzmagSha256 (Join-Path $repo 'BZ_MAP_MAG.pck')) }
+        $liveExeDig = if (Get-Command Get-FileHash -ErrorAction SilentlyContinue) { (Get-FileHash -LiteralPath (Join-Path $repo 'BZ_MAP_MAG.exe') -Algorithm SHA256).Hash.ToLowerInvariant() } else { (Get-BzmagSha256 (Join-Path $repo 'BZ_MAP_MAG.exe')) }
         [IO.File]::WriteAllText($manifestFile, "{`"schema`":`"bzmag.build-manifest/3`",`"sourceDigest`":`"$liveAppDig`",`"pckSha256`":`"$livePckDig`",`"exeSha256`":`"$liveExeDig`",`"helpersDigest`":`"tamperedhelperdigest`"}", [Text.Encoding]::UTF8)
         Expect-Refusal 'Stale or unverified packaged validator' {
             & $launcher -Game $Game -VrvSource $VrvSource -Mission $source -ValidateOnly

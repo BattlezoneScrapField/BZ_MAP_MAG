@@ -184,5 +184,7 @@ Run on demand for the surface they cover; not in the RELEASE inventory.
 | `app/tests/merge_ab_bench.gd` | Benchmark (driven by Test-MergeAB) | lane digests + alias-mutation regressions |
 | `app/tests/beginner_journey.gd` | Mandatory (GUI stage `beginner-journey`) | create→sculpt→layers→nodes→objects→paths→save/reopen→export/reimport FAILURES: 0 |
 
-Stage inventory after NS19: 37 synthetic PASS + 2 reason-coded GAME
-skips = 39 known identities (was 35/37). PS runner count 28.
+Stage inventory after NS19: 37 synthetic + 2 reason-coded GAME
+skips = 39 known identities (was 35/37; 37 is the registered
+inventory, measured PASS count lands at NS19 certification). PS
+runner count 28.

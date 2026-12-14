@@ -35,15 +35,16 @@ pipeline; approximate-preview vs engine boundary stays labeled in the
 compatibility matrix.
 
 Wave H (Node Studio/layers): witnessed this shift through the
-beginner journey (Examples chain → preview → bake → undo) plus the
-standing suites (node_onboarding 20 checks, node_studio_ux,
-unified_layers 81, shape_layers 66, layer_history). Tier A
-`OutputShaderPreview` classification is EDITOR_ONLY in
-export_effects_report and muted/preview-only layers never alter
-native TER exports — the journey bake path asserts the same boundary
-on a real document. Solo/grouping/mask/undo semantics are covered by
-the standing suites; empty-result states (invalid scale named
-exactly) stay witnessed in node_onboarding.
+beginner journey (Examples chain → preview → bake is exactly one Undo
+step, preview cleared) plus the standing suites (node_onboarding 20
+checks, node_studio_ux, unified_layers 81, shape_layers 66,
+layer_history). Tier A `OutputShaderPreview` classification is
+EDITOR_ONLY in export_effects_report and muted/preview-only layers
+never alter native TER exports -- that boundary is witnessed in
+unified_layers (pre-NS19), NOT by the journey, which asserts no Tier A
+claim. Solo/grouping/mask/undo semantics are covered by the standing
+suites; empty-result states (invalid scale named exactly) stay
+witnessed in node_onboarding.
 
 Wave I (recovery): isolated oracles stand (Test-RecoveryStorage 41,
 Test-RecoveryStore 92, Test-RecoveryBundle 105 throw/check sites);

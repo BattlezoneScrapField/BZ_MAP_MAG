@@ -408,9 +408,11 @@ Taxonomy extension: `cpuSec` remains the wrapper-process fact;
 during the stage wait) and `peakTreeWorkingSetMB` (peak SIMULTANEOUS
 tree working set) are recorded per stage in the acceptance summary.
 Wrapper CPU is never presented as tree CPU. Sampler smoke (both
-PowerShell 5.1 and 7): a PowerShell parent sleeping with a child
-enumerates 2 members, tree CPU 0.42-0.48 s vs parent-only 0.36-0.41 s,
-tree working set ~84-85 MiB. Disk IO rates and in-engine allocation
+PowerShell 5.1 and 7, ad-hoc probe this shift; durable numbers
+arrive with the NS19 canonical run's per-stage tree fields): a
+PowerShell parent sleeping with a child enumerates 2 members, tree
+CPU 0.42-0.48 s vs parent-only 0.36-0.41 s, tree working set
+~84-85 MiB. Disk IO rates and in-engine allocation
 volumes remain uninstrumented (no witness claims them); child startup
 overhead is visible in stage wall vs tree CPU deltas on the next
 canonical run. Prioritized stages (playtest-assets, merge-ui,
