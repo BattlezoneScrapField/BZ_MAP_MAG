@@ -45,7 +45,7 @@ function Get-BzmagAcceptanceStageGroups {
             'build-integrity'
         )
         PERFORMANCE = @('perf-and-ui-battery', 'gpu-merge-metrics', 'stall-calibration')
-        GUI = @('workspace-dock', 'beginner-journey', 't80-ui-and-ux', 't82-dock-matrix', 'interaction-audit')
+        GUI = @('workspace-dock', 'beginner-journey', 'gui-journey', 't80-ui-and-ux', 't82-dock-matrix', 'interaction-audit')
         GAME = @('game-playtest', 'tile-texture-playtest')
     }
 }

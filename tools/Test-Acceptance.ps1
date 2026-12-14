@@ -654,6 +654,17 @@ if ($runIntegration -or $runPerf) {
         $bjScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'beginner-journey-scratch') -Force).FullName
         Invoke-GodotScriptStage 'beginner-journey' 'GUI' 'res://tests/beginner_journey.gd' @($blankBzn, $bjScratch) $false 300000
     }
+    # NS20 Wave G: dialog-level journey (wizard activation -> create ->
+    # open -> shell toggles). SYNTHETIC_GUI_VERIFIED only; no physical
+    # or native claim is made by this stage.
+    if (-not (Test-Path -LiteralPath $blankBzn -PathType Leaf)) {
+        Add-StageResult 'gui-journey' 'GUI' 'BLOCKED' -1 'res://tests/gui_journey.gd' 0 '' 'Missing blank-map fixture.'
+    } else {
+        $gjScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'gui-journey-scratch') -Force).FullName
+        $gjArgs = @($blankBzn, $gjScratch)
+        if ($Game) { $gjArgs += $Game }
+        Invoke-GodotScriptStage 'gui-journey' 'GUI' 'res://tests/gui_journey.gd' $gjArgs $false 300000
+    }
     if (-not (Test-Path -LiteralPath $plgrBzn -PathType Leaf) -or -not (Test-Path -LiteralPath $braveBzn -PathType Leaf) -or -not (Test-Path -LiteralPath $Game -PathType Container)) {
         Add-StageResult 't80-ui-and-ux' 'GUI' 'BLOCKED' -1 'res://tests/t80_ui_and_ux.gd' 0 '' 'Missing plgr.bzn, Brave or game dir.'
     } else {
