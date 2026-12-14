@@ -7988,3 +7988,21 @@ the honest failed attempts:
   NS19 subject**; the attempt-4 paragraph above is superseded history
   for the identical implementation plus the saturation bound. Checkpoint
   regenerated for 0e70837 and identity-validated.
+
+- **Final recertification (attempt 6, stage-bound widening).** The
+  declared-suite INTEGRATION run on the attempt-5 tree TIMEOUTed
+  playtest-assets at its 480 s bound with the sequence tail incomplete
+  (validations 6-10 s under suite load; attempt-5 RELEASE measured
+  302.4 s PASS on the same tree, and the suite record itself then
+  PASSed its remaining stages). The stage bound widened to 900 s with
+  the measured justification inline (`74a85f2`, tools-only, same V2
+  sourceDigest family). Rebuilt clean
+  (`74a85f2-3164b5810d82-clean-8762a21ba6e7`) and recertified
+  canonically: **VERDICT=READY_FOR_RELEASE PASS=37 FAIL=0 TIMEOUT=0
+  BLOCKED=0 SKIPPED=2**, run
+  `bzmag-accept-0827eb6ed13f4b4e81f491990d84be09`, master SHA-256
+  `7AAFFDF521E50691B19EBA43C45D9DB5C3832E5215ECD5B416399DE013A42CEB`,
+  summed PASS 2244.3 s (loaded host). **74a85f2 is the final certified
+  NS19 subject**; attempt-5 `0e70837` above is superseded history for
+  the identical implementation plus the stage bound. Checkpoint
+  regenerated for 74a85f2 and identity-validated.
