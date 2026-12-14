@@ -365,3 +365,38 @@ wall-clock effect at stage scale stays below same-host noise on this
 host and must not be quoted as a percentage saving. A quiet-host rerun
 remains possible with the staged bench (`V:/_TEMP_/bzmag-t259-ab/`,
 bench script + before/after files retained there for reuse).
+
+## NS19 Wave C — stall calibration record (2026-12-14, F84-05)
+
+The NS18 busy-wait probe sampled frame gaps only AFTER a synthetic 2 s
+stall and recorded ~7 ms; it never established detection of the injected
+delay and is superseded. The calibrated harness
+(`app/tests/stall_calibration.gd`, stage `stall-calibration`) discards
+30 startup frames, injects independently known main-thread busy-waits,
+and measures the frame gap containing each stall against the measured
+wait itself. Measured this shift (headless, this host): injected
+16/50/100/500/2000 ms → gaps 16.1/50.1/100.1/500.1/2000.2 ms, detection
+errors 0.1/0.1/0.1/0.1/0.2 ms, longest retained monotonically at
+2000.2 ms after quiet frames. No per-stage stall budget is inferred
+from this calibration; it certifies the detector, not any stage.
+
+## NS19 Wave C — merge A/B parity record (2026-12-14, F84-06)
+
+Committed harness replaces the lost V:/_TEMP_ T-259 bench:
+`app/tests/merge_ab_bench.gd` + driver `tools/Test-MergeAB.ps1`.
+Variant A = plan lanes deep-copied per call (pre-CoW semantics);
+variant B = production copy-on-write. Mixes: sparse/dense conflicts ×
+local-only/external-only/mixed decisions at 256x256, alternating ABAB
+invocations, host load sampled before each invocation (99-100% this
+run — a loaded host; timings are envelope-bound, never attributed).
+Parity: FULL canonical lane digests (heights bits, colours, tiles,
+weights, objects) identical across variants and across reps for all
+six mixes (57 assertions PASS); a heights sum is never used as parity
+proof. Alias regressions PASS: mutating a composed result leaves the
+plan untouched, and flipped-decision recomposition shows no cross-call
+write leakage. Verdicts: every mix delta inside its within-variant
+envelope → variance, not attributed. CoW retention rests on the
+architectural shape (zero copies on local bursts, one copy per written
+lane) plus exact parity; no percentage saving is claimed from a loaded
+host. Cold/warm note: each invocation warms up before timed reps, so
+import-cache cost is excluded from the rep timings by construction.
