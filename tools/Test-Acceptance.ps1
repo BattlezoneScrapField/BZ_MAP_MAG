@@ -44,6 +44,50 @@ function Get-OptionalFileSha256([string] $Path) {
     return ''
 }
 
+# Process-tree profiling (NS19 Wave C2, F84-05): cpuSec historically held
+# the WRAPPER process only (for PowerShell stages, the runner shell --
+# playtest-assets showed cpu 78.9 s vs wall 177.4 s because its Godot
+# children were never counted). The tree sampler below accumulates
+# wrapper+descendant CPU and the peak SIMULTANEOUS tree working set by
+# polling the process table during the wait. cpuSec stays as the wrapper
+# fact; treeCpuSec/peakTreeWorkingSetMB are the honest totals, and the
+# taxonomy in docs/PERFORMANCE_METRICS.md forbids presenting one as the
+# other. Enumeration is by parent-PID descent from the root process;
+# processes the sampler cannot read are skipped, never fatal.
+function Get-BzmagProcessTreeIds([int] $RootId) {
+    $byParent = @{}
+    foreach ($p in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+        $ppid = [int]$p.ParentProcessId
+        if (-not $byParent.ContainsKey($ppid)) { $byParent[$ppid] = @() }
+        $byParent[$ppid] += [int]$p.ProcessId
+    }
+    $ids = [System.Collections.Generic.List[int]]::new()
+    $stack = [System.Collections.Generic.Stack[int]]::new()
+    $stack.Push($RootId)
+    $seen = @{}
+    while ($stack.Count -gt 0) {
+        $id = $stack.Pop()
+        if ($seen.ContainsKey($id)) { continue }
+        $seen[$id] = $true
+        $ids.Add($id)
+        if ($byParent.ContainsKey($id)) { foreach ($child in $byParent[$id]) { $stack.Push($child) } }
+    }
+    return [int[]] $ids.ToArray()
+}
+function Sample-BzmagProcessTree($RootProcess) {
+    $result = [pscustomobject]@{ CpuSec = 0.0; WorkingSetBytes = 0L; Members = 0 }
+    try {
+        foreach ($id in @(Get-BzmagProcessTreeIds $RootProcess.Id)) {
+            try {
+                $p = Get-Process -Id $id -ErrorAction Stop
+                $result.CpuSec += $p.TotalProcessorTime.TotalSeconds
+                $result.WorkingSetBytes += [long]$p.WorkingSet64
+                $result.Members++
+            } catch {}
+        }
+    } catch {}
+    return $result
+}
 # PeakWorkingSet64 is only readable while the process object is alive; after
 # exit it is empty on this host. Poll while waiting so the reported peak is a
 # measurement rather than a zero placeholder.
@@ -56,6 +100,29 @@ function Wait-BzmagStageExit($Process, [int] $TimeoutMs, [ref] $PeakBytes) {
         } catch {}
         if ($clock.ElapsedMilliseconds -ge $TimeoutMs) { return $false }
     }
+    try {
+        $sample = [long]$Process.PeakWorkingSet64
+        if ($sample -gt $PeakBytes.Value) { $PeakBytes.Value = $sample }
+    } catch {}
+    return $true
+}
+# Tree-aware wait: same timeout contract, plus peak simultaneous tree
+# working set and the last sampled tree CPU. Used by both stage runners.
+function Wait-BzmagStageExitTree($Process, [int] $TimeoutMs, [ref] $PeakBytes, [ref] $TreePeakBytes, [ref] $TreeCpuSec) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $Process.WaitForExit(250)) {
+        $tree = Sample-BzmagProcessTree $Process
+        if ($tree.WorkingSetBytes -gt $TreePeakBytes.Value) { $TreePeakBytes.Value = $tree.WorkingSetBytes }
+        if ($tree.CpuSec -gt $TreeCpuSec.Value) { $TreeCpuSec.Value = $tree.CpuSec }
+        try {
+            $sample = [long]$Process.PeakWorkingSet64
+            if ($sample -gt $PeakBytes.Value) { $PeakBytes.Value = $sample }
+        } catch {}
+        if ($clock.ElapsedMilliseconds -ge $TimeoutMs) { return $false }
+    }
+    $tree = Sample-BzmagProcessTree $Process
+    if ($tree.WorkingSetBytes -gt $TreePeakBytes.Value) { $TreePeakBytes.Value = $tree.WorkingSetBytes }
+    if ($tree.CpuSec -gt $TreeCpuSec.Value) { $TreeCpuSec.Value = $tree.CpuSec }
     try {
         $sample = [long]$Process.PeakWorkingSet64
         if ($sample -gt $PeakBytes.Value) { $PeakBytes.Value = $sample }
@@ -181,7 +248,9 @@ function Add-StageResult(
     [string] $LogPath,
     [string] $Reason = '',
     [double] $CpuSec = 0,
-    [long] $PeakWorkingSetBytes = 0
+    [long] $PeakWorkingSetBytes = 0,
+    [double] $TreeCpuSec = 0,
+    [long] $PeakTreeWorkingSetBytes = 0
 ) {
     $sha = Get-OptionalFileSha256 $LogPath
     $entry = [ordered]@{
@@ -200,7 +269,9 @@ function Add-StageResult(
         command = $Command
         durationSec = [Math]::Round($DurationSec, 2)
         cpuSec = [Math]::Round($CpuSec, 2)
+        treeCpuSec = [Math]::Round($TreeCpuSec, 2)
         peakWorkingSetMB = [Math]::Round($PeakWorkingSetBytes / 1MB, 1)
+        peakTreeWorkingSetMB = [Math]::Round($PeakTreeWorkingSetBytes / 1MB, 1)
         logPath = $LogPath
         logSha256 = $sha
         reason = $Reason
@@ -238,8 +309,10 @@ function Invoke-GodotScriptStage(
     $cmdDisplay = "`"$Godot`" $argLine"
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $peakBytes = 0L
+    $treePeakBytes = 0L
+    $treeCpuSec = 0.0
     $proc = Start-Process -FilePath $Godot -ArgumentList $argLine -WindowStyle Hidden -PassThru
-    $timedOut = -not (Wait-BzmagStageExit $proc $TimeoutMs ([ref]$peakBytes))
+    $timedOut = -not (Wait-BzmagStageExitTree $proc $TimeoutMs ([ref]$peakBytes) ([ref]$treePeakBytes) ([ref]$treeCpuSec))
     if ($timedOut) {
         $proc.Kill()
         $null = $proc.WaitForExit(10000)
@@ -263,7 +336,7 @@ function Invoke-GodotScriptStage(
         $skippedMatch = [regex]::Matches(($lines -join "`n"), 'capturesSkipped=(\d+)')
         if ($skippedMatch.Count -gt 0) { $script:StageScreenshotsSkipped = [int]$skippedMatch[$skippedMatch.Count - 1].Groups[1].Value }
     }
-    Add-StageResult $Name $StageLevel $(if ($ok) { 'PASS' } else { 'FAIL' }) $(if ($timedOut) { 124 } else { $proc.ExitCode }) $cmdDisplay $sw.Elapsed.TotalSeconds $logFile $reason $cpuSec $peakBytes
+    Add-StageResult $Name $StageLevel $(if ($ok) { 'PASS' } else { 'FAIL' }) $(if ($timedOut) { 124 } else { $proc.ExitCode }) $cmdDisplay $sw.Elapsed.TotalSeconds $logFile $reason $cpuSec $peakBytes $treeCpuSec $treePeakBytes
 }
 
 function Quote-PsNativeArgument([string] $Value) {
@@ -309,11 +382,13 @@ function Invoke-PsScriptStage(
     $proc = [Diagnostics.Process]::new()
     $proc.StartInfo = $psi
     $peakBytes = 0L
+    $treePeakBytes = 0L
+    $treeCpuSec = 0.0
     $null = $proc.Start()
     $childPid = $proc.Id
     $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
     $stderrTask = $proc.StandardError.ReadToEndAsync()
-    $timedOut = -not (Wait-BzmagStageExit $proc $StageTimeoutMs ([ref]$peakBytes))
+    $timedOut = -not (Wait-BzmagStageExitTree $proc $StageTimeoutMs ([ref]$peakBytes) ([ref]$treePeakBytes) ([ref]$treeCpuSec))
     if ($timedOut) {
         # Owned child only: never kill unrelated PowerShell/Steam/Game processes.
         # The .NET Process handle proves identity (PID + start time are bound by
@@ -353,7 +428,7 @@ function Invoke-PsScriptStage(
     } else {
         ($textLines | Select-Object -Last 4) -join ' | '
     }
-    Add-StageResult $Name $StageLevel $(if ($timedOut) { 'TIMEOUT' } elseif ($ok) { 'PASS' } else { 'FAIL' }) $exitCode $cmdDisplay $sw.Elapsed.TotalSeconds $logFile $reason $cpuSec $peakBytes
+    Add-StageResult $Name $StageLevel $(if ($timedOut) { 'TIMEOUT' } elseif ($ok) { 'PASS' } else { 'FAIL' }) $exitCode $cmdDisplay $sw.Elapsed.TotalSeconds $logFile $reason $cpuSec $peakBytes $treeCpuSec $treePeakBytes
 }
 
 $gpuRequested = [bool]$WithGpu

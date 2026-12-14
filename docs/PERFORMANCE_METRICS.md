@@ -400,3 +400,19 @@ architectural shape (zero copies on local bursts, one copy per written
 lane) plus exact parity; no percentage saving is claimed from a loaded
 host. Cold/warm note: each invocation warms up before timed reps, so
 import-cache cost is excluded from the rep timings by construction.
+
+## NS19 Wave C — process-tree profiling record (2026-12-14, F84-05)
+
+Taxonomy extension: `cpuSec` remains the wrapper-process fact;
+`treeCpuSec` (wrapper + all descendants, sampled by parent-PID descent
+during the stage wait) and `peakTreeWorkingSetMB` (peak SIMULTANEOUS
+tree working set) are recorded per stage in the acceptance summary.
+Wrapper CPU is never presented as tree CPU. Sampler smoke (both
+PowerShell 5.1 and 7): a PowerShell parent sleeping with a child
+enumerates 2 members, tree CPU 0.42-0.48 s vs parent-only 0.36-0.41 s,
+tree working set ~84-85 MiB. Disk IO rates and in-engine allocation
+volumes remain uninstrumented (no witness claims them); child startup
+overhead is visible in stage wall vs tree CPU deltas on the next
+canonical run. Prioritized stages (playtest-assets, merge-ui,
+semantic-merge, draft-safety, workspace-dock) gain tree numbers at the
+NS19 canonical RELEASE; until then no tree figure is quoted for them.
