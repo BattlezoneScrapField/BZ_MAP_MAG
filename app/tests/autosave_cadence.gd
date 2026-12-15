@@ -180,8 +180,43 @@ func editor_witnesses(brave_path: String, scratch: String) -> void:
 	check(editor.last_autosave.is_empty(), "W2: no publication one millisecond before the interval")
 	fake_now = due_before
 	editor._idle_housekeeping()
-	check(not editor.last_autosave.is_empty(), "W2: the publication lands at the interval instant")
+	check(editor._autosave_thread != null, "W2: the due tick starts the background publication")
+	_await_autosave(editor)
+	check(not editor.last_autosave.is_empty(), "W2: the publication lands for the interval instant")
 	var published_slot: String = editor.last_autosave
+
+	# W12 (NS22 F87-06): the periodic autosave runs from an immutable snapshot
+	# on a background worker. The due tick returns without waiting for the
+	# publication, an edit made while it publishes does not leak into the
+	# captured snapshot, and the next job captures the later revision.
+	var edits_at_snapshot: int = document.edits.size()
+	fake_now = editor._autosave_clock.next_due_ms()
+	var tick_start := Time.get_ticks_usec()
+	editor._idle_housekeeping()
+	var tick_ms := float(Time.get_ticks_usec() - tick_start) / 1000.0
+	check(editor._autosave_thread != null, "W12: the due tick starts a background autosave job")
+	check(editor.last_autosave == published_slot, "W12: the due tick returns before the slot is recorded")
+	check(tick_ms < 1000.0, "W12: the UI-thread tick stays bounded (%.1f ms)" % tick_ms)
+	document.begin_stroke()
+	document.dab(Vector2(400.0, 600.0), 20.0, 8.0)
+	document.end_stroke()
+	var newer_edits: int = document.edits.size()
+	check(newer_edits > edits_at_snapshot, "W12: the document changed while the snapshot was publishing")
+	_await_autosave(editor)
+	var async_slot: String = editor.last_autosave
+	check(async_slot != published_slot and FileAccess.file_exists(async_slot), "W12: the background job publishes its slot")
+	var async_probe := Document.new()
+	check(async_probe.open(async_slot), "W12: the asynchronously published slot reopens")
+	check(async_probe.edits.size() == edits_at_snapshot,
+		"W12: the published snapshot holds the exact revision captured at job start (%d vs %d)" % [async_probe.edits.size(), edits_at_snapshot])
+	fake_now = editor._autosave_clock.next_due_ms()
+	editor._idle_housekeeping()
+	_await_autosave(editor)
+	var second_slot: String = editor.last_autosave
+	var second_probe := Document.new()
+	check(second_slot != async_slot and second_probe.open(second_slot) and second_probe.edits.size() == newer_edits,
+		"W12: the next background snapshot captures the later edits")
+	published_slot = second_slot
 
 	# W8: an autosave due during a gesture is deferred without touching the
 	# schedule or the pending edit, then publishes right after commit.
@@ -189,12 +224,14 @@ func editor_witnesses(brave_path: String, scratch: String) -> void:
 	document.dab(Vector2(600.0, 512.0), 40, 18)
 	fake_now = editor._autosave_clock.next_due_ms()
 	editor._idle_housekeeping()
+	check(editor._autosave_thread == null, "W8: no background job starts while a stroke is active")
 	check(editor.last_autosave == published_slot,
 		"W8: a due autosave is deferred while a stroke is active")
 	check(editor._autosave_clock.due(fake_now),
 		"W8: deferral keeps the schedule due instead of resetting it")
 	document.end_stroke()
 	editor._idle_housekeeping()
+	_await_autosave(editor)
 	check(editor.last_autosave != published_slot,
 		"W8: the deferred autosave publishes in the first pass after commit")
 
@@ -210,6 +247,7 @@ func editor_witnesses(brave_path: String, scratch: String) -> void:
 	var before_failure: String = editor.last_autosave
 	fake_now = editor._autosave_clock.next_due_ms()
 	editor._idle_housekeeping()
+	_await_autosave(editor)
 	check(editor.last_autosave == before_failure,
 		"W9: a failed publication is not recorded as a successful checkpoint")
 	check(editor._autosave_clock.failed_attempts() == 1,
@@ -219,6 +257,7 @@ func editor_witnesses(brave_path: String, scratch: String) -> void:
 		"W9: the first retry is bounded to one second")
 	fake_now = retry_one
 	editor._idle_housekeeping()
+	_await_autosave(editor)
 	check(editor._autosave_clock.failed_attempts() == 2,
 		"W9: a repeated failure retries again instead of waiting a full interval")
 	var retry_two: int = editor._autosave_clock.next_due_ms()
@@ -250,9 +289,21 @@ func editor_witnesses(brave_path: String, scratch: String) -> void:
 	var before_pathless: String = editor.last_autosave
 	fake_now = editor._autosave_clock.next_due_ms()
 	editor._idle_housekeeping()
-	check(editor.last_autosave == before_pathless, "W11: a pathless document never publishes")
+	check(editor._autosave_thread == null and editor.last_autosave == before_pathless,
+		"W11: a pathless document never starts a background publication")
 	check(not editor._autosave_clock.due(fake_now),
 		"W11: a pathless document advances the schedule instead of retrying")
+
+
+## Drains the NS22 F87-06 background autosave job on the test thread.
+func _await_autosave(editor: Node, timeout_ms: int = 30000) -> bool:
+	var deadline := Time.get_ticks_msec() + timeout_ms
+	while editor._autosave_thread != null and Time.get_ticks_msec() < deadline:
+		editor._poll_autosave_job()
+		if editor._autosave_thread != null:
+			OS.delay_msec(10)
+	editor._poll_autosave_job()
+	return editor._autosave_thread == null
 
 
 func _make_synthetic_doc() -> Document:

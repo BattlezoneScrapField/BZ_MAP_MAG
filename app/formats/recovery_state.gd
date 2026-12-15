@@ -74,10 +74,19 @@ static func basis_array(basis: Basis) -> Array:
 ## writer and MapDocument.open() use. Mutates only layer identity bookkeeping.
 ## `studio_draft` is the uncommitted Node Graph draft when one exists; it is part
 ## of the fingerprint so a draft-only change is a distinct editor state.
-static func state_record(document: Object, studio_draft: Dictionary = {}) -> Dictionary:
+static func _profile_add(profile: Variant, key: String, start_usec: int) -> void:
+	if profile != null and profile is Dictionary:
+		profile[key] = int(profile.get(key, 0)) + int(Time.get_ticks_usec() - start_usec)
+
+
+static func state_record(document: Object, studio_draft: Dictionary = {}, profile: Variant = null) -> Dictionary:
+	var t_prof := Time.get_ticks_usec() if profile != null else 0
 	var edits := {}
 	for index: int in document.edits:
 		edits[str(index)] = document.edits[index]
+	if profile != null:
+		_profile_add(profile, "state_terrain_heights", t_prof)
+		t_prof = Time.get_ticks_usec()
 	var path_edits := {}
 	for index: int in document.path_edits:
 		var path: Dictionary = document.path_edits[index]
@@ -91,6 +100,9 @@ static func state_record(document: Object, studio_draft: Dictionary = {}) -> Dic
 		if index >= document.package.paths.size():
 			path_record["id"] = path["id"]
 		path_edits[str(index)] = path_record
+	if profile != null:
+		_profile_add(profile, "state_paths", t_prof)
+		t_prof = Time.get_ticks_usec()
 	var object_edits := {}
 	for index: int in document.object_edits:
 		var edit: Dictionary = document.object_edits[index]
@@ -117,6 +129,9 @@ static func state_record(document: Object, studio_draft: Dictionary = {}) -> Dic
 	var object_odf_edits := {}
 	for index: int in document.object_odf_edits:
 		object_odf_edits[str(index)] = String(document.object_odf_edits[index])
+	if profile != null:
+		_profile_add(profile, "state_objects", t_prof)
+		t_prof = Time.get_ticks_usec()
 	var water_records := {}
 	for layer: int in document.water_heights:
 		water_records[str(layer)] = {"height": float(document.water_heights[layer])}
@@ -128,9 +143,12 @@ static func state_record(document: Object, studio_draft: Dictionary = {}) -> Dic
 			water_records[str(layer)]["cover"] = cover
 		else:
 			water_records[str(layer)] = {"cover": cover}
+	if profile != null:
+		_profile_add(profile, "state_water", t_prof)
+		t_prof = Time.get_ticks_usec()
 	document.ensure_layer_uids()
 	var record := {"edits": edits,
-		"layers": document.layers, "layerUids": document.layer_uids.duplicate(), "sculptLayers": document.sculpt_layers.duplicate(true), "activeSculptUid": document.active_sculpt_uid, "colorLayers": document.color_layers.duplicate(true), "activeColorUid": document.active_color_uid, "pathEdits": path_edits, "objectEdits": object_edits, "objectLabelEdits": object_label_edits,
+		"layers": document.layers.duplicate(true), "layerUids": document.layer_uids.duplicate(), "sculptLayers": document.sculpt_layers.duplicate(true), "activeSculptUid": document.active_sculpt_uid, "colorLayers": document.color_layers.duplicate(true), "activeColorUid": document.active_color_uid, "pathEdits": path_edits, "objectEdits": object_edits, "objectLabelEdits": object_label_edits,
 		"objectOdfEdits": object_odf_edits, "objectRemovals": object_removals, "objectInserts": object_inserts, "waterEdits": water_records,
 		"objectGroups": document.object_groups.duplicate(true), "nextGroupUid": document.next_group_uid,
 		"shapeLayers": document.shape_layers_record(), "nextShapeUid": document.next_shape_uid,
@@ -147,13 +165,16 @@ static func state_record(document: Object, studio_draft: Dictionary = {}) -> Dic
 			"assetProfile": document.asset_profile,
 		}}
 	if not document.asset_profile.is_empty():
-		record["assetProfile"] = document.asset_profile
+		record["assetProfile"] = document.asset_profile.duplicate(true)
 	if document.has_mission_dll_edit():
 		record["missionDllOverride"] = document.effective_mission_dll()
 	if document.has_environment_edits():
 		record["environmentEdits"] = document.environment_edits.duplicate(true)
 	if document.has_tile_texture_edits():
 		record["tileTextureEdits"] = indexed_record(document.tile_texture_edits)
+	if profile != null:
+		_profile_add(profile, "state_layers", t_prof)
+		t_prof = Time.get_ticks_usec()
 	var terrain = document.package.terrain
 	if not terrain.color_edits.is_empty():
 		record["colorEdits"] = indexed_record(terrain.color_edits)
@@ -166,8 +187,13 @@ static func state_record(document: Object, studio_draft: Dictionary = {}) -> Dic
 			weight_record[str(layer)] = indexed_record(lane_edits)
 	if not weight_record.is_empty():
 		record["weightEdits"] = weight_record
+	if profile != null:
+		_profile_add(profile, "state_terrain_materials", t_prof)
+		t_prof = Time.get_ticks_usec()
 	if not studio_draft.is_empty():
 		record["studioDraft"] = studio_draft.duplicate(true)
+	if profile != null:
+		_profile_add(profile, "state_draft_preservation", t_prof)
 	return record
 
 

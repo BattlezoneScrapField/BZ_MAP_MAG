@@ -36,6 +36,26 @@ var _publish_lock_token := ""
 ## "publish", "crash", "prune": each one aborts at a real checkpoint of the
 ## protocol instead of fabricating results.
 var failure := ""
+## Deterministic interleaving hook for tests only (NS22 F87-04). Called with
+## the phase name AFTER the code observed the lock state and BEFORE it acts on
+## that observation, so a test can pause a reclaimer and let another contender
+## complete a reclaim or a successor generation acquire the lock. Production
+## never sets it. Safe on the supported Windows/NTFS filesystem because an
+## active owner keeps the owner record open for writing and Windows refuses
+## delete/rename of an open file (verified by DirAccess.remove_absolute failing
+## while the handle is open): a delayed reclaimer cannot unlink a successor's
+## owner record or remove its non-empty lock directory.
+var lock_probe_hook: Callable = Callable()
+
+
+static func _profile_add(profile: Variant, key: String, start_usec: int) -> void:
+	if profile != null and profile is Dictionary:
+		profile[key] = int(profile.get(key, 0)) + int(Time.get_ticks_usec() - start_usec)
+
+
+func _lock_probe(phase: String) -> void:
+	if lock_probe_hook.is_valid():
+		lock_probe_hook.call(phase)
 
 
 ## Stable project identity: the map stem plus a digest of the normalized
@@ -182,15 +202,18 @@ func _acquire_publish_lock(directory: String, wait_attempts: int = PUBLISH_LOCK_
 			continue
 		var owner_path := lock_path.path_join("owner")
 		if FileAccess.file_exists(owner_path):
+			_lock_probe("observed_owner")
 			if DirAccess.remove_absolute(owner_path) != OK and FileAccess.file_exists(owner_path):
 				OS.delay_msec(PUBLISH_LOCK_WAIT_MS)
 				continue
+			_lock_probe("owner_deleted")
 			_remove_tree(lock_path)
 			continue
 		var age := Time.get_unix_time_from_system() - FileAccess.get_modified_time(lock_path)
 		if age < PUBLISH_LOCK_OWNERLESS_GRACE_SECONDS:
 			OS.delay_msec(PUBLISH_LOCK_WAIT_MS)
 			continue
+		_lock_probe("ownerless_old")
 		_remove_tree(lock_path)
 	return false
 
@@ -208,8 +231,10 @@ func _release_publish_lock() -> void:
 ## Publishes one autosave. Returns the published slot path, or "" with a
 ## reason in error. The previous newest good slot is never removed before the
 ## new one is fully written, verified and renamed into place.
-func publish(document: Document, base_root: String, keep: int, draft: Dictionary = {}, lock_wait_attempts: int = PUBLISH_LOCK_WAIT_ATTEMPTS) -> String:
+func publish(document: Document, base_root: String, keep: int, draft: Dictionary = {}, lock_wait_attempts: int = PUBLISH_LOCK_WAIT_ATTEMPTS, profile: Variant = null) -> String:
 	error = ""
+	var t_prof := Time.get_ticks_usec() if profile != null else 0
+	var publish_start := t_prof
 	if document == null:
 		error = "No open document."
 		return ""
@@ -227,30 +252,115 @@ func publish(document: Document, base_root: String, keep: int, draft: Dictionary
 	if keep < 1:
 		error = "The autosave slot count must be at least one."
 		return ""
+	if profile != null:
+		_profile_add(profile, "precheck", t_prof)
+		t_prof = Time.get_ticks_usec()
 	# A recovery artifact can embed the baseline, but the live document must
 	# still describe the revision it was opened against; otherwise autosave
 	# would silently mix two source revisions.
 	if not document.package.check_sources():
 		error = "Source changed since the document was opened. " + document.package.error
 		return ""
+	if profile != null:
+		_profile_add(profile, "source_identity_check", t_prof)
+		t_prof = Time.get_ticks_usec()
 	var directory := project_dir(base_root, document.package.source_path)
+	if DirAccess.make_dir_recursive_absolute(directory) != OK:
+		error = "Could not create the autosave folder " + directory
+		return ""
+	if profile != null:
+		_profile_add(profile, "project_dir", t_prof)
+		t_prof = Time.get_ticks_usec()
+	if not _acquire_publish_lock(directory, lock_wait_attempts):
+		error = "Another autosave publisher owns this project folder; the newest slot was left untouched."
+		return ""
+	if profile != null:
+		_profile_add(profile, "lock_acquisition", t_prof)
+		t_prof = Time.get_ticks_usec()
+	_lock_probe("lock_acquired")
+	var published := _publish_locked(document, directory, keep, draft, profile)
+	if profile != null:
+		t_prof = Time.get_ticks_usec()
+	_release_publish_lock()
+	if profile != null:
+		_profile_add(profile, "lock_release", t_prof)
+		profile["publish_total"] = int(Time.get_ticks_usec() - publish_start)
+	return published
+
+
+## NS22 F87-06: captures one immutable snapshot of the document for a
+## background autosave publication. Called on the UI thread; the returned plan
+## is detached from the live document and can be published on a worker thread.
+## Returns {} with error set when the publication is deferred or refused.
+func prepare(document: Document, base_root: String, keep: int, draft: Dictionary = {}) -> Dictionary:
+	error = ""
+	if document == null:
+		error = "No open document."
+		return {}
+	if document.has_active_edit_gesture():
+		error = "An edit gesture is active; autosave deferred."
+		return {}
+	if document.package.source_path.strip_edges().is_empty():
+		error = "The document has no source path; autosave needs a project identity."
+		return {}
+	if keep < 1:
+		error = "The autosave slot count must be at least one."
+		return {}
+	if not document.package.check_sources():
+		error = "Source changed since the document was opened. " + document.package.error
+		return {}
+	document.ensure_layer_uids()
+	var writer := Snapshots.new()
+	var prepared: Dictionary = writer.prepare_recovery_record(document, {}, document.package.files)
+	prepared["source_path"] = document.package.source_path
+	prepared["source_revision"] = digest(JSON.stringify(document.package.files).to_utf8_buffer())
+	prepared["document_id"] = document.document_id
+	prepared["base_fingerprint"] = base_stack_fingerprint(document)
+	prepared["draft"] = draft.duplicate(true)
+	prepared["draft_base_layer_revision"] = studio_base_revision(draft)
+	prepared["draft_base_uids"] = studio_base_uids(draft).duplicate()
+	prepared["directory"] = project_dir(base_root, document.package.source_path)
+	prepared["keep"] = keep
+	return prepared
+
+
+## NS22 F87-06: publishes from a prepared immutable snapshot. Safe on a worker
+## thread: never reads or mutates the live Document.
+func publish_prepared(prepared: Dictionary, lock_wait_attempts: int = PUBLISH_LOCK_WAIT_ATTEMPTS, profile: Variant = null) -> String:
+	error = ""
+	if prepared.is_empty():
+		error = "No prepared autosave snapshot."
+		return ""
+	var directory := String(prepared.get("directory", ""))
+	if directory.is_empty():
+		error = "The document has no source path; autosave needs a project identity."
+		return ""
 	if DirAccess.make_dir_recursive_absolute(directory) != OK:
 		error = "Could not create the autosave folder " + directory
 		return ""
 	if not _acquire_publish_lock(directory, lock_wait_attempts):
 		error = "Another autosave publisher owns this project folder; the newest slot was left untouched."
 		return ""
-	var published := _publish_locked(document, directory, keep, draft)
+	_lock_probe("lock_acquired")
+	var published := _publish_locked(null, directory, int(prepared.get("keep", 3)), {}, profile, prepared)
 	_release_publish_lock()
 	return published
 
 
-func _publish_locked(document: Document, directory: String, keep: int, draft: Dictionary) -> String:
+func _publish_locked(document: Document, directory: String, keep: int, draft: Dictionary, profile: Variant = null, prepared: Dictionary = {}) -> String:
+	var t_prof := Time.get_ticks_usec() if profile != null else 0
+	var locked_start := t_prof
 	var sequence := next_sequence(directory)
 	if not sequence_fits(sequence):
 		error = "The autosave sequence is exhausted; the newest slot was left untouched."
 		return ""
+	if profile != null:
+		_profile_add(profile, "sequence", t_prof)
+		t_prof = Time.get_ticks_usec()
 	sweep_abandoned_stages(directory)
+	if profile != null:
+		_profile_add(profile, "sweep_stages", t_prof)
+		t_prof = Time.get_ticks_usec()
 	var writer := Snapshots.new()
 	if failure == "write":
 		error = "Injected write failure: the project record could not be written."
@@ -265,7 +375,17 @@ func _publish_locked(document: Document, directory: String, keep: int, draft: Di
 	# The slot is a complete recovery artifact, not a project snapshot: its
 	# embedded/sidecar baseline restores without the original source folder and
 	# the content-addressed bundle tool accepts it.
-	if not writer.save_recovery_snapshot(document, stage, document.package.files, {}, true):
+	t_prof = Time.get_ticks_usec() if profile != null else 0
+	var prepared_mode: bool = not prepared.is_empty()
+	var snapshot_ok: bool
+	if prepared_mode:
+		snapshot_ok = writer.publish_prepared_recovery(prepared, stage, profile)
+	else:
+		snapshot_ok = writer.save_recovery_snapshot(document, stage, document.package.files, {}, true, profile)
+	if profile != null:
+		_profile_add(profile, "save_recovery_snapshot_total", t_prof)
+		t_prof = Time.get_ticks_usec()
+	if not snapshot_ok:
 		error = "The autosave recovery record could not be written. " + writer.error
 		_remove_tree(stage_dir)
 		return ""
@@ -289,15 +409,25 @@ func _publish_locked(document: Document, directory: String, keep: int, draft: Di
 		error = "Injected crash before publication."
 		return ""
 	var draft_target := target + DRAFT_SUFFIX
-	if not draft.is_empty():
+	t_prof = Time.get_ticks_usec() if profile != null else 0
+	var has_draft: bool = (not ((prepared.get("draft", {}) as Dictionary).is_empty())) if prepared_mode else not draft.is_empty()
+	if has_draft:
 		# The staged slot has the exact bytes that will be renamed into place;
 		# bind the draft to that SHA256 so a sidecar can never be offered as
 		# recovery for a different committed slot.
 		var slot_sha := FileAccess.get_sha256(stage)
-		if not publish_draft(draft, document, draft_target, slot_sha):
+		var draft_ok: bool
+		if prepared_mode:
+			draft_ok = publish_prepared_draft(prepared, draft_target, slot_sha)
+		else:
+			draft_ok = publish_draft(draft, document, draft_target, slot_sha)
+		if not draft_ok:
 			_remove_tree(stage_dir)
 			DirAccess.remove_absolute(draft_target)
 			return ""
+	if profile != null:
+		_profile_add(profile, "draft_publish", t_prof)
+		t_prof = Time.get_ticks_usec()
 	var stage_blob := stage + ".blobs"
 	var target_blob := target + ".blobs"
 	if DirAccess.dir_exists_absolute(stage_blob):
@@ -308,15 +438,34 @@ func _publish_locked(document: Document, directory: String, keep: int, draft: Di
 			DirAccess.remove_absolute(draft_target)
 			error = "The autosave sidecar could not be published to " + target_blob
 			return ""
-	if failure == "publish" or DirAccess.rename_absolute(stage, target) != OK:
+	if profile != null:
+		_profile_add(profile, "blob_publish_rename", t_prof)
+		t_prof = Time.get_ticks_usec()
+	var renamed: bool = failure != "publish" and DirAccess.rename_absolute(stage, target) == OK
+	if profile != null:
+		_profile_add(profile, "artifact_publish_rename", t_prof)
+		t_prof = Time.get_ticks_usec()
+	if failure == "publish" or not renamed:
 		DirAccess.remove_absolute(draft_target)
 		_remove_tree(target_blob)
 		_remove_tree(stage_dir)
 		error = "The autosave could not be published to " + target
 		return ""
 	_remove_tree(stage_dir)
-	write_manifest(document, directory, keep)
+	if profile != null:
+		_profile_add(profile, "stage_cleanup", t_prof)
+		t_prof = Time.get_ticks_usec()
+	if prepared_mode:
+		write_prepared_manifest(prepared, directory, keep)
+	else:
+		write_manifest(document, directory, keep)
+	if profile != null:
+		_profile_add(profile, "manifest_write", t_prof)
+		t_prof = Time.get_ticks_usec()
 	prune(directory, keep)
+	if profile != null:
+		_profile_add(profile, "prune_retention", t_prof)
+		_profile_add(profile, "locked_total", locked_start)
 	return target
 
 
@@ -338,8 +487,28 @@ func publish_draft(draft: Dictionary, document: Document, target: String, slot_s
 		"draft": draft,
 		"savedUtc": timestamp_name(),
 	}
-	# JSON round-trips integers as floats; the editor casts UIDs on restore.
+	return _stage_publish_draft_payload(payload, target)
 
+
+## NS22 F87-06: sidecar draft publication from a prepared snapshot (worker-safe).
+func publish_prepared_draft(prepared: Dictionary, target: String, slot_sha: String = "") -> bool:
+	var payload := {
+		"schema": DRAFT_SCHEMA,
+		"source": String(prepared.get("source_path", "")),
+		"sourceRevision": String(prepared.get("source_revision", "")),
+		"documentId": prepared.get("document_id", 0),
+		"slotSha256": slot_sha,
+		"baseFingerprint": String(prepared.get("base_fingerprint", "")),
+		"baseLayerRevision": int(prepared.get("draft_base_layer_revision", -1)),
+		"baseUids": prepared.get("draft_base_uids", []),
+		"draft": prepared.get("draft", {}),
+		"savedUtc": timestamp_name(),
+	}
+	return _stage_publish_draft_payload(payload, target)
+
+
+func _stage_publish_draft_payload(payload: Dictionary, target: String) -> bool:
+	# JSON round-trips integers as floats; the editor casts UIDs on restore.
 	var stage := target + ".stage"
 	var handle := FileAccess.open(stage, FileAccess.WRITE)
 	if handle == null:
@@ -419,6 +588,24 @@ func write_manifest(document: Document, directory: String, keep: int) -> void:
 		"saved_utc": timestamp_name(),
 		"keep": keep,
 	}
+	_stage_publish_manifest(record, directory)
+
+
+## NS22 F87-06: manifest publication from a prepared snapshot (worker-safe).
+func write_prepared_manifest(prepared: Dictionary, directory: String, keep: int) -> void:
+	var source_path := String(prepared.get("source_path", ""))
+	var record := {
+		"schema": SCHEMA,
+		"source": source_path,
+		"key": project_key(source_path),
+		"source_revision": String(prepared.get("source_revision", "")),
+		"saved_utc": timestamp_name(),
+		"keep": keep,
+	}
+	_stage_publish_manifest(record, directory)
+
+
+func _stage_publish_manifest(record: Dictionary, directory: String) -> void:
 	var stage := directory.path_join(MANIFEST_STAGE)
 	var handle := FileAccess.open(stage, FileAccess.WRITE)
 	if handle == null:

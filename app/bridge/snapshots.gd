@@ -568,15 +568,15 @@ func _test_barrier(name: String) -> void:
 ## requiring unchanged source files; it is NOT an ordinary native export. An
 ## uncommitted Node Graph draft is part of that editor state: without it a
 ## reload would silently drop the only copy of the user's graph work.
-func save_recovery_snapshot(document: Document, target: String, observed_files: Dictionary, studio_draft: Dictionary = {}, allow_stage_name: bool = false) -> bool:
-	return save_project_record(document, target, true, observed_files, studio_draft, allow_stage_name)
+func save_recovery_snapshot(document: Document, target: String, observed_files: Dictionary, studio_draft: Dictionary = {}, allow_stage_name: bool = false, profile: Variant = null) -> bool:
+	return save_project_record(document, target, true, observed_files, studio_draft, allow_stage_name, profile)
 
 
 ## Target-scoped publication. One writer owns a target path at a time; a stale
 ## owner whose process is gone is reclaimed. The body keeps immutable sidecar
 ## blobs on any failed artifact rename, so a concurrent adopter can never lose
 ## the bytes another recovery references.
-func save_project_record(document: Document, target: String, recovery: bool, observed_files: Dictionary = {}, studio_draft: Dictionary = {}, allow_stage_name: bool = false) -> bool:
+func save_project_record(document: Document, target: String, recovery: bool, observed_files: Dictionary = {}, studio_draft: Dictionary = {}, allow_stage_name: bool = false, profile: Variant = null) -> bool:
 	recovery_classification = ""
 	recovery_reason = ""
 	recovery_dependencies = []
@@ -594,39 +594,119 @@ func save_project_record(document: Document, target: String, recovery: bool, obs
 	var lock_path := _acquire_target_lock(target)
 	if lock_path.is_empty():
 		return fail("Another recovery or project save owns this target.")
-	var result := _save_project_record_body(document, target, recovery, observed_files, studio_draft)
+	var result := _save_project_record_body(document, target, recovery, observed_files, studio_draft, profile)
 	_release_target_lock(lock_path)
 	return result
 
 
-func _save_project_record_body(document: Document, target: String, recovery: bool, observed_files: Dictionary, studio_draft: Dictionary) -> bool:
+func _profile_add(profile: Variant, key: String, start_usec: int) -> void:
+	if profile != null and profile is Dictionary:
+		profile[key] = int(profile.get(key, 0)) + int(Time.get_ticks_usec() - start_usec)
+
+
+## NS22 F87-06: immutable recovery snapshot preparation. Runs on the calling
+## (UI) thread and detaches every document-owned container from the record, so
+## the background publisher can never race with later document edits.
+func prepare_recovery_record(document: Document, studio_draft: Dictionary = {}, observed_files: Dictionary = {}) -> Dictionary:
+	var record := {"schema": 2, "source": document.package.source_path, "files": document.package.files.duplicate(true)}
+	record.merge(RecoveryState.state_record(document, studio_draft, null))
+	return {
+		"record": record,
+		"source": document.package.source_path,
+		"files": document.package.files.duplicate(true),
+		"original_files": document.package.files.duplicate(true),
+		"original_members": document.package.original_members.duplicate(),
+		"original_members_reason": String(document.package.original_members_reason),
+		"observed_files": observed_files.duplicate(true),
+		"edit_revision": document.edit_revision,
+	}
+
+
+## Publishes a prepared immutable recovery snapshot without touching any live
+## Document. Safe to call from a worker thread (F87-06).
+func publish_prepared_recovery(prepared: Dictionary, target: String, profile: Variant = null) -> bool:
+	recovery_classification = ""
+	recovery_reason = ""
+	recovery_dependencies = []
+	if not target.is_absolute_path() or target.get_extension().to_lower() != "bzmag":
+		return fail("Choose a new .bzmag file in an existing folder.")
+	var leaf := target.get_file().to_lower()
+	if not (leaf.begins_with("recovery-") or leaf.begins_with("slot-")):
+		return fail("A recovery snapshot must be named recovery-*.bzmag.")
+	if prepared.is_empty():
+		return fail("Recovery snapshot preparation was empty.")
+	var lock_path := _acquire_target_lock(target)
+	if lock_path.is_empty():
+		return fail("Another recovery or project save owns this target.")
+	var result := _save_project_record_body(null, target, true, {}, {}, profile, prepared)
+	_release_target_lock(lock_path)
+	return result
+
+
+func _save_project_record_body(document: Document, target: String, recovery: bool, observed_files: Dictionary, studio_draft: Dictionary, profile: Variant = null, prepared: Dictionary = {}) -> bool:
+	var prepared_mode: bool = not prepared.is_empty()
+	var file_snapshot: Dictionary
+	var original_members: Dictionary
+	var original_reason := ""
+	var edit_generation := 0
 	if exists(target):
 		return fail("Choose a new .bzmag file in an existing folder.")
 	var blob_dir_name := ""
 	var blob_target := ""
 	var blob_reuse := false
 	var sidecar_baseline := false
-	var record := {"schema": 2 if recovery else 1, "source": document.package.source_path, "files": document.package.files}
-	record.merge(RecoveryState.state_record(document, studio_draft if recovery else {}))
+	var record: Dictionary
+	if prepared_mode:
+		record = (prepared.get("record", {}) as Dictionary).duplicate(false)
+		if record.is_empty():
+			return fail("Recovery snapshot preparation was empty.")
+		file_snapshot = prepared.get("files", {}) as Dictionary
+		original_members = prepared.get("original_members", {}) as Dictionary
+		original_reason = String(prepared.get("original_members_reason", ""))
+		edit_generation = int(prepared.get("edit_revision", 0))
+	else:
+		file_snapshot = document.package.files
+		original_members = document.package.original_members
+		original_reason = String(document.package.original_members_reason)
+		edit_generation = document.edit_revision
+		record = {"schema": 2 if recovery else 1, "source": document.package.source_path, "files": document.package.files}
+		var t_record := Time.get_ticks_usec() if profile != null else 0
+		record.merge(RecoveryState.state_record(document, studio_draft if recovery else {}, profile))
+		if profile != null:
+			_profile_add(profile, "state_record_total", t_record)
+	var t_prof := Time.get_ticks_usec() if profile != null else 0
 	if recovery:
-		var original_files := document.package.files.duplicate()
+		var original_files: Dictionary = (prepared.get("original_files", {}) as Dictionary).duplicate() if prepared_mode else document.package.files.duplicate()
+		var observed_copy: Dictionary = (prepared.get("observed_files", {}) as Dictionary).duplicate() if prepared_mode else observed_files.duplicate()
 		record["recovery"] = true
 		record["originalFiles"] = original_files
-		record["observedFiles"] = observed_files.duplicate()
-		record["editGeneration"] = document.edit_revision
+		record["observedFiles"] = observed_copy
+		record["editGeneration"] = edit_generation
 		# Binds the artifact to the exact edited state it claims to hold. The
 		# reader recomputes it after applying the record, so a truncated or
 		# semantically incomplete snapshot is refused instead of reported saved.
+		t_prof = Time.get_ticks_usec() if profile != null else 0
 		record["stateFingerprint"] = RecoveryState.fingerprint(record)
+		if profile != null:
+			_profile_add(profile, "fingerprint", t_prof)
 		# Immutable original bytes: the recovery no longer depends on the live
 		# source folder still holding the bytes the edits were made against.
 		# Small baselines travel inside the artifact; larger ones are published
 		# as content-addressed sidecar blobs next to it.
 		blob_dir_name = target.get_file() + ".blobs"
-		var baseline := RecoveryState.encode_baseline(document.package.files, document.package.original_members, String(document.package.original_members_reason), blob_dir_name)
+		t_prof = Time.get_ticks_usec() if profile != null else 0
+		var baseline := RecoveryState.encode_baseline(file_snapshot, original_members, original_reason, blob_dir_name)
+		if profile != null:
+			_profile_add(profile, "baseline_encode", t_prof)
+			t_prof = Time.get_ticks_usec()
 		var baseline_classification := RecoveryState.classify_baseline(baseline)
+		if profile != null:
+			_profile_add(profile, "baseline_classify", t_prof)
+			t_prof = Time.get_ticks_usec()
 		record["baseline"] = baseline
 		record["baselineIdentity"] = RecoveryState.baseline_identity(original_files, baseline)
+		if profile != null:
+			_profile_add(profile, "baseline_identity", t_prof)
 		record["recoveryClassification"] = String(baseline_classification.get("classification", RecoveryState.CLASSIFICATION_FAILED))
 		record["recoveryReason"] = String(baseline_classification.get("reason", ""))
 		record["recoveryDependencies"] = baseline_classification.get("dependencies", [])
@@ -638,23 +718,44 @@ func _save_project_record_body(document: Document, target: String, recovery: boo
 			# deleting or trusting a folder by its name or age.
 			blob_target = target.get_base_dir().path_join(blob_dir_name)
 			if exists(blob_target):
-				if not recovery_blobs_match(blob_target, baseline, document.package.original_members):
+				if not recovery_blobs_match(blob_target, baseline, original_members):
 					return fail("An existing recovery blob folder does not match this baseline.")
 				blob_reuse = true
 	var stage := target.get_base_dir().path_join(".bzmag-" + nonce())
+	t_prof = Time.get_ticks_usec() if profile != null else 0
 	if DirAccess.make_dir_absolute(stage) != OK:
 		return fail("Could not reserve staging folder.")
+	if profile != null:
+		_profile_add(profile, "stage_dir_create", t_prof)
 	var temporary := stage.path_join("project.bzmag")
+	t_prof = Time.get_ticks_usec() if profile != null else 0
 	var bytes := JSON.stringify(record, "", true, true).to_utf8_buffer()
-	var ok := write_bytes(temporary, bytes) and FileAccess.get_file_as_bytes(temporary) == bytes
+	if profile != null:
+		_profile_add(profile, "json_stringify", t_prof)
+		t_prof = Time.get_ticks_usec()
+	var ok := write_bytes(temporary, bytes)
+	if profile != null:
+		_profile_add(profile, "stage_write", t_prof)
+		t_prof = Time.get_ticks_usec()
+	if ok:
+		ok = FileAccess.get_file_as_bytes(temporary) == bytes
+	if profile != null:
+		_profile_add(profile, "write_readback", t_prof)
 	var baseline_record: Dictionary = record.get("baseline", {})
 	if ok and sidecar_baseline and not blob_reuse:
-		ok = write_recovery_blobs(stage.path_join(blob_dir_name), baseline_record, document.package.original_members)
+		t_prof = Time.get_ticks_usec() if profile != null else 0
+		ok = write_recovery_blobs(stage.path_join(blob_dir_name), baseline_record, original_members)
+		if profile != null:
+			_profile_add(profile, "blob_write", t_prof)
 	if ok:
 		if sidecar_baseline and not blob_reuse:
 			# Blobs publish before the artifact: an artifact must never reference a
 			# sidecar that is not already complete and verified.
-			if exists(blob_target) or DirAccess.rename_absolute(stage.path_join(blob_dir_name), blob_target) != OK:
+			t_prof = Time.get_ticks_usec() if profile != null else 0
+			var blob_ok: bool = exists(blob_target) or DirAccess.rename_absolute(stage.path_join(blob_dir_name), blob_target) == OK
+			if profile != null:
+				_profile_add(profile, "blob_publish_rename", t_prof)
+			if not blob_ok:
 				remove_tree(stage, stage)
 				return fail("Could not publish the recovery blob folder.")
 			_test_barrier("BLOBS")
@@ -664,21 +765,32 @@ func _save_project_record_body(document: Document, target: String, recovery: boo
 		if ok and not _lock_owned():
 			remove_tree(stage, stage)
 			return fail("Target ownership changed while the artifact was staged; nothing was published.")
+		t_prof = Time.get_ticks_usec() if profile != null else 0
 		ok = not exists(target) and DirAccess.rename_absolute(temporary, target) == OK
+		if profile != null:
+			_profile_add(profile, "artifact_publish_rename", t_prof)
 		if ok:
 			_test_barrier("ARTIFACT")
 		# A published blob folder is immutable and is never deleted by a failed
 		# artifact rename. A concurrent or later writer may already have adopted
 		# these exact bytes, so removing them could destroy the only copy another
 		# recovery references. Orphan folders are content-addressed and reusable.
+	t_prof = Time.get_ticks_usec() if profile != null else 0
 	remove_tree(stage, stage)
+	if profile != null:
+		_profile_add(profile, "stage_cleanup", t_prof)
 	if ok and recovery:
 		# A recovery save is only reported successful when the artifact it just
 		# published reopens, reproduces the exact state it recorded, and its own
 		# baseline passes the independent classification/decode check. A partial
 		# artifact is preserved but never advertised as complete.
 		var verify := Document.new()
-		if not verify.open(target):
+		t_prof = Time.get_ticks_usec() if profile != null else 0
+		var verify_opened: bool = verify.open(target)
+		if profile != null:
+			_profile_add(profile, "verify_reopen", t_prof)
+			t_prof = Time.get_ticks_usec()
+		if not verify_opened:
 			recovery_classification = RecoveryState.CLASSIFICATION_FAILED
 			recovery_reason = "The written artifact did not reopen."
 			return fail("Recovery snapshot was written to " + target + " but does not reopen: " + verify.error)
@@ -686,16 +798,25 @@ func _save_project_record_body(document: Document, target: String, recovery: boo
 		# the draft it decoded from its fingerprint-verified baseline. Comparing
 		# against the original supplied studio_draft would accept an artifact whose
 		# embedded draft differs from the one the writer was asked to capture.
-		if String(verify.recovery_state_fingerprint(verify.recovered_studio_draft)) != String(record["stateFingerprint"]):
+		var verify_fp_ok: bool = String(verify.recovery_state_fingerprint(verify.recovered_studio_draft)) == String(record["stateFingerprint"])
+		if profile != null:
+			_profile_add(profile, "verify_fingerprint", t_prof)
+			t_prof = Time.get_ticks_usec()
+		if not verify_fp_ok:
 			recovery_classification = RecoveryState.CLASSIFICATION_FAILED
 			recovery_reason = "The written artifact does not reproduce the edited state."
 			return fail("Recovery snapshot was written to " + target + " but does not reproduce the edited state.")
 		var artifact_record: Variant = JSON.parse_string(FileAccess.get_file_as_string(target))
+		if profile != null:
+			_profile_add(profile, "verify_parse_json", t_prof)
+			t_prof = Time.get_ticks_usec()
 		if not artifact_record is Dictionary:
 			recovery_classification = RecoveryState.CLASSIFICATION_FAILED
 			recovery_reason = "The written artifact is not valid JSON."
 			return fail("Recovery snapshot was written to " + target + " but is not a valid artifact.")
 		var artifact_classification := RecoveryState.classify_artifact(artifact_record, target.get_base_dir())
+		if profile != null:
+			_profile_add(profile, "verify_classify_artifact", t_prof)
 		var classification := String(artifact_classification.get("classification", RecoveryState.CLASSIFICATION_FAILED))
 		if classification != String(record["recoveryClassification"]):
 			recovery_classification = RecoveryState.CLASSIFICATION_FAILED

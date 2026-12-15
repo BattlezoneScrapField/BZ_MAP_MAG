@@ -433,6 +433,118 @@ func run() -> void:
 	check(grace_ms >= 4500,
 		"the ownerless grace window was actually honoured (%d ms)" % grace_ms)
 
+	# 10g. NS22 F87-04: deterministic stale-observer interleaving. Windows
+	# refuses to delete or rename a file that an owner keeps open for writing
+	# (probed here directly), so a delayed reclaimer cannot unlink a successor
+	# generation or remove its lock directory.
+	var open_probe_dir := scratch.path_join("lock-open-probe")
+	DirAccess.make_dir_recursive_absolute(open_probe_dir)
+	var open_probe_file := open_probe_dir.path_join("owner")
+	var open_probe_handle := FileAccess.open(open_probe_file, FileAccess.WRITE)
+	open_probe_handle.store_string("held")
+	open_probe_handle.flush()
+	check(DirAccess.remove_absolute(open_probe_file) != OK and FileAccess.file_exists(open_probe_file),
+		"an open owner record cannot be deleted on this filesystem")
+	check(DirAccess.remove_absolute(open_probe_dir) != OK and DirAccess.dir_exists_absolute(open_probe_dir),
+		"a lock directory holding an open owner record cannot be removed")
+	open_probe_handle.close()
+	check(DirAccess.remove_absolute(open_probe_file) == OK, "a closed owner record is deletable")
+	DirAccess.remove_absolute(open_probe_dir)
+
+	remove_tree(pub_lock_dir)
+	DirAccess.make_dir_recursive_absolute(pub_lock_dir)
+	var dead_one := FileAccess.open(pub_lock_dir.path_join("owner"), FileAccess.WRITE)
+	dead_one.store_string('{"pid": 999999, "token": "generation-one-dead"}')
+	dead_one.close()
+	var family_file := family.path_join(brave_path.get_file())
+	var ix_reclaim_flags := {"pause_phase": "observed_owner", "paused": false, "resume": false}
+	var ix_reclaim_out := {"slot": "", "error": ""}
+	var ix_reclaim_store := Store.new()
+	var ix_reclaim_thread := Thread.new()
+	ix_reclaim_thread.start(Callable(self, "_interleave_publish_worker").bind(ix_reclaim_store, family_file, root, ix_reclaim_flags, ix_reclaim_out, 3))
+	check(_wait_flag(ix_reclaim_flags, "paused"), "stale reclaimer paused after observing the dead owner record")
+	# Another contender completes the reclaim and owns a live generation (its
+	# hook pauses after lock acquisition, before publication).
+	var owner_flags := {"pause_phase": "lock_acquired", "paused": false, "resume": false}
+	var owner_out := {"slot": "", "error": ""}
+	var owner_store := Store.new()
+	var owner_thread := Thread.new()
+	owner_thread.start(Callable(self, "_interleave_publish_worker").bind(owner_store, family_file, root, owner_flags, owner_out, 400))
+	check(_wait_flag(owner_flags, "paused"), "contender B completed the reclaim and acquired the successor generation")
+	var owner_token := owner_store._publish_lock_token
+	check(not owner_token.is_empty() and FileAccess.file_exists(pub_lock_dir.path_join("owner")),
+		"the successor generation owns a live owner record")
+	# A successor attempts acquisition while B owns the lock: bounded refusal.
+	var contender_store := Store.new()
+	var contender_doc := Document.new()
+	contender_doc.open(family_file)
+	var contender_slot: String = contender_store.publish(contender_doc, root, 3, {}, 3)
+	check(contender_slot.is_empty() and contender_store.error.contains("Another autosave publisher"),
+		"a successor attempt is refused while the reclaimed generation owns the lock")
+	# The delayed reclaimer resumes; it must not remove the successor generation.
+	ix_reclaim_flags["resume"] = true
+	ix_reclaim_thread.wait_to_finish()
+	check(String(ix_reclaim_out.get("slot", "")).is_empty() and String(ix_reclaim_out.get("error", "")).contains("Another autosave publisher"),
+		"a delayed reclaimer fails closed instead of stealing the successor lock")
+	var owner_text := FileAccess.get_file_as_string(pub_lock_dir.path_join("owner"))
+	check(owner_text.contains(owner_token) and DirAccess.dir_exists_absolute(pub_lock_dir),
+		"the successor owner record and lock generation survive the stale reclaimer")
+	# Release B: it still holds the exact generation it acquired and publishes.
+	owner_flags["resume"] = true
+	owner_thread.wait_to_finish()
+	var owner_slot := String(owner_out.get("slot", ""))
+	check(not owner_slot.is_empty(), "the successor publishes successfully after the interleaving: " + String(owner_out.get("error", "")))
+	var owner_probe := Document.new()
+	check(owner_probe.open(owner_slot), "the successor slot is a valid recovery artifact")
+	var after_store := Store.new()
+	var after_slot: String = after_store.publish(document, root, 3)
+	check(not after_slot.is_empty(), "a later publisher reclaims the released lock and publishes: " + after_store.error)
+
+	# 10h. The owner-file deletion and directory removal are separate operations:
+	# a reclaimer paused between them must not remove a successor generation.
+	remove_tree(pub_lock_dir)
+	DirAccess.make_dir_recursive_absolute(pub_lock_dir)
+	var dead_two := FileAccess.open(pub_lock_dir.path_join("owner"), FileAccess.WRITE)
+	dead_two.store_string('{"pid": 999999, "token": "generation-two-dead"}')
+	dead_two.close()
+	var split_flags := {"pause_phase": "owner_deleted", "paused": false, "resume": false}
+	var split_out := {"slot": "", "error": ""}
+	var split_store := Store.new()
+	var split_thread := Thread.new()
+	split_thread.start(Callable(self, "_interleave_publish_worker").bind(split_store, family_file, root, split_flags, split_out, 3))
+	check(_wait_flag(split_flags, "paused"), "reclaimer paused between owner deletion and directory removal")
+	check(not FileAccess.file_exists(pub_lock_dir.path_join("owner")), "the paused reclaimer already deleted the dead owner record")
+	# B must wait out the ownerless grace window, then sweeps and acquires the
+	# lock generation; its hook pauses after acquisition before publication.
+	var split_owner_flags := {"pause_phase": "lock_acquired", "paused": false, "resume": false}
+	var split_owner_out := {"slot": "", "error": ""}
+	var split_owner_store := Store.new()
+	var split_owner_thread := Thread.new()
+	split_owner_thread.start(Callable(self, "_interleave_publish_worker").bind(split_owner_store, family_file, root, split_owner_flags, split_owner_out, 600))
+	check(_wait_flag(split_owner_flags, "paused", 20000), "contender B swept the ownerless directory after the grace window and acquired the lock")
+	var split_token := split_owner_store._publish_lock_token
+	var split_contender := Store.new()
+	var split_doc := Document.new()
+	split_doc.open(family_file)
+	var split_c_slot: String = split_contender.publish(split_doc, root, 3, {}, 3)
+	check(split_c_slot.is_empty() and split_contender.error.contains("Another autosave publisher"),
+		"a successor attempt is refused while B owns the reclaimed generation")
+	split_flags["resume"] = true
+	split_thread.wait_to_finish()
+	check(String(split_out.get("slot", "")).is_empty() and String(split_out.get("error", "")).contains("Another autosave publisher"),
+		"the delayed reclaimer's directory removal cannot take over B's live generation")
+	check(FileAccess.get_file_as_string(pub_lock_dir.path_join("owner")).contains(split_token) and DirAccess.dir_exists_absolute(pub_lock_dir),
+		"B's owner record and lock directory survive the delayed directory removal")
+	split_owner_flags["resume"] = true
+	split_owner_thread.wait_to_finish()
+	var split_owner_slot := String(split_owner_out.get("slot", ""))
+	check(not split_owner_slot.is_empty(), "B publishes after the split-reclaim interleaving: " + String(split_owner_out.get("error", "")))
+	var split_probe := Document.new()
+	check(split_probe.open(split_owner_slot), "B's slot reopens as a valid recovery artifact")
+	var split_after := Store.new()
+	var split_after_slot: String = split_after.publish(document, root, 3)
+	check(not split_after_slot.is_empty(), "a later publisher succeeds after B releases: " + split_after.error)
+
 	# Refresh the expected edit count for the restart check: the newest slot is
 	# now one of the sections above, not the two-way race survivor.
 	var final_probe := Document.new()
@@ -615,6 +727,30 @@ func _race_publish_worker(who: String, family: String, root: String, results: Di
 	var race_store := Store.new()
 	results[who] = race_store.publish(doc, root, 3)
 	errors[who] = race_store.error
+
+
+## NS22 F87-04 interleaving worker: publishes with its own document and store,
+## pauses on the named lock probe phase until the main thread resumes it.
+func _interleave_publish_worker(store: Store, source_path: String, root: String, flags: Dictionary, out: Dictionary, wait_attempts: int) -> void:
+	var doc := Document.new()
+	if not doc.open(source_path):
+		out["error"] = "open failed: " + doc.error
+		return
+	store.lock_probe_hook = func(phase: String):
+		if phase == String(flags.get("pause_phase", "")) and not bool(flags.get("paused", false)):
+			flags["paused"] = true
+			var deadline := Time.get_ticks_msec() + 30000
+			while not bool(flags.get("resume", false)) and Time.get_ticks_msec() < deadline:
+				OS.delay_msec(5)
+	out["slot"] = store.publish(doc, root, 3, {}, wait_attempts)
+	out["error"] = store.error
+
+
+func _wait_flag(flags: Dictionary, key: String, timeout_ms: int = 15000) -> bool:
+	var deadline := Time.get_ticks_msec() + timeout_ms
+	while not bool(flags.get(key, false)) and Time.get_ticks_msec() < deadline:
+		OS.delay_msec(5)
+	return bool(flags.get(key, false))
 
 
 func finish() -> void:

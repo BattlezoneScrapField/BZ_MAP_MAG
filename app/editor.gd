@@ -225,6 +225,11 @@ var _autosave_clock := AutosaveClock.new()
 var _autosave_now_ms_source: Callable = Callable()
 var autosave_custom_root := ""
 var last_autosave := ""
+## NS22 F87-06: the periodic autosave runs from an immutable snapshot on a
+## background worker; the UI thread never serializes, writes or verifies the
+## recovery artifact. `_autosave_job` carries the worker's result back.
+var _autosave_thread: Thread = null
+var _autosave_job: Dictionary = {}
 var recovered_draft: Dictionary = {}
 var recovered_draft_slot := ""
 ## External-change detection for the open package. The watcher never writes and
@@ -5761,13 +5766,14 @@ func _idle_housekeeping() -> void:
 	poll_playtest()
 	poll_objects()
 	poll_external_change()
-	if document != null and _autosave_clock.due(_autosave_now_msec()) \
+	_poll_autosave_job()
+	if document != null and _autosave_thread == null and _autosave_clock.due(_autosave_now_msec()) \
 			and has_unsaved_changes() \
 			and not document.stroke_active and not document.water_stroke_active \
 			and path_drag_view == null and object_tool.drag_view == null and paint_view == null:
 		# A gesture only defers: the schedule stays due, so the next pass
 		# after commit publishes immediately (no elapsed time lost).
-		autosave_now()
+		_start_autosave_job()
 	if pending_refresh.has_area():
 		top.refresh(pending_refresh)
 		scene_view.refresh(pending_refresh)
@@ -5815,6 +5821,8 @@ func _input(event: InputEvent) -> void:
 ## or drag gesture, a merge selection, or a pending refresh/material drain.
 ## Everything else is housekeeping and runs on the idle tick.
 func _has_live_frame_work() -> bool:
+	if _autosave_thread != null:
+		return true
 	if paint_view != null or path_drag_view != null or object_tool.drag_view != null or merge_region_selecting:
 		return true
 	if pending_refresh.has_area() or not pending_materials.is_empty():
@@ -6196,7 +6204,73 @@ func _studio_draft_record() -> Dictionary:
 	}
 
 
+## NS22 F87-06: background autosave from an immutable snapshot. Returns true
+## when a worker was started; completion is applied by _poll_autosave_job().
+func _start_autosave_job(custom_root := "") -> bool:
+	if _autosave_thread != null:
+		return false
+	if document == null:
+		return false
+	if document.has_active_edit_gesture():
+		return false
+	var now_ms := _autosave_now_msec()
+	if document.package.source_path.strip_edges().is_empty():
+		_autosave_clock.note_published(now_ms)
+		return false
+	if not has_unsaved_changes():
+		_autosave_clock.note_published(now_ms)
+		return false
+	var store := AutoSaveStore.new()
+	var draft := _studio_draft_record()
+	var prepared: Dictionary = store.prepare(document, autosave_root(custom_root), AUTOSAVE_KEEP, draft)
+	if prepared.is_empty():
+		_autosave_clock.note_failed(now_ms)
+		report("Autosave failed. " + store.error)
+		return false
+	_autosave_job = {
+		"store": store,
+		"prepared": prepared,
+		"wait_attempts": AUTOSAVE_LOCK_WAIT_ATTEMPTS,
+		"slot": "",
+		"error": "",
+		"draft": not draft.is_empty(),
+	}
+	_autosave_thread = Thread.new()
+	_autosave_thread.start(Callable(self, "_autosave_worker"))
+	return true
+
+
+func _autosave_worker() -> void:
+	# Runs on the background thread; reads only the immutable job snapshot.
+	var store: AutoSaveStore = _autosave_job["store"]
+	_autosave_job["slot"] = store.publish_prepared(_autosave_job["prepared"], int(_autosave_job["wait_attempts"]))
+	_autosave_job["error"] = store.error
+
+
+func _poll_autosave_job() -> bool:
+	if _autosave_thread == null:
+		return false
+	if _autosave_thread.is_alive():
+		return false
+	_autosave_thread.wait_to_finish()
+	_autosave_thread = null
+	var job := _autosave_job
+	_autosave_job = {}
+	var now_ms := _autosave_now_msec()
+	var published := String(job.get("slot", ""))
+	if published.is_empty():
+		_autosave_clock.note_failed(now_ms)
+		report("Autosave failed. " + String(job.get("error", "")))
+		return true
+	_autosave_clock.note_published(now_ms)
+	last_autosave = published
+	var suffix := " | Uncommitted Node Graph draft preserved" if bool(job.get("draft", false)) else ""
+	report("Autosaved " + published + suffix + " | Source map folder untouched.")
+	return true
+
+
 func autosave_now(custom_root := "") -> bool:
+	_poll_autosave_job()
 	if document == null:
 		return false
 	if document.has_active_edit_gesture():
@@ -7001,5 +7075,8 @@ func refresh_water() -> void:
 
 
 func _exit_tree() -> void:
+	if _autosave_thread != null and _autosave_thread.is_started():
+		_autosave_thread.wait_to_finish()
+		_autosave_thread = null
 	if object_thread != null and object_thread.is_started():
 		object_thread.wait_to_finish()
