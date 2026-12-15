@@ -41,6 +41,11 @@ var failure := ""
 ## Stable project identity: the map stem plus a digest of the normalized
 ## source path, so maps sharing a basename never collide.
 static func digest(bytes: PackedByteArray) -> String:
+	# HashingContext.update refuses a zero-length buffer with an engine
+	# ERROR. An empty input has no identity to digest; answer empty instead
+	# (callers already treat an empty project key as "no project identity").
+	if bytes.is_empty():
+		return ""
 	var context := HashingContext.new()
 	if context.start(HashingContext.HASH_SHA256) != OK:
 		return ""
@@ -212,6 +217,12 @@ func publish(document: Document, base_root: String, keep: int, draft: Dictionary
 		# Defer: autosave must never serialize a half-finished stroke or a staged
 		# numeric gesture. The caller keeps its timer so the next tick retries.
 		error = "An edit gesture is active; autosave deferred."
+		return ""
+	# A document with no source path has no project identity to store under:
+	# the New Map wizard assigns one before the document opens, and tests use
+	# pathless synthetic documents. Never invent a project folder for them.
+	if document.package.source_path.strip_edges().is_empty():
+		error = "The document has no source path; autosave needs a project identity."
 		return ""
 	if keep < 1:
 		error = "The autosave slot count must be at least one."

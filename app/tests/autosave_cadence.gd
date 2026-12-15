@@ -13,6 +13,8 @@ const Clock := preload("res://core/autosave_clock.gd")
 const EditorScene := preload("res://editor.tscn")
 const Document := preload("res://core/map_document.gd")
 const Store := preload("res://core/autosave_store.gd")
+const Package := preload("res://formats/map_package.gd")
+const Terrain := preload("res://formats/terrain_v5.gd")
 
 var failures := 0
 var fake_now := 1000
@@ -127,6 +129,11 @@ func clock_witnesses() -> void:
 	check(clock.failed_attempts() == 13, "W9: every failed attempt is counted")
 	check(clock.next_due_ms() - last_now == clock.max_retry_ms,
 		"W9: the retry delay reaches the 30 s cap and stays there")
+	# W11 (identity): an empty digest input has no identity to hash and must
+	# not emit an engine HashingContext error.
+	check(Store.digest(PackedByteArray()).is_empty(),
+		"W11: empty digest input answers empty without an engine error")
+	check(Store.project_key("").is_empty(), "W11: an empty source path has no project key")
 
 
 func editor_witnesses(brave_path: String, scratch: String) -> void:
@@ -229,6 +236,37 @@ func editor_witnesses(brave_path: String, scratch: String) -> void:
 	check(editor._autosave_clock.failed_attempts() == 0,
 		"W10: manual save clears the failure backoff")
 	check(not editor.has_unsaved_changes(), "W10: manual save leaves a clean document")
+
+	# W11: a pathless document has no project identity. The cadence skips it
+	# (advancing the schedule, so no 1 s failure loop) and never invents a
+	# project folder for it.
+	var synthetic := _make_synthetic_doc()
+	editor.document = synthetic
+	editor.top.document = synthetic
+	editor.scene_view.document = synthetic
+	editor.scene_view.bind(synthetic)
+	editor.object_tool.bind(synthetic, editor.top, editor.scene_view)
+	synthetic.edits = {"probe": true}
+	var before_pathless: String = editor.last_autosave
+	fake_now = editor._autosave_clock.next_due_ms()
+	editor._idle_housekeeping()
+	check(editor.last_autosave == before_pathless, "W11: a pathless document never publishes")
+	check(not editor._autosave_clock.due(fake_now),
+		"W11: a pathless document advances the schedule instead of retrying")
+
+
+func _make_synthetic_doc() -> Document:
+	var doc := Document.new()
+	doc.package = Package.new()
+	var terrain := Terrain.new()
+	terrain.dimensions = Vector2i(64, 64)
+	terrain.origin = Vector2i.ZERO
+	terrain.heights.resize(64 * 64)
+	terrain.heights.fill(100.0)
+	terrain.min_height = 0.0
+	terrain.max_height = 200.0
+	doc.package.terrain = terrain
+	return doc
 
 
 func copy_package(source: String, target: String) -> String:

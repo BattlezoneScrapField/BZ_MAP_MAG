@@ -430,6 +430,10 @@ var _top_grayscale_state := false
 
 func _ready() -> void:
 	_ensure_idle_timer()
+	# A fresh editor is clean: start the cadence one interval from startup, the
+	# same lazy schedule the old accumulator gave (no immediate autosave of a
+	# document attached before remember_saved_changes()).
+	_autosave_clock.reset(_autosave_now_msec())
 	# Frame budget: idle starts at the measured-safe 30 fps; _process refines
 	# the cap per activity while windowed. Headless harnesses keep this 30 fps
 	# pacing because they own their own frame accounting.
@@ -6200,6 +6204,12 @@ func autosave_now(custom_root := "") -> bool:
 		# retries immediately after the gesture commits.
 		return false
 	var now_ms := _autosave_now_msec()
+	if document.package.source_path.strip_edges().is_empty():
+		# No project identity yet (a pathless synthetic or not-yet-saved
+		# document): skip this cadence instead of inventing a folder or
+		# logging a failure on every retry.
+		_autosave_clock.note_published(now_ms)
+		return false
 	if not has_unsaved_changes():
 		_autosave_clock.note_published(now_ms)
 		return false
