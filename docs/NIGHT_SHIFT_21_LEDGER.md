@@ -124,3 +124,30 @@ text is the authority for those stages; no request content was invented.
   re-ran the full gate on the corrected state; the vendor-facing claims
   (native, DPI, windowed idle) stay NOT_RUN; see the morning report in
   `NIGHT_HUNT.md`.
+
+## Central SAIPEN/AUDAPACK maintenance notes (T-261 carried)
+
+Observations for the central runtime and AUDAPACK maintainers. No
+project-side work claims to fix them, and T-261's recorded findings stand.
+
+- **Stale suite-record selection.** `saipen test suite status` correctly
+  reported `current=false` after an untracked docs file changed the subject,
+  but the need for a fresh record surfaced only after the phase transition.
+  The wrapper run produced the current record; a gate should announce the
+  freshness requirement before the transition, not after it.
+- **Structured failed-stage evidence retention.** The acceptance report's
+  `failures[]` named both failed stages with exit code, classification, log
+  hash and diagnostic, durable in the run directory. Retained as evidence
+  for the two rejected RELEASE attempts.
+- **Background-run progress opacity.** A piped wrapper run whose `tee`
+  target directory was missing lost the wrapper JSON while the suite itself
+  completed and recorded. The suite record is durable; the live progress
+  surface is not, so progress still requires polling stage directories.
+- **Incorrect resume of old draft seats.** Not retested this shift; T-261's
+  recovery and disposition stand.
+- **Custom oracle classification.** The project's explicit `.audapack`
+  contract plus `docs/ORACLE_REGISTRY.md` remain the explanation for the
+  generic classifier's zero; it is not a missing-contract fact.
+- **Nested-component dependency evidence.** BZNTools exclusion is recorded
+  with pinned revision (`7ee7de2`), MIT provenance and safety evidence; no
+  vendoring.
