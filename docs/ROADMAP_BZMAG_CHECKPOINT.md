@@ -11,14 +11,14 @@ project audit contract: `.audapack/audit.json`.
 
 ## Live state
 
-<!-- bzmag.release-certificate:{"sourceRevision":"4b000a942bb0fe522cf98e72bed2c52f6a87c474","buildRevision":"4b000a9-3164b5810d82-clean-8762a21ba6e7","sourceDigest":"3164b5810d82df1eb90cafdb646053cad4be3e682e49d0273bb54ed0e6273e3d","artifactDigest":"8762a21ba6e712d6c4d9861e8b9feef46e0a65435698d14b321c18f252b062d3","pckSha256":"396de2300419868107414d328b266c9a8a2798694fab9598414dc238147fe78d","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"9489b4832157353700ed0c5f8ad17efb63b837a4e97eab64e39e20374c73b0c3","passCount":"38","runId":"bzmag-accept-bcbd75a414224f0681a951713be8c48d","masterLogSha256":"B752DD1AA1F7AF2C99F52036E94F1B84468DFDD5FA6828DA4FC631BE4CBF98B1","uncertifiedDelta":[]} -->
+<!-- bzmag.release-certificate:{"sourceRevision":"df454790f141308e8c0c0846631b1fd1b30e9cee","buildRevision":"df45479-df3e9f8911a4-clean-c8c203e8ff94","sourceDigest":"df3e9f8911a4e6be2861114f8578886c9e72049c9d7d0b3cd4d49c60841835ab","artifactDigest":"c8c203e8ff94be96bcd4c818b7a0e13b8275c78e53ac30f673cb5fe1972fb8de","pckSha256":"127e26c1da68715752d63ef588806bfec5d241c8d9e45a32a060a2265f1e3011","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"9489b4832157353700ed0c5f8ad17efb63b837a4e97eab64e39e20374c73b0c3","passCount":"42","runId":"bzmag-accept-eacb8b0a7a3e457bab93aca2eccbd4dc","masterLogSha256":"F98004F20B8E74E371C15989734AD3511432F8EFDD33EC6EFE36FAB603286737","uncertifiedDelta":[]} -->
 <!-- bzmag.generated-current-state:begin -->
-- **Latest source revision:** generated from git at validation time (HEAD begins 4b000a9).
-  **Latest certified implementation revision:** 4b000a9 (4b000a942bb0fe522cf98e72bed2c52f6a87c474).
-  **Certified artifact:** 4b000a9-3164b5810d82-clean-8762a21ba6e7 — sourceDigest
-  3164b5810d82df1eb90cafdb646053cad4be3e682e49d0273bb54ed0e6273e3d, artifactDigest
-  8762a21ba6e712d6c4d9861e8b9feef46e0a65435698d14b321c18f252b062d3, PCK
-  396de2300419868107414d328b266c9a8a2798694fab9598414dc238147fe78d, EXE
+- **Latest source revision:** generated from git at validation time (HEAD begins df45479).
+  **Latest certified implementation revision:** df45479 (df454790f141308e8c0c0846631b1fd1b30e9cee).
+  **Certified artifact:** df45479-df3e9f8911a4-clean-c8c203e8ff94 — sourceDigest
+  df3e9f8911a4e6be2861114f8578886c9e72049c9d7d0b3cd4d49c60841835ab, artifactDigest
+  c8c203e8ff94be96bcd4c818b7a0e13b8275c78e53ac30f673cb5fe1972fb8de, PCK
+  127e26c1da68715752d63ef588806bfec5d241c8d9e45a32a060a2265f1e3011, EXE
   ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b, helpers
   9489b4832157353700ed0c5f8ad17efb63b837a4e97eab64e39e20374c73b0c3 (see BZ_MAP_MAG.release.json,
   bzmag.release-pointer/2).
@@ -56,13 +56,13 @@ project audit contract: `.audapack/audit.json`.
 ## Verification snapshot
 
 <!-- bzmag.generated-current-certificate:begin -->
-- **Current certificate (4b000a9):** tools/Test-Acceptance.ps1 -Level RELEASE
-  -WithGpu -StageTimeoutMs 480000 on clean 4b000a9 →
-  VERDICT=READY_FOR_RELEASE PASS=38 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2 (the reason-coded
+- **Current certificate (df45479):** tools/Test-Acceptance.ps1 -Level RELEASE
+  -WithGpu -StageTimeoutMs 480000 on clean df45479 →
+  VERDICT=READY_FOR_RELEASE PASS=42 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2 (the reason-coded
   opt-in GAME rows; nativeVerification.status=NOT_REQUESTED,
   syntheticReadiness.strictReleaseReady=true, artifact.verified=true, run
-  bzmag-accept-bcbd75a414224f0681a951713be8c48d, master godot.log SHA-256
-  B752DD1AA1F7AF2C99F52036E94F1B84468DFDD5FA6828DA4FC631BE4CBF98B1). Older certificates are superseded history;
+  bzmag-accept-eacb8b0a7a3e457bab93aca2eccbd4dc, master godot.log SHA-256
+  F98004F20B8E74E371C15989734AD3511432F8EFDD33EC6EFE36FAB603286737). Older certificates are superseded history;
   full records in docs/EVIDENCE.md.
 <!-- bzmag.generated-current-certificate:end -->
 - **Historical NS14 additions (certified at `e031245`, superseded as current truth):** durable decoder fuzz harness

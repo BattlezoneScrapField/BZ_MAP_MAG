@@ -84,7 +84,43 @@ text is the authority for those stages; no request content was invented.
 
 ## Certification boundary
 
-Filled after the canonical runs: implementation commit, clean build,
-INTEGRATION subject, RELEASE with GPU, certificate hashes, identity
-verdict. Documentation-only recording after certification is validated as
-IMPLEMENTATION_EQUIVALENT, never EXACT_HEAD_CERTIFIED.
+- **Implementation commits.** `ad07e4e` (NS20+NS21 implementation delta),
+  `91f292d` (pathless-document autosave fix), `df45479` (verdict stage
+  inventory). Docs commit `457fd8c` preceded the first build; the final
+  records commit follows this certification.
+- **Clean build.** `tools/Build-Desktop.ps1 -RequireClean -ToRoot` from
+  HEAD `df45479` → artifact `df45479-df3e9f8911a4-clean-c8c203e8ff94`
+  (pck `127e26c1…`, sourceDigest `df3e9f89…`).
+- **RELEASE (canonical, GPU).** `Test-Acceptance.ps1 -Level RELEASE
+  -WithGpu -StageTimeoutMs 480000` → **READY_FOR_RELEASE PASS=42 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=2**, run
+  `bzmag-accept-eacb8b0a7a3e457bab93aca2eccbd4dc`, master SHA-256
+  `F98004F20B8E74E371C15989734AD3511432F8EFDD33EC6EFE36FAB603286737`,
+  summed PASS 1448.1 s, `strictReleaseReady=true`,
+  `artifact.verified=true`, `nativeVerification.status=NOT_REQUESTED`.
+- **Two rejected attempts (honest).** Attempt 1: NOT_READY FAIL=2 —
+  `digest()` of an empty buffer raised a HashingContext engine ERROR for
+  pathless documents; fixed in `91f292d` (digest guard, publish refusal,
+  cadence skip, W11 witnesses). Attempt 2 was stopped before completion
+  because the report already exposed four stages absent from the verdict
+  inventory (`unknownStageNames`, `structuralDefects=4`); fixed in
+  `df45479`. No failure was waived; the final run is the third attempt.
+- **Packaged idle.** `BZ_MAP_MAG.exe --headless`, 20 s: clean build 1.95 %
+  of one core / 197 MB WS; certified 4b000a9 (pre-idle-work) 20.62 % /
+  198 MB. Headless only; windowed/vsync idle, physical DPI and
+  multi-monitor remain NOT_RUN.
+- **Identity.** Pointer/checkpoint/summary name `df45479`; identity
+  validated EXACT_HEAD_CERTIFIED before the records commit and
+  IMPLEMENTATION_EQUIVALENT after the documentation-only commit.
+- **Publication.** LOCAL ONLY: no push, tag, deploy or native launch.
+  Remote publication remains PENDING for the operator.
+- **Stage 9 artifact road.** Older certified `4b000a9` installed with real
+  settings → start exit 0 → clean artifact upgraded over it → pck/exe
+  hash identity → start exit 0 → unknown settings section preserved →
+  uninstall removed the app folder and left user settings. Probe:
+  `V:/_TEMP_/ns21-stage9-probe.ps1`, result
+  `V:/_TEMP_/ns21-stage9-run/result.log`.
+- **Stage 10 hostile review.** Rejected two green-looking attempts and
+  re-ran the full gate on the corrected state; the vendor-facing claims
+  (native, DPI, windowed idle) stay NOT_RUN; see the morning report in
+  `NIGHT_HUNT.md`.

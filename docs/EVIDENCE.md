@@ -8033,3 +8033,33 @@ the honest failed attempts:
   identity validator PASS (EXACT_HEAD_CERTIFIED there,
   IMPLEMENTATION_EQUIVALENT after records); NATIVE_NOT_RUN;
   PUBLICATION_PENDING; AUDIT_INCOMPLETE (PARTIAL_ACCEPTED history).
+
+### T-271 (NS21 final boundary) — certification at df45479 (2026-12-15)
+
+- **Build.** `tools/Build-Desktop.ps1 -RequireClean -ToRoot` from clean HEAD
+  `df45479`; artifact `df45479-df3e9f8911a4-clean-c8c203e8ff94`
+  (pck `127e26c1da68715752d63ef588806bfec5d241c8d9e45a32a060a2265f1e3011`,
+  sourceDigest `df3e9f8911a4e6be2861114f8578886c9e72049c9d7d0b3cd4d49c60841835ab`).
+- **RELEASE.** `Test-Acceptance.ps1 -Level RELEASE -WithGpu
+  -StageTimeoutMs 480000`: **VERDICT=READY_FOR_RELEASE, PASS=42 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=2**; run
+  `bzmag-accept-eacb8b0a7a3e457bab93aca2eccbd4dc`, master `godot.log`
+  SHA-256
+  `F98004F20B8E74E371C15989734AD3511432F8EFDD33EC6EFE36FAB603286737`;
+  summed PASS 1448.1 s; `syntheticReadiness.strictReleaseReady=true`,
+  `artifact.verified=true`, `nativeVerification.status=NOT_REQUESTED`.
+  New stages `autosave-cadence`, `autosave-cross-process`, `launch-route`
+  (FAST) and `camera-views` (GPU-backed INTEGRATION) all PASS;
+  `graphics.gpuFailedStages=[]`, 19 interaction-audit PNGs; `failures[]`
+  present and empty. No Battlezone process launched. Compact summary:
+  `docs/acceptance-summary.json`.
+- **Packaged idle witness.** `BZ_MAP_MAG.exe --headless`, 20 s window, private
+  APPDATA: clean build **1.95 % of one core**, WS 197 MB; certified `4b000a9`
+  (pre-idle-work) 20.62 %, WS 198 MB. Headless only: windowed/vsync idle and
+  physical-desktop DPI/multi-monitor stay NOT_RUN.
+- **Identity.** Pointer, checkpoint and summary name `df45479`; identity
+  validator PASS (EXACT_HEAD_CERTIFIED at `df45479` before the records
+  commit, IMPLEMENTATION_EQUIVALENT after).
+- **Status.** SYNTHETIC_VERIFIED + GPU_VERIFIED at `df45479`; NATIVE_NOT_RUN;
+  PUBLICATION_PENDING (remote publication not authorized); candidate and
+  certified launch routes both available (`BZ_MAP_MAG.cmd --certified`).

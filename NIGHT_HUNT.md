@@ -235,3 +235,76 @@ was run against its owning check, then reverted byte-exact (LF verified):
   PASS_PARTIAL PASS=35 FAIL=0 (run bzmag-accept-2590552b…). No certificate
   transferred across the dirty tree; morning RELEASE recertification still
   owed on the committed subject.
+
+## Stage 9 — Before dawn: ready to ship (NS21 artifact road)
+
+- Source request: `.saipen/cache/ingress/ing-8900ca95b4fdd362.json` /
+  `queue_01a2759c-733c-76fd-867b-7f7734d631cf` (operator queue,
+  `model_supplied` witness, `declared_by: host_ingress`). Exact text
+  preserved; no request content invented.
+- Clean build from committed subject `df45479`: artifact
+  `df45479-df3e9f8911a4-clean-c8c203e8ff94`, pck `127e26c1…`.
+- Artifact road, private APPDATA so the operator's profile is untouched:
+  install older certified `4b000a9` → seed a real `editor.cfg` (camera,
+  autosave, playtest sections plus an unknown `[upgrade_probe]` marker) →
+  start exit 0 → upgrade by copying the clean artifact over the install →
+  pck/exe hashes equal the manifest → start exit 0 → marker preserved →
+  uninstall removed the app folder and left user settings. Probe
+  `V:/_TEMP_/ns21-stage9-probe.ps1`; result
+  `V:/_TEMP_/ns21-stage9-run/result.log` = PASS, FAILURES: 0.
+- Documents reconciled: README launch authority + `[performance] max_fps`,
+  ORACLE_REGISTRY (new stages/runners, repaired truncated table),
+  WAVE_REGISTRY.json, AUDAPACK current-published vs certified wording,
+  NS20 F85 mapping restored.
+- Leftovers: generated `build/asset-test-*`, `test-*`, `BZMAG-*` folders
+  pruned at shift close; the current release is kept.
+
+## Stage 10 — Dawn: the hostile release review (NS21)
+
+- Temporal review: one monotonic autosave authority; frame-policy hold and
+  lock waits are the only remaining time decisions; a delayed wake fires
+  once, never a catch-up burst. Camera motion finalizes at every boundary.
+- Concurrency review: three-way in-process and three-process publication,
+  dead-owner reclaim, ownerless grace, active-owner refusal, hard-killed
+  owner reclaim; bounded reads snapshot the validated length.
+- UX/performance review: active editing follows the display refresh in
+  windowed sessions (policy), idle keeps the measured 30 fps + sleeping
+  `_process` (packaged headless 1.95 % of one core); a foreign publisher
+  costs at most ~100 ms on the UI thread. Headless is never presented as a
+  windowed claim.
+- Verification truth: two rejected RELEASE attempts are recorded in the
+  NS21 ledger; the final gate is the third run (PASS=42). Six stage-8
+  mutation witnesses intact.
+- Main road walked once in the product: stage 9 install → start → upgrade →
+  start → uninstall; GUI journey and interaction audit in the canonical
+  RELEASE.
+
+### Утренний отчёт (для оператора)
+
+Худшее — первым.
+
+1. **Публикации не было.** Всё локально: коммиты `ad07e4e`, `91f292d`,
+   `df45479`; доковый коммит после сертификации готовится. Push, тег и
+   деплой не делались — решение за тобой (старый тег `v0.0.1` стоит не на
+   HEAD).
+2. **Два первых RELASE были красными, и это хорошо.** Первый поймал
+   engine ERROR: документ без пути доходил до автозейва, а пустой digest
+   швырял HashingContext. Второй остановлен до конца: verdict-инвентарь
+   не знал четыре новых stage. Оба дефекта исправлены; финальный прогон —
+   третий: PASS=42 FAIL=0.
+3. **Что до сих пор не проверено:** оконный idle с vsync на живом
+   десктопе, физический DPI/мультимонитор, нативная загрузка BZCC
+   (GAME-стадии пропущены по политике), исторический корень T-266
+   (не воспроизведён; окно закрыто по конструкции).
+4. **Что теперь работает:** автозейв по реальному времени, а не по
+   кадрам; независимые камерные жесты через idle; активная правка без
+   безусловного 30-fps; bounded-чтения без гонки длины; сериализация
+   публикаций на 3+ процессах и восстановление после убитого владельца;
+   явные маршруты запуска certified/candidate.
+5. **Что требует твоего решения:** публиковать ли `df45479` и тег
+   `v0.0.1`; запускать ли нативные GAME-стадии; нужен ли Rust-компонент —
+   измеренного hotspot, оправдывающего bridge, нет.
+6. **Состояние:** исходники `df45479`, артефакт
+   `df45479-df3e9f8911a4-clean-c8c203e8ff94`, pck `127e26c1…`, RELEASE
+   READY PASS=42, master `F98004F2…`, identity EXACT_HEAD_CERTIFIED до
+   докового коммита и IMPLEMENTATION_EQUIVALENT после.

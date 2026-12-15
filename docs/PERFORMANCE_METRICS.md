@@ -447,3 +447,27 @@ needs the full witness-inventory comparison first, and the tree-CPU
 instrumentation now exists to design it honestly. FAST <=180 s stays
 an objective on parked T-128; the summed FAST figure is 776+ s, and
 the historical 216 s is the playtest-assets stage floor only.
+
+## NS21 — real-time cadence and active pacing (2026-12-15, T-271)
+
+Packaged idle (`BZ_MAP_MAG.exe --headless`, 20 s window, private APPDATA,
+own PID): clean build `df45479` used **1.95 % of one core**, WS 197 MB;
+the certified `4b000a9` artifact (pre-idle-work) used **20.62 %**, WS
+198 MB. The stage-5 idle improvement survives packaging. Headless only:
+windowed/vsync idle, physical DPI and multi-monitor stay NOT_RUN.
+
+Canonical RELEASE stage facts (loaded host, `-Level RELEASE -WithGpu
+-StageTimeoutMs 480000`, run `bzmag-accept-eacb8b0a…`): summed PASS
+**1448.1 s** across 44 records (42 PASS, 2 reason-coded GAME skips).
+New stages: autosave-store 63.89 s (tree CPU 59.55 s), autosave-cadence
+9.14 s, autosave-cross-process 10.69 s, launch-route 4.65 s, camera-views
+(GPU-backed) 5.21 s. Largest stages: playtest-assets 253.89 s (tree CPU
+249.28 s), merge-ui 139.67 s, semantic-merge 117.52 s (peak tree WS
+2175.7 MiB). Cross-run differences are host variance, not a causal claim.
+
+Frame policy: headless keeps 30 fps for suite parity; windowed sessions use
+unfocused 10 / idle 30 / active display refresh with a 750 ms hold and an
+explicit `[performance] max_fps` cap. Active-FPS gain is policy by
+construction; a physical-desktop FPS sweep is NOT_RUN (the suite has no
+windowed profiler). Autosave UI budget is 4×25 ms instead of the 6 s store
+wait, with a bounded 1→30 s retry.
