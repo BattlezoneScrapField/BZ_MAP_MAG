@@ -16,6 +16,8 @@ function Get-BzmagAcceptanceStageGroups {
             'acceptance-graphics'
             'bzn-layouts'
             'autosave-store'
+            'autosave-cadence'
+            'autosave-cross-process'
             'draft-safety'
             'mask-continuity'
             't80-texture-thumb-cache'
@@ -31,9 +33,11 @@ function Get-BzmagAcceptanceStageGroups {
             'decoder-fuzz'
             'playtest-assets'
             'run-hygiene'
+            'launch-route'
         )
         INTEGRATION = @(
             'terrain-workflow'
+            'camera-views'
             'compatibility-truth'
             'object-authoring'
             'env-and-mission'
