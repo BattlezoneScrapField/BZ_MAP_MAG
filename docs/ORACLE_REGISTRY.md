@@ -74,11 +74,13 @@ Run on demand for the surface they cover; not in the RELEASE inventory.
 
 | Script | Entry point | Covers |
 |---|---|---|
-| `autosave_store.gd` | Test-AutosaveStore.ps1 | portable bundle, blobDir sweep |
+| `autosave_store.gd` | Test-AutosaveStore.ps1 | portable bundle, blobDir sweep, 3-way lock, owner/grace reclaim |
+| `autosave_cadence.gd` | Test-AutosaveCadence.ps1 (also FAST) | real-time autosave cadence, gesture deferral, bounded retry |
+| `autosave_publish_child.gd` | child of Test-AutosaveCrossProcess.ps1 | cross-process publish and held-lock helper |
 | `bzn_layout_profiles.gd` | Test-BznLayouts.ps1 | BZN layout registry vs fixtures |
 | `bzn_path_profiles.gd` | standalone | path-table layout profiles |
 | `bzcc_fg_bg_paint.gd` | standalone | FG/BG LMB/RMB painting, orbit collision |
-| `camera_views.gd` | standalone | camera view/input contract |
+| `camera_views.gd` | Test-Acceptance.ps1 camera-views stage (INTEGRATION; standalone) | camera view/input contract, motion lifecycle across idle, activity frame policy |
 | `decoder_fuzz.gd` | Test-DecoderFuzz.ps1 (also FAST) | decoder corruption fuzz |
 | `dock_layout.gd` | standalone | flexible single-window docking |
 | `favorites.gd` | standalone | favorites persistence contract |
@@ -152,7 +154,7 @@ Run on demand for the surface they cover; not in the RELEASE inventory.
 |---|---|
 | `benchmark.gd` | measurement harness; output is data, not a verdict |
 
-## PowerShell runners (`tools/Test-*.ps1`, 28)
+## PowerShell runners (`tools/Test-*.ps1`, 32)
 
 | Runner | Class | Godot stage predicate |
 |---|---|---|
@@ -160,6 +162,9 @@ Run on demand for the surface they cover; not in the RELEASE inventory.
 | Test-AcceptanceVerdict.ps1 | Mandatory (FAST stage) | pure matrix asserts, no Godot |
 | Test-AcceptanceLock.ps1 | Extended | concurrency/lock matrix, no Godot stage |
 | Test-AutosaveStore.ps1 | Mandatory (FAST via canonical) + Extended standalone | canonical predicate |
+| Test-AutosaveCadence.ps1 | Mandatory (FAST via canonical) + Extended standalone | canonical predicate |
+| Test-AutosaveCrossProcess.ps1 | Mandatory (FAST via canonical) + Extended standalone | exit 0 + zero SCRIPT ERROR + PASS lines |
+| Test-LaunchRoute.ps1 | Mandatory (FAST via canonical) + Extended standalone | pure fixture asserts, no Godot |
 | Test-BuildPublication.ps1 | Extended (build-integrity stage consumes its oracle) | publication graph asserts |
 | Test-BznLayouts.ps1 | Mandatory (FAST) + Extended | canonical predicate |
 | Test-BznObjectMove.ps1 | Extended | object-move asserts |
@@ -171,8 +176,19 @@ Run on demand for the surface they cover; not in the RELEASE inventory.
 | Test-RecoveryBundle.ps1 | Extended | canonical predicate on template run (NS14 E3) |
 | Test-RecoveryStorage.ps1 | Extended | storage asserts |
 | Test-RecoveryStore.ps1 | Extended | canonical predicate on template run (NS14 E3) |
-| Test-ReleaseStore.ps1 | Extended | FA
-...[truncated 1109 chars]
+| Test-ReleaseStore.ps1 | Extended | storage asserts (dedupe, corrupt blob, junction, active executable, cleanup) |
+| Test-ReleaseCheckpoint.ps1 | Extended (pure asserts, RED/GREEN fixtures) | checkpoint generator parsing, fail-closed markers, atomic write |
+| Test-ReleaseIdentity.ps1 | Extended standalone | one identity chain across pointer/manifest/checkpoint/summary/EVIDENCE |
+| Test-ReleaseIdentity-Fixtures.ps1 | Extended (fixtures) | identity validator RED/GREEN matrix |
+| Test-ResourceAdmission.ps1 | Extended | dependency admission guards |
+| Test-RunHygiene.ps1 | Mandatory (FAST `run-hygiene`) | cleanup, ownership, handoff hashes, reserved names, wave registry |
+| Test-SourceDigest.ps1 | Extended (pure asserts, no Godot) | source digest V1/V2 and mutation sensitivity |
+| Test-StageLifecycle.ps1 | Extended | bounded output drain and stage lifecycle fixtures |
+| Test-Terrain.ps1 | Mandatory FAST chained runner | terrain-workflow + bzn-layouts + autosave-store |
+| Test-TileTextureGame.ps1 | GAME (opt-in) | tile texture playtest witness |
+| Test-ValidatorCacheConsistency.ps1 | Extended | validator cache identity |
+| Test-BuildProvenance.ps1 | Extended (fake-Godot fixtures) | import-failure abort, dependency refusal, mid-build mutation |
+| Test-MergeAB.ps1 | Benchmark driver (not a verdict stage) | cross-variant full-lane digest parity |
 ## NS19 additions (2026-12-14)
 
 | Runner / script | Class | Predicate |
@@ -188,3 +204,16 @@ Stage inventory after NS19: 37 synthetic + 2 reason-coded GAME
 skips = 39 known identities (was 35/37; 37 is the registered
 inventory, measured PASS count lands at NS19 certification). PS
 runner count 28.
+
+## NS21 additions (2026-12-15)
+
+| Runner / script | Class | Predicate |
+|---|---|---|
+| `app/tests/autosave_cadence.gd` + Test-AutosaveCadence.ps1 | Mandatory FAST stage `autosave-cadence` | clock/cadence witnesses at 30/60/100/144 fps + editor gesture deferral, bounded retry, manual-save reset |
+| `app/tests/autosave_publish_child.gd` + Test-AutosaveCrossProcess.ps1 | Mandatory FAST stage `autosave-cross-process` | three independent processes get distinct sequences; a hard-killed lock owner is reclaimed |
+| `app/tests/camera_views.gd` | Mandatory INTEGRATION stage `camera-views` | independent camera motions across an idle boundary in Orbit/RTS/Fly + activity-aware frame policy |
+| `tools/Get-LaunchRoute.ps1` + `tools/Test-LaunchRoute.ps1` | Mandatory FAST stage `launch-route` | candidate vs certified routes across 8 fixture states (19 assertions) |
+
+Stage and runner counts: `tools/Test-Acceptance.ps1` plus its
+`acceptance-verdict` matrix is the authority; the NS19 tail above is
+history (PS runner count is now 32).

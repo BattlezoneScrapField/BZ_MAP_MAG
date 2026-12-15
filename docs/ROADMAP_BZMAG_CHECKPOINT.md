@@ -1,11 +1,12 @@
 # BZ_MAP_MAG roadmap checkpoint
 
-Updated: 2026-12-13 (NS18/T-251 certification-convergence intake; generated sections below are
+Updated: 2026-12-15 (NS21/T-271 post-hunt convergence, responsive editor and real-time
+correctness intake; generated sections below are
 the one authoritative current-state source — older prose is labeled history and never current
 truth by inheritance).
 Long form: `docs/ROADMAP_BZMAG_EXECUTION.md`; evidence ledger: `docs/EVIDENCE.md`; capability
 matrix: `docs/LAYER_CAPABILITY_MATRIX.md`; parity ledger: `docs/EDITOR_PARITY.md`; metrics CSV:
-`docs/ROADMAP_BZMAG_METRICS.csv`; current wave ledger: `docs/NIGHT_SHIFT_18_LEDGER.md`;
+`docs/ROADMAP_BZMAG_METRICS.csv`; current wave ledger: `docs/NIGHT_SHIFT_21_LEDGER.md`;
 project audit contract: `.audapack/audit.json`.
 
 ## Live state

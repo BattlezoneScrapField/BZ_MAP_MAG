@@ -56,18 +56,27 @@ shift — verified against live Git, never assumed).
 
 ## Finding disposition table (F85-01…10)
 
+Corrected in NS21 Wave H (`docs/NIGHT_SHIFT_21_LEDGER.md`): this table had
+shifted F85-03/04/05 and used F85-10 for the AUDAPACK classifier. The
+handoff's original mapping is authoritative; the identifiers below are
+restored and the disposition text kept.
+
 | ID | Finding | Disposition |
 |---|---|---|
 | F85-01 | Current artifact uncertified (archive time) | RESOLVED by recertification chain to 4b000a9 (Wave B) |
 | F85-02 | Failed T-260 verification unexplained | RESOLVED: stage recovered, root-caused, repaired, GREEN (Wave A) |
-| F85-03 | Suite receipt lacks failed-stage identity | FIXED project-side: failures[] inventory (Wave C); SAIPEN receipt shape is central (T-261) |
-| F85-04 | Checkpoint stale (NS18-current, 412a4bd) | FIXED by regen at each certification |
-| F85-05 | AUDAPACK current-wave ledger missing | FIXED: contract requires NS20 ledger (Wave C) |
+| F85-03 | Checkpoint stale (NS18-current, 412a4bd) | FIXED by regen at each certification |
+| F85-04 | AUDAPACK current-wave ledger missing | FIXED: contract requires the current-wave ledger; NS21 derives it from `docs/WAVE_REGISTRY.json` instead of hardcoding a wave name |
+| F85-05 | Suite receipt lacks failed-stage identity | FIXED project-side: failures[] inventory (Wave C); SAIPEN receipt shape is central (T-261) |
 | F85-06 | Pipe-drain timeout candidate | CONFIRMED + FIXED bounded drain (Wave D) |
 | F85-07 | Top-3 stage cost | PROFILED, no acceleration claimed (Wave E) |
 | F85-08 | Document-level journey only | EXTENDED dialog-level (Wave G, honest tiers) |
 | F85-09 | T-128 216 s semantics | CORRECTED project-side; board text operator-authenticated (Wave F) |
-| F85-10 | AUDAPACK oracle classification zero | Contract already distinguishes explicitly (headless-oracle-inventory names inventory; generic classifier zero is documented in-contract) — rechecked this shift, no change needed |
+| F85-10 | BZNTools excluded scope | EXCLUSION SAFE: different Git origin (`vacterro/BZNTools` @ `7ee7de2`, MIT); not required by the build, native conversion or verification. The chained layout suite pins the same independent counts (Brave 23 paths / 76 objects), so the exclusion loses no witness. If ever required, vendor at the pinned revision. |
+
+Separately, the generic AUDAPACK zero-oracle classification is explained by
+the project's explicit custom oracle inventory (`docs/ORACLE_REGISTRY.md`),
+not by a missing contract; that note is not a finding identifier.
 
 ## Operator-parked (unchanged)
 

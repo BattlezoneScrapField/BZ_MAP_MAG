@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "BZ_MAP_MAG audit-evidence contract (NS14 A3): the canonical acceptance definition and its recorded runs, the release-pointer artifact identity, the native capability matrices, the shift execution ledgers, and the headless oracle inventory an external audit must receive. Declared by the project itself so AUDAPACK answers PROJECT_EVIDENCE_COMPLETE about this project's own contract. The sealed .saipen/logs/ segment is protocol history, not project evidence: LOG-002.md is genuinely absent on this checkout (accepted PARTIAL_ACCEPTED history, E-1358 seal record) and no contract here claims otherwise.",
+  "description": "BZ_MAP_MAG audit-evidence contract (NS14 A3, NS21 G/H): the canonical acceptance definition and its recorded runs, the current-published artifact identity and the separately certified identity, the native capability matrices, the shift execution ledgers, and the headless oracle inventory an external audit must receive. Declared by the project itself so AUDAPACK answers PROJECT_EVIDENCE_COMPLETE about this project's own contract. The sealed .saipen/logs/ segment is protocol history, not project evidence: LOG-002.md is genuinely absent on this checkout (accepted PARTIAL_ACCEPTED history, E-1358 seal record) and no contract here claims otherwise.",
   "evidence_contracts": [
     {
       "name": "acceptance-definition-and-runs",
@@ -22,7 +22,7 @@
     {
       "name": "artifact-identity",
       "version": 1,
-      "description": "The release pointer (bzmag.release-pointer/2) naming the certified artifact identity, and the artifact manifest it digests.",
+      "description": "The release pointer (bzmag.release-pointer/2) naming the CURRENT PUBLISHED artifact identity, which may be an uncertified candidate, plus the artifact manifest it digests. Certified identity is separate: docs/acceptance-summary.json, the checkpoint certificate block and the immutable build/releases store; a successful publication never certifies bytes by itself.",
       "paths": [
         "BZ_MAP_MAG.release.json",
         "BZ_MAP_MAG.manifest.json"
@@ -42,8 +42,10 @@
     {
       "name": "execution-ledgers",
       "version": 1,
-      "description": "Night Shift execution ledgers mapping every handoff clause to a ticket or a terminal disposition; NS20 is the current wave, NS19 the previous certified wave, NS18 retained as history. REQUIRED_CURRENT_WAVE: the newest required ledger is docs/NIGHT_SHIFT_20_LEDGER.md -- absence must refuse evidence completeness (NS20 Wave C regression).",
+      "description": "Night Shift execution ledgers mapping every handoff clause to a ticket or a terminal disposition. REQUIRED_CURRENT_WAVE: docs/WAVE_REGISTRY.json is the maintained authority naming the one current wave; its ledger must exist and appear in this list, so the requirement never goes stale by hardcoding a wave name here (NS21 Wave H).",
       "paths": [
+        "docs/WAVE_REGISTRY.json",
+        "docs/NIGHT_SHIFT_21_LEDGER.md",
         "docs/NIGHT_SHIFT_20_LEDGER.md",
         "docs/NIGHT_SHIFT_19_LEDGER.md",
         "docs/NIGHT_SHIFT_18_LEDGER.md",
@@ -74,6 +76,16 @@
           "min_matches": 20,
           "description": "PowerShell stage runners and standalone oracles"
         }
+      ]
+    },
+    {
+      "name": "launch-authority",
+      "version": 1,
+      "description": "The candidate-versus-certified launch routes: the resolver that binds the release pointer, the acceptance certificate and the immutable store, its fixture oracle, and the launcher that offers the default (current published) and --certified routes without ever promoting a candidate.",
+      "paths": [
+        "tools/Get-LaunchRoute.ps1",
+        "tools/Test-LaunchRoute.ps1",
+        "BZ_MAP_MAG.cmd"
       ]
     },
     {
