@@ -27,6 +27,13 @@
       "wave": "NS21",
       "ticket": "T-271",
       "ledger": "docs/NIGHT_SHIFT_21_LEDGER.md",
+      "status": "CERTIFIED_DF45479",
+      "current": false
+    },
+    {
+      "wave": "NS22",
+      "ticket": "T-272",
+      "ledger": "docs/NIGHT_SHIFT_22_LEDGER.md",
       "status": "IN_PROGRESS",
       "current": true
     }

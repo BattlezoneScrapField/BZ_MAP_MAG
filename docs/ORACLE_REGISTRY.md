@@ -217,3 +217,15 @@ runner count 28.
 Stage and runner counts: `tools/Test-Acceptance.ps1` plus its
 `acceptance-verdict` matrix is the authority; the NS19 tail above is
 history (PS runner count is now 32).
+
+
+## NS22 additions (2026-12-16)
+
+| Runner / script | Class | Predicate |
+|---|---|---|
+| `tools/Get-LaunchRoute.ps1` + `tools/Test-LaunchRoute.ps1` | Mandatory FAST stage `launch-route` (extended) | `-Plan` single-call decision consumed by `BZ_MAP_MAG.cmd`; 12 fixtures / 57 assertions: mandatory fields, exact artifact equivalence, companion/helper files, malformed and historical schemas, CMD dry-run and isolated stub launches with no-start refusal proof |
+| `app/tests/autosave_store.gd` §10g/10h | Mandatory FAST stage `autosave-store` | deterministic stale-reclaim barriers: delayed reclaimer vs contended reclaim + active successor generation; direct Windows open-handle delete-refusal probe |
+| `app/tests/autosave_cost.gd` | Benchmark (not a verdict stage) | full autosave transaction phase profile on 256²/1024²/2048² synthetic terrains (clean/light/heavy), main-thread prepare vs background publication, save/recovery parity |
+| `app/tests/terrain_dirty_cost.gd` | Benchmark (not a verdict stage) | 3D/2D dirty-queue vs synchronous updates, per-step max latency, chunk/tile/geometry/preview memory amplification on 256²/1024²/2048² terrains |
+| `app/tests/terrain_workflow.gd` | Mandatory INTEGRATION stage `terrain-workflow` | new dirty-region parity (partial vs complete rebuild) and stroke-parity (hold cadences, motion event frequencies, frame processing) suites |
+| `app/tests/shader_graph.gd` / `shader_composition_audit.gd` | Extended standalone | empty/no-output validation, ExistingTile scalar socket, bake-mute no-double-export, shader composition invariants |

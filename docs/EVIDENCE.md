@@ -8063,3 +8063,77 @@ the honest failed attempts:
 - **Status.** SYNTHETIC_VERIFIED + GPU_VERIFIED at `df45479`; NATIVE_NOT_RUN;
   PUBLICATION_PENDING (remote publication not authorized); candidate and
   certified launch routes both available (`BZ_MAP_MAG.cmd --certified`).
+
+### T-272 (NS22 evidence — certification pending) (2026-12-16)
+
+- **Handoff intake.** `docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-87.md` (21,703 bytes,
+  SHA-256 `f0a5e6a0129466e939d6bb1bfd8d31cfdbfa142233c6689d2f41592ecb879473`),
+  sidecar verified; SRC-100 / T-272.
+- **Wave A launcher oracle.** `tools/Test-LaunchRoute.ps1`: 12 fixtures /
+  57 assertions, `FAILURES: 0` (mandatory fields, exact artifact equivalence,
+  companion/helper files, malformed and historical schemas, CMD dry-run and
+  isolated compiled-stub launches, no-start refusal proof). Resolver startup:
+  single-call `-Plan` median 0.98 s vs legacy two-call 2.13 s (fixture),
+  real-repo `BZ_MAP_MAG.cmd --dry-run` 1.6–2.1 s vs 3.4–3.6 s before.
+- **Wave B autosave.** `Test-AutosaveStore.ps1` `FAILURES: 0` (incl. §10g/10h
+  barrier stale-reclaim fixtures and direct Windows open-handle delete-refusal
+  probe; log `V:/_TEMP_/bzmag-autosave-10b88381a6514cabba80997909cda81e/godot.log`
+  SHA-256 `7a88bc5f1c3aecaecc72d701157881662801d22f1a512dec58fa02ae2c0b9495`);
+  `Test-AutosaveCadence.ps1` `FAILURES: 0` (W12 async non-blocking + immutable
+  snapshot revision isolation; log
+  `V:/_TEMP_/bzmag-cadence-f1517d5ed6324d149a85ba65fb7c0db5/godot.log` SHA-256
+  `c9d3f6d1b0a80b8b97fbbb67d0b966c68e654e592d0b76102810b288d57fa02b`);
+  `Test-AutosaveCrossProcess.ps1` `FAILURES: 0`. Autosave profiler
+  `V:/_TEMP_/bzmag-autosave-cost-5/out.log`
+  SHA-256 `d54b30acd300ab52a9dd32ccb4f8b6f664dd3629e1a19d4bdf825476d7dcb319`
+  (before: clean 1554 ms / light 1392 ms / heavy 19373.6 ms UI block) and
+  `V:/_TEMP_/bzmag-autosave-cost-6/out.log`
+  SHA-256 `89e2a6de164cb9ec5a9d925672705f436e2de2535b597468fd61a70208a02cc2`
+  (after: UI prepare 82.0 / 83.6 / 339.5 ms; worker 1533.7 / 1554.2 /
+  14825.4 ms; reopened-state fingerprints identical).
+- **Wave C responsiveness.** `camera_views.gd` headless `FAILURES: 0` with
+  floating-panel focus policy, focused/unfocused budgets, hysteresis and
+  100/50 Hz monitor selection/clamp/cap tests added. Physical desktop
+  (three 100 Hz displays, real input/GPU/CPU/disk telemetry): NOT_RUN.
+- **Wave D terrain.** `terrain_workflow.gd` `FAILURES: 0` (log
+  `V:/_TEMP_/ns22_tw_final.log` SHA-256
+  `1bc3c820f0cf53f745efa321ac720a406b6c2d1304ff89976656dbb6be95617b`; also
+  `V:/_TEMP_/bzmag-tw-ns22d/godot.log` SHA-256
+  `7c5281aa3a9c262ee74496376864d329e80262e3ec5431e1e3f3a85c32970322`)
+  including `test_dirty_region_updates` (incremental == complete rebuild for
+  3D mesh/normals/colors, wire, 2D tiles, water outline) and
+  `test_stroke_parity` (hold 0.04/0.02/0.01 s cadence and motion 1..65 events
+  + frame processing byte-identical). Profiler
+  `V:/_TEMP_/bzmag-tdc-ns22/out.log` SHA-256
+  `929ea508957b1837abfd3f95f2a3680ad7efcb6ee9a34962f4cfebee33871c9e`:
+  half-map sync 42.1/106.4/164.7 ms (256²/1024²/2048²) vs 8/23/37 budgeted
+  steps worst 5.5/6.4/6.3 ms; Top sync 1.5/24.1/89.4 ms vs 1/9/33 steps worst
+  1.2/2.8/2.9 ms; memory table in PERFORMANCE_METRICS.
+- **Waves E/F layers & nodes.** `draft_safety.gd` `FAILURES: 0` (log
+  `V:/_TEMP_/ns22_ds3.log` SHA-256
+  `e512e84fc7ccbfac68d64a8add28b0c1b429f81a1c15cedfac706be1d9cdfb2b`; includes
+  foreign sculpt preview refusal + undo-under-foreign-preview);
+  `shader_graph.gd` `FAILURES: 0` (log
+  `V:/_TEMP_/ns22-shader_graph/godot.log` SHA-256
+  `72ba22994164c16f042fc9c99bde475c1c80b02ec1a9f7ec7dc29efd0b195738`; includes
+  empty/no-output validation, ExistingTile scalar connection, bake mute + no
+  double export); `shader_composition_audit.gd` `FAILURES: 0` (log
+  `V:/_TEMP_/ns22-shader_composition_audit/godot.log` SHA-256
+  `c960f6b2492c8389d96e9e27f2fb518572cc4a1427a7178c12cf0d9a02719f64`);
+  `node_onboarding.gd` `FAILURES: 0` (log
+  `V:/_TEMP_/ns22-node_onboarding/godot.log` SHA-256
+  `13cf84f7e0f2607599970d00c0fb9c61d4c0745d7161f1e703cc7a1198f486b7`;
+  includes stale result rejection, real node swatch, incomplete connection);
+  `unified_layers.gd` `FAILURES: 0` (log `V:/_TEMP_/ns22_ul2.log` SHA-256
+  `e7c20f6e5f2a4a6844a3a2fbff008efaea5c240c9332f249f0f96e971a4cb214`; includes
+  node layer report, shape group dirty/local reversal, shader UI controls);
+  `shape_live.gd` `FAILURES: 0` (log `V:/_TEMP_/ns22-shape_live/godot.log`
+  SHA-256 `34eaec5b402a7400e1faf6111fed7fdba86e04d1c727f08a218cc34b8116f7cf`);
+  `node_studio_ux.gd` `FAILURES: 0` (log
+  `V:/_TEMP_/ns22-node_studio_ux/godot.log` SHA-256
+  `85249ff3781289a65b000d21e2bc3681170716ebc892eaa985f3c6901566c986`).
+- **Waves G/H.** Object/environment witnesses and journey/window matrices are
+  run by the canonical suite below; boundaries unchanged.
+- **Wave I/J.** Measurements recorded in PERFORMANCE_METRICS; Rust-first
+  no-admission disposition recorded in NIGHT_SHIFT_22_LEDGER with re-entry
+  condition; long-session memory trend NOT_RUN; physical desktop NOT_RUN.

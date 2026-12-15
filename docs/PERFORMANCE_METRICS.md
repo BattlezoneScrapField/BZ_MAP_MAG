@@ -471,3 +471,89 @@ explicit `[performance] max_fps` cap. Active-FPS gain is policy by
 construction; a physical-desktop FPS sweep is NOT_RUN (the suite has no
 windowed profiler). Autosave UI budget is 4×25 ms instead of the 6 s store
 wait, with a bounded 1→30 s retry.
+
+## NS22 — Wave B (F87-06): full autosave transaction cost (2026-12-16, T-272)
+
+Harness: `app/tests/autosave_cost.gd` (standalone profiler) on a copy of the
+1024×1024 Brave fixture, headless, 3 publish repetitions per condition. Clean
+= 0 edits; light = 2 brush dabs, 384 sparse material edits, 2 sculpt + 2 color
+layers, one object move; heavy = 262,144 height edits, 65,536 RGB, 4,096 tile,
+114,688 weight edits, a 48-point path, 64 object moves, 4 sculpt + 4 color
+layers, and an 8-layer Node draft sidecar. All timings are medians of the
+instrumented transaction; the host was shared (no quiet-host claim).
+
+**Before (F87-06 baseline, synchronous publish on the UI thread):**
+
+| Scenario | Total UI block | state_record | fingerprint | baseline encode | JSON stringify | reopen verify | parse + classify | snapshot total |
+|---|---|---|---|---|---|---|---|---|
+| clean | 1554.4 ms (1509.9–1554.5) | 0.09 ms | 0.31 ms | 110.5 ms | 74.1 ms | 665.7 ms | 153.6 + 150.9 ms | 1211.5 ms |
+| light | 1392.0 ms (1272.4–1408.3) | 4.3 ms | 9.9 ms | 99.9 ms | 112.2 ms | 573.2 ms | 153.6 + 150.9 ms | 1172.3 ms |
+| heavy | 19373.6 ms (15953.0–19373.6) | 398.6 ms | 1828.7 ms | 82.4 ms | 704.1 ms | 6725.2 ms | 603.4 + 178.5 ms | 13024.6 ms |
+
+Heavy breakdown of the remaining phases: `state_terrain_heights` 246.7 ms,
+`state_terrain_materials` 151.5 ms, `state_paths` 0.04 ms, `state_objects`
+0.29 ms, `state_water` 0.08 ms, `state_layers` 0.05 ms, `state_draft_preservation`
+0.001 ms (the draft sidecar itself: `draft_publish` 74.9 ms), `baseline_classify`
+0.02 ms, `baseline_identity` 0.15 ms, `stage_dir_create` 0.34 ms, `stage_write`
+6.7 ms, `write_readback` 8.4 ms, `artifact_publish_rename` 1.1 ms,
+`stage_cleanup` 2.0 ms, `manifest_write` 0.8 ms, `prune_retention` 0.2 ms,
+`lock_acquisition` 1.4 ms, `verify_fingerprint` 2607.8 ms. No compression is
+used on this path (plain UTF-8 JSON record plus embedded/sidecar baseline).
+The whole transaction was main-thread blocking in `editor.autosave_now()`.
+
+**After (NS22 background autosave from an immutable snapshot):**
+
+`AutosaveStore.prepare()` captures source identity + an immutable
+`RecoveryState.state_record` on the UI thread; `publish_prepared()` runs lock
+acquisition, staging write, full reopen verification, publication, sidecar
+draft and retention on a worker thread. The editor's periodic autosave now runs
+through that worker and feeds the monotonic clock on completion; save/recovery
+parity is fingerprint-identical to the synchronous path.
+
+| Scenario | UI-thread prepare | Background publication | UI blocking reduction |
+|---|---|---|---|
+| clean | 82.0 ms | 1533.7 ms | ~19× |
+| light | 83.6 ms | 1554.2 ms | ~22× |
+| heavy | 339.5 ms | 14825.4 ms | ~57× (19.4 s → 0.34 s) |
+
+The heavy background publication remains CPU/disk heavy (verification re-opens
+the large record twice: full reopen + fingerprint + parse/classify), but it no
+longer blocks editing. Re-entry condition for further work: reduce duplicate
+verification cost only with a parity-preserving evidence pair.
+
+## NS22 — Wave D (D1/D3): dirty-region scheduling and terrain scaling (2026-12-16, T-272)
+
+Harness: `app/tests/terrain_dirty_cost.gd` (standalone profiler), synthetic
+256² (small), 1024² (medium) and 2048² (large) terrains, headless (only the
+2D/3D geometry CPU path runs; GPU upload not measured). "Sync" is the pre-NS22
+behaviour (`TerrainView.refresh` / `TopView.refresh` rebuilding every touched
+chunk/tile in the emitting frame); "budgeted" is the new coalesced queue
+(`DIRTY_REFRESH_BUDGET_USEC` 4000/2500 µs) drained across frames.
+
+| Terrain | Brush region: sync view | Brush: budgeted | Half-map region: sync view | Half-map: budgeted steps / worst step | Half-map Top sync | Top budgeted steps / worst step |
+|---|---|---|---|---|---|---|
+| 256² | 8.9 ms | 2 steps, worst 5.3 ms | 42.1 ms | 8 steps, worst 5.5 ms | 1.5 ms | 1 step, 1.2 ms |
+| 1024² | 13.3 ms | 2 steps, worst 5.5 ms | 106.4 ms | 23 steps, worst 6.4 ms | 24.1 ms | 9 steps, worst 2.8 ms |
+| 2048² | 12.5 ms | 2 steps, worst 5.5 ms | 164.7 ms | 37 steps, worst 6.3 ms | 89.4 ms | 33 steps, worst 2.9 ms |
+
+Total work is unchanged (1024² half-map view: 106.9 ms budgeted vs 106.4 ms
+sync; 2048²: 167.0 vs 164.7 ms); the worst per-frame step stays near the budget
+plus one work item instead of the whole region. Parity with a complete
+rebuild (3D vertices/normals/colors, wire, 2D tiles, water outline) is pinned
+by `terrain_workflow.gd::test_dirty_region_updates`; stroke parity across
+0.04/0.02/0.01 s hold cadences and 1..65 motion input events is pinned by
+`test_stroke_parity`.
+
+Memory amplification (headless measured arrays + Node process delta):
+
+| Terrain | heights/base arrays | chunk geometry per chunk | estimated full-grid geometry | 2D tile buffers | local slope preview delta | 20-stroke state JSON | full views static delta |
+|---|---|---|---|---|---|---|---|
+| 256² | 0.26 + 0.26 MB | ~267 KB (LOD step 1 sample) | ~4.3 MB (16 chunks) | 0.05 MB (16 tiles) | 77 KB | 199 KB | 0.06 MB |
+| 1024² | 4.2 + 4.2 MB | ~267 KB | ~68.4 MB (256 chunks) | 0.79 MB (256 tiles) | 246 KB | 208 KB | 3.88 MB |
+| 2048² | 16.8 + 16.8 MB | ~267 KB | ~273.7 MB (1024 chunks) | 3.15 MB (1024 tiles) | 470 KB | 215 KB | 15.43 MB |
+
+Chunk geometry is an array-byte upper bound (vertex/normal/color/index buffers);
+the static-memory counter does not include all engine-side mesh storage, so the
+estimate and the measured static delta are reported separately. Local slope
+preview stays proportional to the edited region, not the map size. Undo history
+remains sparse edit dictionaries; no new full-array copy was introduced.
