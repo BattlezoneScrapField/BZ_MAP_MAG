@@ -20,12 +20,18 @@ const SLOT_PREFIX := "slot-"
 const STAGE_PREFIX := "stage-"
 const DRAFT_SUFFIX := ".draft.json"
 const SAVE_STAGE_DIR := ".bzmag-"
+const PUBLISH_LOCK_DIR := ".publish-lock"
+const PUBLISH_LOCK_OWNERLESS_GRACE_SECONDS := 5.0
+const PUBLISH_LOCK_WAIT_ATTEMPTS := 240
+const PUBLISH_LOCK_WAIT_MS := 25
 const SCHEMA := 2
 const DRAFT_SCHEMA := 1
 
 const SLOT_PATTERN := "^slot-([0-9]{10})-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\\.bzmag$"
 
 var error := ""
+var _publish_lock_handle: FileAccess = null
+var _publish_lock_token := ""
 ## Failure injection for tests only. One of "", "write", "corrupt", "verify",
 ## "publish", "crash", "prune": each one aborts at a real checkpoint of the
 ## protocol instead of fabricating results.
@@ -119,10 +125,85 @@ static func sequence_fits(sequence: int) -> bool:
 	return sequence >= 1 and sequence <= 9999999999
 
 
+## Serializes publishers of one project dir. Two editor instances sharing an
+## autosave root (double-open accident, background thread + timer tick) must
+## never interleave sequence allocation, manifest staging or AV prune: each
+## writer would otherwise read the same next sequence, share the fixed
+## manifest stage name, and prune the other's just-returned slot from
+## underneath it. The lock is advisory and self-reclaiming: a dead owner's
+## record is deletable (open handles block deletion on Windows), and an
+## ownerless directory older than the grace window is swept. Returns true
+## when this call owns the project dir, false after bounded retries — the
+## caller fails closed with a named reason instead of interleaving. The
+## lock directory is never removed on release (same delete-probe protocol
+## as the snapshot target lock): the next acquisition reclaims by probe.
+func _acquire_publish_lock(directory: String, wait_attempts: int = PUBLISH_LOCK_WAIT_ATTEMPTS) -> bool:
+	var lock_path := directory.path_join(PUBLISH_LOCK_DIR)
+	var token := Snapshots.new().nonce()
+	var budget := maxi(1, wait_attempts)
+	for _attempt in budget:
+		if DirAccess.make_dir_absolute(lock_path) == OK:
+			var owner := FileAccess.open(lock_path.path_join("owner"), FileAccess.WRITE)
+			if owner == null:
+				if DirAccess.get_files_at(lock_path).is_empty():
+					DirAccess.remove_absolute(lock_path)
+					continue
+				# An owner record exists but cannot be opened for write
+				# (another process holds it): wait instead of spinning the
+				# remaining budget on an unchanged path.
+				OS.delay_msec(PUBLISH_LOCK_WAIT_MS)
+				continue
+			var payload := JSON.stringify({"pid": OS.get_process_id(), "token": token})
+			owner.store_string(payload)
+			owner.flush()
+			# Read-back proof, same discipline as the snapshot target lock: a
+			# reclaimer that already deleted this just-created generation
+			# makes the record unreadable, and acquisition retries instead
+			# of believing it owns a path someone else swept.
+			var readback := FileAccess.open(lock_path.path_join("owner"), FileAccess.READ)
+			var verified := readback != null and readback.get_as_text() == payload
+			if readback != null:
+				readback.close()
+			if not verified:
+				owner.close()
+				continue
+			_publish_lock_handle = owner
+			_publish_lock_token = token
+			return true
+		if not DirAccess.dir_exists_absolute(lock_path):
+			# A non-directory blocks the lock path; it can never become the
+			# lock this acquisition needs, so wait out the bounded budget.
+			OS.delay_msec(PUBLISH_LOCK_WAIT_MS)
+			continue
+		var owner_path := lock_path.path_join("owner")
+		if FileAccess.file_exists(owner_path):
+			if DirAccess.remove_absolute(owner_path) != OK and FileAccess.file_exists(owner_path):
+				OS.delay_msec(PUBLISH_LOCK_WAIT_MS)
+				continue
+			_remove_tree(lock_path)
+			continue
+		var age := Time.get_unix_time_from_system() - FileAccess.get_modified_time(lock_path)
+		if age < PUBLISH_LOCK_OWNERLESS_GRACE_SECONDS:
+			OS.delay_msec(PUBLISH_LOCK_WAIT_MS)
+			continue
+		_remove_tree(lock_path)
+	return false
+
+
+## Marks the lock released in-process only. Nothing is unlinked here: the
+## record stays as a deletable stale generation for the next acquirer, so a
+## slow releaser can never delete a newer owner's directory.
+func _release_publish_lock() -> void:
+	if _publish_lock_handle != null:
+		_publish_lock_handle.close()
+		_publish_lock_handle = null
+	_publish_lock_token = ""
+
+
 ## Publishes one autosave. Returns the published slot path, or "" with a
 ## reason in error. The previous newest good slot is never removed before the
 ## new one is fully written, verified and renamed into place.
-func publish(document: Document, base_root: String, keep: int, draft: Dictionary = {}) -> String:
+func publish(document: Document, base_root: String, keep: int, draft: Dictionary = {}, lock_wait_attempts: int = PUBLISH_LOCK_WAIT_ATTEMPTS) -> String:
 	error = ""
 	if document == null:
 		error = "No open document."
@@ -145,6 +226,15 @@ func publish(document: Document, base_root: String, keep: int, draft: Dictionary
 	if DirAccess.make_dir_recursive_absolute(directory) != OK:
 		error = "Could not create the autosave folder " + directory
 		return ""
+	if not _acquire_publish_lock(directory, lock_wait_attempts):
+		error = "Another autosave publisher owns this project folder; the newest slot was left untouched."
+		return ""
+	var published := _publish_locked(document, directory, keep, draft)
+	_release_publish_lock()
+	return published
+
+
+func _publish_locked(document: Document, directory: String, keep: int, draft: Dictionary) -> String:
 	var sequence := next_sequence(directory)
 	if not sequence_fits(sequence):
 		error = "The autosave sequence is exhausted; the newest slot was left untouched."

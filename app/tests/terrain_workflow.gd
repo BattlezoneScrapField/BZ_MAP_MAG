@@ -2989,6 +2989,13 @@ func test_hold_ui_font_playtest(editor: Control, brave_source: String, blank_sou
 	var conv_bad_class := ModRegistry.lookup_verified_odf_conversion("ivtank_vsr", "stock", {"ivtank_vsr": "ibgtow"})
 	check(String(conv_bad_class["status"]) == "incompatible_class",
 		"manual replacement across different object classes (craft ivtank_vsr -> building ibgtow) is refused")
+	# T-264: a manual same-class replacement is class-compatible, not engine-witnessed.
+	# Its evidence string must name the class basis and never imply verification.
+	var conv_manual := ModRegistry.lookup_verified_odf_conversion("ivtank_vsr", "stock", {"ivtank_vsr": "ivtank"})
+	check(String(conv_manual["status"]) == "verified_manual" and String(conv_manual["targetOdf"]) == "ivtank"
+		and not String(conv_manual["evidence"]).begins_with("Verified")
+		and String(conv_manual["evidence"]).contains("class-compatible"),
+		"manual same-class replacement evidence names class basis only, never implies engine witness")
 	var conv_snd := ModRegistry.lookup_verified_odf_conversion("vrv_sndpoint", "stock")
 	check(String(conv_snd["status"]) == "unsupported_vrv",
 		"VRV sound point (vrv_sndpoint) is refused as unsupported in Stock")

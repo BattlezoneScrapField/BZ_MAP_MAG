@@ -382,7 +382,16 @@ function Publish-Snapshot([string] $Root, [object] $Snapshot) {
         if (Publish-ImmutableFile $objectStage $objectFinal $Snapshot.artifactSha 'Object') { $created.Add($objectFinal) }
         $manifestPath = Get-SnapshotPath $Root $Snapshot.artifactSha
         if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
-            $existing = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            # A concurrent publisher's manifest can be visible by name before
+            # its bytes are fully readable; a torn first read must retry
+            # bounded-ly, never fail this Add (stage 4 T-266).
+            $existing = $null
+            $existingError = $null
+            for ($readTry = 0; $readTry -lt 20 -and $null -eq $existing; $readTry++) {
+                try { $existing = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json }
+                catch { $existingError = $_; Start-Sleep -Milliseconds 25 }
+            }
+            if ($null -eq $existing) { throw ('Snapshot manifest could not be read after bounded retries: ' + $existingError.Exception.Message) }
             if ([string]$existing.artifactSha -ne $Snapshot.artifactSha) { throw 'Snapshot manifest identity disagrees with its filename.' }
             return [ordered]@{ snapshot = $manifestPath; artifactSha = $Snapshot.artifactSha; created = @(); existing = $true }
         }
@@ -406,7 +415,13 @@ function Publish-Snapshot([string] $Root, [object] $Snapshot) {
         } catch {
             # A concurrent Add may have published the identical manifest.
             if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
-                $winner = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                $winner = $null
+                $winnerError = $null
+                for ($readTry = 0; $readTry -lt 20 -and $null -eq $winner; $readTry++) {
+                    try { $winner = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json }
+                    catch { $winnerError = $_; Start-Sleep -Milliseconds 25 }
+                }
+                if ($null -eq $winner) { throw ('Concurrent snapshot manifest could not be read after bounded retries: ' + $winnerError.Exception.Message) }
                 if ([string]$winner.artifactSha -ne $Snapshot.artifactSha) { throw 'A concurrent snapshot manifest disagrees with this artifact.' }
                 return [ordered]@{ snapshot = $manifestPath; artifactSha = $Snapshot.artifactSha; created = @($created); existing = $true }
             }

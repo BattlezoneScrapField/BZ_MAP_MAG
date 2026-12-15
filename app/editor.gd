@@ -30,6 +30,7 @@ const ObjectBrowser := preload("res://tools/object_browser.gd")
 const EnvironmentStudio := preload("res://tools/environment_studio.gd")
 const SoundEditor := preload("res://tools/sound_editor.gd")
 const AutoSaveStore := preload("res://core/autosave_store.gd")
+const AutosaveClock := preload("res://core/autosave_clock.gd")
 const ExternalChange := preload("res://core/external_change.gd")
 const MergeDialog := preload("res://ui/merge_dialog.gd")
 const RecoveryState := preload("res://formats/recovery_state.gd")
@@ -196,9 +197,32 @@ var favorites_open_button := Button.new()
 var favorites_remove_button := Button.new()
 
 # Autosave & allowed OS/transient dialogs
-const AUTOSAVE_INTERVAL := 180.0
+## Housekeeping cadence while _process sleeps (stage 5): the external-change
+## watcher polls at 1 s internally, so a 1 s tick keeps detection latency
+## unchanged while idle frames cost nothing.
+const IDLE_TICK_SECONDS := 1.0
 const AUTOSAVE_KEEP := 3
-var autosave_seconds := 0.0
+## The UI thread never waits the store-level 6 s publish budget for a foreign
+## owner: four probes (100 ms) and then the monotonic schedule retries in 1 s
+## (NS21 F86-05/F86-01). Interleaving is exactly as impossible as before.
+const AUTOSAVE_LOCK_WAIT_ATTEMPTS := 4
+## Activity-aware frame policy (NS21 F86-03): the old unconditional 30 fps cap
+## froze active editing at idle pacing. Idle stays cheap, live work may follow
+## the display refresh, unfocused sits lowest, and every transition is explicit.
+const FRAME_FPS_UNFOCUSED := 10
+const FRAME_FPS_IDLE := 30
+const FRAME_FPS_ACTIVE := 60
+const FRAME_ACTIVE_HOLD_MS := 750
+## Explicit user maximum for live work; 0 means "follow the display refresh".
+var frame_fps_cap := 0
+var _frame_policy_focused := true
+var _last_frame_activity_ms := 0
+## Monotonic autosave schedule (NS21 F86-01): real elapsed time, never frame
+## count, decides when the next recovery checkpoint is due (180 s default).
+var _autosave_clock := AutosaveClock.new()
+## Test seam: a deterministic harness supplies the monotonic instant instead of
+## Time.get_ticks_msec(), so cadence witnesses never depend on wall time.
+var _autosave_now_ms_source: Callable = Callable()
 var autosave_custom_root := ""
 var last_autosave := ""
 var recovered_draft: Dictionary = {}
@@ -405,6 +429,11 @@ var _top_grayscale_state := false
 
 
 func _ready() -> void:
+	_ensure_idle_timer()
+	# Frame budget: idle starts at the measured-safe 30 fps; _process refines
+	# the cap per activity while windowed. Headless harnesses keep this 30 fps
+	# pacing because they own their own frame accounting.
+	Engine.max_fps = FRAME_FPS_IDLE
 	_applying_layout = true
 	get_tree().set_auto_accept_quit(false)
 	DisplayServer.window_set_min_size(Vector2i(640, 540))
@@ -563,6 +592,9 @@ func _ready() -> void:
 	vrv_path.text = ConfigValues.cfg_string(settings, "playtest", "vrv", "")
 	autosave_root_field.text = ConfigValues.cfg_string(settings, "autosave", "root", "")
 	autosave_custom_root = autosave_root_field.text.strip_edges()
+	# Explicit live-work frame maximum from user settings; 0 follows the
+	# display refresh. The idle/unfocused caps stay internal (F86-03).
+	frame_fps_cap = clampi(ConfigValues.cfg_int(settings, "performance", "max_fps", 0), 0, 480)
 	engine_editor_mode.button_pressed = ConfigValues.cfg_bool(settings, "playtest", "engine_editor", false)
 	vrv_configured = settings.has_section_key("playtest", "vrv")
 	default_new_mod_profile = ConfigValues.cfg_string(settings, "new_map", "default_mod", "stock")
@@ -1888,6 +1920,10 @@ func _wire_workspace_signals() -> void:
 		set_mask_select_tool(true)
 		report("Mask Rect Select: drag a rectangle in either viewport, then paint with a Mask brush."))
 	layers_panel.mask_grayscale_toggled.connect(func(domain: String):
+		# Gray View repaints the 2D surface (stage 5: the frame-rate tail
+		# that used to do this sleeps when idle). Wake one housekeeping
+		# pass so the repaint lands this frame, not at the next idle tick.
+		set_process(true)
 		_sync_workspace_preview_owner()
 		layers_panel.refresh()
 		report("Grayscale Mask View %s." % (domain if not domain.is_empty() else "off")))
@@ -3003,6 +3039,10 @@ func _save_workspace_layout() -> void:
 func clear_active_preview(announce_msg: String = "") -> void:
 	if document == null:
 		return
+	# Cancel restores the 2D surface this same frame (stage 5 wakeup, same
+	# class as the Gray toggle): the gray-exit repaint lives in the idle
+	# housekeeping pass, so wake one pass instead of waiting for the tick.
+	set_process(true)
 	cancel_all_slider_gestures()
 	if slope_studio.is_preview_active():
 		slope_studio.clear_preview()
@@ -3420,6 +3460,20 @@ func _shortcut_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+## Why a primary action is unavailable, in the button's own tooltip, so a
+## greyed control never leaves the user guessing (stage 7 stranger's eyes).
+## Empty string = available (tooltip keeps its action description).
+func _disabled_reason(button: Button, locked: bool, extra: String = "") -> void:
+	if not button.disabled:
+		return
+	if document == null:
+		button.tooltip_text = "Open a map first (Open or New Map), then this becomes available."
+	elif document.has_active_edit_gesture() or path_drag_view != null or object_tool.drag_view != null:
+		button.tooltip_text = "Finish the current edit gesture first."
+	elif not extra.is_empty():
+		button.tooltip_text = extra
+
+
 func sync_actions() -> void:
 	var locked := document == null or document.has_active_edit_gesture() or path_drag_view != null or object_tool.drag_view != null
 	undo_button.disabled = locked or document.undo_stack.is_empty()
@@ -3429,6 +3483,15 @@ func sync_actions() -> void:
 		merge_button.disabled = locked
 	export_button.disabled = locked
 	playtest_button.disabled = locked or launcher_pid > 0 or game_pid > 0 or OS.get_name() != "Windows"
+	_disabled_reason(save_button, locked)
+	_disabled_reason(merge_button, locked)
+	_disabled_reason(export_button, locked)
+	var playtest_reason := ""
+	if launcher_pid > 0 or game_pid > 0:
+		playtest_reason = "Playtest is already running; close Battlezone first."
+	elif OS.get_name() != "Windows":
+		playtest_reason = "Playtest needs Windows."
+	_disabled_reason(playtest_button, locked, playtest_reason)
 	focus_button.disabled = locked
 	fly_button.disabled = locked
 	for button in camera_buttons:
@@ -3506,6 +3569,14 @@ func has_pending_edit_context() -> bool:
 		or paint_view != null or object_tool.drag_view != null or path_drag_view != null
 
 
+## The monotonic instant every autosave decision uses. Production reads the
+## engine clock; tests inject a deterministic source through the seam above.
+func _autosave_now_msec() -> int:
+	if _autosave_now_ms_source.is_valid():
+		return int(_autosave_now_ms_source.call())
+	return Time.get_ticks_msec()
+
+
 func remember_saved_changes() -> void:
 	saved_edits = document.edits.duplicate()
 	saved_files = document.package.files.duplicate()
@@ -3530,7 +3601,7 @@ func remember_saved_changes() -> void:
 	saved_tiles = document.package.terrain.tile_edits.duplicate()
 	saved_tile_texture_edits = document.tile_texture_edits.duplicate()
 	saved_water_edits = document.water_edits.duplicate(true)
-	autosave_seconds = 0.0
+	_autosave_clock.reset(_autosave_now_msec())
 	saved_water_heights = document.water_heights.duplicate()
 	saved_mission_dll = document.effective_mission_dll()
 	saved_environment_edits = document.environment_edits.duplicate(true)
@@ -5617,8 +5688,16 @@ func _notification(what: int) -> void:
 		return
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
 		_focus_serial += 1
+		_frame_policy_focused = true
+		set_process(true)
+		_apply_frame_policy(_has_live_frame_work() if is_node_ready() else false)
 		return
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		# Wake _process: the missed-release fallback lives there, and a
+		# sleeping editor must still cancel an orphaned gesture (stage 5).
+		_frame_policy_focused = false
+		_apply_frame_policy(false)
+		set_process(true)
 		_queue_focus_loss_check()
 
 
@@ -5649,6 +5728,10 @@ func _apply_focus_loss_cancel(serial: int = -1) -> void:
 	if merge_region_select_tool or merge_region_selecting:
 		cancel_merge_region_selection()
 	cancel_active_paint_gesture(true)
+	# Focus loss ends the current camera gesture even when the OS never
+	# delivers the key release; a later movement starts a fresh history
+	# snapshot instead of silently joining the interrupted one (F86-02).
+	_end_view_motion()
 
 
 ## Child windows have their own HWND, so Windows delivers a focus change to the
@@ -5661,10 +5744,145 @@ func _on_child_window_focus_changed(focused: bool) -> void:
 	_queue_focus_loss_check()
 
 
-func _process(time: float) -> void:
+## Timed housekeeping that must keep running while the editor idles: the
+## external-change watcher is internally throttled to ~1 s, autosave ticks
+## on its interval, playtest/object polls are cheap state checks. Everything
+## input-reactive (camera keys, paint hold, drag-release fallbacks) runs at
+## frame rate in _process while any of those is live; with nothing live and
+## no keys held, _process disables itself and the next input event (Godot
+## calls _input before _process resumes via set_process(true) there) wakes
+## it. Idle must cost almost nothing (stage 5 measured 21% of a core at
+## ~145 fps otherwise).
+func _idle_housekeeping() -> void:
 	poll_playtest()
 	poll_objects()
 	poll_external_change()
+	if document != null and _autosave_clock.due(_autosave_now_msec()) \
+			and has_unsaved_changes() \
+			and not document.stroke_active and not document.water_stroke_active \
+			and path_drag_view == null and object_tool.drag_view == null and paint_view == null:
+		# A gesture only defers: the schedule stays due, so the next pass
+		# after commit publishes immediately (no elapsed time lost).
+		autosave_now()
+	if pending_refresh.has_area():
+		top.refresh(pending_refresh)
+		scene_view.refresh(pending_refresh)
+		pending_refresh = Rect2i()
+	# Pending material regions are frame-latency work: they only become
+	# non-empty through edit paths that run inside _process/input, which
+	# keep processing alive. Drain defensively without waking for them.
+	for layer: int in pending_materials:
+		var region: Rect2i = pending_materials[layer]
+		var gray_visual_idle: bool = document != null and document.package != null and document.package.terrain.grayscale_active
+		if top.preview_layer == layer or gray_visual_idle:
+			top.refresh(region)
+		scene_view.refresh_material(region, layer)
+	pending_materials.clear()
+	# Gray View entry/exit repaints the whole 2D surface. This check lived in
+	# the frame-rate tail of _process; a sleeping editor must still repaint
+	# within a frame of the toggle, not at the next idle tick (stage 5:
+	# workspace-dock waited 5 frames and read stale tiles).
+	var gray_visual := document != null and document.package != null and document.package.terrain.grayscale_active
+	if gray_visual != _top_grayscale_state:
+		_top_grayscale_state = gray_visual
+		if document != null:
+			top.refresh(Rect2i(Vector2i.ZERO, document.package.terrain.dimensions))
+
+
+func _input(event: InputEvent) -> void:
+	# Any key press OR release wakes the frame path: a release is what ends a
+	# camera gesture, and an idle-sleeping editor must finalize it the same
+	# frame instead of waiting for the 1 s housekeeping tick (F86-02).
+	var meaningful := false
+	if event is InputEventKey:
+		meaningful = not event.echo
+	elif event is InputEventMouseButton:
+		meaningful = event.pressed
+	elif event is InputEventMouseMotion:
+		meaningful = true
+	if not meaningful:
+		return
+	_last_frame_activity_ms = Time.get_ticks_msec()
+	set_process(true)
+	_apply_frame_policy(true)
+
+
+## True while a frame-rate path is live: held camera keys, an active paint
+## or drag gesture, a merge selection, or a pending refresh/material drain.
+## Everything else is housekeeping and runs on the idle tick.
+func _has_live_frame_work() -> bool:
+	if paint_view != null or path_drag_view != null or object_tool.drag_view != null or merge_region_selecting:
+		return true
+	if pending_refresh.has_area() or not pending_materials.is_empty():
+		return true
+	if document != null and fly_button != null and views.visible and not camera_keyboard_owned():
+		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_D):
+			return true
+		if fly_button.button_pressed and (Input.is_key_pressed(KEY_E) or Input.is_key_pressed(KEY_Q)):
+			return true
+	if object_thread != null and object_thread.is_started():
+		return true
+	# An external playtest process is polled by the 1 s housekeeping pass; it
+	# never forces full frame-rate processing (NS21 F86-03).
+	return false
+
+
+## The display's current refresh rate, floored at the idle cap and bounded so
+## a bogus driver value can never become an uncapped spin.
+func _display_refresh() -> int:
+	var rate := DisplayServer.screen_get_refresh_rate()
+	if rate <= 0.0:
+		return FRAME_FPS_ACTIVE
+	return clampi(int(round(rate)), FRAME_FPS_IDLE, 240)
+
+
+## Pure policy decision, no side effects: testable without a window.
+func _frame_policy_target(live_work: bool, focused: bool) -> int:
+	if not focused:
+		return FRAME_FPS_UNFOCUSED
+	if live_work or (Time.get_ticks_msec() - _last_frame_activity_ms) < FRAME_ACTIVE_HOLD_MS:
+		return frame_fps_cap if frame_fps_cap > 0 else _display_refresh()
+	return FRAME_FPS_IDLE
+
+
+func _apply_frame_policy(live_work: bool) -> void:
+	if DisplayServer.get_name() == "headless":
+		# Headless acceptance owns its own pacing; never throttle the harness.
+		return
+	var target := _frame_policy_target(live_work, _frame_policy_focused)
+	if Engine.max_fps != target:
+		Engine.max_fps = target
+
+
+## Idle tick driver: re-enables _process briefly for housekeeping, then
+## sleeps again. Connected once in _ready-path wiring below via start().
+var _idle_timer: Timer = null
+
+
+func _ensure_idle_timer() -> void:
+	if _idle_timer != null:
+		return
+	_idle_timer = Timer.new()
+	_idle_timer.wait_time = IDLE_TICK_SECONDS
+	_idle_timer.one_shot = false
+	_idle_timer.timeout.connect(func():
+		set_process(true))
+	add_child(_idle_timer)
+	_idle_timer.start()
+
+
+func _process(time: float) -> void:
+	_idle_housekeeping()
+	var live_work := _has_live_frame_work()
+	_apply_frame_policy(live_work)
+	if not live_work:
+		# Finalize the current camera gesture BEFORE the sleep return: the
+		# frame-rate tail below is the only other place that ends it, so an
+		# early return used to leave _view_motion_active true and the next
+		# independent movement skipped its starting snapshot (NS21 F86-02).
+		_end_view_motion()
+		set_process(false)
+		return
 	var camera_moved := false
 	# WASD moves the active 3D camera by default. Fly keeps free-flight (Q/E altitude,
 	# no ground clamp); Orbit/RTS pan the ground plane along the camera yaw. A text or
@@ -5704,27 +5922,8 @@ func _process(time: float) -> void:
 			cancel_active_paint_gesture(true)
 		else:
 			step_hold_paint(time, camera_moved)
-	if document != null:
-		autosave_seconds += time
-		if autosave_seconds >= AUTOSAVE_INTERVAL and has_unsaved_changes() and not document.stroke_active and not document.water_stroke_active and path_drag_view == null and object_tool.drag_view == null and paint_view == null:
-			autosave_now()
-	if pending_refresh.has_area():
-		top.refresh(pending_refresh)
-		scene_view.refresh(pending_refresh)
-		pending_refresh = Rect2i()
-	var gray_visual := document != null and document.package != null and document.package.terrain.grayscale_active
-	if gray_visual != _top_grayscale_state:
-		_top_grayscale_state = gray_visual
-		if document != null:
-			top.refresh(Rect2i(Vector2i.ZERO, document.package.terrain.dimensions))
-	for layer: int in pending_materials:
-		var region: Rect2i = pending_materials[layer]
-		# Gray View overrides the 2D material mode, so the reduced viewport must
-		# refresh even while the user is looking at a Height or Tile palette.
-		if top.preview_layer == layer or gray_visual:
-			top.refresh(region)
-		scene_view.refresh_material(region, layer)
-	pending_materials.clear()
+	# Autosave/refresh/material/gray work already ran in _idle_housekeeping
+	# this frame; the duplicate drains below are gone so latency is unchanged.
 	if path_drag_view != null and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		finish_point_drag(false)
 	if object_tool.drag_view != null and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
@@ -5997,17 +6196,23 @@ func autosave_now(custom_root := "") -> bool:
 	if document == null:
 		return false
 	if document.has_active_edit_gesture():
-		# Defer without resetting the timer so the next tick retries after commit.
+		# Defer without touching the schedule: the next housekeeping pass
+		# retries immediately after the gesture commits.
 		return false
-	autosave_seconds = 0.0
+	var now_ms := _autosave_now_msec()
 	if not has_unsaved_changes():
+		_autosave_clock.note_published(now_ms)
 		return false
 	var store := AutoSaveStore.new()
 	var draft := _studio_draft_record()
-	var published: String = store.publish(document, autosave_root(custom_root), AUTOSAVE_KEEP, draft)
+	var published: String = store.publish(document, autosave_root(custom_root), AUTOSAVE_KEEP, draft, AUTOSAVE_LOCK_WAIT_ATTEMPTS)
 	if published.is_empty():
+		# A failed publication is not a checkpoint: schedule the bounded retry
+		# and leave the previous good recovery slot where it is.
+		_autosave_clock.note_failed(now_ms)
 		report("Autosave failed. " + store.error)
 		return false
+	_autosave_clock.note_published(now_ms)
 	last_autosave = published
 	var suffix := " | Uncommitted Node Graph draft preserved" if not draft.is_empty() else ""
 	report("Autosaved " + published + suffix + " | Source map folder untouched.")

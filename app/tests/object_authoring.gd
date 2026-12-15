@@ -91,12 +91,16 @@ func run() -> void:
 		"Object Browser exposes npscrx (Loose Scrap) as VERIFIED_NEW_CLASS")
 	# NS18 Wave H (T-254): the five wingman stems graduated from template-clone /
 	# preview-only to verified 1192 writers (T-248 byte-identical reconstruction).
-	# ivscout/ivtank now surface as VERIFIED_NEW_CLASS via the verified-class
-	# loop; their in-map templates no longer shadow them as clone-only rows.
-	check(by_stem.has("ivscout") and String(by_stem["ivscout"]["capability"]) == ObjectBrowser.CAP_NEW_CLASS,
-		"Object Browser exposes ivscout as VERIFIED_NEW_CLASS (T-248 wingman writer, 1192)")
-	check(by_stem.has("ivtank") and String(by_stem["ivtank"]["capability"]) == ObjectBrowser.CAP_NEW_CLASS,
-		"Object Browser exposes ivtank as VERIFIED_NEW_CLASS (T-248 wingman writer, 1192)")
+	# Night Hunt Stage 3 label repair: byte-identical reconstruction is NOT an
+	# engine-load witness (engineLoad/gameplayBehavior stay NOT_RUN for wingman),
+	# so these rows carry BINARY_VERIFIED_NEW_CLASS ([BIN]), never the
+	# engine-witnessed VERIFIED_NEW_CLASS ([NEW]) tag reserved for the 13.
+	check(by_stem.has("ivscout") and String(by_stem["ivscout"]["capability"]) == ObjectBrowser.CAP_BINARY_NEW_CLASS
+		and String(by_stem["ivscout"]["engineLoad"]) == "NOT_RUN",
+		"Object Browser exposes ivscout as BINARY_VERIFIED_NEW_CLASS, never engine-witnessed (T-248 wingman writer, 1192)")
+	check(by_stem.has("ivtank") and String(by_stem["ivtank"]["capability"]) == ObjectBrowser.CAP_BINARY_NEW_CLASS
+		and String(by_stem["ivtank"]["engineLoad"]) == "NOT_RUN",
+		"Object Browser exposes ivtank as BINARY_VERIFIED_NEW_CLASS, never engine-witnessed (T-248 wingman writer, 1192)")
 	check(not by_stem.has("ivtank_vsr") and not by_stem.has("vrv_sndpoint"),
 		"Stock Object Browser strictly excludes VSR/VRV ODFs even when installed")
 
@@ -608,8 +612,9 @@ func run() -> void:
 			and String(empty_by_stem[req_stem]["serialization"]) == ObjectBrowser.SER_NATIVE_WRITER
 			and String(empty_by_stem[req_stem]["assetAvailability"]) == ObjectBrowser.ASSET_MISSING
 			and String(empty_by_stem[req_stem]["placement"]) == ObjectBrowser.PLACE_DISABLED
-			and String(empty_by_stem[req_stem]["capability"]) != ObjectBrowser.CAP_NEW_CLASS,
-			"W3 empty asset index refuses VERIFIED_NEW_CLASS/placement for missing '%s'" % req_stem)
+			and String(empty_by_stem[req_stem]["capability"]) != ObjectBrowser.CAP_NEW_CLASS
+			and String(empty_by_stem[req_stem]["capability"]) != ObjectBrowser.CAP_BINARY_NEW_CLASS,
+			"W3 empty asset index refuses VERIFIED_NEW_CLASS/BINARY_VERIFIED_NEW_CLASS/placement for missing '%s'" % req_stem)
 	check(empty_browser.place_mode_button.disabled and empty_browser.place_cursor_button.disabled,
 		"W3 empty asset index disables Place buttons")
 	empty_browser.hide()

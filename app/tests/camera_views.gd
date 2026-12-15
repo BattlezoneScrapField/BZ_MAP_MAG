@@ -65,6 +65,10 @@ func run() -> void:
 	var editor := EditorScene.instantiate()
 	editor.settings_path = cfg_path
 	root.add_child(editor)
+	# Keep the autosave cadence out of this camera suite: the synthetic
+	# document is dirty by construction and must never reach a recovery store
+	# while _process is driven manually below.
+	editor._autosave_clock.reset(Time.get_ticks_msec())
 	for _i in 3:
 		await process_frame
 
@@ -228,6 +232,62 @@ func run() -> void:
 	check(editor.camera_keyboard_blocked(GraphEdit.new()), "a GraphEdit owns the keyboard over the camera")
 	check(editor.camera_keyboard_blocked(OptionButton.new()), "an OptionButton owns the keyboard over the camera")
 	check(not editor.camera_keyboard_blocked(Control.new()), "a plain Control does not block camera movement")
+
+	# --- NS21 F86-02: independent motions across an idle boundary --------------
+	# Move A -> release -> idle -> Move B -> release -> Back -> Back. The idle
+	# return used to bypass _end_view_motion(), so Move B joined Move A's
+	# gesture and the post-A starting snapshot was never captured.
+	for profile in ["orbit", "rts", "fly"]:
+		editor.apply_camera_profile(profile)
+		editor.view_history.clear()
+		editor._view_motion_active = false
+		view.center = Vector3(120.0, 120.0, 120.0)
+		view.yaw = 0.4
+		view.pitch = 0.8
+		view.distance = 400.0
+		view.update_camera()
+		var start_view: Dictionary = view.view_snapshot()
+		editor._begin_view_motion()
+		if view.fly:
+			view.fly_step(1.0, 0.0, 0.0, 1.0)
+		else:
+			view.rts_step(1.0, 0.0, 0.5, 1.0)
+		var after_a: Dictionary = view.view_snapshot()
+		check(not editor.view_snapshots_equal(after_a, start_view), "%s: move A changed the view" % profile)
+		editor._process(0.016)
+		check(not editor._view_motion_active, "%s: the idle boundary finalizes camera motion" % profile)
+		editor._begin_view_motion()
+		if view.fly:
+			view.fly_step(0.0, 1.0, 0.0, 1.0)
+		else:
+			view.rts_step(0.0, 1.0, 0.5, 1.0)
+		editor._process(0.016)
+		check(not editor._view_motion_active, "%s: the second idle boundary finalizes camera motion" % profile)
+		editor.back_view()
+		check(editor.view_snapshots_equal(view.view_snapshot(), after_a),
+			"%s: first Back restores the view after move A" % profile)
+		editor.back_view()
+		check(editor.view_snapshots_equal(view.view_snapshot(), start_view),
+			"%s: second Back restores the view before move A" % profile)
+		check(editor.view_history.is_empty(), "%s: both independent starting snapshots were consumed" % profile)
+
+	# --- NS21 F86-03: activity-aware frame policy ------------------------------
+	editor._frame_policy_focused = true
+	editor._last_frame_activity_ms = 0
+	check(editor._frame_policy_target(false, true) == 30,
+		"focused idle keeps the 30 fps idle budget")
+	check(editor._frame_policy_target(false, false) == 10,
+		"unfocused idle drops to the 10 fps budget")
+	editor._last_frame_activity_ms = Time.get_ticks_msec()
+	check(editor._frame_policy_target(false, true) >= 60,
+		"recent input holds the active cap (display refresh, never below 60)")
+	editor._last_frame_activity_ms = 0
+	check(editor._frame_policy_target(true, true) >= 60,
+		"live camera/gesture work is never capped at idle pacing")
+	editor.frame_fps_cap = 120
+	check(editor._frame_policy_target(true, true) == 120,
+		"the explicit frame cap bounds live work")
+	editor.frame_fps_cap = 0
 
 	# --- Camera actions create zero document Undo -------------------------------
 	check(doc.undo_stack.size() == undo_before,

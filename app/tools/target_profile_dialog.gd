@@ -344,7 +344,7 @@ func show_selected_mod_detail() -> void:
 	var p := registry.get_profile(mid)
 	var diag := registry.get_mod_diagnostic(mid, game_dir, vrv_dir)
 	var url := String(p.get("homepage", ""))
-	workshop_btn.disabled = not url.begins_with("https://steamcommunity.com/")
+	workshop_btn.disabled = not is_trusted_workshop_url(url)
 	toggle_mod_btn.disabled = (mid == "stock")
 	var lines: Array[String] = [
 		"ID: %s | Playtest: %s" % [mid, String(diag["playtestStatus"])],
@@ -393,12 +393,31 @@ func set_selected_as_default() -> void:
 	mods_changed.emit(default_new_mod)
 
 
+## A homepage is trusted only when its parsed host is exactly Steam's
+## community host over https. A string-prefix check passes userinfo and
+## suffix-host tricks (`https://steamcommunity.com@evil/`,
+## `https://steamcommunity.com.evil/`); the host parse refuses both.
+static func is_trusted_workshop_url(url: String) -> bool:
+	if not url.begins_with("https://"):
+		return false
+	var rest := url.substr(8)
+	var slash := rest.find("/")
+	var host := rest if slash < 0 else rest.substr(0, slash)
+	var at := host.rfind("@")
+	if at >= 0:
+		host = host.substr(at + 1)
+	var colon := host.find(":")
+	if colon >= 0:
+		host = host.substr(0, colon)
+	return host.to_lower() == "steamcommunity.com"
+
+
 func open_selected_workshop() -> void:
 	var mid := _selected_mod_id()
 	if mid.is_empty() or registry == null:
 		return
 	var url := String(registry.get_profile(mid).get("homepage", ""))
-	if url.begins_with("https://steamcommunity.com/"):
+	if is_trusted_workshop_url(url):
 		OS.shell_open(url)
 
 

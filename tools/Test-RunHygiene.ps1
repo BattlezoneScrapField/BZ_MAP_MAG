@@ -255,4 +255,25 @@ foreach ($rootPath in [IO.Directory]::GetFileSystemEntries($repo)) {
     Assert-Hygiene ($reservedStems -notcontains $rootStem) ("Repository root contains a reserved Windows device name: " + $rootName)
 }
 
+# NS21 Wave H (F86-07): the current-wave requirement derives from one
+# maintained registry. Exactly one wave is current, its ledger exists, and the
+# audapack execution-ledgers contract carries both the registry and that ledger
+# -- a hardcoded wave name in the contract would go stale again.
+$registryPath = Join-Path $repo 'docs/WAVE_REGISTRY.json'
+Assert-Hygiene (Test-Path -LiteralPath $registryPath -PathType Leaf) 'Wave registry is missing: docs/WAVE_REGISTRY.json'
+$registry = [IO.File]::ReadAllText($registryPath, (New-Object Text.UTF8Encoding($false))) | ConvertFrom-Json
+$currentWaves = @($registry.waves | Where-Object { $_.current })
+Assert-Hygiene ($currentWaves.Count -eq 1) ("Wave registry must name exactly one current wave (found " + $currentWaves.Count + ")")
+$currentLedger = [string]$currentWaves[0].ledger
+Assert-Hygiene ($currentLedger -ne '') 'Current wave has no ledger path.'
+Assert-Hygiene (Test-Path -LiteralPath (Join-Path $repo $currentLedger) -PathType Leaf) ("Current wave ledger is missing: " + $currentLedger)
+$auditPath = Join-Path $repo '.audapack/audit.json'
+Assert-Hygiene (Test-Path -LiteralPath $auditPath -PathType Leaf) 'Project audit contract is missing.'
+$audit = [IO.File]::ReadAllText($auditPath, (New-Object Text.UTF8Encoding($false))) | ConvertFrom-Json
+$ledgerContracts = @($audit.evidence_contracts | Where-Object { $_.name -eq 'execution-ledgers' })
+Assert-Hygiene ($ledgerContracts.Count -eq 1) 'Audapack execution-ledgers contract is missing or duplicated.'
+$ledgerPaths = @($ledgerContracts[0].paths)
+Assert-Hygiene ($ledgerPaths -contains $currentLedger) ("Audapack does not list the current wave ledger from the registry: " + $currentLedger)
+Assert-Hygiene ($ledgerPaths -contains 'docs/WAVE_REGISTRY.json') 'Audapack does not list docs/WAVE_REGISTRY.json.'
+
 "PASS: build, profile, temp, concurrency lock, ownership-safe cleanup, $handoffCount byte-bound handoff source(s), and no reserved root names ($fixture)"

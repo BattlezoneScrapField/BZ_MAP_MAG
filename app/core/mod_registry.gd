@@ -1220,7 +1220,7 @@ static func lookup_verified_odf_conversion(source_odf: String, target_mod: Strin
 			"targetMod": tgt_mod,
 			"classFamily": tgt_fam if not tgt_fam.is_empty() else src_fam,
 			"classCompatible": true,
-			"evidence": "Verified manual same-class replacement %s -> %s" % [source_odf, chosen_raw],
+			"evidence": "Manual same-class replacement %s -> %s (class-compatible, target verified Stock; no engine-load witness)" % [source_odf, chosen_raw],
 			"error": "",
 		}
 	if tgt_mod == "stock":

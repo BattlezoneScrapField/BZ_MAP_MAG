@@ -1031,6 +1031,22 @@ func run() -> void:
 	check(huge_grew < 128.0,
 		"T-187: the oversized BZN is refused without being read (peak grew %.1f MiB)" % huge_grew)
 
+	# Stage 6 (locks and doors): the Workshop homepage gate parses the host,
+	# never a string prefix. Userinfo and suffix-host tricks must refuse.
+	var TargetDialog := preload("res://tools/target_profile_dialog.gd")
+	check(TargetDialog.is_trusted_workshop_url("https://steamcommunity.com/app/624970/workshop/"),
+		"stage6: genuine Steam workshop URL is trusted")
+	check(TargetDialog.is_trusted_workshop_url("https://steamcommunity.com/sharedfiles/filedetails/?id=1325933293"),
+		"stage6: genuine sharedfiles URL is trusted")
+	check(not TargetDialog.is_trusted_workshop_url("https://steamcommunity.com@evil.example/x"),
+		"stage6: userinfo host trick refused")
+	check(not TargetDialog.is_trusted_workshop_url("https://steamcommunity.com.evil.example/x"),
+		"stage6: suffix-host trick refused")
+	check(not TargetDialog.is_trusted_workshop_url("http://steamcommunity.com/app/624970"),
+		"stage6: plain-http Steam URL refused")
+	check(not TargetDialog.is_trusted_workshop_url("https://store.steampowered.com/app/624970"),
+		"stage6: store host is not a workshop homepage")
+
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
 

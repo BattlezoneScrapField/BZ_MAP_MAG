@@ -1,8 +1,9 @@
 @echo off
-setlocal EnableExtensions
+setlocal EnableExtensions EnableDelayedExpansion
 set "ROOT=%~dp0"
 set "USE_DEV=0"
 set "DRY_RUN=0"
+set "CERTIFIED=0"
 
 :parse_flags
 if /i "%~1"=="--dev" (
@@ -15,9 +16,47 @@ if /i "%~1"=="--dry-run" (
     shift
     goto :parse_flags
 )
+if /i "%~1"=="--certified" (
+    set "CERTIFIED=1"
+    shift
+    goto :parse_flags
+)
 
 set "MAP_ARG="
 if not "%~1"=="" set "MAP_ARG=%~1"
+
+rem Wave G (NS21): --certified launches the LAST ACCEPTED artifact from the
+rem immutable store, never the current published candidate. The resolver owns
+rem the identity checks; this script never promotes a candidate by launching it.
+if "%CERTIFIED%"=="1" (
+    if "%USE_DEV%"=="1" (
+        echo [BZ_MAP_MAG] --certified and --dev are mutually exclusive.
+        exit /b 2
+    )
+    set "CERT_EXE="
+    set "CERT_DIR="
+    for /f "usebackq delims=" %%I in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%tools\Get-LaunchRoute.ps1" -Repo "%ROOT:~0,-1%" -Field certifiedExe`) do set "CERT_EXE=%%I"
+    for /f "usebackq delims=" %%I in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%tools\Get-LaunchRoute.ps1" -Repo "%ROOT:~0,-1%" -Field certifiedWorkDir`) do set "CERT_DIR=%%I"
+    if not defined CERT_EXE (
+        echo [BZ_MAP_MAG] No certified artifact is available. Launch without --certified for the current published candidate, or run tools\Get-LaunchRoute.ps1 for the exact status.
+        powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%tools\Get-LaunchRoute.ps1" -Repo "%ROOT:~0,-1%"
+        exit /b 3
+    )
+    if "%DRY_RUN%"=="1" (
+        if defined MAP_ARG (
+            echo "!CERT_EXE!" "%MAP_ARG%"
+        ) else (
+            echo "!CERT_EXE!"
+        )
+        exit /b 0
+    )
+    if defined MAP_ARG (
+        start "" /D "!CERT_DIR!" "!CERT_EXE!" "%MAP_ARG%"
+    ) else (
+        start "" /D "!CERT_DIR!" "!CERT_EXE!"
+    )
+    exit /b 0
+)
 
 if "%USE_DEV%"=="0" (
     if exist "%ROOT%BZ_MAP_MAG.exe" if exist "%ROOT%BZ_MAP_MAG.pck" (

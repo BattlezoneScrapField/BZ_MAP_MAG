@@ -14,6 +14,7 @@ const CollapsibleSection := preload("res://ui/collapsible_section.gd")
 const ThumbCache := preload("res://render/object_thumbnail_cache.gd")
 
 const CAP_NEW_CLASS := "VERIFIED_NEW_CLASS"
+const CAP_BINARY_NEW_CLASS := "BINARY_VERIFIED_NEW_CLASS"
 const CAP_TEMPLATE_CLONE := "TEMPLATE_CLONE_ONLY"
 const CAP_MISSING_ASSET := "MISSING_ASSET"
 const CAP_PREVIEW_ONLY := "PREVIEW_ONLY_UNSUPPORTED"
@@ -174,8 +175,8 @@ func _ready() -> void:
 	# self-describing without changing any tag or capability computation.
 	var legend := Label.new()
 	legend.name = "capability_legend"
-	legend.text = "[NEW] verified native writer · [CLONE] clone from existing · [VIEW] read-only inspection · [MISS] assets missing"
-	legend.tooltip_text = "NEW: byte-verified native authoring (create/edit/delete). CLONE: placeable only as a clone of an existing record. VIEW: inspect only, placement of a new record is refused. MISS: required assets are not present."
+	legend.text = "[NEW] engine-verified writer · [BIN] byte-verified, engine load NOT_RUN · [CLONE] clone from existing · [VIEW] read-only inspection · [MISS] assets missing"
+	legend.tooltip_text = "NEW: byte-verified native authoring witnessed loading in BZCC 2.0.185. BIN: byte-identical reconstruction proven, but no BZCC engine-load witness yet (engineLoad=NOT_RUN; placement still writes native records). CLONE: placeable only as a clone of an existing record. VIEW: inspect only, placement of a new record is refused. MISS: required assets are not present."
 	legend.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(legend)
 
@@ -430,7 +431,11 @@ func refresh_catalog() -> void:
 		var asset_avail := (ASSET_AVAILABLE_PACKED if is_packed else ASSET_AVAILABLE) if has_odf else ASSET_MISSING
 		var runtime_st := _compute_runtime_status(asset_avail, serialization, mod_usable, deps_complete)
 		var place_st := PLACE_ENABLED if (serialization == SER_NATIVE_WRITER and asset_avail in [ASSET_AVAILABLE, ASSET_AVAILABLE_PACKED] and (mod_usable or stock_fallback_placeable)) else PLACE_DISABLED
-		var cap := CAP_NEW_CLASS if place_st == PLACE_ENABLED else (CAP_MISSING_ASSET if asset_avail == ASSET_MISSING else CAP_PREVIEW_ONLY)
+		var cap := ""
+		if place_st == PLACE_ENABLED:
+			cap = CAP_NEW_CLASS if String(spec.get("engineLoad", "")) == "ENGINE_LOAD_VERIFIED" else CAP_BINARY_NEW_CLASS
+		else:
+			cap = CAP_MISSING_ASSET if asset_avail == ASSET_MISSING else CAP_PREVIEW_ONLY
 		catalog_entries.append({
 			"odf": String(spec["odf"]),
 			"stem": v_stem,
@@ -667,7 +672,7 @@ func rebuild_list() -> void:
 	for i in range(page_start, page_end):
 		var e: Dictionary = filtered_entries[i]
 		var cap := String(e["capability"])
-		var tag := "[NEW]" if cap == CAP_NEW_CLASS else ("[CLONE]" if cap == CAP_TEMPLATE_CLONE else ("[MISS]" if cap == CAP_MISSING_ASSET else "[VIEW]"))
+		var tag := "[NEW]" if cap == CAP_NEW_CLASS else ("[BIN]" if cap == CAP_BINARY_NEW_CLASS else ("[CLONE]" if cap == CAP_TEMPLATE_CLONE else ("[MISS]" if cap == CAP_MISSING_ASSET else "[VIEW]")))
 		if view_mode == "tiles":
 			var human := display_name_for(e)
 			var odf := String(e["odf"])

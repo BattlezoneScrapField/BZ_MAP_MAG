@@ -213,6 +213,36 @@ func open_members(path: String, members: Dictionary) -> bool:
 	return _open_parsed(path, roles, false)
 
 
+## Bounded live read: refuse by intrinsic file length before any byte is
+## materialized. The open-time scan bounds every member, but after open the
+## retained copies are cleared and later reads re-read the live folder; a
+## member grown past the contract after open must fail closed here, never
+## allocate the whole file first. Callers already refuse empty results.
+##
+## The length is snapshotted ONCE: a concurrent writer may grow the file
+## between the gate and the allocation, and asking for the validated snapshot
+## can never exceed the checked bound (NS21 F86-04). A short read means the
+## file was truncated under us; return empty instead of handing a truncated
+## record to a parser or digest.
+func _read_bounded_live(path: String) -> PackedByteArray:
+	var handle := FileAccess.open(path, FileAccess.READ)
+	if handle == null:
+		return PackedByteArray()
+	var length := handle.get_length()
+	if length > MAX_MEMBER_BYTES:
+		handle.close()
+		return PackedByteArray()
+	return _read_bounded_from(handle, length)
+
+
+func _read_bounded_from(handle: FileAccess, length: int) -> PackedByteArray:
+	var bytes := handle.get_buffer(length)
+	handle.close()
+	if bytes.size() != length:
+		return PackedByteArray()
+	return bytes
+
+
 func _member_bytes(name: String) -> PackedByteArray:
 	if _baseline_mode:
 		return _baseline_members.get(name, PackedByteArray())
@@ -221,7 +251,7 @@ func _member_bytes(name: String) -> PackedByteArray:
 	var path := source_path.get_base_dir().path_join(name)
 	if not FileAccess.file_exists(path):
 		return PackedByteArray()
-	return FileAccess.get_file_as_bytes(path)
+	return _read_bounded_live(path)
 
 
 func _member_text(name: String) -> String:
@@ -233,7 +263,7 @@ func _member_text(name: String) -> String:
 	var path := source_path.get_base_dir().path_join(name)
 	if not FileAccess.file_exists(path):
 		return ""
-	return FileAccess.get_file_as_string(path)
+	return _read_bounded_live(path).get_string_from_utf8()
 
 
 ## Text of a member for reference scanning, preferring the authoritative bytes.
@@ -379,7 +409,19 @@ func _capture_original_members() -> void:
 func read_header(path: String) -> bool:
 	if not FileAccess.file_exists(path):
 		return fail("Unable to read BZN header.")
-	return read_header_bytes(FileAccess.get_file_as_bytes(path))
+	# The header needs only the first 256 bytes (see read_header_bytes); refuse
+	# an oversized subject by length instead of materializing it whole. The
+	# length is snapshotted once so a concurrent grow cannot widen the read.
+	var handle := FileAccess.open(path, FileAccess.READ)
+	if handle == null:
+		return fail("Unable to read BZN header.")
+	var length := handle.get_length()
+	if length > MAX_MEMBER_BYTES:
+		handle.close()
+		return fail("Unable to read BZN header.")
+	var head := handle.get_buffer(mini(256, length))
+	handle.close()
+	return read_header_bytes(head)
 
 
 func read_header_bytes(bzn_bytes: PackedByteArray) -> bool:

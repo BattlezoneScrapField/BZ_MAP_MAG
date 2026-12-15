@@ -502,6 +502,9 @@ if ($runCore) {
     Invoke-PsScriptStage 'acceptance-graphics' 'FAST' (Join-Path $PSScriptRoot 'Test-AcceptanceGraphics.ps1') @()
     Invoke-PsScriptStage 'bzn-layouts' 'FAST' (Join-Path $PSScriptRoot 'Test-BznLayouts.ps1') @('-Godot', $Godot)
     Invoke-PsScriptStage 'autosave-store' 'FAST' (Join-Path $PSScriptRoot 'Test-AutosaveStore.ps1') @('-Godot', $Godot)
+    Invoke-PsScriptStage 'autosave-cadence' 'FAST' (Join-Path $PSScriptRoot 'Test-AutosaveCadence.ps1') @('-Godot', $Godot)
+    Invoke-PsScriptStage 'autosave-cross-process' 'FAST' (Join-Path $PSScriptRoot 'Test-AutosaveCrossProcess.ps1') @('-Godot', $Godot)
+    Invoke-PsScriptStage 'launch-route' 'FAST' (Join-Path $PSScriptRoot 'Test-LaunchRoute.ps1') @()
     if (-not (Test-Path -LiteralPath $braveBzn -PathType Leaf)) {
         Add-StageResult 'draft-safety' 'FAST' 'BLOCKED' -1 'res://tests/draft_safety.gd' 0 '' 'Missing Brave fixture.'
         Add-StageResult 'decoder-fuzz' 'FAST' 'BLOCKED' -1 'tools/Test-DecoderFuzz.ps1' 0 '' 'Missing Brave fixture.'
@@ -565,6 +568,12 @@ if ($runIntegration) {
         $twScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'terrain-workflow-scratch') -Force).FullName
         Invoke-GodotScriptStage 'terrain-workflow' $(if ($useGpuEffective) { 'GUI' } else { 'INTEGRATION' }) 'res://tests/terrain_workflow.gd' @($braveBzn, $blankBzn, $twScratch) $useGpuEffective 600000
     }
+
+    # NS21: camera motion lifecycle and activity-aware frame policy. The
+    # oracle is fixture-free (synthetic terrain) and asserts Back history
+    # across an idle boundary plus the policy transitions.
+    $cvScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'camera-views-scratch') -Force).FullName
+    Invoke-GodotScriptStage 'camera-views' $(if ($useGpuEffective) { 'GUI' } else { 'INTEGRATION' }) 'res://tests/camera_views.gd' @($cvScratch) $useGpuEffective 120000
 
     if (-not (Test-Path -LiteralPath $Game -PathType Container) -or -not (Test-Path -LiteralPath $braveBzn -PathType Leaf) -or -not (Test-Path -LiteralPath $blankBzn -PathType Leaf)) {
         Add-StageResult 'compatibility-truth' 'INTEGRATION' 'BLOCKED' -1 'res://tests/compatibility_truth.gd' 0 '' 'Missing real BZCC game dir or map_references fixtures.'
@@ -985,7 +994,7 @@ foreach ($stageEntry in $stages) {
         elseif ($classText -match 'SCRIPT ERROR') { 'SCRIPT_ERROR' }
         elseif ($classText -match 'FAIL') { 'ASSERTION' }
         else { 'OTHER' }
-    $excerpt = ($classText -replace '[
+    $excerpt = ($classText -replace '[
 ]+', ' ')
     if ($excerpt.Length -gt 300) { $excerpt = $excerpt.Substring(0, 300) }
     $failureInventory += [ordered]@{

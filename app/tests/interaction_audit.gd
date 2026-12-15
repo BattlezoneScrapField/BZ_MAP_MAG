@@ -163,6 +163,14 @@ func run() -> void:
 	await frames(6)
 
 	# --- S00 boot / empty workspace -------------------------------------------
+	# Stage 7 (stranger's eyes): greyed primary actions must say why, in
+	# their own tooltip, before any map exists to act on.
+	check(editor.save_button.disabled and editor.save_button.tooltip_text.contains("Open a map first"),
+		"S00 Save tooltip explains why it is disabled before a map opens")
+	check(editor.export_button.disabled and editor.export_button.tooltip_text.contains("Open a map first"),
+		"S00 Export tooltip explains why it is disabled before a map opens")
+	check(editor.playtest_button.disabled and editor.playtest_button.tooltip_text.contains("Open a map first"),
+		"S00 Playtest tooltip explains why it is disabled before a map opens")
 	await shot(out_dir, "00-boot-empty", editor, "editor boot before any map is opened")
 
 	# --- S01 open existing map --------------------------------------------------

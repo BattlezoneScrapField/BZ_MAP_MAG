@@ -316,11 +316,134 @@ func run() -> void:
 	check(not final_publish.is_empty(), "the final publish succeeds with stray files present")
 	check(FileAccess.get_file_as_bytes(stray_path) == stray_bytes, "stray autosave-looking files are byte-identical after publishing")
 
+	# 10b. Two concurrent publishers into one project dir (stage 4 power cut):
+	# neither may interleave sequence allocation, manifest staging or prune.
+	# Both must return a slot, sequences must differ, and every returned
+	# slot must still exist and re-open afterwards.
+	var race_results := {"a": "", "b": ""}
+	var race_errors := {"a": "", "b": ""}
+	var race_expected_edits := document.edits.size()
+	var race_threads: Array[Thread] = []
+	for who in ["a", "b"]:
+		var rth := Thread.new()
+		race_threads.append(rth)
+		rth.start(Callable(self, "_race_publish_worker").bind(who, family.path_join(brave_path.get_file()), root, race_results, race_errors))
+	for rth2 in race_threads:
+		rth2.wait_to_finish()
+	check(not String(race_results["a"]).is_empty() and not String(race_results["b"]).is_empty(),
+		"both concurrent publishers returned a slot (a=%s b=%s; errors a=%s b=%s)"
+		% [race_results["a"], race_results["b"], race_errors["a"], race_errors["b"]])
+	if not String(race_results["a"]).is_empty() and not String(race_results["b"]).is_empty():
+		var seq_a := String(race_results["a"]).get_file().substr(5, 10)
+		var seq_b := String(race_results["b"]).get_file().substr(5, 10)
+		check(seq_a != seq_b, "concurrent publishers allocated distinct sequences (%s vs %s)" % [seq_a, seq_b])
+		for who2 in ["a", "b"]:
+			var race_slot := String(race_results[who2])
+			var race_probe := Document.new()
+			check(FileAccess.file_exists(race_slot) and race_probe.open(race_slot),
+				"concurrently returned slot %s survives and re-opens" % race_slot)
+		# Capture the race survivors' edit count: the restart check below
+		# compares against the newest slot, which is now a race slot, not
+		# the pre-race document state.
+		var race_latest_probe := Document.new()
+		if race_latest_probe.open(Store.latest(project)):
+			race_expected_edits = race_latest_probe.edits.size()
+		store.prune(project, 3)
+
+	# 10c. Three concurrent publishers (NS21 F86-05): the lock must serialize
+	# every one of them, each returned slot owns a distinct sequence, and each
+	# survives. Two contenders used to be the whole proof.
+	var trio_results := {"a": "", "b": "", "c": ""}
+	var trio_errors := {"a": "", "b": "", "c": ""}
+	var trio_threads: Array[Thread] = []
+	for who3 in ["a", "b", "c"]:
+		var t3 := Thread.new()
+		trio_threads.append(t3)
+		t3.start(Callable(self, "_race_publish_worker").bind(who3, family.path_join(brave_path.get_file()), root, trio_results, trio_errors))
+	for t3 in trio_threads:
+		t3.wait_to_finish()
+	var trio_sequences: Array[String] = []
+	for who3 in ["a", "b", "c"]:
+		var trio_slot := String(trio_results[who3])
+		check(not trio_slot.is_empty(),
+			"three-way publisher %s returned a slot (error: %s)" % [who3, trio_errors[who3]])
+		if not trio_slot.is_empty():
+			trio_sequences.append(trio_slot.get_file().substr(5, 10))
+			var trio_probe := Document.new()
+			check(FileAccess.file_exists(trio_slot) and trio_probe.open(trio_slot),
+				"three-way slot %s survives and re-opens" % trio_slot)
+	check(trio_sequences.size() == 3 \
+			and trio_sequences[0] != trio_sequences[1] \
+			and trio_sequences[1] != trio_sequences[2] \
+			and trio_sequences[0] != trio_sequences[2],
+		"three concurrent publishers allocated distinct sequences (%s)" % str(trio_sequences))
+
+	# 10d. A stale owner record (dead process) is reclaimed by probe, and the
+	# reclaim removes the lock generation only, never an unrelated sibling.
+	var pub_lock_dir := project.path_join(".publish-lock")
+	remove_tree(pub_lock_dir)
+	DirAccess.make_dir_recursive_absolute(pub_lock_dir)
+	var stale_owner := FileAccess.open(pub_lock_dir.path_join("owner"), FileAccess.WRITE)
+	stale_owner.store_string('{"pid": 999999, "token": "deadbeefdeadbeefdeadbeefdeadbeef"}')
+	stale_owner.close()
+	var sibling := project.path_join("user-notes")
+	DirAccess.make_dir_recursive_absolute(sibling)
+	var sibling_file := FileAccess.open(sibling.path_join("keep.txt"), FileAccess.WRITE)
+	sibling_file.store_string("do not delete")
+	sibling_file.close()
+	var stale_store := Store.new()
+	var stale_slot: String = stale_store.publish(document, root, 3)
+	check(not stale_slot.is_empty(),
+		"a dead owner record is reclaimed and the publish completes: " + stale_store.error)
+	check(DirAccess.dir_exists_absolute(sibling) and FileAccess.file_exists(sibling.path_join("keep.txt")),
+		"lock reclaim removes the lock generation only, never an unrelated project entry")
+
+	# 10e. An active owner is never reclaimed. A held owner handle makes the
+	# delete probe fail; the publisher gives up inside a bounded budget with
+	# the ownership reason, and publishes after the handle closes.
+	remove_tree(pub_lock_dir)
+	DirAccess.make_dir_recursive_absolute(pub_lock_dir)
+	var held_owner := FileAccess.open(pub_lock_dir.path_join("owner"), FileAccess.WRITE)
+	held_owner.store_string('{"pid": %d, "token": "active-owner"}' % OS.get_process_id())
+	held_owner.flush()
+	var blocked_store := Store.new()
+	var blocked_start := Time.get_ticks_msec()
+	var blocked_slot: String = blocked_store.publish(document, root, 3, {}, 8)
+	var blocked_ms := Time.get_ticks_msec() - blocked_start
+	check(blocked_slot.is_empty() and blocked_store.error.contains("Another autosave publisher"),
+		"an active owner is never reclaimed; the publisher fails closed with the ownership reason")
+	check(blocked_ms >= 150 and blocked_ms < 3000,
+		"the blocked acquisition stays inside its bounded budget (%d ms)" % blocked_ms)
+	held_owner.close()
+	var reclaim_store := Store.new()
+	var reclaim_slot: String = reclaim_store.publish(document, root, 3)
+	check(not reclaim_slot.is_empty(),
+		"after the owner handle closes the next publisher reclaims and publishes: " + reclaim_store.error)
+
+	# 10f. An ownerless lock directory must not be swept instantly: the grace
+	# window protects a slow acquisition, then the sweep releases the path.
+	remove_tree(pub_lock_dir)
+	DirAccess.make_dir_recursive_absolute(pub_lock_dir)
+	var grace_store := Store.new()
+	var grace_start := Time.get_ticks_msec()
+	var grace_slot: String = grace_store.publish(document, root, 3)
+	var grace_ms := Time.get_ticks_msec() - grace_start
+	check(not grace_slot.is_empty(),
+		"an ownerless lock older than the grace window is swept: " + grace_store.error)
+	check(grace_ms >= 4500,
+		"the ownerless grace window was actually honoured (%d ms)" % grace_ms)
+
+	# Refresh the expected edit count for the restart check: the newest slot is
+	# now one of the sections above, not the two-way race survivor.
+	var final_probe := Document.new()
+	if final_probe.open(Store.latest(project)):
+		race_expected_edits = final_probe.edits.size()
+
 	# 11. Recovery after a restart through a fresh store instance.
 	var restart := Store.new()
 	var restart_slot := restart.latest(project)
 	var fresh := Document.new()
-	check(not restart_slot.is_empty() and fresh.open(restart_slot) and fresh.edits.size() == document.edits.size(),
+	check(not restart_slot.is_empty() and fresh.open(restart_slot) and fresh.edits.size() == race_expected_edits,
 		"a fresh store after a restart recovers the newest confirmed slot")
 
 	# 12. The source package files stay byte-identical (the revision probe was
@@ -477,6 +600,21 @@ func copy_package(source: String, target: String) -> String:
 		copied.store_buffer(FileAccess.get_file_as_bytes(source.get_base_dir().path_join(name)))
 		copied.close()
 	return target
+
+
+## Stage 4 race worker: one independent document of the shared package and
+## one independent store, publishing concurrently with its sibling thread.
+func _race_publish_worker(who: String, family: String, root: String, results: Dictionary, errors: Dictionary) -> void:
+	var doc := Document.new()
+	if not doc.open(family):
+		errors[who] = "open failed: " + doc.error
+		return
+	doc.begin_stroke()
+	doc.dab(Vector2(700.0 if who == "a" else 900.0, 512.0), 48, 12)
+	doc.end_stroke()
+	var race_store := Store.new()
+	results[who] = race_store.publish(doc, root, 3)
+	errors[who] = race_store.error
 
 
 func finish() -> void:

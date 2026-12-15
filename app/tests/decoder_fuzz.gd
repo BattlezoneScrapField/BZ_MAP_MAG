@@ -191,6 +191,83 @@ func run() -> void:
 	run_target_body("objects", func() -> void: fuzz_objects(bzn, version, stop))
 	run_target_body("header", func() -> void: fuzz_header(bzn))
 
+	# Night Hunt Stage 3 (bounded live reads): a package member grown past
+	# MAX_MEMBER_BYTES after open must be refused by length before any byte is
+	# materialized. Write one sparse oversized BZN beside a copy of the fixture
+	# package (real OS temp, never the tracked references), then prove the live
+	# fallbacks answer empty/refused. Without the length gate this materializes
+	# the whole file and read_header would happily parse its real header.
+	var oversized_path := OS.get_temp_dir().path_join("bzmag-night-oversized.bzn")
+	var oversized := FileAccess.open(oversized_path, FileAccess.WRITE)
+	check(oversized != null, "oversized-member probe file writable")
+	if oversized != null:
+		oversized.store_buffer(bzn)
+		oversized.resize(MapPackage.MAX_MEMBER_BYTES + 1)
+		oversized.close()
+		var probe_pkg = MapPackage.new()
+		check(not probe_pkg.read_header(oversized_path),
+			"oversized BZN refused by read_header length gate (bound before read)")
+		# Stage 8 prosecution: the member live-fallback gate is a separate
+		# code path from read_header; pin it too or mutating it stays green.
+		# Copy the fixture package to OS temp first — never resize tracked
+		# reference bytes, even transiently.
+		var pkg_copy := OS.get_temp_dir().path_join("bzmag-stage8-pkg")
+		DirAccess.make_dir_recursive_absolute(pkg_copy)
+		for member_name in ["braveliltoaster.bzn", "braveliltoaster.TER", "braveliltoaster.TRN", "braveliltoaster.INF", "braveliltoaster.WAT", "braveliltoaster.SKY"]:
+			var src_handle := FileAccess.open(dir.path_join(member_name), FileAccess.READ)
+			if src_handle != null:
+				var dst_handle := FileAccess.open(pkg_copy.path_join(member_name), FileAccess.WRITE)
+				dst_handle.store_buffer(src_handle.get_buffer(src_handle.get_length()))
+				dst_handle.close()
+				src_handle.close()
+		var member_ok := probe_pkg.open(pkg_copy.path_join("braveliltoaster.bzn"))
+		check(member_ok, "stage8: copied fixture package opens for member-gate probe")
+		if member_ok:
+			probe_pkg._observed_members.clear()
+			var grown := probe_pkg.member_bytes("braveliltoaster.bzn")
+			check(not grown.is_empty(), "stage8: member bytes readable at contract size")
+			var ter_path := pkg_copy.path_join("braveliltoaster.TER")
+			var ter_handle := FileAccess.open(ter_path, FileAccess.READ)
+			var ter_len := ter_handle.get_length()
+			ter_handle.close()
+			var grow_handle := FileAccess.open(ter_path, FileAccess.READ_WRITE)
+			grow_handle.resize(MapPackage.MAX_MEMBER_BYTES + 1)
+			grow_handle.close()
+			var refused := probe_pkg.member_bytes("braveliltoaster.TER")
+			check(refused.is_empty(),
+				"stage8: oversized grown member refused empty by live-fallback gate")
+			var shrink_handle := FileAccess.open(ter_path, FileAccess.READ_WRITE)
+			shrink_handle.resize(ter_len)
+			shrink_handle.close()
+			# NS21 Wave D (F86-04): the validated length is snapshotted once.
+			# Grow the copy beyond the snapshot, then ask for the snapshot: a
+			# second unchecked get_length() would allocate the grown size and
+			# return more bytes than the gate approved.
+			var grow2 := FileAccess.open(ter_path, FileAccess.READ_WRITE)
+			grow2.resize(ter_len + 4096)
+			grow2.close()
+			var snapshot_handle := FileAccess.open(ter_path, FileAccess.READ)
+			var snapshot := probe_pkg._read_bounded_from(snapshot_handle, ter_len)
+			check(snapshot.size() == ter_len,
+				"stageD: bounded read honours the snapshotted length (%d bytes, expected %d)" % [snapshot.size(), ter_len])
+			# A short read (declared longer than the file) fails closed.
+			var short_handle := FileAccess.open(ter_path, FileAccess.READ)
+			var short := probe_pkg._read_bounded_from(short_handle, ter_len + 8192)
+			check(short.is_empty(),
+				"stageD: short bounded read fails closed, never returns a truncated record")
+		_remove_dir_tree(pkg_copy)
+		DirAccess.remove_absolute(oversized_path)
+
 	print("FUZZ COMPLETE seed=", seed_value, " total=", mutants_per_target * 6)
 	print("FAILURES: ", failures)
 	quit(0 if failures == 0 else 1)
+
+
+func _remove_dir_tree(path: String) -> void:
+	var handle := DirAccess.open(path)
+	if handle != null:
+		for name in handle.get_files():
+			DirAccess.remove_absolute(path.path_join(name))
+		for name in handle.get_directories():
+			_remove_dir_tree(path.path_join(name))
+	DirAccess.remove_absolute(path)
