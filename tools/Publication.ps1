@@ -15,7 +15,19 @@
 
 function Get-BzmagSha256([string] $Path) {
     if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
-    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    # Hosts may resolve a PowerShell 5.1 compatibility session without the
+    # Get-FileHash cmdlet (Microsoft.PowerShell.Utility module not autoloaded);
+    # fall back to the .NET SHA256 stream so identity checks never abort.
+    if (Get-Command Get-FileHash -ErrorAction SilentlyContinue) {
+        return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try {
+            return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+        } finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
 }
 
 function Get-BzmagArtifactDigest([string] $PckSha256, [string] $ExeSha256, [string] $HelpersDigest) {
