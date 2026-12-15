@@ -103,6 +103,16 @@ func run() -> void:
 	check(studio.problems_box.visible and studio.problems_label.text.contains("No problems"),
 		"the Problems panel shows the clean chain in the UI")
 
+	# --- NS22 F: a stale worker result is rejected after document change ----
+	studio.preview()
+	doc.color_revision += 1
+	var stale_waited := 0
+	while studio.worker.is_started() and stale_waited < 900:
+		await process_frame
+		stale_waited += 1
+	check(studio.draft_state != studio.DraftState.PREVIEW and not doc.has_preview(),
+		"a stale Node Studio preview result is rejected after a document revision change")
+
 	# --- Preview produces a node-owned preview ------------------------------
 	studio.preview()
 	var waited := 0
@@ -143,6 +153,25 @@ func run() -> void:
 	studio.preview()
 	check(studio.message.text.to_lower().contains("scale"),
 		"Preview refuses invalid parameters with the exact field name")
+
+	# --- NS22 F: the mini preview evaluates the actual selected node graph ---
+	studio.load_example()
+	studio._selected_nodes.clear()
+	studio._selected_nodes.append(Graph.NOISE)
+	studio._update_mini_preview(Graph.NOISE)
+	check(studio.mini_preview_label.text.contains("actual node output"),
+		"the selected-node swatch labels its real graph evaluation")
+	var swatch_before: Texture2D = studio.mini_preview_rect.texture
+	studio.set_parameter("amplitude", 40.0)
+	check(studio.mini_preview_rect.texture != null and studio.mini_preview_rect.texture != swatch_before,
+		"editing a parameter re-evaluates the selected-node swatch")
+	studio.working[studio.selected]["links"][Graph.BLEND][1] = ""
+	studio._selected_nodes.clear()
+	studio._selected_nodes.append(Graph.BLEND)
+	studio._update_mini_preview(Graph.BLEND)
+	check(studio.mini_preview_label.text.contains("incomplete input connection"),
+		"an incomplete node shows its missing connection instead of a fabricated swatch")
+	studio.load_example()
 
 	print("Node Studio onboarding suite complete.")
 	print("FAILURES: %d" % failures)

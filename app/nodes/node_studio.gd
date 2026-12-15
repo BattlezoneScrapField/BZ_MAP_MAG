@@ -87,6 +87,12 @@ var job_document_id := -1
 var job_revision := -1
 var job_layer_revision := -1
 var job_draft_revision := -1
+var job_color_revision := -1
+var job_sculpt_revision := -1
+var job_shape_revision := -1
+var job_color_hash := -1
+var job_tile_hash := -1
+var _preview_queued := false
 
 
 func _ready() -> void:
@@ -1027,62 +1033,76 @@ func _update_mini_preview(node_name: String) -> void:
 	if document == null or document.package == null or document.package.terrain == null or working.is_empty():
 		return
 	var terrain := document.package.terrain
-	var item: Dictionary = working[selected]
-	var sz := 48
-	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var item: Dictionary = Graph.normalize_layer(working[selected])
+	var graph := Graph.new()
+	var links: Dictionary = item["links"]
+	var state := {}
+	var order := []
+	# Topological order of the selected node and every node upstream of it, so
+	# the swatch shows the ACTUAL evaluated node output for the current links
+	# and parameters instead of a name-based illustrative formula.
+	if not graph.visit(node_name, links, state, order):
+		mini_preview_label.text = "%s · invalid graph" % node_name
+		return
+	for node: String in order:
+		var inputs: Array = links.get(node, [])
+		var incomplete: bool = (inputs == ["", ""]) if node == Graph.TILE_SELECT else ("" in inputs)
+		if incomplete:
+			mini_preview_label.text = "%s · incomplete input connection" % node_name
+			return
 	var noise := FastNoiseLite.new()
 	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
 	noise.fractal_type = FastNoiseLite.FRACTAL_NONE
-	noise.seed = int(item.get("seed", 42))
-	noise.frequency = 1.0 / maxf(1.0, float(item.get("scale", 28.0)))
-	var c_lo := Terrain.word_color(int(item.get("color_low", 0x665841)))
-	var c_hi := Terrain.word_color(int(item.get("color_high", 0xe2d4aa)))
-	var h_lo := float(item.get("low", -200.0))
-	var h_hi := maxf(h_lo + 1.0, float(item.get("high", 250.0)))
+	noise.seed = int(item["seed"])
+	noise.frequency = 1.0 / maxf(0.001, float(item["scale"]))
+	var entry := {"layer": item, "order": order, "noise": noise}
+	var output_type: int = Graph.new().output_type(node_name)
+	var sz := 48
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
 	var rad_s := maxi(8, int(round(range_field.value / terrain.SPACING)))
 	var min_x := clampi(focus.x - rad_s, 0, terrain.dimensions.x - 1)
 	var min_z := clampi(focus.y - rad_s, 0, terrain.dimensions.y - 1)
 	var span_x := maxi(1, mini(focus.x + rad_s, terrain.dimensions.x - 1) - min_x)
 	var span_z := maxi(1, mini(focus.y + rad_s, terrain.dimensions.y - 1) - min_z)
+	var low_h := terrain.min_height
+	var span_h := maxf(1.0, terrain.max_height - terrain.min_height)
+	var amplitude := maxf(1.0, absf(float(item.get("amplitude", 10.0))))
 	for py in sz:
 		var tz := min_z + int((float(py) / float(sz - 1)) * float(span_z))
 		var row := tz * terrain.dimensions.x
 		for px in sz:
 			var tx := min_x + int((float(px) / float(sz - 1)) * float(span_x))
-			var wx := float(tx + terrain.origin.x) * terrain.SPACING
-			var wz := float(tz + terrain.origin.y) * terrain.SPACING
-			var h := terrain.heights[row + tx]
+			var sample := Vector2i(tx, tz)
+			var index := row + tx
+			var height := float(terrain.heights[index])
+			var color := Terrain.word_color(terrain.material_value(Terrain.Layer.COLOR, index))
+			var tile := terrain.material_value(Terrain.Layer.TILES, terrain.block_at(sample)) & 15
+			var slope := Graph.source_slope(terrain.heights, terrain.dimensions, sample)
+			var values := {}
+			graph.evaluate_layer(entry, sample + terrain.origin, height, color, tile, slope, values)
+			var value: Variant = values.get(node_name, height)
 			var col := Color.GRAY
-			match node_name:
-				Graph.NOISE:
-					var nv := clampf(noise.get_noise_2d(wx, wz) * 0.5 + 0.5, 0.0, 1.0)
-					col = Color(nv, nv, nv, 1.0)
-				Graph.COLOR_RAMP, Graph.COLOR_BLEND, Graph.COLOR_OUTPUT:
-					var t := clampf((h - h_lo) / (h_hi - h_lo), 0.0, 1.0)
-					col = c_lo.lerp(c_hi, t)
-				Graph.EXISTING_COLOR:
-					col = terrain.color_at(tx, tz)
-				Graph.SLOPE, Graph.SLOPE_MASK:
-					var xm := maxi(0, tx - 1)
-					var xp := mini(terrain.dimensions.x - 1, tx + 1)
-					var zm := maxi(0, tz - 1) * terrain.dimensions.x
-					var zp := mini(terrain.dimensions.y - 1, tz + 1) * terrain.dimensions.x
-					var gx := (terrain.heights[row + xp] - terrain.heights[row + xm]) / (2.0 * terrain.SPACING)
-					var gz := (terrain.heights[zp + tx] - terrain.heights[zm + tx]) / (2.0 * terrain.SPACING)
-					var deg := rad_to_deg(atan(sqrt(gx * gx + gz * gz)))
-					var st := clampf(deg / 45.0, 0.0, 1.0)
-					col = Color(st * 0.6, st * 0.9, st * 0.85, 1.0)
-				Graph.TILE_SELECT, Graph.TILE_OUTPUT, Graph.EXISTING_TILE:
-					var thr := float(item.get("tile_height", 100.0))
-					var tid := int(item.get("tile_high", 1)) if h >= thr else int(item.get("tile_low", 0))
-					var tt := float(tid) / 15.0
+			match output_type:
+				Graph.Port.RGB:
+					col = value if value is Color else color
+				Graph.Port.TILE:
+					var tt := clampf(float(int(value)) / 15.0, 0.0, 1.0)
 					col = Color(0.25 + 0.65 * tt, 0.28 + 0.55 * tt, 0.20 + 0.45 * tt, 1.0)
+				Graph.Port.MASK:
+					var mask_value := clampf(float(value), 0.0, 1.0)
+					col = Color(mask_value, mask_value, mask_value, 1.0)
+				Graph.Port.SLOPE:
+					var st := clampf(float(value) / 90.0, 0.0, 1.0)
+					col = Color(st * 0.6, st * 0.9, st * 0.85, 1.0)
+				Graph.Port.DELTA:
+					var dt := clampf(float(value) / (amplitude * 2.0) + 0.5, 0.0, 1.0)
+					col = Color(0.08 + 0.86 * dt, 0.12 + 0.76 * dt, 0.25 + 0.55 * dt, 1.0)
 				_:
-					var ht := clampf((h - terrain.min_height) / maxf(1.0, terrain.max_height - terrain.min_height), 0.0, 1.0)
+					var ht := clampf((float(value) - low_h) / span_h, 0.0, 1.0)
 					col = Color(ht * 0.95, ht * 0.86, ht * 0.52, 1.0)
 			img.set_pixel(px, py, col)
 	mini_preview_rect.texture = ImageTexture.create_from_image(img)
-	mini_preview_label.text = "%s · %s\n%s" % [node_name, String(_node_badges.get(node_name).text if _node_badges.has(node_name) else ""), String(NODE_CATALOG_META.get(node_name, ["", ""])[1])]
+	mini_preview_label.text = "%s · actual node output%s\n%s" % [node_name, " · " + String(_node_badges.get(node_name).text if _node_badges.has(node_name) else ""), String(NODE_CATALOG_META.get(node_name, ["", ""])[1])]
 
 
 func _schedule_live_preview() -> void:
@@ -1327,13 +1347,23 @@ func invalidate() -> void:
 
 
 func clear_preview_only() -> void:
+	_preview_queued = false
 	invalidate()
 	_sync_draft_ui()
 
 
 func preview() -> void:
-	if worker.is_started() or document == null or document.stroke_active:
+	if document == null:
 		return
+	# Rapid edits must not accumulate obsolete preview tasks: while one worker
+	# runs, request one latest-revision retry instead of spawning a second thread.
+	if worker.is_started():
+		_preview_queued = true
+		return
+	if document.has_active_edit_gesture():
+		set_message("Finish the current edit gesture before evaluating Node Studio.")
+		return
+	_preview_queued = false
 	# An owned composition stays visible until the user cancels it; a Node
 	# Preview must not silently take over another tool's surface.
 	if document.has_active_preview_context() and document.preview_owner != "node":
@@ -1358,6 +1388,11 @@ func preview() -> void:
 	job_revision = document.edit_revision
 	job_layer_revision = document.layer_stack_revision
 	job_draft_revision = draft_revision
+	job_color_revision = document.color_revision
+	job_sculpt_revision = document.sculpt_revision
+	job_shape_revision = document.shape_revision
+	job_color_hash = terrain.color_edits.hash()
+	job_tile_hash = terrain.tile_edits.hash()
 	preview_button.disabled = true
 	set_message("Evaluating preview…")
 
@@ -1370,12 +1405,22 @@ func _process(_delta: float) -> void:
 		if result is Dictionary:
 			accept_preview(result)
 		job_document = null
+		if _preview_queued:
+			_preview_queued = false
+			preview()
 
 
 func accept_preview(result: Dictionary) -> void:
 	if (document == null or generation != job_generation or document != job_document
 		or document.document_id != job_document_id or document.edit_revision != job_revision
-		or document.layer_stack_revision != job_layer_revision or draft_revision != job_draft_revision):
+		or document.layer_stack_revision != job_layer_revision or draft_revision != job_draft_revision
+		or document.package == null or document.package.terrain == null
+		or document.color_revision != job_color_revision
+		or document.sculpt_revision != job_sculpt_revision
+		or document.shape_revision != job_shape_revision
+		or document.package.terrain.color_edits.hash() != job_color_hash
+		or document.package.terrain.tile_edits.hash() != job_tile_hash
+		or document.has_active_edit_gesture()):
 		return
 	var materials: Dictionary = result["materials"]
 	if not document.show_preview(result["heights"], materials, "node", true):

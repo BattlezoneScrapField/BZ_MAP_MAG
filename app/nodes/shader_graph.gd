@@ -112,8 +112,8 @@ const NODE_DEFS := {
 	},
 	"ExistingTile": {
 		"category": "Inputs", "title": "Existing TER Tile", "tier": "native",
-		"desc": "Reads committed native TER base tile ID (0–15).",
-		"inputs": [], "outputs": [["tile", SocketType.TILE_WEIGHTS]],
+		"desc": "Reads committed native TER base tile ID (0–15) normalized to 0–1.",
+		"inputs": [], "outputs": [["tile", SocketType.SCALAR]],
 		"defaults": {},
 	},
 	"MaskInput": {
@@ -371,6 +371,9 @@ func validate_graph(graph: Dictionary) -> bool:
 		return false
 	var nodes_arr: Array = graph["nodes"]
 	var edges_arr: Array = graph["edges"]
+	if nodes_arr.is_empty():
+		error = "A shader graph needs at least one node."
+		return false
 	if nodes_arr.size() > MAX_NODES:
 		error = "Shader graph exceeds maximum node budget (%d)." % MAX_NODES
 		return false
@@ -396,7 +399,6 @@ func validate_graph(graph: Dictionary) -> bool:
 			error = "%s (%s): %s" % [nid, ntype, p_err]
 			return false
 		by_id[nid] = n
-
 	var incoming := {} # nid -> Array of source nids
 	var used_inputs := {}
 	for e_v in edges_arr:
@@ -444,6 +446,14 @@ func validate_graph(graph: Dictionary) -> bool:
 	for nid: String in by_id:
 		if not _dfs_acyclic(nid, incoming, state):
 			return false
+	var has_output := false
+	for n_v in nodes_arr:
+		if String((n_v as Dictionary)["type"]) in ["OutputColor", "OutputTile", "OutputMask", "OutputHeightDelta", "OutputShaderPreview"]:
+			has_output = true
+			break
+	if not has_output:
+		error = "A shader graph needs at least one Output node."
+		return false
 	return true
 
 

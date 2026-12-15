@@ -226,6 +226,11 @@ func run() -> void:
 	check(saw_ter, "export_effects_report classifies enabled shape layer as BAKED_TO_TER")
 	check(saw_ed_groups, "export_effects_report classifies Object Logical Groups as EDITOR_ONLY")
 	check(saw_ed_preview, "export_effects_report classifies Tier-A OutputShaderPreview shader as EDITOR_ONLY")
+	var saw_node_layers := false
+	for row: Dictionary in rep:
+		if String(row["domain"]) == "node_layers" and String(row["classification"]) == "EDITOR_ONLY":
+			saw_node_layers = true
+	check(saw_node_layers, "export_effects_report declares unbaked procedural node layers EDITOR_ONLY")
 	editor.layers_panel.refresh()
 	check(editor.layers_panel.export_effects_label.text.contains("BAKED_TO_TER") and editor.layers_panel.export_effects_label.text.contains("EDITOR_ONLY"),
 		"LayersPanel renders live Export Effects Report")
@@ -297,6 +302,42 @@ func run() -> void:
 	check(doc.set_shader_solo(0), "NS17 G: shader solo exits")
 	check(doc._shader_solo_stack().size() == doc.shader_layers.size(),
 		"NS17 G: exiting solo restores the full preview stack")
+
+	# NS22 Wave E: shape group edits mark the editor dirty and local reversal
+	# works in their own shape_group domain (never routed to object groups).
+	editor.remember_saved_changes()
+	check(not editor.has_unsaved_changes(), "clean baseline before shape group tests")
+	var shape_group_uid := doc.add_shape_group("NS22 Group")
+	check(shape_group_uid > 0, "add shape logical group")
+	check(editor.has_unsaved_changes(), "creating a shape group marks the document dirty")
+	check(doc.rename_shape_group(shape_group_uid, "NS22 Renamed"), "rename shape group")
+	var group_entry := -1
+	for item: Dictionary in doc.history_journal:
+		if String(item.get("domain", "")) == "shape_group" and int(item.get("layer_uid", 0)) == shape_group_uid:
+			group_entry = int(item.get("id", -1))
+	check(group_entry > 0, "shape group rename recorded in its own local-reversal domain")
+	check(doc.revert_history_entry(group_entry), "shape group rename can be locally reverted: " + doc.error)
+	check(String(doc.shape_group_by_uid(shape_group_uid).get("name", "")) == "NS22 Group",
+		"local reversal restores the previous shape group name")
+	editor.remember_saved_changes()
+	check(not editor.has_unsaved_changes(), "remembering saved changes clears shape group dirtiness")
+
+	# NS22 Wave E: Layers panel shader controls (rename, opacity, reorder) wired
+	# to the document mutation APIs.
+	var ui_uid := int((doc.shader_layers[0] as Dictionary)["uid"])
+	editor.layers_panel.refresh()
+	editor.layers_panel.shader_list.select(0)
+	editor.layers_panel.shader_name_edit.text = "NS22 Renamed Shader"
+	editor.layers_panel._on_shader_rename()
+	check(String(doc.shader_layer_by_uid(ui_uid).get("name", "")) == "NS22 Renamed Shader",
+		"Layers panel renames the selected shader layer")
+	editor.layers_panel._on_shader_opacity_changed(45.0)
+	check(is_equal_approx(float(doc.shader_layer_by_uid(ui_uid).get("opacity", 1.0)), 0.45),
+		"Layers panel sets shader layer opacity")
+	var before_index := doc.shader_layer_index(ui_uid)
+	editor.layers_panel._on_shader_move(1 if before_index == 0 else -1)
+	var expected_index := 1 if before_index == 0 else before_index - 1
+	check(doc.shader_layer_index(ui_uid) == expected_index, "Layers panel reorders the selected shader layer")
 
 	print("Unified Non-Destructive Layers suite complete.")
 	print("FAILURES: %d" % failures)

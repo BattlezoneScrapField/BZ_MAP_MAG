@@ -80,6 +80,11 @@ var shader_add_btn := Button.new()
 var shader_edit_btn := Button.new()
 var shader_toggle_btn := Button.new()
 var shader_del_btn := Button.new()
+var shader_up_btn := Button.new()
+var shader_down_btn := Button.new()
+var shader_name_edit := LineEdit.new()
+var shader_rename_btn := Button.new()
+var shader_opacity := SpinBox.new()
 var export_effects_section: CollapsibleSection
 var export_effects_label := Label.new()
 var status_label := Label.new()
@@ -411,7 +416,33 @@ func _ready() -> void:
 	shader_del_btn.text = "− Del"
 	shader_del_btn.pressed.connect(_on_shader_del)
 	shader_ops.add_child(shader_del_btn)
+	shader_up_btn.text = "▲"
+	shader_up_btn.tooltip_text = "Move the selected Shader Layer earlier in composition order"
+	shader_up_btn.pressed.connect(_on_shader_move.bind(-1))
+	shader_ops.add_child(shader_up_btn)
+	shader_down_btn.text = "▼"
+	shader_down_btn.tooltip_text = "Move the selected Shader Layer later in composition order"
+	shader_down_btn.pressed.connect(_on_shader_move.bind(1))
+	shader_ops.add_child(shader_down_btn)
+	shader_opacity.min_value = 0
+	shader_opacity.max_value = 100
+	shader_opacity.step = 5
+	shader_opacity.suffix = "%"
+	shader_opacity.tooltip_text = "Shader Layer opacity"
+	shader_opacity.value_changed.connect(_on_shader_opacity_changed)
+	shader_ops.add_child(shader_opacity)
 	shader_section.add_content(shader_ops)
+	var shader_name_row := HBoxContainer.new()
+	shader_name_row.add_theme_constant_override("separation", 4)
+	shader_name_edit.placeholder_text = "Shader layer name"
+	shader_name_edit.tooltip_text = "Type a name and press Enter or click Rename"
+	shader_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shader_name_edit.text_submitted.connect(func(_text: String): _on_shader_rename())
+	shader_name_row.add_child(shader_name_edit)
+	shader_rename_btn.text = "Rename"
+	shader_rename_btn.pressed.connect(_on_shader_rename)
+	shader_name_row.add_child(shader_rename_btn)
+	shader_section.add_content(shader_name_row)
 
 	export_effects_section = CollapsibleSection.new("Export Effects Report", "export-effects", true)
 	add_child(export_effects_section)
@@ -1705,6 +1736,11 @@ func _refresh_shader_and_export_report() -> void:
 		shader_edit_btn.disabled = true
 		shader_toggle_btn.disabled = true
 		shader_del_btn.disabled = true
+		shader_up_btn.disabled = true
+		shader_down_btn.disabled = true
+		shader_rename_btn.disabled = true
+		shader_opacity.editable = false
+		shader_name_edit.text = ""
 		export_effects_label.text = "Open a map to inspect native vs editor-only layer export effects."
 		return
 	for i in document.shader_layers.size():
@@ -1719,6 +1755,18 @@ func _refresh_shader_and_export_report() -> void:
 	shader_edit_btn.disabled = not has_sl
 	shader_toggle_btn.disabled = not has_sl
 	shader_del_btn.disabled = not has_sl
+	shader_up_btn.disabled = not has_sl
+	shader_down_btn.disabled = not has_sl
+	shader_rename_btn.disabled = not has_sl
+	shader_opacity.editable = has_sl
+	var sel_uid := _selected_shader_uid()
+	if sel_uid > 0:
+		var sel_rec := document.shader_layer_by_uid(sel_uid)
+		if not sel_rec.is_empty():
+			shader_name_edit.text = String(sel_rec.get("name", ""))
+			shader_opacity.set_value_no_signal(round(float(sel_rec.get("opacity", 1.0)) * 100.0))
+	else:
+		shader_name_edit.text = ""
 	var report := document.export_effects_report()
 	if report.is_empty():
 		export_effects_label.text = "No authored layers or edits yet. Native source files stay untouched."
@@ -1775,3 +1823,41 @@ func _on_shader_del() -> void:
 	if uid > 0 and document.remove_shader_layer(uid):
 		refresh()
 		shader_layers_mutated.emit("Removed Shader Layer #%d." % uid)
+
+
+func _on_shader_move(delta: int) -> void:
+	if document == null:
+		return
+	var uid := _selected_shader_uid()
+	if uid <= 0:
+		return
+	if document.reorder_shader_layer(uid, delta):
+		refresh()
+		shader_layers_mutated.emit("Reordered Shader Layer #%d." % uid)
+
+
+func _on_shader_rename() -> void:
+	if document == null:
+		return
+	var uid := _selected_shader_uid()
+	if uid <= 0:
+		return
+	var new_name := shader_name_edit.text.strip_edges()
+	if new_name.is_empty():
+		return
+	if document.rename_shader_layer(uid, new_name):
+		refresh()
+		shader_layers_mutated.emit("Renamed Shader Layer #%d." % uid)
+	else:
+		shader_name_edit.text = String(document.shader_layer_by_uid(uid).get("name", ""))
+
+
+func _on_shader_opacity_changed(value: float) -> void:
+	if document == null:
+		return
+	var uid := _selected_shader_uid()
+	if uid <= 0:
+		return
+	if document.set_shader_layer_opacity(uid, clampf(value / 100.0, 0.0, 1.0)):
+		refresh()
+		shader_layers_mutated.emit("Shader Layer #%d opacity %d%%." % [uid, int(round(value))])

@@ -264,6 +264,23 @@ func run() -> void:
 	}
 	check(not runner.validate_graph(g_type) and (runner.error.to_lower().contains("mismatch") or runner.error.to_lower().contains("incompatible") or runner.error.to_lower().contains("socket")),
 		"validator refuses Color->Scalar socket mismatch (err='%s')" % runner.error)
+	var g_empty := {"schema": 1, "name": "Empty", "nodes": [], "edges": []}
+	check(not runner.validate_graph(g_empty), "validator refuses an empty shader graph")
+	var g_no_output := {"schema": 1, "name": "NoOutput", "nodes": [ShaderGraph.make_node("k", "ConstantFloat", Vector2.ZERO)], "edges": []}
+	check(not runner.validate_graph(g_no_output), "validator refuses a graph with no Output node")
+	var g_tile_input := {
+		"schema": 1, "name": "TileInput",
+		"nodes": [
+			ShaderGraph.make_node("t", "ExistingTile", Vector2.ZERO),
+			ShaderGraph.make_node("r", "ColorRamp", Vector2(180, 0)),
+			ShaderGraph.make_node("o", "OutputColor", Vector2(360, 0)),
+		],
+		"edges": [
+			{"from": "t", "from_port": 0, "to": "r", "to_port": 0},
+			{"from": "r", "from_port": 0, "to": "o", "to_port": 0},
+		],
+	}
+	check(runner.validate_graph(g_tile_input), "ExistingTile normalized scalar output connects to a scalar input: " + runner.error)
 
 	# 8. Solo-node preview image generation
 	var def_g := ShaderGraph.make_default_graph()
@@ -361,8 +378,25 @@ func run() -> void:
 		"ShaderGraphStudio.evaluate_and_preview drives live viewport shader preview")
 	check(editor.shader_studio.bake_to_native_ter(), "ShaderGraphStudio.bake_to_native_ter commits atomic bake")
 	check(not doc.has_preview() and not doc.edits.is_empty(), "bake commits heights and clears shader preview")
+	var baked_sample := int(doc.edits.keys()[0])
+	var baked_height := float(doc.edits[baked_sample])
+	var baked_colors := doc.package.terrain.color_edits.duplicate()
 	doc.undo()
 	check(doc.edits.is_empty(), "1 global Undo reverses entire ShaderGraphStudio bake atomically")
+	check(bool(doc.shader_layer_by_uid(tb_uid).get("enabled", false)),
+		"undo restores the saved shader layer enabled state consumed by the bake")
+	doc.redo()
+	check(not bool(doc.shader_layer_by_uid(tb_uid).get("enabled", true)),
+		"baking through an active saved shader layer mutes it to prevent double application")
+	var after_bake_export_h := doc.export_heights()
+	check(is_equal_approx(float(after_bake_export_h.get(baked_sample, -999.0)), baked_height),
+		"native export after bake does not re-apply the muted shader layer (got %.2f vs %.2f)" % [float(after_bake_export_h.get(baked_sample, -999.0)), baked_height])
+	if not baked_colors.is_empty():
+		var color_sample := int(baked_colors.keys()[0])
+		var after_bake_export_c := doc.export_colors()
+		check(int(after_bake_export_c.get(color_sample, -1)) == int(baked_colors[color_sample]),
+			"native color export after bake equals the committed baked color (no double shader tint)")
+	doc.undo()
 
 	# 11. 2048x2048 dirty-region (256x256) performance timing check
 	var t_2k := _make_terrain(2048, 2048, 40.0)

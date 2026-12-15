@@ -607,6 +607,21 @@ func test_sculpt_bake_preview_ownership(fixture: String) -> void:
 	var undo_before := cross.undo_stack.size()
 	check(not cross.bake_sculpt_layers(), "cross-tool bake refused")
 	check(cross.sculpt_layers.size() == 1 and cross.undo_stack.size() == undo_before, "refused bake preserves layers and history")
+	check(not cross.sculpt_preview(), "sculpt preview is refused while a foreign preview owns the surface")
+	check(cross.has_preview() and cross.preview_owner != "sculpt", "refused sculpt preview keeps the foreign owner intact")
+	# Undo is never silently refused under a foreign preview: it clears the
+	# preview and applies the history step.
+	cross.clear_preview()
+	cross.begin_stroke()
+	cross.dab(Vector2(300.0, 300.0), 16.0, 10.0)
+	cross.end_stroke()
+	var edits_after_stroke := cross.edits.duplicate()
+	check(cross.preview_slope_plane(Vector2i(200, 200), 32.0, 300.0, Vector2(0.02, 0.0)), "foreign slope preview recreated")
+	var undo_depth := cross.undo_stack.size()
+	cross.undo()
+	check(cross.edits != edits_after_stroke and cross.undo_stack.size() == undo_depth - 1,
+		"undo under a foreign preview clears it and applies the history step")
+	check(not cross.has_preview(), "undo clears the foreign preview")
 
 	var stale := fresh_document(fixture, "sculpt-owner-stale")
 	check(stale.add_sculpt_layer() == 0, "stale test creates sculpt layer")

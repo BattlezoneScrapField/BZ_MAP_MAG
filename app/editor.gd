@@ -338,6 +338,7 @@ var saved_color_layers: Array = []
 var saved_path_edits := {}
 var saved_object_groups: Array = []
 var saved_shape_layers: Array = []
+var saved_shape_groups: Array = []
 var saved_shader_layers: Array = []
 var saved_object_edits := {}
 var saved_object_label_edits := {}
@@ -3562,6 +3563,7 @@ func has_unsaved_changes() -> bool:
 		or (studio.document == document and studio.has_uncommitted_draft())
 		or document.path_edits != saved_path_edits or document.asset_profile != saved_asset_profile
 		or document.object_groups != saved_object_groups or document.shape_layers != saved_shape_layers
+		or document.shape_groups != saved_shape_groups
 		or document.shader_layers != saved_shader_layers
 		or document.engine_profile != saved_engine_profile or document.mod_profile != saved_mod_profile
 		or document.mission_profile != saved_mission_profile
@@ -3603,6 +3605,7 @@ func remember_saved_changes() -> void:
 	saved_path_edits = document.path_edits.duplicate(true)
 	saved_object_groups = document.object_groups.duplicate(true)
 	saved_shape_layers = document.shape_layers.duplicate(true)
+	saved_shape_groups = document.shape_groups.duplicate(true)
 	saved_shader_layers = document.shader_layers.duplicate(true)
 	saved_object_edits = document.object_edits.duplicate(true)
 	saved_object_label_edits = document.object_label_edits.duplicate()

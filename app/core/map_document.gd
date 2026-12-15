@@ -2702,6 +2702,8 @@ func _mark_empty_sculpt_composition() -> void:
 func sculpt_preview() -> bool:
 	if package == null or has_active_edit_transaction() or sculpt_layers.is_empty():
 		return fail("Create a sculpt layer before previewing.")
+	if has_active_preview_context() and preview_owner != "" and preview_owner != "sculpt":
+		return fail("Finish the current preview before previewing sculpt layers.")
 	if _sculpt_live_preview:
 		_clear_sculpt_live_preview()
 	var limit := minf(MAX_EDITOR_ABS_HEIGHT, package.granularity * 32000.0)
@@ -3553,6 +3555,21 @@ func export_effects_report() -> Array[Dictionary]:
 			"native_file": package.terrain_name if bakes else "",
 			"detail": ("Tier B bakes %s to TER v5%s." % [", ".join(native_outs), " (OutputShaderPreview stays editor-only)" if has_preview_only else ""]) if bakes else ("Tier A Editor-Only preview (never alters native TER)." if on else "Muted shader layer (.bzmag only)."),
 		})
+	if not layers.is_empty():
+		var any_node_enabled := false
+		for raw_layer_v in layers:
+			if raw_layer_v is Dictionary and bool((raw_layer_v as Dictionary).get("enabled", true)):
+				any_node_enabled = true
+				break
+		rows.append({
+			"domain": "node_layers",
+			"uid": 0,
+			"name": "Procedural Node Layers (%d)" % layers.size(),
+			"enabled": any_node_enabled,
+			"classification": "EDITOR_ONLY",
+			"native_file": "",
+			"detail": "Node graph stack stays in .bzmag; use Node Studio Bake to commit a preview region into TER heights/color/tiles. Unbaked node layers are never silently applied to native export.",
+		})
 	if not object_groups.is_empty():
 		rows.append({
 			"domain": "object_groups",
@@ -4238,11 +4255,12 @@ func _prepare_history_preview() -> bool:
 			_clear_color_live_preview()
 		terrain_color_preview_suspend()
 		return true
-	if preview_owner == "shader":
+	if preview_owner != "sculpt" and not _sculpt_live_preview and not _sculpt_composition_active:
+		# A node / shape / slope / vrv / layer preview cannot stay valid across a
+		# history mutation. Clear it so Undo/Redo is never silently refused and
+		# never leaves a stale preview over the restored state (NS22 Wave E).
 		clear_preview()
 		return true
-	if preview_owner != "sculpt" and not _sculpt_live_preview and not _sculpt_composition_active:
-		return false
 	if _sculpt_live_preview:
 		_clear_sculpt_live_preview()
 	else:
@@ -4365,6 +4383,10 @@ func push_history(change: Dictionary) -> void:
 		var og_payload: Dictionary = change["object_groups"]
 		entry["before"] = (og_payload.get("before", []) as Array).duplicate(true)
 		entry["after"] = (og_payload.get("after", []) as Array).duplicate(true)
+	elif change.has("shape_groups"):
+		var sg_payload: Dictionary = change["shape_groups"]
+		entry["before"] = (sg_payload.get("before", []) as Array).duplicate(true)
+		entry["after"] = (sg_payload.get("after", []) as Array).duplicate(true)
 	history_journal.append(entry)
 	_history_next_id += 1
 	while history_journal.size() > HISTORY_JOURNAL_LIMIT:
@@ -4393,7 +4415,9 @@ func _history_domain(change: Dictionary) -> String:
 		return "water"
 	if change.has("environment"):
 		return "environment"
-	if change.has("object_groups") or change.has("shape_groups"):
+	if change.has("shape_groups"):
+		return "shape_group"
+	if change.has("object_groups"):
 		return "layer_group"
 	return "terrain_height"
 
@@ -4410,6 +4434,10 @@ func _history_layer_uid(change: Dictionary) -> int:
 		return int(touched[0]) if touched.size() == 1 else 0
 	if change.has("shader_layers"):
 		var payload: Dictionary = change["shader_layers"]
+		var touched := _changed_layer_uids(payload.get("before", []), payload.get("after", []))
+		return int(touched[0]) if touched.size() == 1 else 0
+	if change.has("shape_groups"):
+		var payload: Dictionary = change["shape_groups"]
 		var touched := _changed_layer_uids(payload.get("before", []), payload.get("after", []))
 		return int(touched[0]) if touched.size() == 1 else 0
 	if change.has("object_groups"):
@@ -4580,7 +4608,7 @@ func can_revert_history(entry_id: int) -> Dictionary:
 	var dom := String(entry.get("domain", ""))
 	if dom == "shape_layer":
 		return can_revert_shape_history(entry_id)
-	if not (dom in ["shader_layer", "sculpt_layer", "color_layer", "layer_group"]):
+	if not (dom in ["shader_layer", "sculpt_layer", "color_layer", "layer_group", "shape_group"]):
 		return {"ok": false, "reason": "Domain '%s' requires global Undo." % dom}
 	var uid := int(entry.get("layer_uid", 0))
 	if uid <= 0:
@@ -4608,6 +4636,8 @@ func can_revert_history(entry_id: int) -> Dictionary:
 			current_stack = color_layers
 		"layer_group":
 			current_stack = object_groups
+		"shape_group":
+			current_stack = shape_groups
 	var cur := _shape_record_by_uid(current_stack, uid)
 	if before_rec.is_empty() and cur.is_empty():
 		return {"ok": true, "reason": "already applied"}
@@ -4692,6 +4722,18 @@ func revert_history_entry(entry_id: int) -> bool:
 			else:
 				next.insert(clampi(insert_at, 0, next.size()), before_rec.duplicate(true))
 			_commit_object_groups(next, next_group_uid)
+			return true
+		"shape_group":
+			var next_groups := _duplicate_shape_groups()
+			var cur_group_i := shape_group_index(uid)
+			if before_rec.is_empty():
+				if cur_group_i >= 0:
+					next_groups.remove_at(cur_group_i)
+			elif cur_group_i >= 0:
+				next_groups[cur_group_i] = before_rec.duplicate(true)
+			else:
+				next_groups.insert(clampi(insert_at, 0, next_groups.size()), before_rec.duplicate(true))
+			_commit_shape_groups(next_groups, next_shape_group_uid)
 			return true
 	return fail("Unsupported reversal domain.")
 
@@ -4829,6 +4871,11 @@ func apply_history(change: Dictionary, direction: String) -> void:
 			_apply_shape_layers(change[sh_key] as Array)
 			if change.has("shape_uid_before") and change.has("shape_uid_after"):
 				next_shape_uid = int(change["shape_uid_before"] if direction == "before" else change["shape_uid_after"])
+		if change.has("shader_layers_before") and change.has("shader_layers_after"):
+			var shl_key := "shader_layers_before" if direction == "before" else "shader_layers_after"
+			_apply_shader_layers(change[shl_key] as Array)
+			if change.has("shader_layers_uid_before") and change.has("shader_layers_uid_after"):
+				next_shader_uid = int(change["shader_layers_uid_before"] if direction == "before" else change["shader_layers_uid_after"])
 
 
 ## Applies one side of a semantic merge transaction. The complete state is carried
@@ -7400,7 +7447,7 @@ func clear_preview() -> void:
 		materials_changed.emit(Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.y), Terrain.Layer.COLOR)
 
 
-func bake_preview(staged_layers: Array = [], staged_uids: Array[int] = [], required_owner := "") -> bool:
+func bake_preview(staged_layers: Array = [], staged_uids: Array[int] = [], required_owner := "", consume_shader_uid := 0) -> bool:
 	if package == null or has_active_edit_gesture():
 		return fail("Finish the current edit gesture before baking.")
 	if not required_owner.is_empty() and preview_owner != required_owner:
@@ -7456,6 +7503,20 @@ func bake_preview(staged_layers: Array = [], staged_uids: Array[int] = [], requi
 			local_next_uid = before_next_uid
 	var after := preview_after
 	var history := {"before": preview_before, "after": after, "materials": {}}
+	var shader_before := _shader_snapshot()
+	var shader_after: Array = shader_before
+	if consume_shader_uid > 0 and preview_owner == "shader":
+		var consume_index := shader_layer_index(consume_shader_uid)
+		if consume_index >= 0:
+			shader_after = _shader_snapshot()
+			(shader_after[consume_index] as Dictionary)["enabled"] = false
+			if shader_after == shader_before:
+				shader_after = shader_before
+	if shader_after != shader_before:
+		history["shader_layers_before"] = shader_before.duplicate(true)
+		history["shader_layers_after"] = shader_after.duplicate(true)
+		history["shader_layers_uid_before"] = next_shader_uid
+		history["shader_layers_uid_after"] = next_shader_uid
 	if commit_layers:
 		history["layers_before"] = before_layers.duplicate(true)
 		history["layers_after"] = after_layers.duplicate(true)
@@ -7480,6 +7541,8 @@ func bake_preview(staged_layers: Array = [], staged_uids: Array[int] = [], requi
 	if commit_layers:
 		next_layer_id = local_next_uid
 		_apply_procedural_layers(after_layers, after_uids, -1)
+	if shader_after != shader_before:
+		_apply_shader_layers(shader_after)
 	preview_state_changed.emit()
 	return true
 

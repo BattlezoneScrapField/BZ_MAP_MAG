@@ -807,7 +807,11 @@ func bake_to_native_ter() -> bool:
 	if not _is_preview_binding_current():
 		status_label.text = "[ERR] Shader preview is stale or missing Tier B native outputs. Press Preview Shader before baking."
 		return false
-	if not document.bake_preview([], [], "shader"):
+	# The active saved shader layer (if any) produced this preview; mute it in
+	# the same atomic transaction so a later native export cannot apply the same
+	# graph a second time over the baked edits (NS22 Wave E).
+	var consume_uid := active_shader_layer_uid if active_shader_layer_uid > 0 else 0
+	if not document.bake_preview([], [], "shader", consume_uid):
 		status_label.text = "[ERR] " + document.error
 		return false
 	_preview_binding.clear()
