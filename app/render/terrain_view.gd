@@ -100,6 +100,14 @@ var _last_wire_pitch := -1
 var _surface_rebuild_queue: Array[Vector2i] = []
 var _surface_rebuild_cursor := 0
 const SURFACE_REBUILD_BUDGET_USEC := 3000
+## NS22 Wave D: brush/preview dirty regions coalesce per chunk and rebuild under
+## a bounded per-frame budget instead of rebuilding every touched chunk in the
+## frame that emitted the change. One chunk always finishes so every frame makes
+## progress; large regions spill across frames with their latest heights.
+const DIRTY_REFRESH_BUDGET_USEC := 4000
+var _dirty_chunk_queue: Array[Vector2i] = []
+var _dirty_chunk_queued: Dictionary = {}
+var _water_outline_dirty := false
 var use_vertex_colors := false
 var graph_preview_layer := -1
 var path_overlay := {}
@@ -264,13 +272,14 @@ func _process(_delta: float) -> void:
 	if not lod_queue.is_empty():
 		step_lod_queue(LOD_BUDGET_PER_FRAME)
 	_step_wire_build()
+	_step_dirty_refresh()
 	_step_surface_rebuild()
 	_refresh_process()
 
 
 ## One process-state owner for every deferred system; any queue keeps frames coming.
 func _refresh_process() -> void:
-	set_process(not lod_queue.is_empty() or wire_build_active() or surface_rebuild_active())
+	set_process(not lod_queue.is_empty() or wire_build_active() or surface_rebuild_active() or dirty_refresh_active())
 
 
 ## Vertex-color and graph-channel view modes bake per-vertex colors into each chunk
@@ -330,6 +339,91 @@ func drain_surface_rebuild() -> void:
 	var guard := 0
 	while surface_rebuild_active() and guard < 100000:
 		_step_surface_rebuild()
+		guard += 1
+
+
+func dirty_refresh_active() -> bool:
+	return not _dirty_chunk_queue.is_empty()
+
+
+func dirty_refresh_pending_count() -> int:
+	return _dirty_chunk_queue.size()
+
+
+## Coalesces a dirty rectangle into unique chunk starts (with the same MAX_STEP+1
+## neighbour halo the synchronous refresh uses for normals/seams) and schedules
+## them for the budgeted drain.
+func enqueue_refresh(region: Rect2i) -> void:
+	if document == null or document.package == null or document.package.terrain == null:
+		return
+	var bounds := Rect2i(Vector2i.ZERO, document.package.terrain.dimensions - Vector2i.ONE)
+	var affected := region.grow(MAX_STEP + 1).intersection(bounds)
+	if not affected.has_area():
+		return
+	var start := (affected.position / CHUNK) * CHUNK
+	for z in range(start.y, affected.end.y, CHUNK):
+		for x in range(start.x, affected.end.x, CHUNK):
+			var key := Vector2i(x, z)
+			if _dirty_chunk_queued.has(key):
+				continue
+			_dirty_chunk_queued[key] = true
+			_dirty_chunk_queue.append(key)
+	if _region_touches_water(affected):
+		_water_outline_dirty = true
+	_refresh_process()
+
+
+## Water coverage tiles draw a guide outline sampled from the terrain height at
+## each block centre: a height edit over water must refresh that intersection.
+func _region_touches_water(region: Rect2i) -> bool:
+	if document == null or document.package == null or document.package.water == null:
+		return false
+	var layers: Array = document.water_layers_effective()
+	if layers.is_empty():
+		return false
+	var block := Terrain.BLOCK
+	for layer: Dictionary in layers:
+		for tile: Vector2 in layer.get("tiles", []):
+			var cell := Rect2i(int(tile.x) * block, int(tile.y) * block, block, block)
+			if cell.intersects(region):
+				return true
+	return false
+
+
+func _prune_dirty_queue() -> void:
+	if _dirty_chunk_queue.is_empty():
+		return
+	var kept: Array[Vector2i] = []
+	for key: Vector2i in _dirty_chunk_queue:
+		if _dirty_chunk_queued.has(key):
+			kept.append(key)
+	_dirty_chunk_queue = kept
+
+
+func _step_dirty_refresh() -> void:
+	if _dirty_chunk_queue.is_empty():
+		return
+	var deadline := Time.get_ticks_usec() + DIRTY_REFRESH_BUDGET_USEC
+	while not _dirty_chunk_queue.is_empty():
+		var key: Vector2i = _dirty_chunk_queue.pop_front()
+		_dirty_chunk_queued.erase(key)
+		_wire_pitch_by_chunk.erase(key)
+		build_chunk(key)
+		if Time.get_ticks_usec() >= deadline:
+			break
+	if _dirty_chunk_queue.is_empty() and _water_outline_dirty:
+		_water_outline_dirty = false
+		build_water_mesh()
+	if not path_overlay.is_empty() or not extra_paths.is_empty():
+		show_path(path_overlay)
+	_refresh_process()
+
+
+## Deterministic completion path for tests and one-shot tooling.
+func drain_dirty_refresh() -> void:
+	var guard := 0
+	while not _dirty_chunk_queue.is_empty() and guard < 100000:
+		_step_dirty_refresh()
 		guard += 1
 
 
@@ -707,6 +801,9 @@ func bind(value: Document) -> void:
 	# A queued rebuild belongs to the document being replaced; cancel it before any
 	# chunk is freed so no step can touch an abandoned mesh.
 	_cancel_surface_rebuild()
+	_dirty_chunk_queue.clear()
+	_dirty_chunk_queued.clear()
+	_water_outline_dirty = false
 	document = value
 	object_models.clear_models()
 	object_cursor.hide()
@@ -1121,10 +1218,17 @@ func refresh(region: Rect2i) -> void:
 	var start := (affected.position / CHUNK) * CHUNK
 	for z in range(start.y, affected.end.y, CHUNK):
 		for x in range(start.x, affected.end.x, CHUNK):
-			_wire_pitch_by_chunk.erase(Vector2i(x, z))
-			build_chunk(Vector2i(x, z))
+			var key := Vector2i(x, z)
+			_wire_pitch_by_chunk.erase(key)
+			_dirty_chunk_queued.erase(key)
+			build_chunk(key)
+	_prune_dirty_queue()
+	if _region_touches_water(affected):
+		_water_outline_dirty = false
+		build_water_mesh()
 	if not path_overlay.is_empty() or not extra_paths.is_empty():
 		show_path(path_overlay)
+	_refresh_process()
 
 
 func update_camera() -> void:

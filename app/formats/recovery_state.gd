@@ -165,7 +165,7 @@ static func state_record(document: Object, studio_draft: Dictionary = {}, profil
 			"assetProfile": document.asset_profile,
 		}}
 	if not document.asset_profile.is_empty():
-		record["assetProfile"] = document.asset_profile.duplicate(true)
+		record["assetProfile"] = document.asset_profile.duplicate(true) if document.asset_profile is Dictionary else document.asset_profile
 	if document.has_mission_dll_edit():
 		record["missionDllOverride"] = document.effective_mission_dll()
 	if document.has_environment_edits():

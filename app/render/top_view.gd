@@ -10,6 +10,9 @@ const STRIDE := 2
 ## repaint runs through this per-frame budget instead, and the previous tile
 ## content stays on screen until its replacement is written.
 const SURFACE_BUDGET_USEC := 6000
+## NS22 Wave D: brush/preview dirty regions coalesce per tile and update under a
+## bounded per-frame budget, mirroring the 3D chunk queue.
+const DIRTY_REFRESH_BUDGET_USEC := 2500
 
 var document: Document:
 	set(value):
@@ -28,6 +31,8 @@ var tiles := {}
 var _tile_images := {}
 var _surface_queue: Array[Vector2i] = []
 var _surface_cursor := 0
+var _dirty_tile_queue: Array[Vector2i] = []
+var _dirty_tile_queued: Dictionary = {}
 var total_tile_rebuilds := 0
 # Pointer motion repaints only the overlay: rebuilding the raster and the object
 # marker pass for every mouse event was the dominant 3D+2D frame cost.
@@ -313,6 +318,9 @@ func _resolve_markers() -> void:
 func bind(value: Document) -> void:
 	document = value
 	_cancel_surface_rebuild()
+	_dirty_tile_queue.clear()
+	_dirty_tile_queued.clear()
+	_refresh_process()
 	tiles.clear()
 	_tile_images.clear()
 	var size := document.package.terrain.dimensions
@@ -333,13 +341,17 @@ func _request_surface_rebuild() -> void:
 		for x in range(0, size.x, TILE):
 			_surface_queue.append(Vector2i(x, z))
 	_surface_cursor = 0
-	set_process(not _surface_queue.is_empty())
+	_refresh_process()
 
 
 func _cancel_surface_rebuild() -> void:
 	_surface_queue.clear()
 	_surface_cursor = 0
-	set_process(false)
+	_refresh_process()
+
+
+func _refresh_process() -> void:
+	set_process(dirty_refresh_active() or surface_rebuild_active())
 
 
 func surface_rebuild_active() -> bool:
@@ -351,12 +363,13 @@ func surface_rebuild_pending_count() -> int:
 
 
 func _process(_delta: float) -> void:
+	_step_dirty_refresh()
 	_step_surface_rebuild()
 
 
 func _step_surface_rebuild() -> void:
 	if not surface_rebuild_active():
-		set_process(false)
+		_refresh_process()
 		return
 	var deadline := Time.get_ticks_usec() + SURFACE_BUDGET_USEC
 	while surface_rebuild_active():
@@ -369,7 +382,7 @@ func _step_surface_rebuild() -> void:
 	if not surface_rebuild_active():
 		_surface_queue.clear()
 		_surface_cursor = 0
-		set_process(false)
+	_refresh_process()
 	queue_redraw()
 
 
@@ -386,8 +399,67 @@ func refresh(region: Rect2i) -> void:
 	var start := (region.position / TILE) * TILE
 	for z in range(start.y, region.end.y, TILE):
 		for x in range(start.x, region.end.x, TILE):
-			update_tile(Vector2i(x, z))
+			var key := Vector2i(x, z)
+			_dirty_tile_queued.erase(key)
+			update_tile(key)
+	_prune_dirty_queue()
+	_refresh_process()
 	queue_redraw()
+
+
+func dirty_refresh_active() -> bool:
+	return not _dirty_tile_queue.is_empty()
+
+
+func dirty_refresh_pending_count() -> int:
+	return _dirty_tile_queue.size()
+
+
+func enqueue_refresh(region: Rect2i) -> void:
+	if document == null:
+		return
+	var start := (region.position / TILE) * TILE
+	for z in range(start.y, region.end.y, TILE):
+		for x in range(start.x, region.end.x, TILE):
+			var key := Vector2i(x, z)
+			if _dirty_tile_queued.has(key):
+				continue
+			_dirty_tile_queued[key] = true
+			_dirty_tile_queue.append(key)
+	_refresh_process()
+
+
+func _prune_dirty_queue() -> void:
+	if _dirty_tile_queue.is_empty():
+		return
+	var kept: Array[Vector2i] = []
+	for key: Vector2i in _dirty_tile_queue:
+		if _dirty_tile_queued.has(key):
+			kept.append(key)
+	_dirty_tile_queue = kept
+
+
+func _step_dirty_refresh() -> void:
+	if _dirty_tile_queue.is_empty():
+		return
+	var deadline := Time.get_ticks_usec() + DIRTY_REFRESH_BUDGET_USEC
+	while not _dirty_tile_queue.is_empty():
+		var key: Vector2i = _dirty_tile_queue.pop_front()
+		_dirty_tile_queued.erase(key)
+		if document != null:
+			update_tile(key)
+		if Time.get_ticks_usec() >= deadline:
+			break
+	queue_redraw()
+	_refresh_process()
+
+
+## Deterministic completion path for tests and one-shot tooling.
+func drain_dirty_refresh() -> void:
+	var guard := 0
+	while not _dirty_tile_queue.is_empty() and guard < 100000:
+		_step_dirty_refresh()
+		guard += 1
 
 
 func show_material(layer: int, lane: int) -> void:

@@ -152,6 +152,8 @@ func run() -> void:
 	document.dab(Vector2(512, 512), 48, 24)
 	document.end_stroke()
 	editor._process(0)
+	# NS22 Wave D: dirty regions drain through the views' budgeted queues.
+	editor.drain_view_refresh()
 	print("Brush plus dirty view updates: %.1f ms" % ((Time.get_ticks_usec() - timer) / 1000.0))
 	check(terrain.heights[center] > baseline + 23.9, "raise native sample")
 	check(mesh.mesh != old_mesh and remote_mesh.mesh == old_remote, "only nearby 3D chunks rebuilt")
@@ -209,6 +211,7 @@ func run() -> void:
 	test_slope_studio(editor, args[0], args[2])
 	test_slope_studio_safety(editor)
 	test_large_slope_preview()
+	test_dirty_region_updates()
 	await test_adaptive_terrain_lod()
 	await test_fly_autosave_symmetry(editor, args[0], args[2])
 	test_mission_studio(editor, args[0], args[2])
@@ -218,6 +221,7 @@ func run() -> void:
 	test_sound_point_labels(editor)
 	test_vrv_parity_wave7(editor, args[0], args[2])
 	await test_hold_ui_font_playtest(editor, args[0], args[1], args[2])
+	await test_stroke_parity()
 	print("Native height at (0,0): %.4f -> %.4f, changed samples: %d" % [baseline, intended, document.edits.size()])
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
@@ -1503,6 +1507,7 @@ func test_large_slope_preview() -> void:
 	var dirty: Rect2i = editor.pending_refresh
 	check(dirty.has_area() and dirty.get_area() < 4096, "the preview emits a bounded refresh on the 2048-sample grid")
 	editor._process(0.0)
+	editor.drain_view_refresh()
 	check(editor.top.tiles.has(near) and editor.top.tiles.size() < 16, "2D refresh updates only the affected tiles")
 	check(editor.scene_view.meshes[near].mesh != near_mesh and editor.scene_view.meshes[far].mesh == far_mesh
 		and editor.scene_view.meshes.size() < 16, "3D refresh rebuilds near meshes and keeps the distant mesh")
@@ -1517,6 +1522,236 @@ func test_large_slope_preview() -> void:
 		dirty.size.x, dirty.size.y, editor.top.tiles.size(), editor.scene_view.meshes.size(), preview_ms])
 	# Dispose of the synthetic editor before its deferred command-line map open.
 	editor.free()
+
+
+
+
+## NS22 Wave D: dirty-region correctness. A coalesced, budgeted partial update
+## (chunk borders, map edges, overlapping rapid edits, interrupted drain,
+## materials, wire overlays, 2D tiles and the water guide outline) must produce
+## the exact same final output as a complete reference rebuild.
+func _mesh_state_arrays(view, start: Vector2i) -> Array:
+	if not view.meshes.has(start):
+		return []
+	var mesh: Mesh = view.meshes[start].mesh
+	if mesh == null or mesh.get_surface_count() == 0:
+		return []
+	var arrays := mesh.surface_get_arrays(0)
+	return [arrays[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_NORMAL], arrays[Mesh.ARRAY_COLOR], arrays[Mesh.ARRAY_INDEX]]
+
+
+func _wire_state_arrays(view, start: Vector2i) -> Array:
+	if not view.wire_meshes.has(start):
+		return []
+	var mesh: Mesh = view.wire_meshes[start].mesh
+	if mesh == null or mesh.get_surface_count() == 0:
+		return []
+	return [mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]]
+
+
+func test_dirty_region_updates() -> void:
+	var editor := EditorScene.instantiate()
+	editor.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	editor.size = Vector2(1120, 690)
+	root.add_child(editor)
+	var doc := Document.new()
+	doc.package = Package.new()
+	var terrain := Terrain.new()
+	terrain.dimensions = Vector2i(256, 256)
+	terrain.origin = Vector2i.ZERO
+	terrain.heights.resize(256 * 256)
+	terrain.heights.fill(100.0)
+	terrain.min_height = 80.0
+	terrain.max_height = 160.0
+	doc.package.terrain = terrain
+	doc.base_heights = terrain.heights.duplicate()
+	# Minimal water coverage so the height-driven water guide outline is part of
+	# the dependency set.
+	var water := Water.new()
+	water.width = 4
+	water.depth = 4
+	water.layers = [{"index": 0, "tiles": PackedVector2Array([Vector2(1, 1)])}]
+	doc.package.water = water
+	doc.water_heights[0] = 110.0
+	editor.document = doc
+	editor.top.document = doc
+	editor.scene_view.document = doc
+	doc.terrain_changed.connect(editor.mark_refresh)
+	editor.scene_view.wire_enabled = false
+	editor.scene_view.set_wireframe(true)
+	var full := Rect2i(Vector2i.ZERO, terrain.dimensions)
+	editor.scene_view.refresh(full)
+	editor.top.refresh(full)
+	check(editor.scene_view.meshes.size() == 16, "256² terrain builds 16 chunks")
+	check(editor.top.tiles.size() == 16, "256² terrain builds 16 top tiles")
+	check(editor.scene_view.wire_meshes.size() == 16, "256² terrain builds 16 wire chunks")
+	check(editor.scene_view.water_outline_mesh.mesh != null, "water guide outline is built for the fixture")
+	# Border brush straddling a chunk corner, a brush over the map corner, and
+	# overlapping/repeated edits (same frame and across a partially drained queue).
+	doc.begin_stroke()
+	doc.dab(Vector2(64.0, 64.0), 20.0, 18.0)
+	doc.end_stroke()
+	doc.begin_stroke()
+	doc.dab(Vector2(8.0, 8.0), 30.0, 14.0)
+	doc.end_stroke()
+	doc.begin_stroke()
+	doc.dab(Vector2(120.0, 120.0), 18.0, 12.0)
+	doc.end_stroke()
+	doc.begin_stroke()
+	doc.dab(Vector2(126.0, 114.0), 14.0, 9.0)
+	doc.end_stroke()
+	doc.begin_stroke()
+	doc.dab(Vector2(123.0, 117.0), 10.0, 5.0)
+	doc.end_stroke()
+	editor._process(0.0)
+	check(editor.scene_view.dirty_refresh_active() and editor.top.dirty_refresh_active(),
+		"edit signals schedule the views' dirty queues instead of rebuilding synchronously")
+	var pending_chunks: int = editor.scene_view.dirty_refresh_pending_count()
+	var pending_tiles: int = editor.top.dirty_refresh_pending_count()
+	check(pending_chunks > 0 and pending_chunks < 16 and pending_tiles > 0 and pending_tiles < 16,
+		"dirty queues coalesce to the affected chunks/tiles (%d chunks, %d tiles)" % [pending_chunks, pending_tiles])
+	# Interrupt the work: drain one budgeted step, then edit another region.
+	editor.scene_view._step_dirty_refresh()
+	doc.begin_stroke()
+	doc.dab(Vector2(192.0, 64.0), 26.0, 16.0)
+	doc.end_stroke()
+	editor._process(0.0)
+	editor.drain_view_refresh()
+	check(not editor.scene_view.dirty_refresh_active() and not editor.top.dirty_refresh_active(),
+		"draining completes both dirty queues")
+	var chunks: Array = editor.scene_view.meshes.keys()
+	var incremental := {}
+	var incremental_wire := {}
+	for start: Vector2i in chunks:
+		incremental[start] = _mesh_state_arrays(editor.scene_view, start)
+		incremental_wire[start] = _wire_state_arrays(editor.scene_view, start)
+	var top_images := {}
+	for start: Vector2i in editor.top.tiles.keys():
+		top_images[start] = (editor.top.tiles[start] as Texture2D).get_image().get_data()
+	var water_incremental: Array = []
+	if editor.scene_view.water_outline_mesh.mesh != null:
+		water_incremental = editor.scene_view.water_outline_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	# Complete reference rebuild of the same state.
+	editor.scene_view.refresh(full)
+	editor.top.refresh(full)
+	var mesh_mismatches := 0
+	var wire_mismatches := 0
+	for start: Vector2i in chunks:
+		if incremental[start] != _mesh_state_arrays(editor.scene_view, start):
+			mesh_mismatches += 1
+		if incremental_wire[start] != _wire_state_arrays(editor.scene_view, start):
+			wire_mismatches += 1
+	check(mesh_mismatches == 0, "incremental 3D chunk vertices/normals/colors match a complete rebuild")
+	check(wire_mismatches == 0, "incremental wire overlays match a complete rebuild")
+	var top_mismatches := 0
+	for start: Vector2i in editor.top.tiles.keys():
+		if top_images.get(start, PackedByteArray()) != (editor.top.tiles[start] as Texture2D).get_image().get_data():
+			top_mismatches += 1
+	check(top_mismatches == 0, "incremental 2D tiles match a complete rebuild")
+	var water_full: Array = []
+	if editor.scene_view.water_outline_mesh.mesh != null:
+		water_full = editor.scene_view.water_outline_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	check(water_incremental == water_full, "incremental water guide outline matches a complete rebuild")
+	editor.free()
+
+
+## NS22 Wave D: final brush output is independent of frame pacing and input
+## event frequency. Hold strokes use real elapsed time with deferred-debt flush;
+## motion strokes use the same spatial interpolation at any event density, and
+## frame processing between events never changes the data.
+func _synthetic_stroke_editor() -> Array:
+	var editor := EditorScene.instantiate()
+	editor.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	editor.size = Vector2(1120, 690)
+	root.add_child(editor)
+	var doc := Document.new()
+	doc.package = Package.new()
+	var terrain := Terrain.new()
+	terrain.dimensions = Vector2i(256, 256)
+	terrain.origin = Vector2i.ZERO
+	terrain.heights.resize(256 * 256)
+	terrain.heights.fill(100.0)
+	terrain.min_height = 80.0
+	terrain.max_height = 160.0
+	doc.package.terrain = terrain
+	doc.base_heights = terrain.heights.duplicate()
+	editor.document = doc
+	editor.top.document = doc
+	editor.scene_view.document = doc
+	await process_frame
+	await process_frame
+	var brush = editor.brush_panel
+	brush.set_pressure(100)
+	brush.set_brush_size(32)
+	brush.set_shape(Document.BrushShape.CIRCLE)
+	return [editor, doc]
+
+
+func _stroke_pixel(editor: Control, sample: Vector2) -> Vector2:
+	var rect: Rect2 = editor.top.view_rect()
+	return rect.position + sample / Vector2(256.0, 256.0) * rect.size
+
+
+func test_stroke_parity() -> void:
+	# Hold strokes: same total elapsed time at very different frame cadences.
+	var hold_reference := ""
+	var hold_schedules := [[0.04, 13], [0.02, 26], [0.01, 52]]
+	for schedule in hold_schedules:
+		var pair: Array = await _synthetic_stroke_editor()
+		var editor: Control = pair[0]
+		var doc: Document = pair[1]
+		var press := InputEventMouseButton.new()
+		press.position = _stroke_pixel(editor, Vector2(128.0, 128.0))
+		press.button_index = MOUSE_BUTTON_LEFT
+		press.pressed = true
+		editor.view_input(press, editor.top)
+		for _tick in int(schedule[1]):
+			editor.step_hold_paint(float(schedule[0]))
+		editor.finish_stroke()
+		var digest := JSON.stringify(doc.edits, "", true)
+		check(doc.undo_stack.size() == 1, "hold stroke records one undo transaction at %.3f s frames" % float(schedule[0]))
+		if hold_reference.is_empty():
+			hold_reference = digest
+		else:
+			check(digest == hold_reference, "hold stroke output is identical at %.3f s frames" % float(schedule[0]))
+		editor.free()
+	# Motion strokes: straight segment delivered as 1..65 input events, with and
+	# without frame processing between events.
+	var motion_reference := ""
+	var motion_counts := [1, 2, 5, 17, 65]
+	for extra_frames in [false, true]:
+		for event_count in motion_counts:
+			var pair: Array = await _synthetic_stroke_editor()
+			var editor: Control = pair[0]
+			var doc: Document = pair[1]
+			var a := Vector2(64.0, 64.0)
+			var b := Vector2(192.0, 96.0)
+			var press := InputEventMouseButton.new()
+			press.position = _stroke_pixel(editor, a)
+			press.button_index = MOUSE_BUTTON_LEFT
+			press.pressed = true
+			editor.view_input(press, editor.top)
+			for index in range(1, event_count + 1):
+				var point: Vector2 = a.lerp(b, float(index) / float(event_count))
+				var motion := InputEventMouseMotion.new()
+				motion.position = _stroke_pixel(editor, point)
+				motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+				editor.view_input(motion, editor.top)
+				if extra_frames:
+					editor._idle_housekeeping()
+			var release := InputEventMouseButton.new()
+			release.position = _stroke_pixel(editor, b)
+			release.button_index = MOUSE_BUTTON_LEFT
+			release.pressed = false
+			editor.view_input(release, editor.top)
+			var digest := JSON.stringify(doc.edits, "", true)
+			check(doc.undo_stack.size() == 1, "motion stroke records one undo transaction (%d events)" % event_count)
+			if motion_reference.is_empty():
+				motion_reference = digest
+			else:
+				check(digest == motion_reference,
+					"motion stroke output is identical at %d events (frame processing=%s)" % [event_count, extra_frames])
+			editor.free()
 
 
 func test_adaptive_terrain_lod() -> void:

@@ -360,6 +360,7 @@ var saved_environment_edits := {}
 # Continuous paint state
 const HOLD_STEP_SECONDS := 0.05
 const HOLD_DAB_SCALE := 0.15
+const HOLD_MAX_TICKS_PER_FRAME := 5
 var cursor := Vector2(-1, -1)
 var last_cursor := Vector2(-1, -1)
 var anchor := Vector2(-1, -1)
@@ -431,6 +432,9 @@ func invert_mask_selection() -> void:
 	_sync_mask_selection_overlay()
 	sync_actions()
 var pending_refresh := Rect2i()
+## NS22 Wave D: the exact dirty rectangles collected this frame, so disjoint
+## brush dabs never collapse into one huge bounding-box rebuild.
+var pending_refresh_rects: Array[Rect2i] = []
 var pending_materials := {}
 # Last gray state the 2D raster was drawn with: leaving Gray View repaints the
 # viewport even though no material channel changed.
@@ -3825,6 +3829,7 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	asset_profile_path.editable = true
 	asset_profile_browse.disabled = false
 	pending_refresh = Rect2i()
+	pending_refresh_rects.clear()
 	pending_materials.clear()
 	document.terrain_changed.connect(mark_refresh)
 	document.materials_changed.connect(mark_material_refresh)
@@ -5678,7 +5683,33 @@ func _sweep_stale_playtest_runs(scratch: String) -> void:
 
 
 func mark_refresh(region: Rect2i) -> void:
+	if not region.has_area():
+		return
 	pending_refresh = pending_refresh.merge(region) if pending_refresh.has_area() else region
+	if pending_refresh_rects.size() >= 128:
+		# A pathological burst (many input events in one frame) is bounded: the
+		# chunk/tile queues dedupe anyway, so one bounding rectangle is enough.
+		pending_refresh_rects = [pending_refresh]
+	else:
+		pending_refresh_rects.append(region)
+	if not is_processing():
+		set_process(true)
+
+
+## Deterministic completion path for tests and one-shot tooling: drains both
+## views' budgeted dirty queues without waiting for engine frames.
+func drain_view_refresh() -> void:
+	if pending_refresh.has_area():
+		var dirty_rects: Array[Rect2i] = pending_refresh_rects.duplicate()
+		if dirty_rects.is_empty():
+			dirty_rects.append(pending_refresh)
+		for dirty_rect: Rect2i in dirty_rects:
+			top.enqueue_refresh(dirty_rect)
+			scene_view.enqueue_refresh(dirty_rect)
+		pending_refresh = Rect2i()
+		pending_refresh_rects.clear()
+	top.drain_dirty_refresh()
+	scene_view.drain_dirty_refresh()
 
 
 func mark_material_refresh(region: Rect2i, layer: int) -> void:
@@ -5804,9 +5835,18 @@ func _idle_housekeeping() -> void:
 		# after commit publishes immediately (no elapsed time lost).
 		_start_autosave_job()
 	if pending_refresh.has_area():
-		top.refresh(pending_refresh)
-		scene_view.refresh(pending_refresh)
+		# NS22 Wave D: hand the exact dirty rectangles to the views' bounded
+		# dirty queues (unique chunk/tile coalescing, per-frame time budget)
+		# instead of rebuilding every touched chunk and tile synchronously in
+		# this frame.
+		var dirty_rects: Array[Rect2i] = pending_refresh_rects.duplicate()
+		if dirty_rects.is_empty():
+			dirty_rects.append(pending_refresh)
+		for dirty_rect: Rect2i in dirty_rects:
+			top.enqueue_refresh(dirty_rect)
+			scene_view.enqueue_refresh(dirty_rect)
 		pending_refresh = Rect2i()
+		pending_refresh_rects.clear()
 	# Pending material regions are frame-latency work: they only become
 	# non-empty through edit paths that run inside _process/input, which
 	# keep processing alive. Drain defensively without waking for them.
@@ -5855,6 +5895,8 @@ func _has_live_frame_work() -> bool:
 	if paint_view != null or path_drag_view != null or object_tool.drag_view != null or merge_region_selecting:
 		return true
 	if pending_refresh.has_area() or not pending_materials.is_empty():
+		return true
+	if scene_view.dirty_refresh_active() or top.dirty_refresh_active():
 		return true
 	if document != null and fly_button != null and views.visible and not camera_keyboard_owned():
 		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_D):
@@ -6018,9 +6060,13 @@ func step_hold_paint(delta: float, fly_moved: bool = false) -> bool:
 	var brushing := document.stroke_active or document.sculpt_stroke_active or document.sculpt_mask_stroke_active or document.color_stroke_active or document.color_mask_stroke_active
 	if not brushing or anchor.x < 0.0:
 		return false
-	paint_hold_elapsed += minf(delta, 0.25)
+	# NS22 Wave D: accumulate the full real elapsed time (never clamp it away)
+	# and apply a bounded number of ticks per frame. Ticks still owed are kept as
+	# debt and flushed at release, so the final stroke depends only on elapsed
+	# time, never on frame rate or hitches.
+	paint_hold_elapsed += maxf(0.0, delta)
 	var ticks := 0
-	while paint_hold_elapsed >= HOLD_STEP_SECONDS and ticks < 5:
+	while paint_hold_elapsed >= HOLD_STEP_SECONDS and ticks < HOLD_MAX_TICKS_PER_FRAME:
 		paint_hold_elapsed -= HOLD_STEP_SECONDS
 		brush_panel.apply_dab(document, anchor, HOLD_DAB_SCALE, true, paint_background)
 		ticks += 1
@@ -6028,6 +6074,18 @@ func step_hold_paint(delta: float, fly_moved: bool = false) -> bool:
 		set_cursor(anchor)
 		return true
 	return false
+
+
+func _flush_hold_paint_debt() -> void:
+	if document == null or anchor.x < 0.0:
+		return
+	var guard := 0
+	while paint_hold_elapsed >= HOLD_STEP_SECONDS and guard < 4096:
+		paint_hold_elapsed -= HOLD_STEP_SECONDS
+		brush_panel.apply_dab(document, anchor, HOLD_DAB_SCALE, true, paint_background)
+		guard += 1
+	if paint_hold_elapsed < HOLD_STEP_SECONDS:
+		paint_hold_elapsed = 0.0
 
 
 ## Contextual focus: the selected object or path point wins, then the last terrain
@@ -6911,6 +6969,9 @@ func objects_topology_changed() -> void:
 func finish_stroke() -> void:
 	if paint_view == null:
 		return
+	# Complete every hold tick owed by elapsed time before the transaction
+	# closes (F87-06/Wave D: frame-rate independent final stroke output).
+	_flush_hold_paint_debt()
 	paint_view = null
 	paint_button = MOUSE_BUTTON_LEFT
 	paint_background = false
