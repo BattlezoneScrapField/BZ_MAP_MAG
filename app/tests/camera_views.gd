@@ -288,6 +288,61 @@ func run() -> void:
 	check(editor._frame_policy_target(true, true) == 120,
 		"the explicit frame cap bounds live work")
 	editor.frame_fps_cap = 0
+	editor._last_frame_activity_ms = Time.get_ticks_msec() - 700
+	check(editor._frame_policy_target(false, true) >= 60,
+		"activity hysteresis stays active inside 750 ms")
+	editor._last_frame_activity_ms = Time.get_ticks_msec() - 900
+	check(editor._frame_policy_target(false, true) == 30,
+		"activity hysteresis expires after 750 ms")
+
+	# --- NS22 F87-07: active-window monitor refresh selection ------------------
+	editor._active_screen_source = func(): return 2
+	editor._display_refresh_rate_source = func(screen: int): return 100.0 if screen == 2 else 50.0
+	check(editor._display_refresh() == 100,
+		"the monitor hosting the active window supplies the active rate (100 Hz)")
+	check(editor._frame_policy_target(true, true) == 100,
+		"live work follows the active monitor's 100 Hz when no explicit cap is set")
+	editor._active_screen_source = func(): return 0
+	check(editor._display_refresh() == 50,
+		"moving the active window to another monitor selects that monitor's rate (50 Hz)")
+	editor._display_refresh_rate_source = func(_screen: int): return -1.0
+	check(editor._display_refresh() == editor.FRAME_FPS_ACTIVE,
+		"an unavailable refresh rate falls back to the active cap")
+	editor._display_refresh_rate_source = func(_screen: int): return 12.0
+	check(editor._display_refresh() == editor.FRAME_FPS_IDLE,
+		"a below-idle driver rate is floored at the idle cap")
+	editor._display_refresh_rate_source = func(_screen: int): return 1000.0
+	check(editor._display_refresh() == 240,
+		"a bogus driver rate is bounded at 240 Hz")
+	editor._active_screen_source = Callable()
+	editor._display_refresh_rate_source = Callable()
+	editor.frame_fps_cap = 100
+	check(editor._frame_policy_target(true, true) == 100,
+		"an explicit frame cap overrides display refresh")
+	editor.frame_fps_cap = 0
+
+	# --- NS22 F87-05: floating-panel focus keeps the application active --------
+	editor._app_focus_source = func(): return true
+	editor._frame_policy_focused = false
+	editor._focus_serial += 1
+	editor._on_child_window_focus_changed(true)
+	check(editor._frame_policy_focused,
+		"focus on a floating panel marks the application active")
+	check(editor._frame_policy_target(false, editor._frame_policy_focused) == 30,
+		"floating-panel focus uses the focused idle budget")
+	editor._apply_focus_loss_cancel(-1)
+	check(editor._frame_policy_focused,
+		"a deferred focus check with a focused floating panel stays active")
+	editor._app_focus_source = func(): return false
+	editor._apply_focus_loss_cancel(-1)
+	check(not editor._frame_policy_focused,
+		"no focused editor window yields the unfocused policy")
+	check(editor._frame_policy_target(false, editor._frame_policy_focused) == 10,
+		"unfocused idle stays at 10 FPS")
+	editor._app_focus_source = Callable()
+	editor.notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_IN)
+	check(editor._frame_policy_focused,
+		"returning from another application restores the focused policy")
 
 	# --- Camera actions create zero document Undo -------------------------------
 	check(doc.undo_stack.size() == undo_before,

@@ -217,6 +217,10 @@ const FRAME_ACTIVE_HOLD_MS := 750
 var frame_fps_cap := 0
 var _frame_policy_focused := true
 var _last_frame_activity_ms := 0
+## Test seams for the display/focus policy (production leaves them unset).
+var _display_refresh_rate_source: Callable = Callable()
+var _active_screen_source: Callable = Callable()
+var _app_focus_source: Callable = Callable()
 ## Monotonic autosave schedule (NS21 F86-01): real elapsed time, never frame
 ## count, decides when the next recovery checkpoint is due (180 s default).
 var _autosave_clock := AutosaveClock.new()
@@ -5697,9 +5701,7 @@ func _notification(what: int) -> void:
 		return
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
 		_focus_serial += 1
-		_frame_policy_focused = true
-		set_process(true)
-		_apply_frame_policy(_has_live_frame_work() if is_node_ready() else false)
+		_set_frame_focus(true)
 		return
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		# Wake _process: the missed-release fallback lives there, and a
@@ -5717,6 +5719,29 @@ func _queue_focus_loss_check() -> void:
 	call_deferred("_apply_focus_loss_cancel", _focus_serial)
 
 
+## True while any editor window owns the OS foreground: the main window or a
+## floating palette window. Floating panels are real HWNDs on Windows, so the
+## main window can report focus out while the panel still holds the user's
+## focus; that must keep the editor at its focused policy (F87-05).
+func _editor_app_focused() -> bool:
+	if _app_focus_source.is_valid():
+		return bool(_app_focus_source.call())
+	var main := get_window()
+	if main != null and DisplayServer.window_is_focused(main.get_window_id()):
+		return true
+	for pid_v in floating_palette_windows:
+		var panel: Window = floating_palette_windows[pid_v]
+		if is_instance_valid(panel) and panel.visible and DisplayServer.window_is_focused(panel.get_window_id()):
+			return true
+	return false
+
+
+func _set_frame_focus(focused: bool) -> void:
+	_frame_policy_focused = focused
+	set_process(true)
+	_apply_frame_policy(_has_live_frame_work() if is_node_ready() else false)
+
+
 func _apply_focus_loss_cancel(serial: int = -1) -> void:
 	_focus_loss_check_queued = false
 	# A newer focus-in (our panel, a dialog, the main window) supersedes this
@@ -5724,11 +5749,12 @@ func _apply_focus_loss_cancel(serial: int = -1) -> void:
 	# true after the application is backgrounded.
 	if serial >= 0 and serial != _focus_serial:
 		return
-	# Embedded subwindows never change the OS foreground, so the main window's
-	# OS state is the authoritative "are we still the active application"
-	# signal; has_focus() on a panel stays true after the app is backgrounded.
-	var main := get_window()
-	if main != null and DisplayServer.window_is_focused(main.get_window_id()):
+	# A floating palette window keeps the application active even when the
+	# main window itself lost OS focus; only a foreground without any editor
+	# window is an unfocused application (F87-05).
+	var active := _editor_app_focused()
+	_set_frame_focus(active)
+	if active:
 		return
 	if object_tool.drag_view != null:
 		finish_object_drag(false)
@@ -5749,6 +5775,9 @@ func _apply_focus_loss_cancel(serial: int = -1) -> void:
 func _on_child_window_focus_changed(focused: bool) -> void:
 	if focused:
 		_focus_serial += 1
+		# The main window may already have processed its focus-out for this
+		# same switch; the focused child window keeps the editor active.
+		_set_frame_focus(true)
 		return
 	_queue_focus_loss_check()
 
@@ -5839,10 +5868,35 @@ func _has_live_frame_work() -> bool:
 	return false
 
 
-## The display's current refresh rate, floored at the idle cap and bounded so
-## a bogus driver value can never become an uncapped spin.
+## Screen index of the editor window that currently hosts the user's active
+## work: the focused floating palette window when one is focused, otherwise
+## the main window. The refresh rate must follow that window's monitor, not a
+## fixed primary screen (F87-07).
+func _active_display_screen() -> int:
+	if _active_screen_source.is_valid():
+		return int(_active_screen_source.call())
+	var main := get_window()
+	if main == null:
+		return DisplayServer.window_get_current_screen()
+	var main_id := main.get_window_id()
+	if DisplayServer.window_is_focused(main_id):
+		return DisplayServer.window_get_current_screen(main_id)
+	for pid_v in floating_palette_windows:
+		var panel: Window = floating_palette_windows[pid_v]
+		if is_instance_valid(panel) and panel.visible and DisplayServer.window_is_focused(panel.get_window_id()):
+			return DisplayServer.window_get_current_screen(panel.get_window_id())
+	return DisplayServer.window_get_current_screen(main_id)
+
+
+## The active display's current refresh rate, floored at the idle cap and
+## bounded so a bogus driver value can never become an uncapped spin.
 func _display_refresh() -> int:
-	var rate := DisplayServer.screen_get_refresh_rate()
+	var screen := _active_display_screen()
+	var rate: float
+	if _display_refresh_rate_source.is_valid():
+		rate = float(_display_refresh_rate_source.call(screen))
+	else:
+		rate = DisplayServer.screen_get_refresh_rate(screen)
 	if rate <= 0.0:
 		return FRAME_FPS_ACTIVE
 	return clampi(int(round(rate)), FRAME_FPS_IDLE, 240)
