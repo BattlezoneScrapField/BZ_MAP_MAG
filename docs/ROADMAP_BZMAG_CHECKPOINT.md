@@ -1,24 +1,24 @@
 # BZ_MAP_MAG roadmap checkpoint
 
-Updated: 2026-12-16 (NS22/T-272 terrain engine, responsive authoring and product maturity;
+Updated: 2026-12-16 (NS23/T-273 procedural authoring, unified layers and responsive editor;
 generated sections below are
 the one authoritative current-state source — older prose is labeled history and never current
 truth by inheritance).
 Long form: `docs/ROADMAP_BZMAG_EXECUTION.md`; evidence ledger: `docs/EVIDENCE.md`; capability
 matrix: `docs/LAYER_CAPABILITY_MATRIX.md`; parity ledger: `docs/EDITOR_PARITY.md`; metrics CSV:
-`docs/ROADMAP_BZMAG_METRICS.csv`; current wave ledger: `docs/NIGHT_SHIFT_22_LEDGER.md`;
+`docs/ROADMAP_BZMAG_METRICS.csv`; current wave ledger: `docs/NIGHT_SHIFT_23_LEDGER.md`;
 project audit contract: `.audapack/audit.json`.
 
 ## Live state
 
-<!-- bzmag.release-certificate:{"sourceRevision":"b8d56ed09490a79b7440ecd826a9db3211f70ac6","buildRevision":"b8d56ed-bcac5d30109e-clean-5d257b82d483","sourceDigest":"bcac5d30109ee02dc31ab5d0ce4686e710ac1b004815c35da0750e433b25beec","artifactDigest":"5d257b82d4831cddaa71f1e6c5f03d846994fa953a3ba65cc0cf89d58d7e1871","pckSha256":"fdb027dc6f51b9c639b3843aa2c3d3fad82718e672dd9d08066c965ceb172a35","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"0ed257296d5adf60fa5a368afa27ce8d294ab549ab60db03a159251b9a8991ea","passCount":"42","runId":"bzmag-accept-a7f5f0ae5a80476d8677996ef2897f44","masterLogSha256":"136DF88862AB2962506B6FE1A77C8C722480292C1A4F614519F0CB7FB3E9BF89","uncertifiedDelta":[]} -->
+<!-- bzmag.release-certificate:{"sourceRevision":"7b6ee8825b5eb4bfbaeacae0e30642ec7095c09e","buildRevision":"7b6ee88-aa6a88915d80-clean-6c6ce0e485a9","sourceDigest":"aa6a88915d8099536a0b55e90772a3668884d7f743834551575aa93f22515f3c","artifactDigest":"6c6ce0e485a9a1cf794139491d0d5661d532b966e1c9747b1db2f27cecf6e7d7","pckSha256":"8be3080f6f19231e88f37816151a7b446677310781585a9563a0911ffc506a99","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"0ed257296d5adf60fa5a368afa27ce8d294ab549ab60db03a159251b9a8991ea","passCount":"42","runId":"bzmag-accept-969ab4d79ecb4117a16cf43b2ef8dff6","masterLogSha256":"FC7F30DA84C1D7256ADF49D0CCD3C1299203CA262C3E83E8BC952BC71ADD150C","uncertifiedDelta":[]} -->
 <!-- bzmag.generated-current-state:begin -->
-- **Latest source revision:** generated from git at validation time (HEAD begins b8d56ed).
-  **Latest certified implementation revision:** b8d56ed (b8d56ed09490a79b7440ecd826a9db3211f70ac6).
-  **Certified artifact:** b8d56ed-bcac5d30109e-clean-5d257b82d483 — sourceDigest
-  bcac5d30109ee02dc31ab5d0ce4686e710ac1b004815c35da0750e433b25beec, artifactDigest
-  5d257b82d4831cddaa71f1e6c5f03d846994fa953a3ba65cc0cf89d58d7e1871, PCK
-  fdb027dc6f51b9c639b3843aa2c3d3fad82718e672dd9d08066c965ceb172a35, EXE
+- **Latest source revision:** generated from git at validation time (HEAD begins 7b6ee88).
+  **Latest certified implementation revision:** 7b6ee88 (7b6ee8825b5eb4bfbaeacae0e30642ec7095c09e).
+  **Certified artifact:** 7b6ee88-aa6a88915d80-clean-6c6ce0e485a9 — sourceDigest
+  aa6a88915d8099536a0b55e90772a3668884d7f743834551575aa93f22515f3c, artifactDigest
+  6c6ce0e485a9a1cf794139491d0d5661d532b966e1c9747b1db2f27cecf6e7d7, PCK
+  8be3080f6f19231e88f37816151a7b446677310781585a9563a0911ffc506a99, EXE
   ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b, helpers
   0ed257296d5adf60fa5a368afa27ce8d294ab549ab60db03a159251b9a8991ea (see BZ_MAP_MAG.release.json,
   bzmag.release-pointer/2).
@@ -61,13 +61,13 @@ project audit contract: `.audapack/audit.json`.
 ## Verification snapshot
 
 <!-- bzmag.generated-current-certificate:begin -->
-- **Current certificate (b8d56ed):** tools/Test-Acceptance.ps1 -Level RELEASE
-  -WithGpu -StageTimeoutMs 480000 on clean b8d56ed →
+- **Current certificate (7b6ee88):** tools/Test-Acceptance.ps1 -Level RELEASE
+  -WithGpu -StageTimeoutMs 480000 on clean 7b6ee88 →
   VERDICT=READY_FOR_RELEASE PASS=42 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2 (the reason-coded
   opt-in GAME rows; nativeVerification.status=NOT_REQUESTED,
   syntheticReadiness.strictReleaseReady=true, artifact.verified=true, run
-  bzmag-accept-a7f5f0ae5a80476d8677996ef2897f44, master godot.log SHA-256
-  136DF88862AB2962506B6FE1A77C8C722480292C1A4F614519F0CB7FB3E9BF89). Older certificates are superseded history;
+  bzmag-accept-969ab4d79ecb4117a16cf43b2ef8dff6, master godot.log SHA-256
+  FC7F30DA84C1D7256ADF49D0CCD3C1299203CA262C3E83E8BC952BC71ADD150C). Older certificates are superseded history;
   full records in docs/EVIDENCE.md.
 <!-- bzmag.generated-current-certificate:end -->
 - **Historical NS14 additions (certified at `e031245`, superseded as current truth):** durable decoder fuzz harness

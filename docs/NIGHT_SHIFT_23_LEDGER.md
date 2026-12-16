@@ -167,6 +167,29 @@ working graph system (handoff: implement useful vertical slices, not an unfinish
 
 ## Certification boundary
 
-See `docs/EVIDENCE.md` NS23 certification section and `docs/acceptance-summary.json`
-for the final implementation/artifact identity, INTEGRATION and canonical RELEASE runs.
-`PUBLICATION_PENDING`; no remote push, tag move or native launch.
+- **Implementation commits.** `0c2f32a` (Wave A), `bb5459b` (Waves B/C), `c31eae7` (Waves
+  D/G/H), `af7a512` (independent-review repairs), `7b6ee88` (final implementation HEAD:
+  gray-view restore through the bounded surface-rebuild queue, repairing the first
+  INTEGRATION failure `workspace-dock T-62`; run `bzmag-accept-20d68cf5...` failed only
+  that stage).
+- **Clean build.** `tools/Build-Desktop.ps1 -RequireClean -ToRoot` from clean `7b6ee88` ->
+  artifact `7b6ee88-aa6a88915d80-clean-6c6ce0e485a9` (PCK `8be3080f6f19231e88f37816151a7b446677310781585a9563a0911ffc506a99`, EXE
+  `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`, sourceDigest `aa6a88915d8099536a0b55e90772a3668884d7f743834551575aa93f22515f3c`,
+  artifactDigest `6c6ce0e485a9a1cf794139491d0d5661d532b966e1c9747b1db2f27cecf6e7d7`, helpersDigest
+  `0ed257296d5adf60fa5a368afa27ce8d294ab549ab60db03a159251b9a8991ea`).
+- **Mandatory INTEGRATION.** `Test-Acceptance.ps1 -Level INTEGRATION -StageTimeoutMs 480000`
+  on clean `7b6ee88`: `PASS_PARTIAL EXIT=0 PASS=39 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=5`,
+  run `bzmag-accept-aa01dfdb910d40288f4b7a0ae8a71fa1`, master `godot.log` SHA-256
+  `6CC9838148EFF83B2F2C4FBC908F2D95B298DB96AF4564C640C85A8EAB7B133A`.
+- **RELEASE (canonical, GPU).** `Test-Acceptance.ps1 -Level RELEASE -WithGpu
+  -StageTimeoutMs 480000` on clean `7b6ee88`: **VERDICT=READY_FOR_RELEASE PASS=42 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=2**, run `bzmag-accept-969ab4d79ecb4117a16cf43b2ef8dff6`, master `godot.log` SHA-256
+  `FC7F30DA84C1D7256ADF49D0CCD3C1299203CA262C3E83E8BC952BC71ADD150C`, summed PASS 1743.7 s (loaded host observation), `strictReleaseReady=true`,
+  `artifact.verified=true`, `nativeVerification.status=NOT_REQUESTED`, `failures=[]`.
+- **Identity.** Pointer `BZ_MAP_MAG.release.json`, manifest, checkpoint certificate block
+  and `docs/acceptance-summary.json` name `7b6ee88`; this records commit is docs-only,
+  `Test-ReleaseIdentity.ps1` is expected to report IMPLEMENTATION_EQUIVALENT. NS22
+  certificate `b8d56ed` remains immutable history.
+- **Status.** SYNTHETIC_VERIFIED + GPU_VERIFIED at `7b6ee88`; NATIVE_NOT_RUN
+  (NOT_REQUESTED); PHYSICAL_DESKTOP NOT_RUN; PUBLICATION_PENDING (no remote push, no tag
+  move, no native launch).

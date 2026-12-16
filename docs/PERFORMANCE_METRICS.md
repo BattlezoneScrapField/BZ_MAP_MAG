@@ -653,3 +653,17 @@ natively and rely on JSON decimal member names. Fingerprints remain identical
 (parse + sorted-stringify canonicalization); autosave store/cadence and parity
 checks pass. Background heavy publication stayed ~11.8–12.1 s on this host
 (worker thread, UI not blocked; host-load variance, not a causal claim).
+
+
+## NS23 — canonical RELEASE stage facts (2026-12-16, T-273)
+
+`Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000` on clean `7b6ee88`
+(run `bzmag-accept-969ab4d79ecb4117a16cf43b2ef8dff6`, master `godot.log` SHA-256 `FC7F30DA84C1D7256ADF49D0CCD3C1299203CA262C3E83E8BC952BC71ADD150C`):
+summed PASS **1743.7 s** across 44 records (42 PASS, 2 reason-coded GAME skips),
+VERDICT READY_FOR_RELEASE, `gpuFailedStages=[]`, `artifact.verified=true`.
+Historical summed PASS observations remain NS19 1828.8 s / NS20 1505.4 s / NS21 1448.1 s /
+NS22 1522.7 s; differences are host-load observations, not a causal claim. Mandatory
+INTEGRATION on the same clean tree: PASS=39 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=5
+(run `bzmag-accept-aa01dfdb910d40288f4b7a0ae8a71fa1`, master SHA-256
+`6CC9838148EFF83B2F2C4FBC908F2D95B298DB96AF4564C640C85A8EAB7B133A`). Physical desktop
+FPS/CPU/GPU/disk telemetry and native game execution remain NOT_RUN / NOT_REQUESTED.

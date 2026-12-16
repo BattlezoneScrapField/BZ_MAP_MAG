@@ -8226,3 +8226,34 @@ the honest failed attempts:
   per-pixel loops and engine mesh work; there is no existing GDExtension
   packaging/bridge surface here to justify one; re-entry requires a measured
   hotspot clearing bridge+parity cost). GDScript retained.
+
+
+### T-273 — NIGHT SHIFT 23 certification (READY_FOR_RELEASE at 7b6ee88)
+
+- **Implementation HEAD:** `7b6ee8825b5eb4bfbaeacae0e30642ec7095c09e` (final implementation commit `7b6ee88`, gray-view
+  restore repair; prior commits `e272028` ledger, `4b7c281` uid sidecars, `af7a512`
+  review repairs, `c31eae7` D/G/H, `bb5459b` B/C, `0c2f32a` A).
+- **Clean build:** `tools/Build-Desktop.ps1 -RequireClean -ToRoot` from clean `7b6ee88` ->
+  artifact `7b6ee88-aa6a88915d80-clean-6c6ce0e485a9` (PCK `8be3080f6f19231e88f37816151a7b446677310781585a9563a0911ffc506a99`, EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  sourceDigest `aa6a88915d8099536a0b55e90772a3668884d7f743834551575aa93f22515f3c`,
+  artifactDigest `6c6ce0e485a9a1cf794139491d0d5661d532b966e1c9747b1db2f27cecf6e7d7`,
+  helpersDigest `0ed257296d5adf60fa5a368afa27ce8d294ab549ab60db03a159251b9a8991ea`).
+- **Mandatory INTEGRATION.** `tools/Test-Acceptance.ps1 -Level INTEGRATION
+  -StageTimeoutMs 480000` on clean `7b6ee88`: `VERDICT=PASS_PARTIAL EXIT=0 PASS=39 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=5`, run `bzmag-accept-aa01dfdb910d40288f4b7a0ae8a71fa1`,
+  master `godot.log` SHA-256
+  `6CC9838148EFF83B2F2C4FBC908F2D95B298DB96AF4564C640C85A8EAB7B133A`.
+- **RELEASE (canonical, GPU).** `tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu
+  -StageTimeoutMs 480000`: `VERDICT=READY_FOR_RELEASE, PASS=42 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2`;
+  run `bzmag-accept-969ab4d79ecb4117a16cf43b2ef8dff6`, master `godot.log` SHA-256
+  `FC7F30DA84C1D7256ADF49D0CCD3C1299203CA262C3E83E8BC952BC71ADD150C`; summed PASS 1743.7 s (loaded host; historical
+  observation, not a causal comparison). `nativeVerification.status=NOT_REQUESTED`,
+  `syntheticReadiness.strictReleaseReady=true`, `artifact.verified=true`,
+  `gpuFailedStages=[]`; `failures=[]`; no Battlezone process launched; 2 reason-coded
+  opt-in GAME skips. Compact summary: `docs/acceptance-summary.json`.
+- **Identity:** pointer, manifest, checkpoint certificate block and acceptance summary
+  name `7b6ee88`; `Test-ReleaseIdentity.ps1` expected `IMPLEMENTATION_EQUIVALENT` after
+  this docs-only records commit (implementation bytes unchanged; NS22 `b8d56ed` remains
+  immutable history).
+- **Status:** SYNTHETIC_VERIFIED + GPU_VERIFIED at `7b6ee88`; NATIVE_NOT_RUN
+  (NOT_REQUESTED); PHYSICAL_DESKTOP NOT_RUN; PUBLICATION_PENDING (no remote push, no tag move).
