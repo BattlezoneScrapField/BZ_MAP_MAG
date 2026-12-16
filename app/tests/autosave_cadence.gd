@@ -692,6 +692,10 @@ func lifecycle_safe_shutdown(brave_path: String, scratch: String) -> void:
 		print("NS23-QUIT-LATENCY phase=%s cancelled=true ms=%.1f" % [phase, elapsed_ms])
 		check(_quit_calls.size() == 1 and _quit_calls[0] == 0,
 			"F88-03[%s]: quit fires after the worker finished" % phase)
+		editor._idle_housekeeping()
+		check(editor._autosave_thread == null and Store.slots(project) == slots_before,
+			"F88-03[%s]: no replacement autosave starts in the quitting frame" % phase)
+		editor._autosave_quitting = false
 		check(Store.slots(project) == slots_before and Store.latest(project) == previous,
 			"F88-03[%s]: previous valid generation preserved" % phase)
 		check(FileAccess.file_exists(previous) and Document.new().open(previous),
@@ -721,6 +725,10 @@ func lifecycle_safe_shutdown(brave_path: String, scratch: String) -> void:
 		print("NS23-QUIT-LATENCY phase=%s cancelled=false ms=%.1f" % [phase, elapsed_ms])
 		check(_quit_calls.size() == 1 and _quit_calls[0] == 0,
 			"F88-03[%s]: quit fires after the committed transaction completes" % phase)
+		editor._idle_housekeeping()
+		check(editor._autosave_thread == null,
+			"F88-03[%s]: no replacement autosave starts in the quitting frame" % phase)
+		editor._autosave_quitting = false
 		var latest := Store.latest(project)
 		check(latest != before_latest and Document.new().open(latest),
 			"F88-03[%s]: the committed snapshot is published and reopens" % phase)
@@ -732,6 +740,7 @@ func lifecycle_safe_shutdown(brave_path: String, scratch: String) -> void:
 	var before_overlap := Store.latest(project)
 	_lifecycle_fixed_now = maxi(_lifecycle_fixed_now, editor._autosave_clock.next_due_ms())
 	_start_gate("lock")
+	editor._autosave_quitting = false
 	_quit_calls.clear()
 	editor._idle_housekeeping()
 	check(editor._autosave_thread != null, "F88-03 overlap: fixture job started")

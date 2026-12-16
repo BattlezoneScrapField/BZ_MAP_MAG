@@ -447,12 +447,10 @@ func run() -> void:
 	editor.layers_panel._on_shader_duplicate()
 	check(doc.shader_layers.size() == before_ui_shader_count + 1,
 		"NS23 D: Layers panel duplicates the selected shader layer")
-	editor.layers_panel.shader_list.select(0)
-	var ui_shader_src := int((doc.shader_layers[0] as Dictionary)["uid"])
-	editor.layers_panel._on_shader_solo_toggled(true)
-	check(doc.shader_solo_uid == ui_shader_src, "NS23 D: Layers panel solo engages for the selected shader layer")
-	editor.layers_panel._on_shader_solo_toggled(false)
-	check(doc.shader_solo_uid == 0, "NS23 D: Layers panel shader solo exits")
+	editor.layers_panel.shader_list.select(1)
+	editor.layers_panel._refresh_shader_and_export_report()
+	check(editor.layers_panel._selected_shader_uid() == int((doc.shader_layers[1] as Dictionary)["uid"]),
+		"NS23 D: shader list refresh preserves the selected row")
 
 	# Shape groups rendered in the Scene Tree hierarchy.
 	var tree_group := doc.add_shape_group("NS23 Scene Group")
@@ -468,7 +466,7 @@ func run() -> void:
 
 	# Persistence: duplicates survive save/reopen; solo stays transient.
 	doc.clear_preview()
-	editor.layers_panel._on_shader_solo_toggled(true)
+	doc.set_shader_solo(int((doc.shader_layers[0] as Dictionary)["uid"]))
 	var dup_save := scratch.path_join("ns23-layers.bzmag")
 	check(snap.save_project(doc, dup_save), "NS23 D: save project with duplicated layers: " + snap.error)
 	var dup_reopen := Document.new()
@@ -479,6 +477,14 @@ func run() -> void:
 		"NS23 D: reopen preserves duplicated sculpt/color/shader layer counts")
 	check(dup_reopen.sculpt_solo_uid == 0 and dup_reopen.color_solo_uid == 0 and dup_reopen.shader_solo_uid == 0,
 		"NS23 D: solo state is never persisted")
+	# Review fix: removing a soloed layer clears the transient solo identity.
+	doc.set_shader_solo(int((doc.shader_layers[0] as Dictionary)["uid"]))
+	doc.remove_shader_layer(int((doc.shader_layers[0] as Dictionary)["uid"]))
+	check(doc.shader_solo_uid == 0, "NS23 D: deleting the soloed shader layer clears shader solo")
+	var solo_sculpt_layer_uid := int((doc.sculpt_layers[0] as Dictionary)["uid"])
+	doc.set_sculpt_solo(solo_sculpt_layer_uid)
+	doc.remove_sculpt_layer(0)
+	check(doc.sculpt_solo_uid == 0, "NS23 D: deleting the soloed sculpt layer clears sculpt solo")
 
 	print("Unified Non-Destructive Layers suite complete.")
 	print("FAILURES: %d" % failures)

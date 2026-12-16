@@ -265,6 +265,10 @@ var _autosave_cancel_requested := false
 ## safe cancellation boundary).
 var _autosave_quit_pending := false
 var _autosave_quit_code := 0
+## NS23 review fix: once quit is requested, housekeeping in the same frame must
+## never start a replacement autosave job after a cancelled worker leaves the
+## schedule due.
+var _autosave_quitting := false
 var recovered_draft: Dictionary = {}
 var recovered_draft_slot := ""
 ## External-change detection for the open package. The watcher never writes and
@@ -3670,6 +3674,7 @@ func remember_saved_changes() -> void:
 ## transaction cannot be interrupted safely, the worker finishes and the app
 ## quits immediately after applying its result.
 func _terminate(code: int = 0) -> void:
+	_autosave_quitting = true
 	if _autosave_thread != null and _autosave_thread.is_started():
 		_autosave_quit_pending = true
 		_autosave_quit_code = code
@@ -5920,7 +5925,7 @@ func _idle_housekeeping() -> void:
 	poll_objects()
 	poll_external_change()
 	_poll_autosave_job()
-	if document != null and _autosave_thread == null and _autosave_clock.due(_autosave_now_msec()) \
+	if document != null and not _autosave_quitting and _autosave_thread == null and _autosave_clock.due(_autosave_now_msec()) \
 			and has_unsaved_changes() \
 			and not document.stroke_active and not document.water_stroke_active \
 			and path_drag_view == null and object_tool.drag_view == null and paint_view == null:
@@ -6474,7 +6479,7 @@ func _on_autosave_poll_timeout() -> void:
 ## NS22 F87-06: background autosave from an immutable snapshot. Returns true
 ## when a worker was started; completion is applied by _poll_autosave_job().
 func _start_autosave_job(custom_root := "") -> bool:
-	if _autosave_thread != null:
+	if _autosave_quitting or _autosave_thread != null:
 		return false
 	if document == null:
 		return false
@@ -6591,6 +6596,8 @@ func _poll_autosave_job() -> bool:
 
 
 func autosave_now(custom_root := "") -> bool:
+	if _autosave_quitting:
+		return false
 	_poll_autosave_job()
 	if _autosave_thread != null:
 		# A background publication currently owns the project's autosave folder;

@@ -85,7 +85,6 @@ var shader_edit_btn := Button.new()
 var shader_toggle_btn := Button.new()
 var shader_del_btn := Button.new()
 var shader_dup_btn := Button.new()
-var shader_solo_btn := CheckBox.new()
 var shader_up_btn := Button.new()
 var shader_down_btn := Button.new()
 var shader_name_edit := LineEdit.new()
@@ -440,10 +439,6 @@ func _ready() -> void:
 	shader_dup_btn.tooltip_text = "Duplicate the selected shader layer (graph, name, opacity; one Undo step)"
 	shader_dup_btn.pressed.connect(_on_shader_duplicate)
 	shader_ops.add_child(shader_dup_btn)
-	shader_solo_btn.text = "Solo"
-	shader_solo_btn.tooltip_text = "Preview only the selected shader layer; export and Bake still consume every enabled layer"
-	shader_solo_btn.toggled.connect(_on_shader_solo_toggled)
-	shader_ops.add_child(shader_solo_btn)
 	shader_up_btn.text = "▲"
 	shader_up_btn.tooltip_text = "Move the selected Shader Layer earlier in composition order"
 	shader_up_btn.pressed.connect(_on_shader_move.bind(-1))
@@ -1850,6 +1845,15 @@ func _on_color_solo_toggled(on: bool) -> void:
 
 
 func _refresh_shader_and_export_report() -> void:
+	# Preserve the selected shader layer across the rebuild (item_selected
+	# triggers a refresh; clearing the list must not snap selection back to 0).
+	var prior_uid := -1
+	if document != null:
+		var prior_sel := shader_list.get_selected_items()
+		if not prior_sel.is_empty():
+			var prior_index: int = prior_sel[0]
+			if prior_index >= 0 and prior_index < document.shader_layers.size():
+				prior_uid = int((document.shader_layers[prior_index] as Dictionary).get("uid", -1))
 	shader_list.clear()
 	if document == null:
 		shader_add_btn.disabled = true
@@ -1857,8 +1861,6 @@ func _refresh_shader_and_export_report() -> void:
 		shader_toggle_btn.disabled = true
 		shader_del_btn.disabled = true
 		shader_dup_btn.disabled = true
-		shader_solo_btn.disabled = true
-		shader_solo_btn.set_pressed_no_signal(false)
 		shader_up_btn.disabled = true
 		shader_down_btn.disabled = true
 		shader_rename_btn.disabled = true
@@ -1871,8 +1873,14 @@ func _refresh_shader_and_export_report() -> void:
 		var on_tag := "[ON]" if bool(sl.get("enabled", true)) else "[OFF]"
 		var pct := int(round(float(sl.get("opacity", 1.0)) * 100.0))
 		shader_list.add_item("%s %s · %d%%" % [on_tag, String(sl.get("name", "Shader")), pct])
-	if shader_list.item_count > 0 and shader_list.get_selected_items().is_empty():
-		shader_list.select(0)
+	var select_index := 0
+	if prior_uid > 0:
+		for i in document.shader_layers.size():
+			if int((document.shader_layers[i] as Dictionary).get("uid", -1)) == prior_uid:
+				select_index = i
+				break
+	if shader_list.item_count > 0:
+		shader_list.select(select_index)
 	var has_sl := not document.shader_layers.is_empty()
 	shader_add_btn.disabled = document.shader_layers.size() >= document.MAX_SHADER_LAYERS
 	shader_edit_btn.disabled = not has_sl
@@ -1882,10 +1890,8 @@ func _refresh_shader_and_export_report() -> void:
 	shader_down_btn.disabled = not has_sl
 	shader_rename_btn.disabled = not has_sl
 	shader_dup_btn.disabled = not has_sl or document.shader_layers.size() >= document.MAX_SHADER_LAYERS
-	shader_solo_btn.disabled = not has_sl
 	shader_opacity.editable = has_sl
 	var sel_uid := _selected_shader_uid()
-	shader_solo_btn.set_pressed_no_signal(sel_uid > 0 and document.shader_solo_uid == sel_uid)
 	if sel_uid > 0:
 		var sel_rec := document.shader_layer_by_uid(sel_uid)
 		if not sel_rec.is_empty():
@@ -1975,21 +1981,6 @@ func _on_shader_duplicate() -> void:
 		return
 	refresh()
 	shader_layers_mutated.emit("Duplicated Shader Layer #%d as #%d (one Undo step)." % [uid, new_uid])
-
-
-## NS23 Wave D: shader solo mirrors the shape/sculpt/color solo contract; it
-## arms the preview stack only, while export and Bake use every enabled layer.
-func _on_shader_solo_toggled(on: bool) -> void:
-	if _rebuilding or document == null:
-		return
-	var uid := _selected_shader_uid()
-	if uid <= 0:
-		return
-	if not document.set_shader_solo(uid if on else 0):
-		refresh()
-		return
-	refresh()
-	shader_layers_mutated.emit("Shader solo " + ("engaged for #%d; export and Bake still use every enabled layer." % uid if on else "off; every enabled layer composes again."))
 
 
 func _on_shader_rename() -> void:

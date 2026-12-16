@@ -241,6 +241,14 @@ func begin(doc: Document, center: Vector2i, layer_uid: int = -1) -> void:
 			graph = ShaderGraph.deserialize_graph(rec.get("graph", {}))
 			if graph.is_empty():
 				graph = ShaderGraph.make_default_graph()
+		else:
+			# The requested layer no longer exists: never keep the previous
+			# draft graph as if it belonged to this missing layer.
+			active_shader_layer_uid = -1
+			graph = ShaderGraph.make_default_graph()
+	elif doc != null and doc.shader_layers.is_empty():
+		active_shader_layer_uid = -1
+		graph = ShaderGraph.make_default_graph()
 	elif doc != null and not doc.shader_layers.is_empty() and active_shader_layer_uid <= 0:
 		var first: Dictionary = doc.shader_layers[0]
 		active_shader_layer_uid = int(first.get("uid", -1))
@@ -351,6 +359,8 @@ func _set_param_value(node_id: String, key: String, value: Variant) -> void:
 		return
 	_push_draft_snapshot("param:%s:%s" % [node_id, key])
 	(n["params"] as Dictionary)[key] = value
+	draft_dirty = has_uncommitted_draft()
+	_sync_draft_ui()
 	_schedule_live()
 
 
@@ -456,6 +466,7 @@ func load_default_shader() -> void:
 
 
 func rebuild_graph_ui() -> void:
+	_draft_last_mutation_key = ""
 	_rebuilding = true
 	graph_edit.clear_connections()
 	for child in graph_edit.get_children():
@@ -496,7 +507,8 @@ func rebuild_graph_ui() -> void:
 			gn.set_slot(r, has_in, in_t, ShaderGraph.SOCKET_COLORS[in_t], has_out, out_t, ShaderGraph.SOCKET_COLORS[out_t])
 		gn.position_offset_changed.connect(func():
 			_push_draft_snapshot("pos:%s" % nid)
-			n["pos"] = [gn.position_offset.x, gn.position_offset.y])
+			n["pos"] = [gn.position_offset.x, gn.position_offset.y]
+			_sync_draft_ui())
 		graph_edit.add_child(gn)
 		if nid == selected_node_id:
 			gn.selected = true
@@ -544,6 +556,7 @@ func _on_disconnection_request(from_node: StringName, from_port: int, to_node: S
 
 func _on_node_selected(node: Node) -> void:
 	if node is GraphNode:
+		_draft_last_mutation_key = ""
 		selected_node_id = String(node.name)
 		_rebuild_node_inspector()
 		if solo_mode and document != null:
@@ -683,6 +696,7 @@ func _add_ramp_editor(parent: Control, node_dict: Dictionary) -> void:
 		pos_f.value_changed.connect(func(v: float):
 			_push_draft_snapshot("ramp:%s:%d:pos" % [ramp_nid, i])
 			st["pos"] = clampf(v, 0.0, 1.0)
+			_sync_draft_ui()
 			_schedule_live())
 		row.add_child(pos_f)
 		var cp := ColorPickerButton.new()
@@ -693,6 +707,7 @@ func _add_ramp_editor(parent: Control, node_dict: Dictionary) -> void:
 		cp.color_changed.connect(func(c: Color):
 			_push_draft_snapshot("ramp:%s:%d:color" % [ramp_nid, i])
 			st["color"] = [c.r, c.g, c.b]
+			_sync_draft_ui()
 			_schedule_live())
 		row.add_child(cp)
 		var rm := Button.new()
@@ -764,6 +779,7 @@ static func _slider_hi(key: String) -> float:
 
 
 func auto_arrange() -> void:
+	_push_draft_snapshot("")
 	var nodes_arr: Array = graph.get("nodes", [])
 	var col_counts := {}
 	for n_v in nodes_arr:

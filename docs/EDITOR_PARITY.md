@@ -28,10 +28,12 @@ Original reflects the supplied CFG and `EditorReadMe.txt`. VRV reflects local im
   material update no longer blocks the frame for whole-map RGB/weight image
   rebuilds. Verified by `terrain_workflow.gd::test_frame_schedule_dependencies`.
 - **Layers workflow:** Sculpt, Color and Shader layers now support one-step
-  Duplicate (content/mask/graph copied, fresh stable UID) and Solo preview
-  toggles in the Layers panel, matching the Shape solo contract; logical Shape
-  groups appear in the Scene Tree hierarchy. Generic grouping for Sculpt/Color
-  and a single shared selection model remain future work.
+  Duplicate (content/mask/graph copied, fresh stable UID); Sculpt and Color
+  also expose Solo preview toggles in the Layers panel matching the Shape solo
+  contract (Shader solo remains document-API-only because the shader preview
+  evaluates the draft graph, not the layer stack). Logical Shape groups appear
+  in the Scene Tree hierarchy. Generic grouping for Sculpt/Color and a single
+  shared selection model remain future work.
 - **Shader Graph Studio:** working draft tracks dirty state and supports local
   Draft Undo/Redo independent of the committed shader layer stack; Color Ramp
   stops can be removed down to the two-stop minimum with Undo. Draft autosave/

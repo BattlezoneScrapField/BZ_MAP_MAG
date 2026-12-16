@@ -1267,6 +1267,10 @@ func _apply_color_layers(state: Array, active_uid: int) -> void:
 	active_color_uid = active_uid
 	if active_color_uid < 0 and not color_layers.is_empty():
 		active_color_uid = int((color_layers[0] as Dictionary)["uid"])
+	# A solo whose layer disappeared (delete/undo/redo) must not leave the
+	# preview stack empty while the panel shows no solo checkbox.
+	if color_solo_uid != 0 and color_index_by_uid(color_solo_uid) < 0:
+		color_solo_uid = 0
 	color_revision += 1
 	color_layers_changed.emit(active_color_uid)
 
@@ -1970,6 +1974,8 @@ func _apply_sculpt_layers(state: Array, active_uid: int) -> void:
 	active_sculpt_uid = active_uid
 	if active_sculpt_uid < 0 and not sculpt_layers.is_empty():
 		active_sculpt_uid = int((sculpt_layers[0] as Dictionary)["uid"])
+	if sculpt_solo_uid != 0 and sculpt_index_by_uid(sculpt_solo_uid) < 0:
+		sculpt_solo_uid = 0
 	sculpt_revision += 1
 	sculpt_layers_changed.emit(active_sculpt_uid)
 
@@ -2964,6 +2970,8 @@ func _apply_shape_layers(state: Array) -> void:
 	for item in state:
 		if item is Dictionary:
 			shape_layers.append(ShapeLayers.normalize(item))
+	if shape_solo_uid != 0 and shape_layer_index(shape_solo_uid) < 0:
+		shape_solo_uid = 0
 	shape_revision += 1
 	shape_layers_changed.emit()
 
@@ -3276,7 +3284,7 @@ func set_color_solo(uid: int) -> bool:
 	if color_solo_uid == uid:
 		return true
 	color_solo_uid = uid
-	layers_changed.emit(active_color_uid if active_color_uid >= 0 else 0)
+	color_layers_changed.emit(active_color_uid)
 	if _color_composition_active:
 		color_preview()
 	return true
@@ -3341,6 +3349,8 @@ func _apply_shader_layers(state: Array) -> void:
 	for item in state:
 		if item is Dictionary:
 			shader_layers.append((item as Dictionary).duplicate(true))
+	if shader_solo_uid != 0 and shader_layer_index(shader_solo_uid) < 0:
+		shader_solo_uid = 0
 	shader_revision += 1
 	_shader_compose_cache_key = ""
 	_shader_compose_cache.clear()

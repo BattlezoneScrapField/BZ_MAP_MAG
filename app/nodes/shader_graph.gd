@@ -500,8 +500,8 @@ static func _validate_node_params(ntype: String, raw_params: Variant) -> String:
 				return "radius must be 0..4"
 		"ColorRamp":
 			var stops: Variant = p.get("stops", [])
-			if not (stops is Array) or (stops as Array).is_empty():
-				return "ColorRamp requires at least 1 stop"
+			if not (stops is Array) or (stops as Array).size() < 2:
+				return "ColorRamp requires at least 2 stops"
 	return ""
 
 

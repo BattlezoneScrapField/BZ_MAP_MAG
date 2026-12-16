@@ -460,23 +460,17 @@ func _step_dirty_refresh() -> void:
 		build_chunk(key)
 		if Time.get_ticks_usec() >= deadline:
 			break
-	if not _dirty_chunk_queue.is_empty():
-		# The chunk queue owns the geometry budget this frame; the material
-		# queue still advances at least one row so it never starves.
-		_step_material_refresh(deadline)
-		_refresh_process()
-		return
 	# NS23 Wave B (F88-04/F88-05): material channels, the height-dependent water
-	# outline and mission-path overlays share this frame deadline and are time-
-	# sliced across frames, so work after chunk processing can never push one
-	# frame past the budget.
+	# outline and mission-path overlays each advance at least one unit per step
+	# even while the chunk queue still owns the geometry budget, so dense water
+	# or continuous strokes can never starve them.
 	if material_refresh_active():
 		_step_material_refresh(deadline)
 	if _water_outline_dirty and not _water_outline_build_active:
 		_start_water_outline_build()
 	if _water_outline_build_active:
 		_step_water_outline_build(deadline)
-	if not _water_outline_build_active and _path_overlay_dirty and not _path_build_active:
+	if _path_overlay_dirty and not _path_build_active:
 		_start_path_overlay_build()
 	if _path_build_active:
 		_step_path_build(deadline)
@@ -886,6 +880,8 @@ func bind(value: Document) -> void:
 	tile_maps.clear()
 	water_mesh.hide()
 	water_mesh.mesh = null
+	water_outline_mesh.hide()
+	water_outline_mesh.mesh = null
 	water_mesh_bounds = AABB()
 	apply_environment_preview({}, false)
 	for mesh: MeshInstance3D in meshes.values():
@@ -1856,9 +1852,11 @@ func enqueue_material_refresh(region: Rect2i, layer: int) -> void:
 		return
 	if _material_active and layer == _material_layer:
 		_material_region_active = _material_region_active.merge(clipped)
-		if clipped.position.y < _material_cursor.y \
-			or (clipped.position.y == _material_cursor.y and clipped.position.x < _material_cursor.x):
-			_material_cursor = Vector2i(_material_region_active.position.x, clipped.position.y)
+		# Rewind to the earliest affected row (or the merged left edge on the
+		# current row) so a region extending left or upward never leaves the
+		# rows between the old cursor and the new start unprocessed.
+		if clipped.position.x < _material_cursor.x or clipped.position.y < _material_cursor.y:
+			_material_cursor = Vector2i(_material_region_active.position.x, mini(_material_cursor.y, clipped.position.y))
 	else:
 		var prior: Rect2i = _pending_material_regions.get(layer, Rect2i())
 		_pending_material_regions[layer] = prior.merge(clipped) if prior.has_area() else clipped
@@ -2293,6 +2291,13 @@ func _prepare_path_jobs(path: Dictionary) -> Array:
 			ink.albedo_color = palette["borderHighlight"]
 			jobs.append({"kind": "strip", "points": points, "closed": int(path.get("type", 1)) == 2, "material": ink})
 			jobs.append({"kind": "cross", "points": points, "material": ink})
+		elif points.size() == 1:
+			# A single-point path still owns its point cross (the pre-NS23
+			# synchronous builder drew crosses for non-empty paths).
+			var single_ink := StandardMaterial3D.new()
+			single_ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			single_ink.albedo_color = palette["borderHighlight"]
+			jobs.append({"kind": "cross", "points": points, "material": single_ink})
 	return jobs
 
 
@@ -2316,9 +2321,9 @@ func _record_path_dependencies() -> void:
 			var sample: Vector2 = (point / terrain.SPACING - Vector2(terrain.origin)).clamp(Vector2.ZERO, max_point)
 			var lo := Vector2i(sample)
 			var hi := (lo + Vector2i.ONE).min(terrain.dimensions - Vector2i.ONE)
-			_path_dependency_cells.append(Rect2i(lo, Vector2i.ONE))
-			if hi != lo:
-				_path_dependency_cells.append(Rect2i(hi, Vector2i.ONE))
+			# Bilinear height reads all four corners of the 2x2 cell, not only
+			# the diagonal, so the dependency covers the whole cell.
+			_path_dependency_cells.append(Rect2i(lo, hi - lo + Vector2i.ONE))
 
 
 func _cancel_path_build() -> void:
