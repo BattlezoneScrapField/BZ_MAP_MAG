@@ -234,6 +234,37 @@ var last_autosave := ""
 ## recovery artifact. `_autosave_job` carries the worker's result back.
 var _autosave_thread: Thread = null
 var _autosave_job: Dictionary = {}
+## NS23 Wave A (F88-01): editor-side identity of the open document context. A
+## new Document instance gets a new document_id and every successful open_map
+## advances the open generation, so reopening the same project is a distinct
+## context for an in-flight autosave completion.
+var _document_open_generation := 0
+## Bumped whenever the editor accepts its state as saved (open, manual save,
+## Save As, recovery load). A background job captured before this value moved
+## may publish its historical snapshot but must not alter the current schedule,
+## last_autosave path or status.
+var _manual_save_generation := 0
+## NS23 Wave A (F88-02): deterministic seam for Thread.start() failure. Returns
+## an Error code; OK lets the real thread start.
+var _autosave_start_error_source: Callable = Callable()
+## NS23 Wave A (F88-03): deterministic seam called with the phase name from the
+## worker thread (tests pause a worker at a named phase; production leaves it
+## unset).
+var _autosave_phase_hook: Callable = Callable()
+## NS23 Wave C (F88-06): bounded completion polling replaces full-rate frame
+## work while a background autosave runs; input still wakes immediately.
+const AUTOSAVE_POLL_INTERVAL_SECONDS := 0.1
+const AUTOSAVE_PHASES := ["lock", "sequence", "sweep_stages", "snapshot", "verify", "draft", "blobs", "publish", "cleanup", "manifest", "retention"]
+var _autosave_poll_timer: Timer = null
+var _autosave_phase := ""
+var _autosave_phase_mutex := Mutex.new()
+var _autosave_cancel_requested := false
+## NS23 Wave A (F88-03): quit requested while a background recovery
+## publication still owns its transaction. The editor stays responsive, shows
+## the actual phase, and quits as soon as the worker finishes (or aborts at a
+## safe cancellation boundary).
+var _autosave_quit_pending := false
+var _autosave_quit_code := 0
 var recovered_draft: Dictionary = {}
 var recovered_draft_slot := ""
 ## External-change detection for the open package. The watcher never writes and
@@ -3628,13 +3659,63 @@ func remember_saved_changes() -> void:
 	# Committed state is on disk again; an older recovery artifact no longer
 	# guards anything, so a later conflict must capture a fresh one.
 	recovery_guard = {}
+	# NS23 Wave A (F88-01): a save accepted by the editor is a context boundary
+	# for any background autosave job started before it.
+	_manual_save_generation += 1
 
 
+## NS23 Wave A (F88-03): quitting must never join a background recovery
+## publication synchronously on the UI thread and must never kill the worker
+## mid-transaction. Requesting quit enters a responsive finishing state and
+## asks the worker to stop at the next safe cancellation boundary; if the
+## transaction cannot be interrupted safely, the worker finishes and the app
+## quits immediately after applying its result.
 func _terminate(code: int = 0) -> void:
+	if _autosave_thread != null and _autosave_thread.is_started():
+		_autosave_quit_pending = true
+		_autosave_quit_code = code
+		_set_autosave_cancel_requested(true)
+		set_process(true)
+		_apply_frame_policy(true)
+		_poll_autosave_job()
+		if _autosave_thread == null:
+			return
+		_update_autosave_finishing_status()
+		return
 	if quit_override.is_valid():
 		quit_override.call(code)
 		return
 	get_tree().quit(code)
+
+
+func _finish_pending_quit_if_ready() -> void:
+	if not _autosave_quit_pending:
+		return
+	if _autosave_thread != null:
+		_update_autosave_finishing_status()
+		return
+	var code := _autosave_quit_code
+	_autosave_quit_pending = false
+	_autosave_quit_code = 0
+	_terminate(code)
+
+
+func autosave_progress_text() -> String:
+	_autosave_phase_mutex.lock()
+	var phase := _autosave_phase
+	_autosave_phase_mutex.unlock()
+	if phase.is_empty():
+		return "starting"
+	var index := AUTOSAVE_PHASES.find(phase)
+	if index < 0:
+		return phase
+	return "step %d/%d: %s" % [index + 1, AUTOSAVE_PHASES.size(), phase]
+
+
+func _update_autosave_finishing_status() -> void:
+	if _autosave_thread == null:
+		return
+	report("Finishing background recovery snapshot... " + autosave_progress_text())
 
 
 func request_quit() -> void:
@@ -3799,6 +3880,8 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	pending_discard_state = ""
 	pending_discard_revision = -1
 	document = next
+	# NS23 Wave A (F88-01): every successful open is a new document context.
+	_document_open_generation += 1
 	top.mask_selection = Rect2i()
 	scene_view.set_mask_selection(Rect2i())
 	loaded_objects = null
@@ -5893,7 +5976,10 @@ func _input(event: InputEvent) -> void:
 ## or drag gesture, a merge selection, or a pending refresh/material drain.
 ## Everything else is housekeeping and runs on the idle tick.
 func _has_live_frame_work() -> bool:
-	if _autosave_thread != null:
+	# NS23 Wave C (F88-06): a running background publication is polled on its
+	# bounded timer, never by keeping the whole editor at full frame rate. Only
+	# the responsive finishing state of a pending quit needs frames.
+	if _autosave_quit_pending:
 		return true
 	if paint_view != null or path_drag_view != null or object_tool.drag_view != null or merge_region_selecting:
 		return true
@@ -6319,6 +6405,74 @@ func _studio_draft_record() -> Dictionary:
 	}
 
 
+## NS23 Wave A (F88-01): does a finished background job still describe the
+## current editor context? Publication success is independent of applicability:
+## an older job may keep its valid historical recovery slot on disk but must not
+## move another document's schedule, last_autosave path or status.
+func _autosave_job_applies_to_current_document(job: Dictionary) -> bool:
+	if document == null or document.package == null:
+		return false
+	return int(job.get("document_id", -1)) == document.document_id \
+		and int(job.get("document_generation", -1)) == _document_open_generation \
+		and String(job.get("source_path", "")) == document.package.source_path \
+		and int(job.get("manual_save_generation", -1)) == _manual_save_generation
+
+
+func _set_autosave_cancel_requested(value: bool) -> void:
+	_autosave_phase_mutex.lock()
+	_autosave_cancel_requested = value
+	_autosave_phase_mutex.unlock()
+
+
+func _autosave_cancel_requested_now() -> bool:
+	_autosave_phase_mutex.lock()
+	var value := _autosave_cancel_requested
+	_autosave_phase_mutex.unlock()
+	return value
+
+
+func _on_autosave_phase(phase: String) -> void:
+	_autosave_phase_mutex.lock()
+	_autosave_phase = phase
+	_autosave_phase_mutex.unlock()
+	if _autosave_phase_hook.is_valid():
+		_autosave_phase_hook.call(phase)
+
+
+func _clear_autosave_phase() -> void:
+	_autosave_phase_mutex.lock()
+	_autosave_phase = ""
+	_autosave_phase_mutex.unlock()
+
+
+func _ensure_autosave_poll_timer() -> void:
+	if _autosave_poll_timer != null:
+		return
+	_autosave_poll_timer = Timer.new()
+	_autosave_poll_timer.wait_time = AUTOSAVE_POLL_INTERVAL_SECONDS
+	_autosave_poll_timer.one_shot = true
+	_autosave_poll_timer.timeout.connect(_on_autosave_poll_timeout)
+	add_child(_autosave_poll_timer)
+
+
+func _start_autosave_poll_timer() -> void:
+	_ensure_autosave_poll_timer()
+	_autosave_poll_timer.start()
+
+
+func _stop_autosave_poll_timer() -> void:
+	if _autosave_poll_timer != null:
+		_autosave_poll_timer.stop()
+
+
+func _on_autosave_poll_timeout() -> void:
+	if _autosave_thread == null:
+		return
+	_poll_autosave_job()
+	if _autosave_thread != null:
+		_autosave_poll_timer.start()
+
+
 ## NS22 F87-06: background autosave from an immutable snapshot. Returns true
 ## when a worker was started; completion is applied by _poll_autosave_job().
 func _start_autosave_job(custom_root := "") -> bool:
@@ -6342,24 +6496,58 @@ func _start_autosave_job(custom_root := "") -> bool:
 		_autosave_clock.note_failed(now_ms)
 		report("Autosave failed. " + store.error)
 		return false
-	_autosave_job = {
+	var job := {
 		"store": store,
 		"prepared": prepared,
 		"wait_attempts": AUTOSAVE_LOCK_WAIT_ATTEMPTS,
 		"slot": "",
 		"error": "",
 		"draft": not draft.is_empty(),
+		"cancelled": false,
+		# NS23 Wave A (F88-01): the completion applicability context.
+		"document_id": document.document_id,
+		"document_generation": _document_open_generation,
+		"source_path": document.package.source_path,
+		"edit_revision": document.edit_revision,
+		"source_revision": String(prepared.get("source_revision", "")),
+		"base_fingerprint": String(prepared.get("base_fingerprint", "")),
+		"manual_save_generation": _manual_save_generation,
+		"started_ms": now_ms,
 	}
-	_autosave_thread = Thread.new()
-	_autosave_thread.start(Callable(self, "_autosave_worker"))
-	return true
+	# NS23 Wave A (F88-02): Thread.start() answers an Error. A failed start is
+	# reported as a failed start: no job state survives, no unstarted thread is
+	# ever joined, and the bounded retry schedule stays intact.
+	var start_error := OK
+	if _autosave_start_error_source.is_valid():
+		start_error = int(_autosave_start_error_source.call())
+	if start_error == OK:
+		_autosave_job = job
+		_set_autosave_cancel_requested(false)
+		var thread := Thread.new()
+		start_error = thread.start(Callable(self, "_autosave_worker"))
+		if start_error != OK:
+			_autosave_thread = null
+			_autosave_job = {}
+			_clear_autosave_phase()
+		else:
+			_autosave_thread = thread
+			_start_autosave_poll_timer()
+			return true
+	if start_error != OK:
+		_autosave_clock.note_failed(now_ms)
+		report("Autosave could not start (%s). Previous recovery data was left untouched." % error_string(start_error))
+	return false
 
 
 func _autosave_worker() -> void:
 	# Runs on the background thread; reads only the immutable job snapshot.
-	var store: AutoSaveStore = _autosave_job["store"]
-	_autosave_job["slot"] = store.publish_prepared(_autosave_job["prepared"], int(_autosave_job["wait_attempts"]))
-	_autosave_job["error"] = store.error
+	var job := _autosave_job
+	var store: AutoSaveStore = job["store"]
+	store.phase_hook = Callable(self, "_on_autosave_phase")
+	store.cancel_check = Callable(self, "_autosave_cancel_requested_now")
+	job["slot"] = store.publish_prepared(job["prepared"], int(job["wait_attempts"]))
+	job["error"] = store.error
+	job["cancelled"] = store.cancelled
 
 
 func _poll_autosave_job() -> bool:
@@ -6369,23 +6557,47 @@ func _poll_autosave_job() -> bool:
 		return false
 	_autosave_thread.wait_to_finish()
 	_autosave_thread = null
+	_stop_autosave_poll_timer()
 	var job := _autosave_job
 	_autosave_job = {}
+	_clear_autosave_phase()
+	if job.is_empty():
+		_finish_pending_quit_if_ready()
+		return false
 	var now_ms := _autosave_now_msec()
 	var published := String(job.get("slot", ""))
+	if not _autosave_job_applies_to_current_document(job):
+		# The job belonged to another document, an earlier open generation, a
+		# different source identity or an earlier manual-save generation. Its
+		# published slot (if any) remains a valid historical recovery artifact;
+		# this context's schedule, last_autosave and status stay untouched.
+		_finish_pending_quit_if_ready()
+		return true
+	if bool(job.get("cancelled", false)):
+		# Cancelled at a safe boundary before publication: the previous
+		# generation is intact and the schedule stays due for a retry.
+		report("Autosave cancelled before publication; previous recovery data kept.")
+		_finish_pending_quit_if_ready()
+		return true
 	if published.is_empty():
 		_autosave_clock.note_failed(now_ms)
 		report("Autosave failed. " + String(job.get("error", "")))
+		_finish_pending_quit_if_ready()
 		return true
 	_autosave_clock.note_published(now_ms)
 	last_autosave = published
 	var suffix := " | Uncommitted Node Graph draft preserved" if bool(job.get("draft", false)) else ""
 	report("Autosaved " + published + suffix + " | Source map folder untouched.")
+	_finish_pending_quit_if_ready()
 	return true
 
 
 func autosave_now(custom_root := "") -> bool:
 	_poll_autosave_job()
+	if _autosave_thread != null:
+		# A background publication currently owns the project's autosave folder;
+		# a synchronous publish would race the same slot sequence and completion.
+		return false
 	if document == null:
 		return false
 	if document.has_active_edit_gesture():
@@ -7193,8 +7405,15 @@ func refresh_water() -> void:
 
 
 func _exit_tree() -> void:
+	# NS23 Wave A (F88-03): normal quit routes through the responsive finishing
+	# state in _terminate(), so this join is the last-resort ownership cleanup
+	# when the tree is destroyed directly. The worker is asked to stop at a
+	# safe cancellation boundary first; no transaction is killed mid-write.
+	_stop_autosave_poll_timer()
 	if _autosave_thread != null and _autosave_thread.is_started():
+		_set_autosave_cancel_requested(true)
 		_autosave_thread.wait_to_finish()
 		_autosave_thread = null
+		_autosave_job = {}
 	if object_thread != null and object_thread.is_started():
 		object_thread.wait_to_finish()

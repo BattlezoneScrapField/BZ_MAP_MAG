@@ -46,6 +46,7 @@ func run() -> void:
 
 	clock_witnesses()
 	await editor_witnesses(brave_path, scratch)
+	await lifecycle_witnesses(brave_path, scratch)
 
 	print("Autosave cadence suite complete.")
 	print("FAILURES: %d" % failures)
@@ -330,3 +331,425 @@ func copy_package(source: String, target: String) -> String:
 		copied.store_buffer(FileAccess.get_file_as_bytes(source.get_base_dir().path_join(name)))
 		copied.close()
 	return target
+
+
+## NS23 Wave A acceptance (F88-01..03): background autosave job lifecycle.
+## Deterministic barriers pause the real worker at named transaction phases;
+## document identity, thread-start failure, safe shutdown and synchronous
+## overlap are verified against real editor scenes and real recovery slots.
+
+var _gate_phase := ""
+var _gate_entered: Semaphore = null
+var _gate_release: Semaphore = null
+var _quit_calls: Array[int] = []
+var _lifecycle_fixed_now := 1000
+
+
+func _lifecycle_now() -> int:
+	return _lifecycle_fixed_now
+
+
+func _capture_quit(code: int) -> void:
+	_quit_calls.append(code)
+
+
+func _forced_start_error() -> int:
+	return ERR_CANT_CREATE
+
+
+func _phase_gate_hook(phase: String) -> void:
+	if phase == _gate_phase and _gate_release != null:
+		var release: Semaphore = _gate_release
+		_gate_phase = ""
+		_gate_entered.post()
+		release.wait()
+
+
+func _start_gate(phase: String) -> void:
+	_gate_entered = Semaphore.new()
+	_gate_release = Semaphore.new()
+	_gate_phase = phase
+
+
+func _wait_gate(timeout_ms: int = 15000) -> bool:
+	var deadline := Time.get_ticks_msec() + timeout_ms
+	while Time.get_ticks_msec() < deadline:
+		if _gate_entered.try_wait():
+			return true
+		OS.delay_msec(5)
+	return false
+
+
+func _fresh_lifecycle_editor(scratch: String, suffix: String) -> Node:
+	var cfg_path := scratch.path_join("lifecycle-%s.cfg" % suffix)
+	if FileAccess.file_exists(cfg_path):
+		DirAccess.remove_absolute(cfg_path)
+	root.size = Vector2i(1120, 690)
+	var editor := EditorScene.instantiate()
+	editor.settings_path = cfg_path
+	editor._autosave_now_ms_source = Callable(self, "_lifecycle_now")
+	editor.quit_override = Callable(self, "_capture_quit")
+	root.add_child(editor)
+	for _i in 3:
+		await process_frame
+	editor._autosave_phase_hook = Callable(self, "_phase_gate_hook")
+	return editor
+
+
+func _make_dirty(document: Document, point: Vector2, radius: int, strength: int) -> void:
+	document.begin_stroke()
+	document.dab(point, radius, strength)
+	document.end_stroke()
+
+
+func lifecycle_witnesses(brave_path: String, scratch: String) -> void:
+	await lifecycle_document_switch(brave_path, scratch)
+	await lifecycle_stale_failure(brave_path, scratch)
+	await lifecycle_manual_save(brave_path, scratch)
+	await lifecycle_reopen_generation(brave_path, scratch)
+	await lifecycle_thread_start_failure(brave_path, scratch)
+	await lifecycle_safe_shutdown(brave_path, scratch)
+
+
+func lifecycle_document_switch(brave_path: String, scratch: String) -> void:
+	_lifecycle_fixed_now = 1000
+	_quit_calls.clear()
+	var editor := await _fresh_lifecycle_editor(scratch, "switch")
+	var path_a := copy_package(brave_path, scratch.path_join("life-switch-a")).path_join(brave_path.get_file())
+	var path_b := copy_package(brave_path, scratch.path_join("life-switch-b")).path_join(brave_path.get_file())
+	var root_dir := scratch.path_join("autosaves-life-switch")
+	editor.autosave_custom_root = root_dir
+	check(editor.open_map(path_a), "F88-01: open document A: " + editor.status.text)
+	var doc_a: Document = editor.document
+	_make_dirty(doc_a, Vector2(512, 512), 48, 24)
+	var a_edits: int = doc_a.edits.size()
+	check(a_edits > 0, "F88-01: A has edits before the job starts")
+	_start_gate("snapshot")
+	_lifecycle_fixed_now = editor._autosave_clock.next_due_ms()
+	editor._idle_housekeeping()
+	check(editor._autosave_thread != null, "F88-01: background autosave for A started")
+	check(_wait_gate(), "F88-01: A worker reached the snapshot barrier")
+	check(editor.open_map(path_b), "F88-01: document B opens while A's job is held: " + editor.status.text)
+	var doc_b: Document = editor.document
+	var b_due: int = editor._autosave_clock.next_due_ms()
+	var last_before: String = editor.last_autosave
+	_make_dirty(doc_b, Vector2(400, 600), 20, 8)
+	var b_edits: int = doc_b.edits.size()
+	check(b_edits > 0, "F88-01: B is edited after the switch")
+	check(not editor._autosave_job_applies_to_current_document(editor._autosave_job),
+		"F88-01: A's job no longer applies to the B context")
+	var status_at_release: String = editor.status.text
+	_gate_release.post()
+	_await_autosave(editor)
+	var a_slot := Store.latest(Store.project_dir(root_dir, path_a))
+	var a_probe := Document.new()
+	check(not a_slot.is_empty() and a_probe.open(a_slot),
+		"F88-01: A's held job published a valid historical snapshot")
+	check(a_probe.edits.size() == a_edits,
+		"F88-01: A's snapshot holds A's captured revision (%d vs %d)" % [a_probe.edits.size(), a_edits])
+	check(editor.last_autosave == last_before,
+		"F88-01: A's completion did not change B's last_autosave")
+	check(editor._autosave_clock.next_due_ms() == b_due,
+		"F88-01: A's completion did not move B's autosave clock")
+	check(editor._autosave_clock.failed_attempts() == 0,
+		"F88-01: A's success did not touch B's retry state")
+	check(editor.status.text == status_at_release,
+		"F88-01: A's completion left B's status unchanged (%s)" % editor.status.text)
+	_lifecycle_fixed_now = b_due
+	editor._idle_housekeeping()
+	check(editor._autosave_thread != null, "F88-01: B's own autosave starts at B's due instant")
+	_await_autosave(editor)
+	check(not editor.last_autosave.is_empty() \
+		and editor.last_autosave.begins_with(Store.project_dir(root_dir, path_b)),
+		"F88-01: B received its own autosave in B's project folder")
+	var b_probe := Document.new()
+	check(b_probe.open(editor.last_autosave) and b_probe.edits.size() == b_edits,
+		"F88-01: B's own snapshot reopens with B's edits")
+	check(editor._autosave_clock.next_due_ms() == b_due + editor._autosave_clock.interval_ms,
+		"F88-01: B's schedule advances from B's own publication")
+	editor.queue_free()
+	await process_frame
+
+
+func lifecycle_stale_failure(brave_path: String, scratch: String) -> void:
+	_lifecycle_fixed_now = 1000
+	var editor := await _fresh_lifecycle_editor(scratch, "stale-failure")
+	var path_a := copy_package(brave_path, scratch.path_join("life-fail-a")).path_join(brave_path.get_file())
+	var path_b := copy_package(brave_path, scratch.path_join("life-fail-b")).path_join(brave_path.get_file())
+	var root_dir := scratch.path_join("autosaves-life-fail")
+	editor.autosave_custom_root = root_dir
+	check(editor.open_map(path_a), "F88-01 failure: open document A")
+	_make_dirty(editor.document, Vector2(512, 512), 48, 24)
+	_start_gate("lock")
+	_lifecycle_fixed_now = editor._autosave_clock.next_due_ms()
+	editor._idle_housekeeping()
+	check(editor._autosave_thread != null, "F88-01 failure: A job started")
+	check(_wait_gate(), "F88-01 failure: A worker reached the lock barrier")
+	check(editor.open_map(path_b), "F88-01 failure: document B opens while A's job is held")
+	var b_due: int = editor._autosave_clock.next_due_ms()
+	var last_before: String = editor.last_autosave
+	_make_dirty(editor.document, Vector2(400, 600), 20, 8)
+	# Force the held A job to fail at its verification phase.
+	editor._autosave_job["store"].failure = "verify"
+	_gate_release.post()
+	_await_autosave(editor)
+	check(editor._autosave_clock.failed_attempts() == 0,
+		"F88-01 failure: an old job's failure does not schedule retry on B")
+	check(editor._autosave_clock.next_due_ms() == b_due,
+		"F88-01 failure: an old job's failure does not move B's clock")
+	check(editor.last_autosave == last_before,
+		"F88-01 failure: an old job's failure does not change B's last_autosave")
+	check(not editor.status.text.contains("Autosave failed"),
+		"F88-01 failure: an old job's failure is not reported as B's status (%s)" % editor.status.text)
+	_lifecycle_fixed_now = b_due
+	editor._idle_housekeeping()
+	_await_autosave(editor)
+	check(not editor.last_autosave.is_empty() \
+		and editor.last_autosave.begins_with(Store.project_dir(root_dir, path_b)),
+		"F88-01 failure: B still receives its own autosave after the stale failure")
+	editor.queue_free()
+	await process_frame
+
+
+func lifecycle_manual_save(brave_path: String, scratch: String) -> void:
+	_lifecycle_fixed_now = 1000
+	var editor := await _fresh_lifecycle_editor(scratch, "manual-save")
+	var path_a := copy_package(brave_path, scratch.path_join("life-save-a")).path_join(brave_path.get_file())
+	var root_dir := scratch.path_join("autosaves-life-save")
+	editor.autosave_custom_root = root_dir
+	check(editor.open_map(path_a), "F88-01 manual save: open document A")
+	_make_dirty(editor.document, Vector2(512, 512), 48, 24)
+	_lifecycle_fixed_now = editor._autosave_clock.next_due_ms()
+	editor._idle_housekeeping()
+	_await_autosave(editor)
+	var first_slot: String = editor.last_autosave
+	check(not first_slot.is_empty(), "F88-01 manual save: initial recovery slot exists")
+	_make_dirty(editor.document, Vector2(600, 512), 20, 8)
+	_start_gate("lock")
+	_lifecycle_fixed_now = editor._autosave_clock.next_due_ms()
+	editor._idle_housekeeping()
+	check(editor._autosave_thread != null, "F88-01 manual save: job started")
+	check(_wait_gate(), "F88-01 manual save: worker reached the lock barrier")
+	var manual_path := scratch.path_join("life-manual-save.bzmag")
+	editor.save_project(manual_path)
+	check(FileAccess.file_exists(manual_path), "F88-01 manual save: the manual save succeeded while the job was held")
+	var manual_due: int = editor._autosave_clock.next_due_ms()
+	check(manual_due == _lifecycle_fixed_now + editor._autosave_clock.interval_ms,
+		"F88-01 manual save: the manual save reset the schedule")
+	var last_after_save: String = editor.last_autosave
+	var status_after_save: String = editor.status.text
+	_gate_release.post()
+	_await_autosave(editor)
+	check(editor.last_autosave == last_after_save,
+		"F88-01 manual save: the older job's completion did not overwrite last_autosave")
+	check(editor._autosave_clock.next_due_ms() == manual_due,
+		"F88-01 manual save: the older job's completion did not move the post-save schedule")
+	check(editor._autosave_clock.failed_attempts() == 0,
+		"F88-01 manual save: the older job's success kept the post-save retry state clean")
+	check(editor.status.text == status_after_save,
+		"F88-01 manual save: the older job's completion left the post-save status unchanged")
+	var project := Store.project_dir(root_dir, path_a)
+	var published := Store.latest(project)
+	check(published != first_slot and Document.new().open(published),
+		"F88-01 manual save: the older job's historical snapshot is still a valid slot on disk")
+	editor.queue_free()
+	await process_frame
+
+
+func lifecycle_reopen_generation(brave_path: String, scratch: String) -> void:
+	_lifecycle_fixed_now = 1000
+	var editor := await _fresh_lifecycle_editor(scratch, "reopen")
+	var path_a := copy_package(brave_path, scratch.path_join("life-reopen-a")).path_join(brave_path.get_file())
+	var root_dir := scratch.path_join("autosaves-life-reopen")
+	editor.autosave_custom_root = root_dir
+	check(editor.open_map(path_a), "F88-01 reopen: open document A")
+	var first_doc: Document = editor.document
+	var first_id: int = first_doc.document_id
+	_make_dirty(first_doc, Vector2(512, 512), 48, 24)
+	var first_edits: int = first_doc.edits.size()
+	_start_gate("lock")
+	_lifecycle_fixed_now = editor._autosave_clock.next_due_ms()
+	editor._idle_housekeeping()
+	check(editor._autosave_thread != null, "F88-01 reopen: first-generation job started")
+	check(_wait_gate(), "F88-01 reopen: worker reached the lock barrier")
+	# Reopening the same project path creates a NEW document generation.
+	check(editor.open_map(path_a), "F88-01 reopen: the same project reopens as a new document generation")
+	var second_doc: Document = editor.document
+	check(second_doc.document_id != first_id, "F88-01 reopen: the reopened document has a new identity")
+	var new_due: int = editor._autosave_clock.next_due_ms()
+	var last_before: String = editor.last_autosave
+	_make_dirty(second_doc, Vector2(400, 600), 20, 8)
+	var new_edits: int = second_doc.edits.size()
+	_gate_release.post()
+	_await_autosave(editor)
+	var old_slot := Store.latest(Store.project_dir(root_dir, path_a))
+	var old_probe := Document.new()
+	check(not old_slot.is_empty() and old_probe.open(old_slot) and old_probe.edits.size() == first_edits,
+		"F88-01 reopen: the first generation's snapshot stays valid with its captured revision")
+	check(editor.last_autosave == last_before,
+		"F88-01 reopen: the old generation's completion did not change the new generation's last_autosave")
+	check(editor._autosave_clock.next_due_ms() == new_due,
+		"F88-01 reopen: the old generation's completion did not move the new generation's clock")
+	_lifecycle_fixed_now = new_due
+	editor._idle_housekeeping()
+	_await_autosave(editor)
+	var new_probe := Document.new()
+	check(new_probe.open(editor.last_autosave) and new_probe.edits.size() == new_edits,
+		"F88-01 reopen: the new generation receives its own snapshot with its own edits")
+	editor.queue_free()
+	await process_frame
+
+
+func lifecycle_thread_start_failure(brave_path: String, scratch: String) -> void:
+	_lifecycle_fixed_now = 1000
+	var editor := await _fresh_lifecycle_editor(scratch, "start-fail")
+	var path_a := copy_package(brave_path, scratch.path_join("life-start-a")).path_join(brave_path.get_file())
+	var root_dir := scratch.path_join("autosaves-life-start")
+	editor.autosave_custom_root = root_dir
+	check(editor.open_map(path_a), "F88-02: open document A")
+	var doc: Document = editor.document
+	_make_dirty(doc, Vector2(512, 512), 48, 24)
+	_lifecycle_fixed_now = editor._autosave_clock.next_due_ms()
+	editor._idle_housekeeping()
+	check(_await_autosave(editor) or editor.last_autosave.is_empty() == false,
+		"F88-02: setup publishes a good recovery slot")
+	var good_slot: String = editor.last_autosave
+	var project := Store.project_dir(root_dir, path_a)
+	check(not good_slot.is_empty() and Store.latest(project) == good_slot,
+		"F88-02: setup slot is the latest recovery generation")
+	_make_dirty(doc, Vector2(600, 512), 20, 8)
+	var slots_before := Store.slots(project).duplicate()
+	editor._autosave_start_error_source = Callable(self, "_forced_start_error")
+	_lifecycle_fixed_now = editor._autosave_clock.next_due_ms()
+	editor._idle_housekeeping()
+	check(editor._autosave_thread == null, "F88-02: failed Thread.start leaves no thread")
+	check(editor._autosave_job.is_empty(), "F88-02: failed Thread.start leaves no job state")
+	check(editor._autosave_clock.failed_attempts() == 1,
+		"F88-02: failed Thread.start schedules the bounded retry")
+	check(editor._autosave_clock.next_due_ms() == _lifecycle_fixed_now + editor._autosave_clock.retry_ms,
+		"F88-02: the retry delay is the bounded first failure step")
+	check(editor.status.text.contains("could not start"),
+		"F88-02: failed Thread.start reports a diagnostic (%s)" % editor.status.text)
+	check(Store.slots(project) == slots_before and Store.latest(project) == good_slot,
+		"F88-02: the failed start created no slot and kept the latest slot")
+	check(FileAccess.file_exists(good_slot) and Document.new().open(good_slot),
+		"F88-02: previous recovery data still opens after the failed start")
+	editor._autosave_start_error_source = Callable()
+	_lifecycle_fixed_now = editor._autosave_clock.next_due_ms()
+	editor._idle_housekeeping()
+	check(editor._autosave_thread != null, "F88-02: a subsequent autosave starts after the failed attempt")
+	_await_autosave(editor)
+	check(editor._autosave_thread == null and editor._autosave_job.is_empty(),
+		"F88-02: the successful follow-up leaves no thread or job state")
+	check(editor.last_autosave != good_slot and FileAccess.file_exists(editor.last_autosave),
+		"F88-02: the subsequent autosave publishes a new verified slot")
+	check(editor._autosave_clock.failed_attempts() == 0,
+		"F88-02: a successful publication clears the retry state")
+	editor.queue_free()
+	await process_frame
+
+
+func lifecycle_safe_shutdown(brave_path: String, scratch: String) -> void:
+	_lifecycle_fixed_now = 1000
+	_quit_calls.clear()
+	var editor := await _fresh_lifecycle_editor(scratch, "shutdown")
+	var path_a := copy_package(brave_path, scratch.path_join("life-shutdown-a")).path_join(brave_path.get_file())
+	var root_dir := scratch.path_join("autosaves-life-shutdown")
+	editor.autosave_custom_root = root_dir
+	check(editor.open_map(path_a), "F88-03: open shutdown fixture: " + editor.status.text)
+	var doc: Document = editor.document
+	var project := Store.project_dir(root_dir, path_a)
+	_make_dirty(doc, Vector2(512, 512), 40, 20)
+	_lifecycle_fixed_now = editor._autosave_clock.next_due_ms()
+	editor._idle_housekeeping()
+	_await_autosave(editor)
+	var previous: String = editor.last_autosave
+	check(not previous.is_empty() and FileAccess.file_exists(previous),
+		"F88-03: initial recovery generation published")
+
+	# Cancellable phases: the worker aborts at a safe boundary before the
+	# publication rename; the previous generation is preserved untouched.
+	for phase: String in ["lock", "snapshot", "verify"]:
+		_make_dirty(doc, Vector2(600, 512), 20, 8)
+		var slots_before := Store.slots(project).duplicate()
+		_lifecycle_fixed_now = maxi(_lifecycle_fixed_now, editor._autosave_clock.next_due_ms())
+		_start_gate(phase)
+		_quit_calls.clear()
+		editor._idle_housekeeping()
+		check(editor._autosave_thread != null, "F88-03[%s]: job starts" % phase)
+		check(_wait_gate(), "F88-03[%s]: worker reached the phase barrier" % phase)
+		var t0 := Time.get_ticks_usec()
+		editor._terminate(0)
+		check(_quit_calls.is_empty(), "F88-03[%s]: quit waits for the recovery transaction" % phase)
+		check(editor.status.text.contains("Finishing background recovery snapshot"),
+			"F88-03[%s]: finishing state is visible (%s)" % [phase, editor.status.text])
+		check(editor.autosave_progress_text().contains(phase),
+			"F88-03[%s]: actual progress names the current phase (%s)" % [phase, editor.autosave_progress_text()])
+		_gate_release.post()
+		_await_autosave(editor)
+		var elapsed_ms := float(Time.get_ticks_usec() - t0) / 1000.0
+		print("NS23-QUIT-LATENCY phase=%s cancelled=true ms=%.1f" % [phase, elapsed_ms])
+		check(_quit_calls.size() == 1 and _quit_calls[0] == 0,
+			"F88-03[%s]: quit fires after the worker finished" % phase)
+		check(Store.slots(project) == slots_before and Store.latest(project) == previous,
+			"F88-03[%s]: previous valid generation preserved" % phase)
+		check(FileAccess.file_exists(previous) and Document.new().open(previous),
+			"F88-03[%s]: previous slot still reopens" % phase)
+		check(_abandoned_stage_count(project) == 0,
+			"F88-03[%s]: no abandoned stage directory left behind" % phase)
+
+	# Non-cancellable phases: the artifact rename is the point of no return; the
+	# transaction completes and quits right after the result is applied.
+	for phase: String in ["publish", "retention"]:
+		_make_dirty(doc, Vector2(700, 512), 20, 8)
+		var before_latest := Store.latest(project)
+		_lifecycle_fixed_now = maxi(_lifecycle_fixed_now, editor._autosave_clock.next_due_ms())
+		_start_gate(phase)
+		_quit_calls.clear()
+		editor._idle_housekeeping()
+		check(editor._autosave_thread != null, "F88-03[%s]: job starts" % phase)
+		check(_wait_gate(), "F88-03[%s]: worker reached the phase barrier" % phase)
+		var t1 := Time.get_ticks_usec()
+		editor._terminate(0)
+		check(_quit_calls.is_empty(), "F88-03[%s]: quit never interrupts a committed publication" % phase)
+		check(editor.status.text.contains("Finishing background recovery snapshot"),
+			"F88-03[%s]: finishing state is visible (%s)" % [phase, editor.status.text])
+		_gate_release.post()
+		_await_autosave(editor)
+		var elapsed_ms := float(Time.get_ticks_usec() - t1) / 1000.0
+		print("NS23-QUIT-LATENCY phase=%s cancelled=false ms=%.1f" % [phase, elapsed_ms])
+		check(_quit_calls.size() == 1 and _quit_calls[0] == 0,
+			"F88-03[%s]: quit fires after the committed transaction completes" % phase)
+		var latest := Store.latest(project)
+		check(latest != before_latest and Document.new().open(latest),
+			"F88-03[%s]: the committed snapshot is published and reopens" % phase)
+		previous = latest
+
+	# Overlap audit: a synchronous autosave_now must never race the in-flight
+	# background publication or its slot sequence.
+	_make_dirty(doc, Vector2(800, 512), 16, 6)
+	var before_overlap := Store.latest(project)
+	_lifecycle_fixed_now = maxi(_lifecycle_fixed_now, editor._autosave_clock.next_due_ms())
+	_start_gate("lock")
+	_quit_calls.clear()
+	editor._idle_housekeeping()
+	check(editor._autosave_thread != null, "F88-03 overlap: fixture job started")
+	check(_wait_gate(), "F88-03 overlap: fixture worker reached the barrier")
+	check(not editor.autosave_now(root_dir),
+		"F88-03 overlap: synchronous autosave refuses while a background publication is in flight")
+	check(Store.latest(project) == before_overlap,
+		"F88-03 overlap: the refused synchronous autosave created no slot")
+	_gate_release.post()
+	_await_autosave(editor)
+	check(Store.latest(project) != before_overlap and Document.new().open(Store.latest(project)),
+		"F88-03 overlap: exactly the background job published its slot")
+	editor.queue_free()
+	await process_frame
+
+
+func _abandoned_stage_count(project: String) -> int:
+	var count := 0
+	for dir_name in DirAccess.get_directories_at(project):
+		if String(dir_name).begins_with(".bzmag-"):
+			count += 1
+	return count

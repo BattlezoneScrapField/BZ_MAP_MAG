@@ -46,6 +46,17 @@ var failure := ""
 ## while the handle is open): a delayed reclaimer cannot unlink a successor's
 ## owner record or remove its non-empty lock directory.
 var lock_probe_hook: Callable = Callable()
+## NS23 Wave A (F88-03): the worker reports its current transaction phase to
+## the owning editor through this hook (production background jobs set it; a
+## synchronous publish leaves it unset).
+var phase_hook: Callable = Callable()
+## NS23 Wave A (F88-03): safe-boundary cancellation request from the owning
+## editor (quit while a background publication is running). A cancellation is
+## honored only before the publication rename; after that the snapshot is
+## already a committed artifact and the remaining manifest/prune completes.
+var cancel_check: Callable = Callable()
+## True when the last publication attempt was aborted by cancel_check().
+var cancelled := false
 
 
 static func _profile_add(profile: Variant, key: String, start_usec: int) -> void:
@@ -56,6 +67,25 @@ static func _profile_add(profile: Variant, key: String, start_usec: int) -> void
 func _lock_probe(phase: String) -> void:
 	if lock_probe_hook.is_valid():
 		lock_probe_hook.call(phase)
+
+
+func _phase(name: String) -> void:
+	if phase_hook.is_valid():
+		phase_hook.call(name)
+
+
+func _cancel_requested() -> bool:
+	return cancel_check.is_valid() and bool(cancel_check.call())
+
+
+## Abort before any recovery artifact was changed. Safe at every boundary
+## before the publication rename: the previous generation is untouched.
+func _abort_cancelled() -> bool:
+	if not _cancel_requested():
+		return false
+	cancelled = true
+	error = "Autosave cancelled before publication; previous recovery data kept."
+	return true
 
 
 ## Stable project identity: the map stem plus a digest of the normalized
@@ -233,6 +263,7 @@ func _release_publish_lock() -> void:
 ## new one is fully written, verified and renamed into place.
 func publish(document: Document, base_root: String, keep: int, draft: Dictionary = {}, lock_wait_attempts: int = PUBLISH_LOCK_WAIT_ATTEMPTS, profile: Variant = null) -> String:
 	error = ""
+	cancelled = false
 	var t_prof := Time.get_ticks_usec() if profile != null else 0
 	var publish_start := t_prof
 	if document == null:
@@ -328,6 +359,7 @@ func prepare(document: Document, base_root: String, keep: int, draft: Dictionary
 ## thread: never reads or mutates the live Document.
 func publish_prepared(prepared: Dictionary, lock_wait_attempts: int = PUBLISH_LOCK_WAIT_ATTEMPTS, profile: Variant = null) -> String:
 	error = ""
+	cancelled = false
 	if prepared.is_empty():
 		error = "No prepared autosave snapshot."
 		return ""
@@ -335,13 +367,21 @@ func publish_prepared(prepared: Dictionary, lock_wait_attempts: int = PUBLISH_LO
 	if directory.is_empty():
 		error = "The document has no source path; autosave needs a project identity."
 		return ""
+	_phase("lock")
+	if _abort_cancelled():
+		return ""
 	if DirAccess.make_dir_recursive_absolute(directory) != OK:
 		error = "Could not create the autosave folder " + directory
+		return ""
+	if _abort_cancelled():
 		return ""
 	if not _acquire_publish_lock(directory, lock_wait_attempts):
 		error = "Another autosave publisher owns this project folder; the newest slot was left untouched."
 		return ""
 	_lock_probe("lock_acquired")
+	if _abort_cancelled():
+		_release_publish_lock()
+		return ""
 	var published := _publish_locked(null, directory, int(prepared.get("keep", 3)), {}, profile, prepared)
 	_release_publish_lock()
 	return published
@@ -350,6 +390,7 @@ func publish_prepared(prepared: Dictionary, lock_wait_attempts: int = PUBLISH_LO
 func _publish_locked(document: Document, directory: String, keep: int, draft: Dictionary, profile: Variant = null, prepared: Dictionary = {}) -> String:
 	var t_prof := Time.get_ticks_usec() if profile != null else 0
 	var locked_start := t_prof
+	_phase("sequence")
 	var sequence := next_sequence(directory)
 	if not sequence_fits(sequence):
 		error = "The autosave sequence is exhausted; the newest slot was left untouched."
@@ -357,6 +398,7 @@ func _publish_locked(document: Document, directory: String, keep: int, draft: Di
 	if profile != null:
 		_profile_add(profile, "sequence", t_prof)
 		t_prof = Time.get_ticks_usec()
+	_phase("sweep_stages")
 	sweep_abandoned_stages(directory)
 	if profile != null:
 		_profile_add(profile, "sweep_stages", t_prof)
@@ -364,6 +406,8 @@ func _publish_locked(document: Document, directory: String, keep: int, draft: Di
 	var writer := Snapshots.new()
 	if failure == "write":
 		error = "Injected write failure: the project record could not be written."
+		return ""
+	if _abort_cancelled():
 		return ""
 	var target_leaf := "%s%010d-%s-%s.bzmag" % [SLOT_PREFIX, sequence, timestamp_name(), writer.nonce()]
 	var target := directory.path_join(target_leaf)
@@ -375,6 +419,7 @@ func _publish_locked(document: Document, directory: String, keep: int, draft: Di
 	# The slot is a complete recovery artifact, not a project snapshot: its
 	# embedded/sidecar baseline restores without the original source folder and
 	# the content-addressed bundle tool accepts it.
+	_phase("snapshot")
 	t_prof = Time.get_ticks_usec() if profile != null else 0
 	var prepared_mode: bool = not prepared.is_empty()
 	var snapshot_ok: bool
@@ -389,6 +434,11 @@ func _publish_locked(document: Document, directory: String, keep: int, draft: Di
 		error = "The autosave recovery record could not be written. " + writer.error
 		_remove_tree(stage_dir)
 		return ""
+	if _abort_cancelled():
+		# Only the private stage exists; the previous published generation is
+		# untouched. Drop the stage and stop before verification.
+		_remove_tree(stage_dir)
+		return ""
 	if failure == "corrupt":
 		# A partial record on disk: the verification below must catch it.
 		var partial := FileAccess.open(stage, FileAccess.WRITE)
@@ -398,6 +448,7 @@ func _publish_locked(document: Document, directory: String, keep: int, draft: Di
 		_remove_tree(stage_dir)
 		error = "The staged autosave did not re-open as a valid project."
 		return ""
+	_phase("verify")
 	var probe := Document.new()
 	if not probe.open(stage):
 		_remove_tree(stage_dir)
@@ -408,7 +459,11 @@ func _publish_locked(document: Document, directory: String, keep: int, draft: Di
 		# verified stage stays, the previous newest slot is untouched.
 		error = "Injected crash before publication."
 		return ""
+	if _abort_cancelled():
+		_remove_tree(stage_dir)
+		return ""
 	var draft_target := target + DRAFT_SUFFIX
+	_phase("draft")
 	t_prof = Time.get_ticks_usec() if profile != null else 0
 	var has_draft: bool = (not ((prepared.get("draft", {}) as Dictionary).is_empty())) if prepared_mode else not draft.is_empty()
 	if has_draft:
@@ -428,6 +483,12 @@ func _publish_locked(document: Document, directory: String, keep: int, draft: Di
 	if profile != null:
 		_profile_add(profile, "draft_publish", t_prof)
 		t_prof = Time.get_ticks_usec()
+	if _abort_cancelled():
+		_remove_tree(stage_dir)
+		if has_draft:
+			DirAccess.remove_absolute(draft_target)
+		return ""
+	_phase("blobs")
 	var stage_blob := stage + ".blobs"
 	var target_blob := target + ".blobs"
 	if DirAccess.dir_exists_absolute(stage_blob):
@@ -441,6 +502,7 @@ func _publish_locked(document: Document, directory: String, keep: int, draft: Di
 	if profile != null:
 		_profile_add(profile, "blob_publish_rename", t_prof)
 		t_prof = Time.get_ticks_usec()
+	_phase("publish")
 	var renamed: bool = failure != "publish" and DirAccess.rename_absolute(stage, target) == OK
 	if profile != null:
 		_profile_add(profile, "artifact_publish_rename", t_prof)
@@ -451,10 +513,14 @@ func _publish_locked(document: Document, directory: String, keep: int, draft: Di
 		_remove_tree(stage_dir)
 		error = "The autosave could not be published to " + target
 		return ""
+	# NS23 Wave A: the artifact rename above is the point of no return. The
+	# snapshot is published; manifest and retention finish unconditionally.
+	_phase("cleanup")
 	_remove_tree(stage_dir)
 	if profile != null:
 		_profile_add(profile, "stage_cleanup", t_prof)
 		t_prof = Time.get_ticks_usec()
+	_phase("manifest")
 	if prepared_mode:
 		write_prepared_manifest(prepared, directory, keep)
 	else:
@@ -462,6 +528,7 @@ func _publish_locked(document: Document, directory: String, keep: int, draft: Di
 	if profile != null:
 		_profile_add(profile, "manifest_write", t_prof)
 		t_prof = Time.get_ticks_usec()
+	_phase("retention")
 	prune(directory, keep)
 	if profile != null:
 		_profile_add(profile, "prune_retention", t_prof)
