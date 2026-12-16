@@ -1302,6 +1302,19 @@ func _commit_color_layers(state: Array, active_uid: int, next_uid_after: int = -
 	return true
 
 
+## NS23 Wave D: duplicate a layer's display name within the domain's length
+## limit. The copy stays a distinct, printable-ASCII name when the source name
+## was valid.
+func _duplicate_layer_name(base: String, max_length: int) -> String:
+	var clean := base.strip_edges()
+	if clean.is_empty():
+		clean = "Layer"
+	var suffix := " copy"
+	if clean.length() + suffix.length() <= max_length:
+		return clean + suffix
+	return clean.substr(0, maxi(1, max_length - suffix.length())) + suffix
+
+
 func add_color_layer() -> int:
 	if package == null or color_layers.size() >= ColorLayers.MAX_LAYERS or has_active_edit_transaction():
 		return -1
@@ -1324,6 +1337,30 @@ func remove_color_layer(index: int) -> bool:
 	if removed_uid == next_uid:
 		next_uid = -1 if state.is_empty() else int((state[mini(index, state.size() - 1)] as Dictionary)["uid"])
 	return _commit_color_layers(state, next_uid)
+
+
+## NS23 Wave D: duplicate a color layer with its content, mask and settings.
+## One undo step; the copy gets a fresh stable UID and becomes active.
+func duplicate_color_layer(index: int) -> int:
+	if package == null or index < 0 or index >= color_layers.size():
+		fail("Invalid color layer index.")
+		return -1
+	if color_layers.size() >= ColorLayers.MAX_LAYERS:
+		fail("Too many color layers (max %d)." % ColorLayers.MAX_LAYERS)
+		return -1
+	if has_active_edit_transaction():
+		fail("Finish the active edit before duplicating color layers.")
+		return -1
+	var state := _color_snapshot()
+	var uid := next_color_uid
+	var copy: Dictionary = ColorLayers.normalize(state[index] as Dictionary)
+	copy["uid"] = uid
+	copy["name"] = _duplicate_layer_name(String(copy.get("name", "Color")), ColorLayers.MAX_NAME_LENGTH)
+	state.insert(index + 1, copy)
+	if not _commit_color_layers(state, uid, uid + 1):
+		return -1
+	next_color_uid = uid + 1
+	return index + 1
 
 
 func set_color_layer_enabled(index: int, enabled: bool) -> bool:
@@ -1994,6 +2031,30 @@ func remove_sculpt_layer(index: int) -> bool:
 	if removed_uid == next_uid:
 		next_uid = -1 if state.is_empty() else int((state[mini(index, state.size() - 1)] as Dictionary)["uid"])
 	return _commit_sculpt_layers(state, next_uid)
+
+
+## NS23 Wave D: duplicate a sculpt layer with its deltas, mask and settings.
+## One undo step; the copy gets a fresh stable UID and becomes active.
+func duplicate_sculpt_layer(index: int) -> int:
+	if package == null or index < 0 or index >= sculpt_layers.size():
+		fail("Invalid sculpt layer index.")
+		return -1
+	if sculpt_layers.size() >= Sculpt.MAX_LAYERS:
+		fail("Too many sculpt layers (max %d)." % Sculpt.MAX_LAYERS)
+		return -1
+	if has_active_edit_gesture():
+		fail("Finish the current edit gesture before duplicating sculpt layers.")
+		return -1
+	var state := _sculpt_snapshot()
+	var uid := next_sculpt_uid
+	var copy: Dictionary = Sculpt.normalize(state[index] as Dictionary)
+	copy["uid"] = uid
+	copy["name"] = _duplicate_layer_name(String(copy.get("name", "Sculpt")), 64)
+	state.insert(index + 1, copy)
+	if not _commit_sculpt_layers(state, uid, uid + 1):
+		return -1
+	next_sculpt_uid = uid + 1
+	return index + 1
 
 
 func set_sculpt_layer_enabled(index: int, enabled: bool) -> bool:
@@ -3383,6 +3444,32 @@ func remove_shader_layer(uid: int) -> bool:
 	next.remove_at(index)
 	_commit_shader_layers(next, next_shader_uid)
 	return true
+
+
+## NS23 Wave D: duplicate a shader layer (graph, name, opacity, enabled) with a
+## fresh stable UID, inserted directly after its source. One undo step.
+func duplicate_shader_layer(uid: int) -> int:
+	var index := shader_layer_index(uid)
+	if index < 0:
+		fail("Choose an existing shader layer.")
+		return -1
+	if package == null or has_active_edit_gesture():
+		fail("Finish the current edit gesture before duplicating shader layers.")
+		return -1
+	if shader_layers.size() >= MAX_SHADER_LAYERS:
+		fail("Too many shader layers (max %d)." % MAX_SHADER_LAYERS)
+		return -1
+	var next := _shader_snapshot()
+	var new_uid := next_shader_uid
+	var copy: Dictionary = (next[index] as Dictionary).duplicate(true)
+	copy["uid"] = new_uid
+	var clean_name := _duplicate_layer_name(String(copy.get("name", "Shader")), ShapeLayers.MAX_NAME)
+	if not ShapeLayers.valid_name(clean_name):
+		clean_name = "Shader %d copy" % new_uid
+	copy["name"] = clean_name
+	next.insert(index + 1, copy)
+	_commit_shader_layers(next, new_uid + 1)
+	return new_uid
 
 
 func set_shader_layer_enabled(uid: int, enabled: bool) -> bool:

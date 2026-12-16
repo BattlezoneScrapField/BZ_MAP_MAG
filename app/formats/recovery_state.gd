@@ -53,11 +53,13 @@ static func sha256_bytes(bytes: PackedByteArray) -> String:
 	return context.finish().hex_encode()
 
 
+## NS23 Wave H: the snapshot JSON member names are the same whether the keys
+## are integers or decimal strings; native duplicate() removes the per-key
+## string rebuild from the UI-thread autosave preparation path on large edited
+## maps. Frames write the artifact from this record, and both sides normalize
+## through parse + sorted stringify in fingerprint().
 static func indexed_record(values: Dictionary) -> Dictionary:
-	var record := {}
-	for index: int in values:
-		record[str(index)] = values[index]
-	return record
+	return values.duplicate()
 
 
 static func basis_array(basis: Basis) -> Array:
@@ -81,9 +83,12 @@ static func _profile_add(profile: Variant, key: String, start_usec: int) -> void
 
 static func state_record(document: Object, studio_draft: Dictionary = {}, profile: Variant = null) -> Dictionary:
 	var t_prof := Time.get_ticks_usec() if profile != null else 0
-	var edits := {}
-	for index: int in document.edits:
-		edits[str(index)] = document.edits[index]
+	# NS23 Wave H: JSON.stringify() maps integer keys to the same decimal member
+	# names, and fingerprint() canonicalizes through parse + sorted stringify.
+	# A native dictionary copy keeps the immutable snapshot identical while
+	# avoiding hundreds of milliseconds of per-key str() work for the large
+	# 262k-edit fixture on the UI thread.
+	var edits: Dictionary = document.edits.duplicate()
 	if profile != null:
 		_profile_add(profile, "state_terrain_heights", t_prof)
 		t_prof = Time.get_ticks_usec()

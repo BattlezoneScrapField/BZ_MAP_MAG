@@ -405,6 +405,73 @@ func run() -> void:
 	var dt_2k := Time.get_ticks_msec() - t0
 	check(bool(r_2k.get("ok", false)) and dt_2k < 5000, "2048^2 dirty 256x256 shader evaluation completed cleanly in %d ms" % dt_2k)
 
+	# 12. NS23 Wave G: Shader Graph draft state (dirty + draft Undo/Redo) and
+	# ColorRamp stop removal with the two-stop minimum rule.
+	editor.open_shader_studio(tb_uid)
+	for _i in 2:
+		await process_frame
+	var studio: Variant = editor.shader_studio
+	check(studio.document == doc and not studio.has_uncommitted_draft(),
+		"NS23 G: freshly opened Shader Graph draft is clean")
+	var node_count_before: int = (studio.graph.get("nodes", []) as Array).size()
+	var added_node: String = studio.add_node_by_type("FbmNoise")
+	check(not added_node.is_empty() and studio.has_uncommitted_draft(),
+		"NS23 G: adding a node marks the shader draft dirty (rev %d)" % studio.draft_revision)
+	check(not studio.draft_undo_btn.disabled and studio.draft_redo_btn.disabled,
+		"NS23 G: draft Undo enabled and Redo disabled after the first edit")
+	check(studio.undo_draft() and (studio.graph.get("nodes", []) as Array).size() == node_count_before,
+		"NS23 G: draft undo removes the added node")
+	check(not studio.has_uncommitted_draft(), "NS23 G: draft is clean after undoing the only edit")
+	check(not studio.draft_redo_btn.disabled, "NS23 G: draft Redo enabled after undo")
+	check(studio.redo_draft() and (studio.graph.get("nodes", []) as Array).size() == node_count_before + 1,
+		"NS23 G: draft redo restores the added node")
+	check(studio.has_uncommitted_draft(), "NS23 G: draft is dirty again after redo")
+	check(studio.discard_draft() and not studio.has_uncommitted_draft(),
+		"NS23 G: discard restores the committed layer graph and clears dirty state")
+	check((studio.graph.get("nodes", []) as Array).size() == node_count_before,
+		"NS23 G: discard restores the committed node count")
+	# Param edit mutates the draft dirty state and is draft-undoable.
+	var param_node: String = studio.add_node_by_type("FbmNoise")
+	var before_scale := float((studio._find_node(param_node)["params"] as Dictionary).get("scale", -1.0))
+	studio._set_param_value(param_node, "scale", 99.0)
+	check(studio.has_uncommitted_draft(), "NS23 G: parameter edit marks the draft dirty")
+	check(is_equal_approx(float((studio._find_node(param_node)["params"] as Dictionary)["scale"]), 99.0),
+		"NS23 G: parameter edit writes the new value")
+	check(studio.undo_draft(), "NS23 G: parameter edit is draft-undoable")
+	var restored_node: Dictionary = studio._find_node(param_node)
+	check(is_equal_approx(float((restored_node["params"] as Dictionary).get("scale", -2.0)), before_scale),
+		"NS23 G: draft undo restores the previous parameter value")
+	studio.discard_draft()
+	# ColorRamp stop removal: 3 -> 2 works and is undoable; 2 -> 1 refuses.
+	var ramp_node: String = studio.add_node_by_type("ColorRamp")
+	check(not ramp_node.is_empty(), "NS23 G: ColorRamp node added for stop-removal test")
+	var ramp_dict: Dictionary = studio._find_node(ramp_node)
+	var stops: Array = (ramp_dict["params"] as Dictionary).get("stops", [])
+	while stops.size() < 3:
+		stops.append({"pos": 0.5, "color": [0.5, 0.5, 0.5]})
+	studio._rebuild_node_inspector()
+	var stops_before := stops.size()
+	studio._remove_ramp_stop(ramp_node, 0)
+	var stops_after: int = ((studio._find_node(ramp_node)["params"] as Dictionary)["stops"] as Array).size()
+	check(stops_after == stops_before - 1, "NS23 G: ColorRamp stop removal removes exactly one stop")
+	check(studio.undo_draft(), "NS23 G: ColorRamp stop removal is draft-undoable")
+	check(((studio._find_node(ramp_node)["params"] as Dictionary)["stops"] as Array).size() == stops_before,
+		"NS23 G: draft undo restores the removed ColorRamp stop")
+	studio.redo_draft()
+	while ((studio._find_node(ramp_node)["params"] as Dictionary)["stops"] as Array).size() > 2:
+		var cur_stops: Array = (studio._find_node(ramp_node)["params"] as Dictionary)["stops"]
+		studio._remove_ramp_stop(ramp_node, cur_stops.size() - 1)
+	check(((studio._find_node(ramp_node)["params"] as Dictionary)["stops"] as Array).size() == 2,
+		"NS23 G: ColorRamp can be reduced to exactly two stops")
+	studio._remove_ramp_stop(ramp_node, 0)
+	check(((studio._find_node(ramp_node)["params"] as Dictionary)["stops"] as Array).size() == 2,
+		"NS23 G: ColorRamp refuses to remove a stop below the two-stop minimum")
+	check(studio.status_label.text.contains("at least two stops"),
+		"NS23 G: the two-stop refusal explains the rule")
+	check(ShaderGraph.new().validate_graph(studio.graph),
+		"NS23 G: the edited draft graph still validates (stop minimum respected)")
+	studio.discard_draft()
+
 	print("Procedural Terrain Shader Graph suite complete.")
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

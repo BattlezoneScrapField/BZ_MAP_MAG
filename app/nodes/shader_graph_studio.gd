@@ -55,6 +55,20 @@ var _node_counter := 1
 var _rebuilding := false
 var _live_timer := Timer.new()
 var _preview_binding: Dictionary = {}
+## NS23 Wave G: Shader Graph draft state. The working graph is a real user
+## document concern with its own identity, dirty flag and draft Undo/Redo,
+## independent of the committed MapDocument layer stack (no duplicate document
+## authority: Keep Shader Layer/Bake remain the only commit paths).
+var draft_dirty := false
+var draft_revision := 0
+var _draft_base_digest := ""
+var _draft_last_mutation_key := ""
+var _draft_undo_stack: Array[Dictionary] = []
+var _draft_redo_stack: Array[Dictionary] = []
+var draft_undo_btn := Button.new()
+var draft_redo_btn := Button.new()
+var draft_label := Label.new()
+const DRAFT_HISTORY_LIMIT := 64
 
 
 func _ready() -> void:
@@ -100,6 +114,17 @@ func _ready() -> void:
 	add_node_btn.text = "+ Add Node"
 	add_node_btn.pressed.connect(toggle_palette_drawer)
 	actions.add_child(add_node_btn)
+
+	draft_undo_btn.text = "Undo Draft"
+	draft_undo_btn.tooltip_text = "Undo the last Shader Graph draft edit (independent of the project Undo stack)"
+	draft_undo_btn.pressed.connect(undo_draft)
+	actions.add_child(draft_undo_btn)
+	draft_redo_btn.text = "Redo Draft"
+	draft_redo_btn.tooltip_text = "Redo the last undone Shader Graph draft edit"
+	draft_redo_btn.pressed.connect(redo_draft)
+	actions.add_child(draft_redo_btn)
+	draft_label.text = "Draft clean"
+	actions.add_child(draft_label)
 
 	default_btn.text = "Default Shader"
 	default_btn.pressed.connect(load_default_shader)
@@ -222,7 +247,111 @@ func begin(doc: Document, center: Vector2i, layer_uid: int = -1) -> void:
 		graph = ShaderGraph.deserialize_graph(first.get("graph", {}))
 		if graph.is_empty():
 			graph = ShaderGraph.make_default_graph()
+	_reset_draft_history()
 	rebuild_graph_ui()
+
+
+## NS23 Wave G draft state helpers ------------------------------------------
+
+func has_uncommitted_draft() -> bool:
+	return document != null and ShaderGraph.graph_digest(graph) != _draft_base_digest
+
+
+func _reset_draft_history() -> void:
+	_draft_base_digest = ShaderGraph.graph_digest(graph)
+	_draft_undo_stack.clear()
+	_draft_redo_stack.clear()
+	_draft_last_mutation_key = ""
+	draft_dirty = false
+	_sync_draft_ui()
+
+
+func _push_draft_snapshot(key: String = "") -> void:
+	if document == null:
+		return
+	if not key.is_empty() and key == _draft_last_mutation_key:
+		return
+	_draft_undo_stack.append({
+		"graph": ShaderGraph.serialize_graph(graph),
+		"selected": selected_node_id,
+		"digest": ShaderGraph.graph_digest(graph),
+	})
+	if _draft_undo_stack.size() > DRAFT_HISTORY_LIMIT:
+		_draft_undo_stack.pop_front()
+	_draft_redo_stack.clear()
+	_draft_last_mutation_key = key
+	draft_revision += 1
+	draft_dirty = has_uncommitted_draft()
+	_sync_draft_ui()
+
+
+func _sync_draft_ui() -> void:
+	draft_dirty = has_uncommitted_draft()
+	if draft_undo_btn != null:
+		draft_undo_btn.disabled = _draft_undo_stack.is_empty()
+	if draft_redo_btn != null:
+		draft_redo_btn.disabled = _draft_redo_stack.is_empty()
+	if draft_label != null:
+		draft_label.text = "Draft modified (rev %d)" % draft_revision if draft_dirty else "Draft clean"
+
+
+func undo_draft() -> bool:
+	if _draft_undo_stack.is_empty():
+		return false
+	_draft_redo_stack.append({
+		"graph": ShaderGraph.serialize_graph(graph),
+		"selected": selected_node_id,
+	})
+	var snapshot: Dictionary = _draft_undo_stack.pop_back()
+	graph = ShaderGraph.deserialize_graph(snapshot.get("graph", {}))
+	selected_node_id = String(snapshot.get("selected", ""))
+	_draft_last_mutation_key = ""
+	draft_revision += 1
+	rebuild_graph_ui()
+	_sync_draft_ui()
+	_schedule_live()
+	return true
+
+
+func redo_draft() -> bool:
+	if _draft_redo_stack.is_empty():
+		return false
+	_draft_undo_stack.append({
+		"graph": ShaderGraph.serialize_graph(graph),
+		"selected": selected_node_id,
+		"digest": ShaderGraph.graph_digest(graph),
+	})
+	var snapshot: Dictionary = _draft_redo_stack.pop_back()
+	graph = ShaderGraph.deserialize_graph(snapshot.get("graph", {}))
+	selected_node_id = String(snapshot.get("selected", ""))
+	_draft_last_mutation_key = ""
+	draft_revision += 1
+	rebuild_graph_ui()
+	_sync_draft_ui()
+	_schedule_live()
+	return true
+
+
+func discard_draft() -> bool:
+	if document == null or not has_uncommitted_draft():
+		return false
+	if active_shader_layer_uid > 0:
+		begin(document, focus, active_shader_layer_uid)
+	else:
+		graph = ShaderGraph.make_default_graph()
+		selected_node_id = ""
+		_reset_draft_history()
+		rebuild_graph_ui()
+	return true
+
+
+func _set_param_value(node_id: String, key: String, value: Variant) -> void:
+	var n := _find_node(node_id)
+	if n.is_empty():
+		return
+	_push_draft_snapshot("param:%s:%s" % [node_id, key])
+	(n["params"] as Dictionary)[key] = value
+	_schedule_live()
 
 
 func toggle_palette_drawer() -> void:
@@ -273,6 +402,7 @@ func add_node_by_type(ntype: String, pos: Vector2 = Vector2(220, 180)) -> String
 	if nodes_arr.size() >= ShaderGraph.MAX_NODES:
 		status_label.text = "[ERR] Maximum node count (%d) reached." % ShaderGraph.MAX_NODES
 		return ""
+	_push_draft_snapshot("")
 	var nid := _unique_node_id(ntype.to_lower())
 	nodes_arr.append(ShaderGraph.make_node(nid, ntype, pos + Vector2(float(_node_counter % 5) * 24.0, float(_node_counter % 4) * 20.0)))
 	graph["nodes"] = nodes_arr
@@ -299,6 +429,7 @@ func _unique_node_id(prefix: String) -> String:
 func delete_selected_node() -> void:
 	if selected_node_id.is_empty():
 		return
+	_push_draft_snapshot("")
 	var nodes_arr: Array = graph.get("nodes", [])
 	for i in range(nodes_arr.size() - 1, -1, -1):
 		if String((nodes_arr[i] as Dictionary).get("id", "")) == selected_node_id:
@@ -316,6 +447,7 @@ func delete_selected_node() -> void:
 
 
 func load_default_shader() -> void:
+	_push_draft_snapshot("")
 	graph = ShaderGraph.make_default_graph()
 	selected_node_id = ""
 	rebuild_graph_ui()
@@ -363,6 +495,7 @@ func rebuild_graph_ui() -> void:
 			gn.add_child(row_lbl)
 			gn.set_slot(r, has_in, in_t, ShaderGraph.SOCKET_COLORS[in_t], has_out, out_t, ShaderGraph.SOCKET_COLORS[out_t])
 		gn.position_offset_changed.connect(func():
+			_push_draft_snapshot("pos:%s" % nid)
 			n["pos"] = [gn.position_offset.x, gn.position_offset.y])
 		graph_edit.add_child(gn)
 		if nid == selected_node_id:
@@ -374,6 +507,7 @@ func rebuild_graph_ui() -> void:
 		graph_edit.connect_node(String(e["from"]), int(e.get("from_port", 0)), String(e["to"]), int(e.get("to_port", 0)))
 	_rebuilding = false
 	_rebuild_node_inspector()
+	_sync_draft_ui()
 
 
 func _on_connection_request(from_node: StringName, from_port: int, to_node: StringName, to_port: int) -> void:
@@ -388,6 +522,7 @@ func _on_connection_request(from_node: StringName, from_port: int, to_node: Stri
 	if not validator.validate_graph(candidate):
 		status_label.text = "[ERR] " + validator.error
 		return
+	_push_draft_snapshot("")
 	graph = candidate
 	rebuild_graph_ui()
 	status_label.text = "Connected %s → %s." % [String(from_node), String(to_node)]
@@ -395,6 +530,7 @@ func _on_connection_request(from_node: StringName, from_port: int, to_node: Stri
 
 
 func _on_disconnection_request(from_node: StringName, from_port: int, to_node: StringName, to_port: int) -> void:
+	_push_draft_snapshot("")
 	var edges: Array = graph.get("edges", [])
 	for i in range(edges.size() - 1, -1, -1):
 		var e: Dictionary = edges[i]
@@ -451,6 +587,7 @@ func _rebuild_node_inspector() -> void:
 		delete_node_btn.disabled = true
 		return
 	var ntype := String(n["type"])
+	var edit_nid := String(n["id"])
 	var def: Dictionary = ShaderGraph.NODE_DEFS.get(ntype, {})
 	node_title_label.text = "%s (%s)" % [String(def.get("title", ntype)), selected_node_id]
 	delete_node_btn.disabled = false
@@ -473,7 +610,7 @@ func _rebuild_node_inspector() -> void:
 			var ca: Array = val
 			pick.color = Color(float(ca[0]), float(ca[1]), float(ca[2]), 1.0)
 			pick.color_changed.connect(func(c: Color):
-				params[key] = [c.r, c.g, c.b]
+				_set_param_value(edit_nid, key, [c.r, c.g, c.b])
 				_schedule_live())
 			row.add_child(pick)
 			node_inspector_box.add_child(row)
@@ -482,7 +619,7 @@ func _rebuild_node_inspector() -> void:
 			chk.text = key
 			chk.button_pressed = bool(val)
 			chk.toggled.connect(func(on: bool):
-				params[key] = on
+				_set_param_value(edit_nid, key, on)
 				_schedule_live())
 			node_inspector_box.add_child(chk)
 		elif val is String:
@@ -497,7 +634,7 @@ func _rebuild_node_inspector() -> void:
 				var sel_i := maxi(0, opts.find(String(val)))
 				opt.select(sel_i)
 				opt.item_selected.connect(func(idx: int):
-					params[key] = opts[idx]
+					_set_param_value(edit_nid, key, opts[idx])
 					_schedule_live())
 				row.add_child(opt)
 			else:
@@ -505,7 +642,7 @@ func _rebuild_node_inspector() -> void:
 				le.text = String(val)
 				le.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				le.text_changed.connect(func(t: String):
-					params[key] = t
+					_set_param_value(edit_nid, key, t)
 					_schedule_live())
 				row.add_child(le)
 			node_inspector_box.add_child(row)
@@ -521,13 +658,14 @@ func _rebuild_node_inspector() -> void:
 			sf.value = float(val)
 			var is_int := val is int or key in ["seed", "octaves", "radius", "slot_low", "slot_high"]
 			sf.value_changed.connect(func(v: float):
-				params[key] = int(round(v)) if is_int else v
+				_set_param_value(edit_nid, key, int(round(v)) if is_int else v)
 				_schedule_live())
 			row.add_child(sf)
 			node_inspector_box.add_child(row)
 
 
 func _add_ramp_editor(parent: Control, node_dict: Dictionary) -> void:
+	var ramp_nid := String(node_dict.get("id", ""))
 	var params: Dictionary = node_dict["params"]
 	var stops: Array = params.get("stops", [])
 	var hdr := Label.new()
@@ -543,6 +681,7 @@ func _add_ramp_editor(parent: Control, node_dict: Dictionary) -> void:
 		pos_f.value = float(st.get("pos", 0.0))
 		pos_f.custom_minimum_size.x = 96
 		pos_f.value_changed.connect(func(v: float):
+			_push_draft_snapshot("ramp:%s:%d:pos" % [ramp_nid, i])
 			st["pos"] = clampf(v, 0.0, 1.0)
 			_schedule_live())
 		row.add_child(pos_f)
@@ -552,17 +691,41 @@ func _add_ramp_editor(parent: Control, node_dict: Dictionary) -> void:
 		var ca: Array = st.get("color", [0.5, 0.5, 0.5])
 		cp.color = Color(float(ca[0]), float(ca[1]), float(ca[2]), 1.0)
 		cp.color_changed.connect(func(c: Color):
+			_push_draft_snapshot("ramp:%s:%d:color" % [ramp_nid, i])
 			st["color"] = [c.r, c.g, c.b]
 			_schedule_live())
 		row.add_child(cp)
+		var rm := Button.new()
+		rm.text = "−"
+		rm.tooltip_text = "Remove this stop (a Color Ramp keeps at least two stops)"
+		rm.disabled = stops.size() <= 2
+		rm.pressed.connect(_remove_ramp_stop.bind(ramp_nid, i))
+		row.add_child(rm)
 		parent.add_child(row)
 	var add_stop := Button.new()
 	add_stop.text = "+ Add Stop"
 	add_stop.pressed.connect(func():
+		_push_draft_snapshot("")
 		stops.append({"pos": 0.5, "color": [0.5, 0.5, 0.5]})
 		_rebuild_node_inspector()
 		_schedule_live())
 	parent.add_child(add_stop)
+
+
+## NS23 Wave G: ColorRamp stop removal with the minimum-stop rule (>= 2), one
+## draft Undo step, and a clear refusal message for the last removable state.
+func _remove_ramp_stop(node_id: String, index: int) -> void:
+	var n := _find_node(node_id)
+	if n.is_empty():
+		return
+	var stops: Array = (n["params"] as Dictionary).get("stops", [])
+	if stops.size() <= 2:
+		status_label.text = "[ERR] A Color Ramp keeps at least two stops."
+		return
+	_push_draft_snapshot("")
+	stops.remove_at(clampi(index, 0, stops.size() - 1))
+	_rebuild_node_inspector()
+	_schedule_live()
 
 
 static func _enum_options_for(ntype: String, key: String) -> Array[String]:
@@ -796,6 +959,14 @@ func commit_shader_layer() -> bool:
 			return false
 		active_shader_layer_uid = uid
 		status_label.text = "[OK] Added Shader Layer #%d (1 undo step)." % uid
+	# The committed layer is now the draft baseline; the graph is no longer dirty
+	# and the draft history belongs to the previous editing session.
+	_draft_base_digest = ShaderGraph.graph_digest(graph)
+	_draft_undo_stack.clear()
+	_draft_redo_stack.clear()
+	_draft_last_mutation_key = ""
+	draft_dirty = false
+	_sync_draft_ui()
 	shader_layers_changed.emit()
 	updated.emit(status_label.text)
 	return true

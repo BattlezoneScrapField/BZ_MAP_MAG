@@ -45,6 +45,8 @@ var bake_btn := Button.new()
 var sculpt_row := HFlowContainer.new()
 var sculpt_add_btn := Button.new()
 var sculpt_del_btn := Button.new()
+var sculpt_dup_btn := Button.new()
+var sculpt_solo_btn := CheckBox.new()
 var sculpt_preview_btn := Button.new()
 var sculpt_bake_btn := Button.new()
 var sculpt_status := Label.new()
@@ -63,6 +65,8 @@ var color_section: CollapsibleSection
 var color_list := ItemList.new()
 var color_add_btn := Button.new()
 var color_del_btn := Button.new()
+var color_dup_btn := Button.new()
+var color_solo_btn := CheckBox.new()
 var color_up_btn := Button.new()
 var color_down_btn := Button.new()
 var color_visible := CheckBox.new()
@@ -80,6 +84,8 @@ var shader_add_btn := Button.new()
 var shader_edit_btn := Button.new()
 var shader_toggle_btn := Button.new()
 var shader_del_btn := Button.new()
+var shader_dup_btn := Button.new()
+var shader_solo_btn := CheckBox.new()
 var shader_up_btn := Button.new()
 var shader_down_btn := Button.new()
 var shader_name_edit := LineEdit.new()
@@ -247,6 +253,7 @@ func _ready() -> void:
 	for spec in [
 		[color_add_btn, "+ Color", _on_color_add],
 		[color_del_btn, "− Color", _on_color_remove],
+		[color_dup_btn, "⧉ Duplicate", _on_color_duplicate],
 		[color_up_btn, "▲ Color", func(): _on_color_move(-1)],
 		[color_down_btn, "▼ Color", func(): _on_color_move(1)],
 	]:
@@ -254,6 +261,10 @@ func _ready() -> void:
 		btn.text = spec[1]
 		btn.pressed.connect(spec[2])
 		color_actions.add_child(btn)
+	color_solo_btn.text = "Solo"
+	color_solo_btn.tooltip_text = "Preview only the active color layer; export still composes every enabled layer"
+	color_solo_btn.toggled.connect(_on_color_solo_toggled)
+	color_actions.add_child(color_solo_btn)
 	color_section.add_content(color_actions)
 	var color_op_row := HBoxContainer.new()
 	color_op_row.add_theme_constant_override("separation", 4)
@@ -359,6 +370,14 @@ func _ready() -> void:
 			layers_mutated.emit("Removed sculpt layer.")
 	)
 	sculpt_row.add_child(sculpt_del_btn)
+	sculpt_dup_btn.text = "⧉ Duplicate"
+	sculpt_dup_btn.tooltip_text = "Duplicate the active sculpt layer (content, mask and settings; one Undo step)"
+	sculpt_dup_btn.pressed.connect(_on_sculpt_duplicate)
+	sculpt_row.add_child(sculpt_dup_btn)
+	sculpt_solo_btn.text = "Solo"
+	sculpt_solo_btn.tooltip_text = "Preview only the active sculpt layer; export and Bake still use every enabled layer"
+	sculpt_solo_btn.toggled.connect(_on_sculpt_solo_toggled)
+	sculpt_row.add_child(sculpt_solo_btn)
 	sculpt_preview_btn.text = "Sculpt Preview"
 	sculpt_preview_btn.pressed.connect(func(): sculpt_preview_requested.emit())
 	sculpt_row.add_child(sculpt_preview_btn)
@@ -398,6 +417,7 @@ func _ready() -> void:
 	add_child(shader_section)
 	shader_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	shader_list.custom_minimum_size.y = 56
+	shader_list.item_selected.connect(func(_idx: int): _refresh_shader_and_export_report())
 	shader_list.item_activated.connect(func(idx: int):
 		if document != null and idx >= 0 and idx < document.shader_layers.size():
 			edit_shader_requested.emit(int((document.shader_layers[idx] as Dictionary).get("uid", -1))))
@@ -416,6 +436,14 @@ func _ready() -> void:
 	shader_del_btn.text = "− Del"
 	shader_del_btn.pressed.connect(_on_shader_del)
 	shader_ops.add_child(shader_del_btn)
+	shader_dup_btn.text = "⧉ Duplicate"
+	shader_dup_btn.tooltip_text = "Duplicate the selected shader layer (graph, name, opacity; one Undo step)"
+	shader_dup_btn.pressed.connect(_on_shader_duplicate)
+	shader_ops.add_child(shader_dup_btn)
+	shader_solo_btn.text = "Solo"
+	shader_solo_btn.tooltip_text = "Preview only the selected shader layer; export and Bake still consume every enabled layer"
+	shader_solo_btn.toggled.connect(_on_shader_solo_toggled)
+	shader_ops.add_child(shader_solo_btn)
 	shader_up_btn.text = "▲"
 	shader_up_btn.tooltip_text = "Move the selected Shader Layer earlier in composition order"
 	shader_up_btn.pressed.connect(_on_shader_move.bind(-1))
@@ -1103,8 +1131,14 @@ func refresh(select_idx: int = -1) -> void:
 		edit_graph_btn.disabled = true
 		preview_btn.disabled = true
 		bake_btn.disabled = true
+		sculpt_dup_btn.disabled = true
+		sculpt_solo_btn.disabled = true
+		sculpt_solo_btn.set_pressed_no_signal(false)
 		color_add_btn.disabled = true
 		color_del_btn.disabled = true
+		color_dup_btn.disabled = true
+		color_solo_btn.disabled = true
+		color_solo_btn.set_pressed_no_signal(false)
 		color_up_btn.disabled = true
 		color_down_btn.disabled = true
 		color_visible.disabled = true
@@ -1340,6 +1374,9 @@ func _refresh_sculpt_list() -> void:
 	if document == null:
 		sculpt_visible.disabled = true
 		sculpt_opacity.editable = false
+		sculpt_dup_btn.disabled = true
+		sculpt_solo_btn.disabled = true
+		sculpt_solo_btn.set_pressed_no_signal(false)
 		sculpt_mask_thumb.texture = null
 		sculpt_mask_thumb.visible = false
 		return
@@ -1361,6 +1398,10 @@ func _refresh_sculpt_list() -> void:
 	sculpt_down_btn.disabled = active < 0 or active >= document.sculpt_layers.size() - 1
 	sculpt_visible.disabled = active < 0
 	sculpt_opacity.editable = active >= 0
+	sculpt_dup_btn.disabled = active < 0 or document.sculpt_layers.size() >= 8
+	sculpt_solo_btn.disabled = active < 0
+	sculpt_solo_btn.set_pressed_no_signal(active >= 0
+		and document.sculpt_solo_uid == int((document.sculpt_layers[active] as Dictionary)["uid"]))
 	sculpt_mask_btn.disabled = active < 0
 	sculpt_mask_enabled.disabled = active < 0
 	if active >= 0:
@@ -1534,11 +1575,51 @@ func _on_sculpt_move(delta: int) -> void:
 	refresh()
 
 
+## NS23 Wave D: duplicate the active sculpt layer; one Undo step, fresh UID.
+func _on_sculpt_duplicate() -> void:
+	if document == null:
+		return
+	var active := document.sculpt_index_by_uid(document.active_sculpt_uid)
+	if active < 0:
+		return
+	if document.duplicate_sculpt_layer(active) < 0:
+		sculpt_status.text = "[ERR] " + document.error
+		return
+	refresh()
+	layers_mutated.emit("Duplicated sculpt layer (one Undo step).")
+
+
+## NS23 Wave D: sculpt solo mirrors the shape solo contract (analysis preview
+## only; export and Bake still consume every enabled layer).
+func _on_sculpt_solo_toggled(on: bool) -> void:
+	if _rebuilding or document == null:
+		return
+	var active := document.sculpt_index_by_uid(document.active_sculpt_uid)
+	if active < 0:
+		return
+	var uid := int((document.sculpt_layers[active] as Dictionary)["uid"])
+	if not document.set_sculpt_solo(uid if on else 0):
+		sculpt_status.text = "[ERR] " + document.error
+		refresh()
+		return
+	if on:
+		sculpt_preview_requested.emit()
+	else:
+		refresh()
+		if document.has_preview() and document.preview_owner == "sculpt":
+			sculpt_preview_requested.emit()
+		else:
+			layers_mutated.emit("Sculpt solo off; every enabled layer composes again.")
+
+
 func _refresh_color_list() -> void:
 	color_list.clear()
 	if document == null:
 		color_visible.disabled = true
 		color_opacity.editable = false
+		color_dup_btn.disabled = true
+		color_solo_btn.disabled = true
+		color_solo_btn.set_pressed_no_signal(false)
 		color_mask_thumb.texture = null
 		color_mask_thumb.visible = false
 		return
@@ -1561,6 +1642,10 @@ func _refresh_color_list() -> void:
 		color_rename.text = String((document.color_layers[active] as Dictionary).get("name", ""))
 	color_add_btn.disabled = document.color_layers.size() >= 8
 	color_del_btn.disabled = active < 0
+	color_dup_btn.disabled = active < 0 or document.color_layers.size() >= 8
+	color_solo_btn.disabled = active < 0
+	color_solo_btn.set_pressed_no_signal(active >= 0
+		and document.color_solo_uid == int((document.color_layers[active] as Dictionary)["uid"]))
 	color_up_btn.disabled = active <= 0
 	color_down_btn.disabled = active < 0 or active >= document.color_layers.size() - 1
 	color_visible.disabled = active < 0
@@ -1729,6 +1814,41 @@ func _on_color_move(delta: int) -> void:
 	color_layers_mutated.emit("Color layer reordered.")
 
 
+## NS23 Wave D: duplicate the active color layer; one Undo step, fresh UID.
+func _on_color_duplicate() -> void:
+	if document == null:
+		return
+	var active := document.color_index_by_uid(document.active_color_uid)
+	if active < 0:
+		return
+	if document.duplicate_color_layer(active) < 0:
+		color_status.text = "[ERR] " + document.error
+		return
+	refresh()
+	color_layers_mutated.emit("Duplicated color layer (one Undo step).")
+
+
+## NS23 Wave D: color solo mirrors the shape solo contract; composing the
+## preview does not change what export writes.
+func _on_color_solo_toggled(on: bool) -> void:
+	if _rebuilding or document == null:
+		return
+	var active := document.color_index_by_uid(document.active_color_uid)
+	if active < 0:
+		return
+	var uid := int((document.color_layers[active] as Dictionary)["uid"])
+	if not document.set_color_solo(uid if on else 0):
+		color_status.text = "[ERR] " + document.error
+		refresh()
+		return
+	var composed := document.color_preview()
+	refresh()
+	if composed:
+		color_layers_mutated.emit("Color solo " + ("engaged for the active layer; export still composes every enabled layer." if on else "off; every enabled layer composes again."))
+	else:
+		color_layers_mutated.emit("Color solo " + ("engaged" if on else "off") + "; preview unchanged: " + document.error)
+
+
 func _refresh_shader_and_export_report() -> void:
 	shader_list.clear()
 	if document == null:
@@ -1736,6 +1856,9 @@ func _refresh_shader_and_export_report() -> void:
 		shader_edit_btn.disabled = true
 		shader_toggle_btn.disabled = true
 		shader_del_btn.disabled = true
+		shader_dup_btn.disabled = true
+		shader_solo_btn.disabled = true
+		shader_solo_btn.set_pressed_no_signal(false)
 		shader_up_btn.disabled = true
 		shader_down_btn.disabled = true
 		shader_rename_btn.disabled = true
@@ -1758,8 +1881,11 @@ func _refresh_shader_and_export_report() -> void:
 	shader_up_btn.disabled = not has_sl
 	shader_down_btn.disabled = not has_sl
 	shader_rename_btn.disabled = not has_sl
+	shader_dup_btn.disabled = not has_sl or document.shader_layers.size() >= document.MAX_SHADER_LAYERS
+	shader_solo_btn.disabled = not has_sl
 	shader_opacity.editable = has_sl
 	var sel_uid := _selected_shader_uid()
+	shader_solo_btn.set_pressed_no_signal(sel_uid > 0 and document.shader_solo_uid == sel_uid)
 	if sel_uid > 0:
 		var sel_rec := document.shader_layer_by_uid(sel_uid)
 		if not sel_rec.is_empty():
@@ -1834,6 +1960,36 @@ func _on_shader_move(delta: int) -> void:
 	if document.reorder_shader_layer(uid, delta):
 		refresh()
 		shader_layers_mutated.emit("Reordered Shader Layer #%d." % uid)
+
+
+## NS23 Wave D: duplicate the selected shader layer; one Undo step, fresh UID.
+func _on_shader_duplicate() -> void:
+	if document == null:
+		return
+	var uid := _selected_shader_uid()
+	if uid <= 0:
+		return
+	var new_uid := document.duplicate_shader_layer(uid)
+	if new_uid <= 0:
+		shader_layers_mutated.emit("Shader duplicate refused: " + document.error)
+		return
+	refresh()
+	shader_layers_mutated.emit("Duplicated Shader Layer #%d as #%d (one Undo step)." % [uid, new_uid])
+
+
+## NS23 Wave D: shader solo mirrors the shape/sculpt/color solo contract; it
+## arms the preview stack only, while export and Bake use every enabled layer.
+func _on_shader_solo_toggled(on: bool) -> void:
+	if _rebuilding or document == null:
+		return
+	var uid := _selected_shader_uid()
+	if uid <= 0:
+		return
+	if not document.set_shader_solo(uid if on else 0):
+		refresh()
+		return
+	refresh()
+	shader_layers_mutated.emit("Shader solo " + ("engaged for #%d; export and Bake still use every enabled layer." % uid if on else "off; every enabled layer composes again."))
 
 
 func _on_shader_rename() -> void:

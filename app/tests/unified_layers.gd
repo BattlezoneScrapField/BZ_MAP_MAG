@@ -339,6 +339,147 @@ func run() -> void:
 	var expected_index := 1 if before_index == 0 else before_index - 1
 	check(doc.shader_layer_index(ui_uid) == expected_index, "Layers panel reorders the selected shader layer")
 
+	# NS23 Wave D: sculpt/color/shader duplication (one Undo step, stable UID,
+	# copied content) + solo UI parity + shape groups in the Scene Tree.
+	doc.clear_preview()
+	doc.clear_shape_layer_preview()
+	var sculpt_count_before := doc.sculpt_layers.size()
+	if sculpt_count_before == 0:
+		doc.add_sculpt_layer()
+		sculpt_count_before = doc.sculpt_layers.size()
+	doc.set_active_sculpt_layer(0)
+	doc.sculpt_dab(Vector2(64, 64), 16.0, 2.0, 0)
+	var sculpt_src_uid := int((doc.sculpt_layers[0] as Dictionary)["uid"])
+	var sculpt_src_deltas: Dictionary = (doc.sculpt_layers[0] as Dictionary)["deltas"]
+	var sculpt_dup_idx := doc.duplicate_sculpt_layer(0)
+	check(sculpt_dup_idx == 1 and doc.sculpt_layers.size() == sculpt_count_before + 1,
+		"NS23 D: sculpt duplicate inserts the copy after its source")
+	check(int((doc.sculpt_layers[sculpt_dup_idx] as Dictionary)["uid"]) != sculpt_src_uid
+		and (doc.sculpt_layers[sculpt_dup_idx] as Dictionary)["deltas"] == sculpt_src_deltas
+		and not sculpt_src_deltas.is_empty(),
+		"NS23 D: sculpt duplicate gets a new UID and copies %d deltas" % sculpt_src_deltas.size())
+	check(String((doc.sculpt_layers[sculpt_dup_idx] as Dictionary)["name"]).ends_with(" copy"),
+		"NS23 D: sculpt duplicate name marks the copy")
+	check(doc.active_sculpt_uid == int((doc.sculpt_layers[sculpt_dup_idx] as Dictionary)["uid"]),
+		"NS23 D: sculpt duplicate becomes active")
+	doc.undo()
+	check(doc.sculpt_layers.size() == sculpt_count_before, "NS23 D: undo removes the sculpt duplicate")
+	doc.redo()
+	check(doc.sculpt_layers.size() == sculpt_count_before + 1, "NS23 D: redo restores the sculpt duplicate")
+
+	var color_count_before := doc.color_layers.size()
+	if color_count_before == 0:
+		doc.add_color_layer()
+		color_count_before = doc.color_layers.size()
+	doc.set_active_color_layer(0)
+	doc.begin_color_stroke()
+	doc.color_dab(Vector2(64, 64), 16.0, 0x3366cc)
+	doc.end_color_stroke()
+	var color_src_uid := int((doc.color_layers[0] as Dictionary)["uid"])
+	var color_src_samples: Dictionary = (doc.color_layers[0] as Dictionary)["samples"]
+	var color_dup_idx := doc.duplicate_color_layer(0)
+	check(color_dup_idx == 1 and doc.color_layers.size() == color_count_before + 1,
+		"NS23 D: color duplicate inserts the copy after its source")
+	check(int((doc.color_layers[color_dup_idx] as Dictionary)["uid"]) != color_src_uid
+		and (doc.color_layers[color_dup_idx] as Dictionary)["samples"] == color_src_samples
+		and not color_src_samples.is_empty(),
+		"NS23 D: color duplicate gets a new UID and copies %d samples" % color_src_samples.size())
+	check(doc.active_color_uid == int((doc.color_layers[color_dup_idx] as Dictionary)["uid"]),
+		"NS23 D: color duplicate becomes active")
+	doc.undo()
+	check(doc.color_layers.size() == color_count_before, "NS23 D: undo removes the color duplicate")
+	doc.redo()
+	check(doc.color_layers.size() == color_count_before + 1, "NS23 D: redo restores the color duplicate")
+
+	var shader_count_before := doc.shader_layers.size()
+	if shader_count_before == 0:
+		doc.add_shader_layer("NS23 Shader Source", ShaderGraph.make_default_graph())
+		shader_count_before = doc.shader_layers.size()
+	var sh_src_uid := int((doc.shader_layers[0] as Dictionary)["uid"])
+	var sh_src_graph := String(JSON.stringify(ShaderGraph.serialize_graph((doc.shader_layers[0] as Dictionary)["graph"])))
+	var sh_dup_uid := doc.duplicate_shader_layer(sh_src_uid)
+	check(sh_dup_uid > 0 and doc.shader_layers.size() == shader_count_before + 1,
+		"NS23 D: shader duplicate inserts a new layer")
+	var sh_dup_idx := doc.shader_layer_index(sh_dup_uid)
+	check(sh_dup_idx == 1 and sh_dup_uid != sh_src_uid,
+		"NS23 D: shader duplicate sits after its source with a fresh UID")
+	check(String(JSON.stringify(ShaderGraph.serialize_graph((doc.shader_layers[sh_dup_idx] as Dictionary)["graph"]))) == sh_src_graph,
+		"NS23 D: shader duplicate preserves the graph")
+	doc.undo()
+	check(doc.shader_layers.size() == shader_count_before and doc.shader_layer_index(sh_dup_uid) < 0,
+		"NS23 D: undo removes the shader duplicate")
+	doc.redo()
+	check(doc.shader_layer_index(sh_dup_uid) >= 0, "NS23 D: redo restores the shader duplicate")
+
+	# Layers panel UI: duplicate + solo toggles for each domain.
+	editor.layers_panel.refresh()
+	doc.set_active_sculpt_layer(0)
+	editor.layers_panel._on_sculpt_duplicate()
+	check(doc.sculpt_layers.size() == sculpt_count_before + 2,
+		"NS23 D: Layers panel duplicates the active sculpt layer")
+	doc.set_active_sculpt_layer(0)
+	doc.clear_preview()
+	var solo_sculpt_uid := int((doc.sculpt_layers[0] as Dictionary)["uid"])
+	editor.layers_panel._on_sculpt_solo_toggled(true)
+	check(doc.sculpt_solo_uid == solo_sculpt_uid, "NS23 D: Layers panel solo engages for the active sculpt layer")
+	check(doc.has_preview() and doc.preview_owner == "sculpt", "NS23 D: sculpt solo composes an owned preview")
+	editor.layers_panel._on_sculpt_solo_toggled(false)
+	check(doc.sculpt_solo_uid == 0, "NS23 D: Layers panel sculpt solo exits")
+	doc.clear_preview()
+
+	doc.set_active_color_layer(0)
+	editor.layers_panel.refresh()
+	editor.layers_panel._on_color_duplicate()
+	check(doc.color_layers.size() == color_count_before + 2,
+		"NS23 D: Layers panel duplicates the active color layer")
+	doc.set_active_color_layer(0)
+	var solo_color_uid := int((doc.color_layers[0] as Dictionary)["uid"])
+	editor.layers_panel._on_color_solo_toggled(true)
+	check(doc.color_solo_uid == solo_color_uid, "NS23 D: Layers panel solo engages for the active color layer")
+	editor.layers_panel._on_color_solo_toggled(false)
+	check(doc.color_solo_uid == 0, "NS23 D: Layers panel color solo exits")
+	doc.clear_preview()
+
+	editor.layers_panel.refresh()
+	editor.layers_panel.shader_list.select(0)
+	doc.clear_preview()
+	var before_ui_shader_count := doc.shader_layers.size()
+	editor.layers_panel._on_shader_duplicate()
+	check(doc.shader_layers.size() == before_ui_shader_count + 1,
+		"NS23 D: Layers panel duplicates the selected shader layer")
+	editor.layers_panel.shader_list.select(0)
+	var ui_shader_src := int((doc.shader_layers[0] as Dictionary)["uid"])
+	editor.layers_panel._on_shader_solo_toggled(true)
+	check(doc.shader_solo_uid == ui_shader_src, "NS23 D: Layers panel solo engages for the selected shader layer")
+	editor.layers_panel._on_shader_solo_toggled(false)
+	check(doc.shader_solo_uid == 0, "NS23 D: Layers panel shader solo exits")
+
+	# Shape groups rendered in the Scene Tree hierarchy.
+	var tree_group := doc.add_shape_group("NS23 Scene Group")
+	check(tree_group > 0, "NS23 D: create shape group for scene tree")
+	var vrv_layer_uid := int((doc.shape_layers[0] as Dictionary)["uid"])
+	check(doc.set_shape_layer_group(vrv_layer_uid, tree_group), "NS23 D: assign the shape layer to the group")
+	editor.scene_tree.rebuild()
+	var group_item := _find_tree_item_by_key(editor.scene_tree.tree.get_root(), "shape_group:%d" % tree_group)
+	check(group_item != null, "NS23 D: shape group is rendered in the Scene Tree hierarchy")
+	var member_item := _find_tree_item_by_key(editor.scene_tree.tree.get_root(),
+		"shape_group_member:%d:%d" % [tree_group, vrv_layer_uid])
+	check(member_item != null, "NS23 D: grouped shape layer is rendered under its group")
+
+	# Persistence: duplicates survive save/reopen; solo stays transient.
+	doc.clear_preview()
+	editor.layers_panel._on_shader_solo_toggled(true)
+	var dup_save := scratch.path_join("ns23-layers.bzmag")
+	check(snap.save_project(doc, dup_save), "NS23 D: save project with duplicated layers: " + snap.error)
+	var dup_reopen := Document.new()
+	check(dup_reopen.open(dup_save), "NS23 D: reopen duplicated-layer project: " + dup_reopen.error)
+	check(dup_reopen.sculpt_layers.size() == doc.sculpt_layers.size()
+		and dup_reopen.color_layers.size() == doc.color_layers.size()
+		and dup_reopen.shader_layers.size() == doc.shader_layers.size(),
+		"NS23 D: reopen preserves duplicated sculpt/color/shader layer counts")
+	check(dup_reopen.sculpt_solo_uid == 0 and dup_reopen.color_solo_uid == 0 and dup_reopen.shader_solo_uid == 0,
+		"NS23 D: solo state is never persisted")
+
 	print("Unified Non-Destructive Layers suite complete.")
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

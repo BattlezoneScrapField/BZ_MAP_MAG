@@ -265,7 +265,7 @@ func rebuild() -> void:
 				_register_item(cl_it, "color_layer", cl_uid, "color_layer:%d" % cl_uid)
 		_apply_branch_collapse(cl_branch, "color_layers", false, filtering)
 
-	if not document.shape_layers.is_empty():
+	if not document.shape_layers.is_empty() or not document.shape_groups.is_empty():
 		var sh_branch := tree.create_item(terrain_item)
 		sh_branch.set_text(0, "Shape Layers (%d)" % document.shape_layers.size())
 		_register_item(sh_branch, "shape_layers", 0, "shape_layers")
@@ -282,6 +282,14 @@ func rebuild() -> void:
 				var sh_it := tree.create_item(sh_branch)
 				sh_it.set_text(0, sh_txt)
 				_register_item(sh_it, "shape_layer", sh_uid, "shape_layer:%d" % sh_uid)
+		# NS23 Wave D: logical shape groups are rendered in the terrain
+		# hierarchy (nested, editor-only organization; native export unchanged).
+		if not document.shape_groups.is_empty():
+			var sg_groups_branch := tree.create_item(sh_branch)
+			sg_groups_branch.set_text(0, "Groups (%d · Editor-Only)" % document.shape_groups.size())
+			_register_item(sg_groups_branch, "shape_groups", 0, "shape_groups")
+			_add_shape_group_branch(sg_groups_branch, 0, needle, filtering, 0)
+			_apply_branch_collapse(sg_groups_branch, "shape_groups", false, filtering)
 		_apply_branch_collapse(sh_branch, "shape_layers", false, filtering)
 
 	if not document.shader_layers.is_empty():
@@ -433,6 +441,41 @@ func rebuild() -> void:
 	call_deferred("_restore_scroll", saved_scroll)
 	if had_focus and tree.is_visible_in_tree():
 		tree.grab_focus()
+
+
+func _add_shape_group_branch(parent_item: TreeItem, parent_uid: int, needle: String,
+		filtering: bool, depth: int) -> void:
+	if depth > 16:
+		return
+	for rec_v in document.shape_groups:
+		var rec: Dictionary = rec_v
+		if int(rec.get("parent_uid", 0)) != parent_uid:
+			continue
+		var gid := int(rec.get("uid", 0))
+		var gname := String(rec.get("name", "Group %d" % gid))
+		var members: Array = rec.get("members", [])
+		var gtxt := "%s (%d)" % [gname, members.size()]
+		var gkey := "shape_group:%d" % gid
+		var gitem := tree.create_item(parent_item)
+		gitem.set_text(0, gtxt)
+		_register_item(gitem, "shape_group", gid, gkey)
+		for m_v in members:
+			var luid := int(m_v)
+			var layer := document.shape_layer_by_uid(luid)
+			if layer.is_empty():
+				continue
+			var vrv_tag := "VRV · " if String(layer.get("kind", "slope_shape")) == "vrv_shape" else ""
+			var ltxt := "%s [%s%s · %s · %d%%]" % [String(layer.get("name", "Shape")),
+				vrv_tag,
+				"ON" if bool(layer.get("enabled", true)) else "OFF",
+				String(layer.get("blend", "add")),
+				int(round(float(layer.get("opacity", 1.0)) * 100.0))]
+			if needle.is_empty() or ltxt.to_lower().contains(needle) or gtxt.to_lower().contains(needle):
+				var mitem := tree.create_item(gitem)
+				mitem.set_text(0, ltxt)
+				_register_item(mitem, "shape_layer", luid, "shape_group_member:%d:%d" % [gid, luid])
+		_add_shape_group_branch(gitem, gid, needle, filtering, depth + 1)
+		_apply_branch_collapse(gitem, gkey, false, filtering)
 
 
 func _add_logical_group_branch(parent_item: TreeItem, parent_uid: int, children_by_parent: Dictionary,
