@@ -409,6 +409,7 @@ func lifecycle_witnesses(brave_path: String, scratch: String) -> void:
 	await lifecycle_reopen_generation(brave_path, scratch)
 	await lifecycle_thread_start_failure(brave_path, scratch)
 	await lifecycle_safe_shutdown(brave_path, scratch)
+	await lifecycle_responsiveness(brave_path, scratch)
 
 
 func lifecycle_document_switch(brave_path: String, scratch: String) -> void:
@@ -753,3 +754,54 @@ func _abandoned_stage_count(project: String) -> int:
 		if String(dir_name).begins_with(".bzmag-"):
 			count += 1
 	return count
+
+
+## NS23 Wave C (F88-06): a running background autosave must not keep the editor
+## at full frame rate; bounded completion polling replaces it while input wake
+## and the responsive finishing state stay intact.
+func lifecycle_responsiveness(brave_path: String, scratch: String) -> void:
+	_lifecycle_fixed_now = 1000
+	var editor := await _fresh_lifecycle_editor(scratch, "responsive")
+	var path_a := copy_package(brave_path, scratch.path_join("life-resp-a")).path_join(brave_path.get_file())
+	var root_dir := scratch.path_join("autosaves-life-resp")
+	editor.autosave_custom_root = root_dir
+	# Manual binding (no open_map asset scan): the only live work measured
+	# below is the background autosave job.
+	var document := Document.new()
+	check(document.open(path_a), "F88-06: open fixture: " + document.error)
+	editor.document = document
+	editor.top.document = document
+	editor.scene_view.document = document
+	editor.scene_view.bind(document)
+	editor.object_tool.bind(document, editor.top, editor.scene_view)
+	document.terrain_changed.connect(editor.mark_refresh)
+	editor.remember_saved_changes()
+	for _i in 2:
+		await process_frame
+	_make_dirty(document, Vector2(512, 512), 32, 16)
+	editor._process(0.0)
+	editor.drain_view_refresh()
+	check(not editor._has_live_frame_work(), "F88-06: idle editor has no live frame work before the job")
+	_start_gate("lock")
+	_lifecycle_fixed_now = editor._autosave_clock.next_due_ms()
+	editor._idle_housekeeping()
+	check(editor._autosave_thread != null, "F88-06: background autosave job started")
+	check(_wait_gate(), "F88-06: worker reached the lock barrier")
+	check(not editor._has_live_frame_work(),
+		"F88-06: a running background autosave does not make live frame work")
+	check(editor._frame_policy_target(editor._has_live_frame_work(), true) == editor.FRAME_FPS_IDLE,
+		"F88-06: focused policy stays on the idle cap while the worker runs")
+	check(editor._autosave_poll_timer != null and not editor._autosave_poll_timer.is_stopped(),
+		"F88-06: bounded completion poll timer drives job completion")
+	editor.set_process(false)
+	var ev := InputEventMouseMotion.new()
+	ev.position = Vector2(10, 10)
+	editor._input(ev)
+	check(editor.is_processing(), "F88-06: input wakes the frame path while a job runs")
+	_gate_release.post()
+	_await_autosave(editor)
+	check(not editor._has_live_frame_work(), "F88-06: live work stays false after completion")
+	check(editor._autosave_poll_timer == null or editor._autosave_poll_timer.is_stopped(),
+		"F88-06: completion poll timer stops when the job finishes")
+	editor.queue_free()
+	await process_frame

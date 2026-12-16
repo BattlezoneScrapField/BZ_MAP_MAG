@@ -212,6 +212,7 @@ func run() -> void:
 	test_slope_studio_safety(editor)
 	test_large_slope_preview()
 	test_dirty_region_updates()
+	await test_frame_schedule_dependencies()
 	await test_adaptive_terrain_lod()
 	await test_fly_autosave_symmetry(editor, args[0], args[2])
 	test_mission_studio(editor, args[0], args[2])
@@ -1652,6 +1653,241 @@ func test_dirty_region_updates() -> void:
 	if editor.scene_view.water_outline_mesh.mesh != null:
 		water_full = editor.scene_view.water_outline_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 	check(water_incremental == water_full, "incremental water guide outline matches a complete rebuild")
+	editor.free()
+
+
+## NS23 Wave B (F88-04/F88-05): dependency-aware post-chunk scheduling. Dense
+## multi-layer water, many long mission paths and whole-map material channels
+## share the frame deadline instead of rebuilding synchronously after the chunk
+## queue, and unrelated terrain edits never invalidate displayed paths.
+func _path_mesh_matches(a: Mesh, b: Mesh) -> bool:
+	if a == null or b == null:
+		return false
+	if a.get_surface_count() != b.get_surface_count():
+		return false
+	for surface in a.get_surface_count():
+		if a.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX] != b.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]:
+			return false
+	return true
+
+
+func test_frame_schedule_dependencies() -> void:
+	var editor := EditorScene.instantiate()
+	editor.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	editor.size = Vector2(1120, 690)
+	root.add_child(editor)
+	var doc := Document.new()
+	doc.package = Package.new()
+	var terrain := Terrain.new()
+	var dim := 1024
+	check(terrain.decode(Terrain.create_flat(Vector2i(-dim / 2, -dim / 2), Vector2i(dim, dim), 100.0, 0)),
+		"NS23 B: synthetic flat TER decodes")
+	for i in dim * dim:
+		terrain.heights[i] = 100.0 + float(i % 13) * 0.5
+	terrain.min_height = 80.0
+	terrain.max_height = 160.0
+	doc.package.terrain = terrain
+	doc.base_heights = terrain.heights.duplicate()
+	# Dense multi-layer water: eight layers covering every block.
+	var blocks := dim / Terrain.BLOCK
+	var water := Water.new()
+	water.width = blocks
+	water.depth = blocks
+	var water_layers: Array[Dictionary] = []
+	for layer_index in 8:
+		var tiles := PackedVector2Array()
+		for by in blocks:
+			for bx in blocks:
+				tiles.append(Vector2(bx, by))
+		water_layers.append({"index": layer_index, "tiles": tiles})
+		doc.water_heights[layer_index] = 95.0 + float(layer_index) * 10.0
+	water.layers = water_layers
+	doc.package.water = water
+	editor.document = doc
+	editor.top.document = doc
+	editor.scene_view.document = doc
+	editor.scene_view.bind(doc)
+	await process_frame
+	var view: Variant = editor.scene_view
+	var top: Variant = editor.top
+	view.show_water(true)
+	check(view.water_mesh.mesh != null and view.water_outline_mesh.mesh != null,
+		"NS23 B: dense water fixture builds surface and outline")
+
+	# --- 1. Water: a height edit rebuilds the outline, never the surface -------
+	var surface_mesh: Mesh = view.water_mesh.mesh
+	var outline_before: Mesh = view.water_outline_mesh.mesh
+	view.enqueue_refresh(Rect2i(Vector2i(96, 96), Vector2i(8, 8)))
+	check(view._water_outline_dirty, "NS23 B: a height edit over water marks the outline dirty")
+	var water_steps := 0
+	var water_slices := 0
+	var water_max_us := 0
+	while view.dirty_refresh_active() and water_steps < 100000:
+		var t0 := Time.get_ticks_usec()
+		view._step_dirty_refresh()
+		water_max_us = maxi(water_max_us, Time.get_ticks_usec() - t0)
+		water_steps += 1
+		if view._water_outline_build_active:
+			water_slices += 1
+	check(water_steps > 1 and water_slices >= 1,
+		"NS23 B: dense water outline is time-sliced across frames (%d slices / %d steps)" % [water_slices, water_steps])
+	check(float(water_max_us) / 1000.0 < 100.0,
+		"NS23 B: worst water outline frame stays bounded (%.1f ms)" % (float(water_max_us) / 1000.0))
+	var incremental_outline: PackedVector3Array = view.water_outline_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	check(view.water_mesh.mesh == surface_mesh, "NS23 B: height edit never rebuilds the water surface mesh")
+	check(view.water_outline_mesh.mesh != outline_before, "NS23 B: height edit over water refreshes the guide outline")
+	view._build_water_outline_from_current()
+	var full_outline: PackedVector3Array = view.water_outline_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	check(incremental_outline == full_outline, "NS23 B: time-sliced water outline matches a complete rebuild")
+
+	# --- 2. Mission paths: dependency invalidation and time-sliced rebuild ----
+	var origin_v := Vector2(terrain.origin)
+	var primary_pts := PackedVector2Array()
+	for i in 2000:
+		var sx := 64.0 + float(i % 200)
+		var sy := 64.0 + float(((i / 200) * 2) % 24)
+		primary_pts.append((Vector2(sx, sy) + origin_v) * Terrain.SPACING)
+	var extras: Array[Dictionary] = []
+	for k in 4:
+		var pts := PackedVector2Array()
+		for i in 800:
+			var ex := 600.0 + float(i % 200)
+			var ey := 500.0 + float(((i / 200) * 3) % 60)
+			pts.append((Vector2(ex, ey) + origin_v) * Terrain.SPACING)
+		extras.append({"name": "extra_%d" % k, "type": 2 if k % 2 == 0 else 1, "points": pts})
+	view.extra_paths = extras
+	view.selected_path_point = 3
+	var primary := {"name": "long_path", "type": 1, "points": primary_pts}
+	view.show_path(primary)
+	var path_mesh_before: Mesh = view.path_mesh.mesh
+	check(path_mesh_before != null and path_mesh_before.get_surface_count() == 6,
+		"NS23 B: path overlay builds four secondary plus primary strip and crosses")
+	# An unrelated region (far from every displayed point) must not rebuild paths.
+	view.enqueue_refresh(Rect2i(Vector2i(880, 880), Vector2i(16, 16)))
+	check(not view._path_overlay_dirty,
+		"NS23 B: unrelated terrain chunk edit does not invalidate mission paths")
+	while view.dirty_refresh_active():
+		view._step_dirty_refresh()
+	check(view.path_mesh.mesh == path_mesh_before,
+		"NS23 B: path overlay was not rebuilt for unrelated chunks")
+	# A region under a displayed point's bilinear cell invalidates and rebuilds.
+	view.enqueue_refresh(Rect2i(Vector2i(100, 64), Vector2i(8, 8)))
+	check(view._path_overlay_dirty,
+		"NS23 B: a height edit under a displayed path point invalidates the overlay")
+	var path_steps := 0
+	var path_slices := 0
+	var path_max_us := 0
+	while view.dirty_refresh_active() and path_steps < 100000:
+		var pt0 := Time.get_ticks_usec()
+		view._step_dirty_refresh()
+		path_max_us = maxi(path_max_us, Time.get_ticks_usec() - pt0)
+		path_steps += 1
+		if view._path_build_active:
+			path_slices += 1
+	check(path_slices >= 1,
+		"NS23 B: long path overlay rebuild is time-sliced across frames (%d slices / %d steps)" % [path_slices, path_steps])
+	check(float(path_max_us) / 1000.0 < 100.0,
+		"NS23 B: worst mission-path frame stays bounded (%.1f ms)" % (float(path_max_us) / 1000.0))
+	check(view.path_mesh.mesh != path_mesh_before,
+		"NS23 B: path overlay rebuilt after a height edit under its points")
+	var incremental_path: Mesh = view.path_mesh.mesh
+	view.show_path(primary)
+	check(_path_mesh_matches(incremental_path, view.path_mesh.mesh),
+		"NS23 B: budgeted mission-path rebuild matches the synchronous rebuild exactly")
+
+	# --- 3. Material channels: whole-map regions slice under the shared budget -
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://render/terrain_surface.gdshader") as Shader
+	var slots_image := Image.create_empty(blocks, blocks, false, Image.FORMAT_RGBA8)
+	var colors_image := Image.create_empty(dim, dim, false, Image.FORMAT_RGB8)
+	var weights_image := Image.create_empty(dim, dim, false, Image.FORMAT_RGB8)
+	mat.set_shader_parameter("tile_slots", ImageTexture.create_from_image(slots_image))
+	mat.set_shader_parameter("weights", ImageTexture.create_from_image(weights_image))
+	mat.set_shader_parameter("tints", ImageTexture.create_from_image(colors_image))
+	view.tile_material = mat
+	view.tile_maps = {"slots": slots_image, "colors": colors_image, "weights": weights_image}
+	var color_changes := {}
+	for i in 64:
+		color_changes[i * 7 + 10] = Terrain.rgb_word(Color(0.2 + float(i % 5) * 0.15, 0.4, 0.7 - float(i % 4) * 0.1))
+	# Drain any queued surface rebuild left from the fixture frame (HEIGHT mode)
+	# so the material drain below is the only writer of the tile rasters.
+	top.drain_surface_rebuild()
+	doc.apply_materials(Terrain.Layer.COLOR, color_changes)
+	top.preview_layer = Terrain.Layer.COLOR
+	editor.mark_material_refresh(Rect2i(Vector2i.ZERO, terrain.dimensions), Terrain.Layer.COLOR)
+	check(top.dirty_refresh_active() and view.material_refresh_active(),
+		"NS23 B2: editor material signal routes 2D tiles and 3D material map into bounded queues")
+	var mat_steps := 0
+	var mat_slices := 0
+	var mat_max_us := 0
+	while (top.dirty_refresh_active() or view.dirty_refresh_active()) and mat_steps < 100000:
+		var mt0 := Time.get_ticks_usec()
+		if top.dirty_refresh_active():
+			top._step_dirty_refresh()
+		if view.dirty_refresh_active():
+			view._step_dirty_refresh()
+		mat_max_us = maxi(mat_max_us, Time.get_ticks_usec() - mt0)
+		mat_steps += 1
+		if view.material_refresh_active():
+			mat_slices += 1
+	check(mat_steps > 1 and mat_slices >= 1,
+		"NS23 B2: whole-map material refresh is time-sliced (%d slices / %d steps)" % [mat_slices, mat_steps])
+	check(float(mat_max_us) / 1000.0 < 150.0,
+		"NS23 B2: worst combined material/tile step stays bounded (%.1f ms)" % (float(mat_max_us) / 1000.0))
+	var color_samples_ok := true
+	for i in 64:
+		var sample_index: int = i * 7 + 10
+		var expected: Color = terrain.color_at(sample_index % dim, sample_index / dim)
+		var got: Color = colors_image.get_pixel(sample_index % dim, sample_index / dim)
+		if absf(got.r - expected.r) > 0.01 or absf(got.g - expected.g) > 0.01 or absf(got.b - expected.b) > 0.01:
+			color_samples_ok = false
+	check(color_samples_ok, "NS23 B2: sliced color material drain writes the exact committed values")
+	var far_sample := 900 * dim + 900
+	var far_expected: Color = terrain.color_at(far_sample % dim, far_sample / dim)
+	var far_got: Color = colors_image.get_pixel(far_sample % dim, far_sample / dim)
+	check(absf(far_got.r - far_expected.r) <= 0.01 and absf(far_got.g - far_expected.g) <= 0.01 \
+		and absf(far_got.b - far_expected.b) <= 0.01,
+		"NS23 B2: unedited far samples still update during the whole-map drain")
+	# The tile Image is the canonical raster the texture is built from (headless
+	# ImageTexture.get_image may stay stale after update(); _tile_images is the
+	# data the real GPU upload consumes).
+	var top_img: Image = top._tile_images[Vector2i.ZERO]
+	var top_expected: Color = terrain.color_at(4, 4)
+	var top_got: Color = top_img.get_pixel(2, 2)
+	check(absf(top_got.r - top_expected.r) <= 0.01 and absf(top_got.g - top_expected.g) <= 0.01 \
+		and absf(top_got.b - top_expected.b) <= 0.01,
+		"NS23 B2: budgeted Top View tile matches the committed color after drain")
+
+	# --- 4. Combined frame: geometry + tiles + material + water + paths share
+	# the deadline and every queue drains deterministically.
+	view.enqueue_refresh(Rect2i(Vector2i(100, 64), Vector2i(64, 64)))
+	top.enqueue_refresh(Rect2i(Vector2i(100, 64), Vector2i(64, 64)))
+	view.enqueue_material_refresh(Rect2i(Vector2i(100, 64), Vector2i(256, 256)), Terrain.Layer.COLOR)
+	top.enqueue_refresh(Rect2i(Vector2i(100, 64), Vector2i(256, 256)))
+	check(view.dirty_refresh_active() and top.dirty_refresh_active(),
+		"NS23 B3: combined frame queues geometry, tiles, water, paths and materials")
+	var combined_steps := 0
+	var combined_max_us := 0
+	var combined_total_us := 0
+	while (top.dirty_refresh_active() or view.dirty_refresh_active()) and combined_steps < 100000:
+		var ct0 := Time.get_ticks_usec()
+		if view.dirty_refresh_active():
+			view._step_dirty_refresh()
+		if top.dirty_refresh_active():
+			top._step_dirty_refresh()
+		var elapsed_us := Time.get_ticks_usec() - ct0
+		combined_total_us += elapsed_us
+		combined_max_us = maxi(combined_max_us, elapsed_us)
+		combined_steps += 1
+	check(not view.dirty_refresh_active() and not top.dirty_refresh_active(),
+		"NS23 B3: every combined queue drains eventually")
+	check(float(combined_max_us) / 1000.0 < 120.0,
+		"NS23 B3: worst combined frame step stays bounded (%.1f ms)" % (float(combined_max_us) / 1000.0))
+	print("NS23_FRAME_COST water_steps=%d water_slices=%d water_max_ms=%.2f path_steps=%d path_slices=%d path_max_ms=%.2f mat_steps=%d mat_slices=%d mat_max_ms=%.2f combined_steps=%d combined_max_ms=%.2f combined_total_ms=%.2f" % [
+		water_steps, water_slices, float(water_max_us) / 1000.0,
+		path_steps, path_slices, float(path_max_us) / 1000.0,
+		mat_steps, mat_slices, float(mat_max_us) / 1000.0,
+		combined_steps, float(combined_max_us) / 1000.0, float(combined_total_us) / 1000.0])
 	editor.free()
 
 

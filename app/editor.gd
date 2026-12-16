@@ -467,7 +467,6 @@ var pending_refresh := Rect2i()
 ## NS22 Wave D: the exact dirty rectangles collected this frame, so disjoint
 ## brush dabs never collapse into one huge bounding-box rebuild.
 var pending_refresh_rects: Array[Rect2i] = []
-var pending_materials := {}
 # Last gray state the 2D raster was drawn with: leaving Gray View repaints the
 # viewport even though no material channel changed.
 var _top_grayscale_state := false
@@ -3916,7 +3915,6 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	asset_profile_browse.disabled = false
 	pending_refresh = Rect2i()
 	pending_refresh_rects.clear()
-	pending_materials.clear()
 	document.terrain_changed.connect(mark_refresh)
 	document.materials_changed.connect(mark_material_refresh)
 	document.paths_changed.connect(refresh_path_list)
@@ -5799,8 +5797,17 @@ func drain_view_refresh() -> void:
 
 
 func mark_material_refresh(region: Rect2i, layer: int) -> void:
-	var prior: Rect2i = pending_materials.get(layer, Rect2i())
-	pending_materials[layer] = prior.merge(region) if prior.has_area() else region
+	# NS23 Wave B (F88-05): material channel regions go straight to the views'
+	# existing bounded dirty queues. The 2D surface repaints only for the layer
+	# the Top View is previewing (or Gray View, which overrides every mode);
+	# the 3D material map drain shares its frame deadline with the geometry
+	# queues instead of updating a whole-map image synchronously.
+	if document == null or document.package == null or document.package.terrain == null:
+		return
+	var gray_visual_idle: bool = document.package.terrain.grayscale_active
+	if top.preview_layer == layer or gray_visual_idle:
+		top.enqueue_refresh(region)
+	scene_view.enqueue_material_refresh(region, layer)
 
 
 ## Losing window focus mid-gesture cancels the preview and restores the original
@@ -5933,25 +5940,16 @@ func _idle_housekeeping() -> void:
 			scene_view.enqueue_refresh(dirty_rect)
 		pending_refresh = Rect2i()
 		pending_refresh_rects.clear()
-	# Pending material regions are frame-latency work: they only become
-	# non-empty through edit paths that run inside _process/input, which
-	# keep processing alive. Drain defensively without waking for them.
-	for layer: int in pending_materials:
-		var region: Rect2i = pending_materials[layer]
-		var gray_visual_idle: bool = document != null and document.package != null and document.package.terrain.grayscale_active
-		if top.preview_layer == layer or gray_visual_idle:
-			top.refresh(region)
-		scene_view.refresh_material(region, layer)
-	pending_materials.clear()
-	# Gray View entry/exit repaints the whole 2D surface. This check lived in
-	# the frame-rate tail of _process; a sleeping editor must still repaint
-	# within a frame of the toggle, not at the next idle tick (stage 5:
-	# workspace-dock waited 5 frames and read stale tiles).
+	# Gray View entry/exit repaints the whole 2D surface through the budgeted
+	# tile queue (NS23 Wave B, F88-05). This check lived in the frame-rate tail
+	# of _process; a sleeping editor must still repaint within a frame of the
+	# toggle, not at the next idle tick (stage 5: workspace-dock waited 5
+	# frames and read stale tiles).
 	var gray_visual := document != null and document.package != null and document.package.terrain.grayscale_active
 	if gray_visual != _top_grayscale_state:
 		_top_grayscale_state = gray_visual
 		if document != null:
-			top.refresh(Rect2i(Vector2i.ZERO, document.package.terrain.dimensions))
+			top.enqueue_refresh(Rect2i(Vector2i.ZERO, document.package.terrain.dimensions))
 
 
 func _input(event: InputEvent) -> void:
@@ -5983,7 +5981,7 @@ func _has_live_frame_work() -> bool:
 		return true
 	if paint_view != null or path_drag_view != null or object_tool.drag_view != null or merge_region_selecting:
 		return true
-	if pending_refresh.has_area() or not pending_materials.is_empty():
+	if pending_refresh.has_area():
 		return true
 	if scene_view.dirty_refresh_active() or top.dirty_refresh_active():
 		return true

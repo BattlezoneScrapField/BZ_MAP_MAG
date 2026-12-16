@@ -108,6 +108,42 @@ const DIRTY_REFRESH_BUDGET_USEC := 4000
 var _dirty_chunk_queue: Array[Vector2i] = []
 var _dirty_chunk_queued: Dictionary = {}
 var _water_outline_dirty := false
+## NS23 Wave B (F88-04): the height-dependent water outline rebuild is
+## time-sliced under the same frame deadline as the chunk queue. The water
+## surface mesh depends only on water layer data, never on terrain heights, so
+## a terrain edit never rebuilds the surface.
+var _water_outline_build_active := false
+var _water_outline_layers: Array = []
+var _water_outline_layer_idx := 0
+var _water_outline_tile_idx := 0
+var _water_outline_vertices := PackedVector3Array()
+## Mission-path overlay dependency state: only a terrain edit that can change
+## a displayed path point's interpolated height invalidates the overlay, and
+## the rebuild is time-sliced across frames under the same budget.
+var _path_overlay_dirty := false
+var _path_dependency_cells: Array[Rect2i] = []
+var _path_build_active := false
+var _path_build_jobs: Array = []
+var _path_build_job_index := 0
+var _path_build_point_index := 0
+var _path_build_job_vertices := PackedVector3Array()
+var _path_build_surfaces: Array = []
+const PATH_CROSS_RADIUS := 8.0
+const PATH_CROSS_RADIUS_SELECTED := 14.0
+## NS23 Wave B (F88-05): material channel regions coalesce per layer and drain
+## under the same frame deadline as the terrain geometry queues instead of
+## updating a whole-map image synchronously (grayscale toggle, layer opacity,
+## visibility, node/shader bake). TILES regions are stored in block
+## coordinates; color and weight regions in sample coordinates.
+var _pending_material_regions: Dictionary = {}
+var _material_active := false
+var _material_layer := -1
+var _material_region_active := Rect2i()
+var _material_cursor := Vector2i.ZERO
+## Partial mid-drain texture uploads are throttled; a completed region always
+## uploads its exact final image.
+const MATERIAL_TEXTURE_FLUSH_USEC := 100000
+var _material_last_flush_us := 0
 var use_vertex_colors := false
 var graph_preview_layer := -1
 var path_overlay := {}
@@ -343,7 +379,8 @@ func drain_surface_rebuild() -> void:
 
 
 func dirty_refresh_active() -> bool:
-	return not _dirty_chunk_queue.is_empty()
+	return not _dirty_chunk_queue.is_empty() or _water_outline_dirty or _water_outline_build_active \
+		or _path_overlay_dirty or _path_build_active or material_refresh_active()
 
 
 func dirty_refresh_pending_count() -> int:
@@ -370,6 +407,8 @@ func enqueue_refresh(region: Rect2i) -> void:
 			_dirty_chunk_queue.append(key)
 	if _region_touches_water(affected):
 		_water_outline_dirty = true
+	if _region_affects_path_overlay(affected):
+		_path_overlay_dirty = true
 	_refresh_process()
 
 
@@ -390,6 +429,16 @@ func _region_touches_water(region: Rect2i) -> bool:
 	return false
 
 
+## True when the dirty sample region can change the interpolated height of a
+## displayed mission-path point (each point bilinearly reads its 2x2 sample
+## cell). Unrelated terrain chunks never invalidate the path overlay.
+func _region_affects_path_overlay(region: Rect2i) -> bool:
+	for cell in _path_dependency_cells:
+		if cell.intersects(region):
+			return true
+	return false
+
+
 func _prune_dirty_queue() -> void:
 	if _dirty_chunk_queue.is_empty():
 		return
@@ -401,7 +450,7 @@ func _prune_dirty_queue() -> void:
 
 
 func _step_dirty_refresh() -> void:
-	if _dirty_chunk_queue.is_empty():
+	if not dirty_refresh_active():
 		return
 	var deadline := Time.get_ticks_usec() + DIRTY_REFRESH_BUDGET_USEC
 	while not _dirty_chunk_queue.is_empty():
@@ -411,18 +460,33 @@ func _step_dirty_refresh() -> void:
 		build_chunk(key)
 		if Time.get_ticks_usec() >= deadline:
 			break
-	if _dirty_chunk_queue.is_empty() and _water_outline_dirty:
-		_water_outline_dirty = false
-		build_water_mesh()
-	if not path_overlay.is_empty() or not extra_paths.is_empty():
-		show_path(path_overlay)
+	if not _dirty_chunk_queue.is_empty():
+		# The chunk queue owns the geometry budget this frame; the material
+		# queue still advances at least one row so it never starves.
+		_step_material_refresh(deadline)
+		_refresh_process()
+		return
+	# NS23 Wave B (F88-04/F88-05): material channels, the height-dependent water
+	# outline and mission-path overlays share this frame deadline and are time-
+	# sliced across frames, so work after chunk processing can never push one
+	# frame past the budget.
+	if material_refresh_active():
+		_step_material_refresh(deadline)
+	if _water_outline_dirty and not _water_outline_build_active:
+		_start_water_outline_build()
+	if _water_outline_build_active:
+		_step_water_outline_build(deadline)
+	if not _water_outline_build_active and _path_overlay_dirty and not _path_build_active:
+		_start_path_overlay_build()
+	if _path_build_active:
+		_step_path_build(deadline)
 	_refresh_process()
 
 
 ## Deterministic completion path for tests and one-shot tooling.
 func drain_dirty_refresh() -> void:
 	var guard := 0
-	while not _dirty_chunk_queue.is_empty() and guard < 100000:
+	while dirty_refresh_active() and guard < 100000:
 		_step_dirty_refresh()
 		guard += 1
 
@@ -804,6 +868,14 @@ func bind(value: Document) -> void:
 	_dirty_chunk_queue.clear()
 	_dirty_chunk_queued.clear()
 	_water_outline_dirty = false
+	_cancel_water_outline_build()
+	_path_overlay_dirty = false
+	_path_dependency_cells.clear()
+	_cancel_path_build()
+	_pending_material_regions.clear()
+	_material_active = false
+	_material_layer = -1
+	_material_last_flush_us = 0
 	document = value
 	object_models.clear_models()
 	object_cursor.hide()
@@ -1224,10 +1296,12 @@ func refresh(region: Rect2i) -> void:
 			build_chunk(key)
 	_prune_dirty_queue()
 	if _region_touches_water(affected):
-		_water_outline_dirty = false
-		build_water_mesh()
+		# Height edits change only the guide outline; the water surface is
+		# independent of terrain heights (NS23 Wave B, F88-04).
+		_build_water_outline_from_current()
 	if not path_overlay.is_empty() or not extra_paths.is_empty():
-		show_path(path_overlay)
+		if _region_affects_path_overlay(affected):
+			show_path(path_overlay)
 	_refresh_process()
 
 
@@ -1683,12 +1757,56 @@ func _preview_slot_color(terrain, block: int, word: int) -> Color:
 	return composed
 
 
+func _apply_material_tiles_row(terrain: Terrain, slots: Image, y: int, x0: int, x1: int, preview_tiles: Variant) -> void:
+	for x in range(x0, x1):
+		var block := y * slots.get_width() + x
+		var color: Color
+		if preview_tiles is Array and block < (preview_tiles as Array).size():
+			color = _preview_slot_color(terrain, block, int((preview_tiles as Array)[block]))
+		else:
+			color = terrain.slot_color(block)
+		slots.set_pixel(x, y, color)
+
+
+func _apply_material_weights_row(terrain: Terrain, weights: Image, layer: int, y: int, x0: int, x1: int) -> void:
+	var channel := layer - 2
+	var lane := layer - 2
+	var preview_active := not merge_preview.is_empty() and bool(merge_preview.get("active", false))
+	var preview_weights: Variant = merge_preview.get("weights", null) if preview_active else null
+	var preview_lane := PackedByteArray()
+	var use_preview := false
+	if preview_weights is Array and lane < (preview_weights as Array).size():
+		var candidate: Variant = (preview_weights as Array)[lane]
+		if candidate is PackedByteArray:
+			preview_lane = candidate
+			use_preview = true
+	for x in range(x0, x1):
+		var index := y * terrain.dimensions.x + x
+		var value := float(terrain.material_value(layer, index))
+		if use_preview and index < preview_lane.size():
+			value = float(preview_lane[index])
+		var pixel := weights.get_pixel(x, y)
+		pixel[channel] = value / 255.0
+		weights.set_pixel(x, y, pixel)
+
+
+func _apply_material_colors_row(terrain: Terrain, colors: Image, y: int, x0: int, x1: int) -> void:
+	var preview_active := not merge_preview.is_empty() and bool(merge_preview.get("active", false))
+	var preview_colors: Variant = merge_preview.get("colors", null) if preview_active else null
+	for x in range(x0, x1):
+		var index := y * terrain.dimensions.x + x
+		if preview_colors is PackedInt32Array and index < (preview_colors as PackedInt32Array).size():
+			colors.set_pixel(x, y, Terrain.word_color(int((preview_colors as PackedInt32Array)[index])))
+		else:
+			colors.set_pixel(x, y, terrain.color_at(x, y))
+
+
 func refresh_material(region: Rect2i, layer: int) -> void:
 	if layer == graph_preview_layer or (layer == Terrain.Layer.COLOR and use_vertex_colors):
 		refresh(region)
 	if tile_material == null or tile_maps.is_empty():
 		return
-	var terrain := document.package.terrain
+	var terrain: Terrain = document.package.terrain
 	var preview_active := not merge_preview.is_empty() and bool(merge_preview.get("active", false))
 	if layer == Terrain.Layer.TILES:
 		var slots: Image = tile_maps["slots"]
@@ -1696,51 +1814,133 @@ func refresh_material(region: Rect2i, layer: int) -> void:
 		var start := region.position / Terrain.BLOCK
 		var last := (region.end - Vector2i.ONE) / Terrain.BLOCK
 		for y in range(start.y, last.y + 1):
-			for x in range(start.x, last.x + 1):
-				var block := y * slots.get_width() + x
-				var color: Color
-				if preview_tiles is Array and block < (preview_tiles as Array).size():
-					color = _preview_slot_color(terrain, block, int((preview_tiles as Array)[block]))
-				else:
-					color = terrain.slot_color(block)
-				slots.set_pixel(x, y, color)
+			_apply_material_tiles_row(terrain, slots, y, start.x, last.x + 1, preview_tiles)
 		var texture: ImageTexture = tile_material.get_shader_parameter("tile_slots")
 		texture.update(slots)
 	elif layer >= 2 and layer <= 4:
 		var weights: Image = tile_maps["weights"]
-		var channel := layer - 2
-		var lane := layer - 2
-		var preview_weights: Variant = merge_preview.get("weights", null) if preview_active else null
-		var preview_lane := PackedByteArray()
-		var use_preview := false
-		if preview_weights is Array and lane < (preview_weights as Array).size():
-			var candidate: Variant = (preview_weights as Array)[lane]
-			if candidate is PackedByteArray:
-				preview_lane = candidate
-				use_preview = true
 		for y in range(region.position.y, region.end.y):
-			for x in range(region.position.x, region.end.x):
-				var index := y * terrain.dimensions.x + x
-				var value := float(terrain.material_value(layer, index))
-				if use_preview and index < preview_lane.size():
-					value = float(preview_lane[index])
-				var pixel := weights.get_pixel(x, y)
-				pixel[channel] = value / 255.0
-				weights.set_pixel(x, y, pixel)
+			_apply_material_weights_row(terrain, weights, layer, y, region.position.x, region.end.x)
 		var weight_texture: ImageTexture = tile_material.get_shader_parameter("weights")
 		weight_texture.update(weights)
 	else:
 		var colors: Image = tile_maps["colors"]
-		var preview_colors: Variant = merge_preview.get("colors", null) if preview_active else null
 		for y in range(region.position.y, region.end.y):
-			for x in range(region.position.x, region.end.x):
-				var index := y * terrain.dimensions.x + x
-				if preview_colors is PackedInt32Array and index < (preview_colors as PackedInt32Array).size():
-					colors.set_pixel(x, y, Terrain.word_color(int((preview_colors as PackedInt32Array)[index])))
-				else:
-					colors.set_pixel(x, y, terrain.color_at(x, y))
+			_apply_material_colors_row(terrain, colors, y, region.position.x, region.end.x)
 		var texture: ImageTexture = tile_material.get_shader_parameter("tints")
 		texture.update(colors)
+
+
+## NS23 Wave B (F88-05): schedules one material channel region for the shared
+## budgeted drain. Coalesces per layer; a chunk-shader lane (graph preview or
+## vertex-color mode) invalidates through the chunk queue instead.
+func enqueue_material_refresh(region: Rect2i, layer: int) -> void:
+	if document == null or document.package == null or document.package.terrain == null:
+		return
+	if not region.has_area():
+		return
+	if layer == graph_preview_layer or (layer == Terrain.Layer.COLOR and use_vertex_colors):
+		enqueue_refresh(region)
+	if tile_material == null or tile_maps.is_empty():
+		return
+	var terrain: Terrain = document.package.terrain
+	var clipped := region
+	if layer == Terrain.Layer.TILES:
+		var block_start := region.position / Terrain.BLOCK
+		var block_last := (region.end - Vector2i.ONE) / Terrain.BLOCK
+		var block_bounds := Rect2i(Vector2i.ZERO, Vector2i(terrain.dimensions.x / Terrain.BLOCK, terrain.dimensions.y / Terrain.BLOCK))
+		clipped = Rect2i(block_start, block_last - block_start + Vector2i.ONE).intersection(block_bounds)
+	else:
+		clipped = region.intersection(Rect2i(Vector2i.ZERO, terrain.dimensions))
+	if not clipped.has_area():
+		return
+	if _material_active and layer == _material_layer:
+		_material_region_active = _material_region_active.merge(clipped)
+		if clipped.position.y < _material_cursor.y \
+			or (clipped.position.y == _material_cursor.y and clipped.position.x < _material_cursor.x):
+			_material_cursor = Vector2i(_material_region_active.position.x, clipped.position.y)
+	else:
+		var prior: Rect2i = _pending_material_regions.get(layer, Rect2i())
+		_pending_material_regions[layer] = prior.merge(clipped) if prior.has_area() else clipped
+	_refresh_process()
+
+
+func material_refresh_active() -> bool:
+	return _material_active or not _pending_material_regions.is_empty()
+
+
+func _flush_material_texture() -> void:
+	if tile_material == null or tile_maps.is_empty():
+		return
+	_material_last_flush_us = Time.get_ticks_usec()
+	if _material_layer == Terrain.Layer.TILES:
+		var texture: ImageTexture = tile_material.get_shader_parameter("tile_slots")
+		if texture != null:
+			texture.update(tile_maps["slots"])
+	elif _material_layer >= 2 and _material_layer <= 4:
+		var weight_texture: ImageTexture = tile_material.get_shader_parameter("weights")
+		if weight_texture != null:
+			weight_texture.update(tile_maps["weights"])
+	else:
+		var color_texture: ImageTexture = tile_material.get_shader_parameter("tints")
+		if color_texture != null:
+			color_texture.update(tile_maps["colors"])
+
+
+func _start_next_material_region() -> bool:
+	_material_active = false
+	_material_layer = -1
+	if _pending_material_regions.is_empty():
+		return false
+	var layers: Array = _pending_material_regions.keys()
+	layers.sort()
+	var layer: int = int(layers[0])
+	var region: Rect2i = _pending_material_regions[layer]
+	_pending_material_regions.erase(layer)
+	if not region.has_area():
+		return _start_next_material_region()
+	_material_layer = layer
+	_material_region_active = region
+	_material_cursor = region.position
+	_material_active = true
+	return true
+
+
+## Advances the material channel drain under the shared frame deadline. One row
+## always finishes per call so the queue makes progress even when the chunk
+## queue consumed the frame budget.
+func _step_material_refresh(deadline: int) -> void:
+	if not _material_active and not _start_next_material_region():
+		return
+	var terrain: Terrain = document.package.terrain
+	while _material_active:
+		var region := _material_region_active
+		if _material_cursor.y >= region.end.y:
+			_flush_material_texture()
+			_material_active = false
+			if Time.get_ticks_usec() >= deadline or not _start_next_material_region():
+				return
+			continue
+		if _material_layer == Terrain.Layer.TILES:
+			var preview_active := not merge_preview.is_empty() and bool(merge_preview.get("active", false))
+			var preview_tiles: Variant = merge_preview.get("tiles", null) if preview_active else null
+			_apply_material_tiles_row(terrain, tile_maps["slots"], _material_cursor.y, _material_cursor.x, region.end.x, preview_tiles)
+		elif _material_layer >= 2 and _material_layer <= 4:
+			_apply_material_weights_row(terrain, tile_maps["weights"], _material_layer, _material_cursor.y, _material_cursor.x, region.end.x)
+		else:
+			_apply_material_colors_row(terrain, tile_maps["colors"], _material_cursor.y, _material_cursor.x, region.end.x)
+		_material_cursor = Vector2i(region.position.x, _material_cursor.y + 1)
+		if _material_cursor.y >= region.end.y:
+			_flush_material_texture()
+			_material_active = false
+			if Time.get_ticks_usec() >= deadline or not _start_next_material_region():
+				return
+		elif Time.get_ticks_usec() >= deadline:
+			# Partial progress: upload at most every 100 ms while a large region
+			# drains; the completed region always flushes its final pixels.
+			if Time.get_ticks_usec() - _material_last_flush_us >= MATERIAL_TEXTURE_FLUSH_USEC:
+				_flush_material_texture()
+			return
 
 
 func show_water(enabled: bool) -> void:
@@ -1761,6 +1961,8 @@ func show_water(enabled: bool) -> void:
 
 
 func rebuild_water() -> void:
+	_cancel_water_outline_build()
+	_water_outline_dirty = false
 	water_mesh.mesh = null
 	water_outline_mesh.mesh = null
 	if water_mesh.visible:
@@ -1793,13 +1995,25 @@ func apply_water_appearance(settings: Dictionary) -> void:
 
 
 func build_water_mesh() -> void:
+	if document == null or document.package == null:
+		return
 	var water := document.package.water
 	var effective := document.water_layers_effective() if water != null else []
 	if not water or effective.is_empty():
+		_cancel_water_outline_build()
+		_water_outline_dirty = false
 		water_mesh_bounds = AABB()
 		water_mesh.mesh = null
 		water_outline_mesh.mesh = null
 		return
+	_build_water_surface_mesh(effective)
+	_build_water_outline_mesh_sync(effective)
+
+
+## Surface mesh only: depends on water layer tiles and layer heights, never on
+## terrain heights. A terrain height edit must not rebuild this mesh (NS23
+## Wave B, F88-04).
+func _build_water_surface_mesh(effective: Array) -> void:
 	var material := _ensure_water_material()
 	var terrain := document.package.terrain
 	var size := terrain.BLOCK * terrain.SPACING
@@ -1807,11 +2021,8 @@ func build_water_mesh() -> void:
 	var mesh := ImmediateMesh.new()
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, material)
 	mesh.surface_set_normal(Vector3.UP)
-	var outline := ImmediateMesh.new()
-	outline.surface_begin(Mesh.PRIMITIVE_LINES, water_outline_material)
 	var bounds := AABB()
 	var first_point := true
-	var row := terrain.dimensions.x
 	for layer: Dictionary in effective:
 		var layer_h := float(layer["height"])
 		for tile: Vector2 in layer["tiles"]:
@@ -1825,23 +2036,124 @@ func build_water_mesh() -> void:
 					first_point = false
 				else:
 					bounds = bounds.expand(world_pt)
-			# Draw a raised coverage outline above terrain so painted water blocks stay
-			# visible even when their WAT elevation sits below high terrain.
-			var sx := clampi(int(tile.x) * terrain.BLOCK + terrain.BLOCK / 2, 0, terrain.dimensions.x - 1)
-			var sz := clampi(int(tile.y) * terrain.BLOCK + terrain.BLOCK / 2, 0, terrain.dimensions.y - 1)
-			var guide_y := maxf(layer_h + 0.2, terrain.heights[sz * row + sx] + 0.65)
-			var c0 := Vector3(origin.x, guide_y, origin.y)
-			var c1 := Vector3(origin.x + size, guide_y, origin.y)
-			var c2 := Vector3(origin.x + size, guide_y, origin.y + size)
-			var c3 := Vector3(origin.x, guide_y, origin.y + size)
-			for seg: Vector3 in [c0, c1, c1, c2, c2, c3, c3, c0]:
-				outline.surface_add_vertex(seg)
 	mesh.surface_end()
-	outline.surface_end()
 	water_mesh_bounds = bounds
 	water_mesh.mesh = mesh
-	water_outline_mesh.mesh = outline
+
+
+## Height-dependent guide outline for one water tile: 4 line segments at the
+## tile's raised elevation. Shared by the synchronous and time-sliced builders
+## so both produce the exact same vertex stream.
+func _water_outline_tile_vertices(terrain: Terrain, layer_h: float, tile: Vector2) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var size := terrain.BLOCK * terrain.SPACING
+	var base := Vector2(terrain.origin) * terrain.SPACING
+	var origin := base + tile * size
+	var row := terrain.dimensions.x
+	var sx := clampi(int(tile.x) * terrain.BLOCK + terrain.BLOCK / 2, 0, terrain.dimensions.x - 1)
+	var sz := clampi(int(tile.y) * terrain.BLOCK + terrain.BLOCK / 2, 0, terrain.dimensions.y - 1)
+	var guide_y := maxf(layer_h + 0.2, terrain.heights[sz * row + sx] + 0.65)
+	var c0 := Vector3(origin.x, guide_y, origin.y)
+	var c1 := Vector3(origin.x + size, guide_y, origin.y)
+	var c2 := Vector3(origin.x + size, guide_y, origin.y + size)
+	var c3 := Vector3(origin.x, guide_y, origin.y + size)
+	for seg: Vector3 in [c0, c1, c1, c2, c2, c3, c3, c0]:
+		out.append(seg)
+	return out
+
+
+func _commit_water_outline(vertices: PackedVector3Array) -> void:
+	if vertices.is_empty():
+		water_outline_mesh.mesh = null
+	else:
+		var mesh := ArrayMesh.new()
+		var arrays: Array = []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = vertices
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, arrays)
+		mesh.surface_set_material(0, water_outline_material)
+		water_outline_mesh.mesh = mesh
 	water_outline_mesh.visible = water_mesh.visible and water_show_outline
+
+
+func _build_water_outline_mesh_sync(effective: Array) -> void:
+	_cancel_water_outline_build()
+	_water_outline_dirty = false
+	var vertices := PackedVector3Array()
+	if document != null and document.package != null and document.package.terrain != null:
+		var terrain := document.package.terrain
+		for layer: Dictionary in effective:
+			var layer_h := float(layer["height"])
+			for tile: Vector2 in layer["tiles"]:
+				vertices.append_array(_water_outline_tile_vertices(terrain, layer_h, tile))
+	_commit_water_outline(vertices)
+
+
+func _build_water_outline_from_current() -> void:
+	_cancel_water_outline_build()
+	_water_outline_dirty = false
+	var effective: Array = []
+	if document != null and document.package != null and document.package.water != null:
+		effective = document.water_layers_effective()
+	if document == null or document.package == null or document.package.terrain == null or effective.is_empty():
+		water_outline_mesh.mesh = null
+		water_outline_mesh.visible = water_mesh.visible and water_show_outline
+		return
+	var terrain = document.package.terrain
+	var vertices := PackedVector3Array()
+	for layer: Dictionary in effective:
+		var layer_h := float(layer["height"])
+		for tile: Vector2 in layer["tiles"]:
+			vertices.append_array(_water_outline_tile_vertices(terrain, layer_h, tile))
+	_commit_water_outline(vertices)
+
+
+func _cancel_water_outline_build() -> void:
+	_water_outline_build_active = false
+	_water_outline_layers = []
+	_water_outline_layer_idx = 0
+	_water_outline_tile_idx = 0
+	_water_outline_vertices = PackedVector3Array()
+
+
+## Starts one time-sliced outline rebuild from the current water layers. Reads
+## terrain heights per tile as it goes; an edit during the build re-marks the
+## outline dirty and a fresh pass follows the commit.
+func _start_water_outline_build() -> void:
+	_water_outline_dirty = false
+	_cancel_water_outline_build()
+	if document == null or document.package == null or document.package.terrain == null or document.package.water == null:
+		return
+	_water_outline_layers = document.water_layers_effective()
+	if _water_outline_layers.is_empty():
+		water_outline_mesh.mesh = null
+		water_outline_mesh.visible = water_mesh.visible and water_show_outline
+		return
+	_water_outline_build_active = true
+
+
+## Advances the time-sliced outline rebuild within the shared frame deadline.
+## Every call processes at least one tile so the queue always makes progress.
+func _step_water_outline_build(deadline: int) -> void:
+	if not _water_outline_build_active:
+		return
+	var terrain = document.package.terrain
+	while _water_outline_build_active:
+		var layer: Dictionary = _water_outline_layers[_water_outline_layer_idx]
+		var tiles: PackedVector2Array = layer["tiles"]
+		if _water_outline_tile_idx >= tiles.size():
+			_water_outline_layer_idx += 1
+			_water_outline_tile_idx = 0
+			if _water_outline_layer_idx >= _water_outline_layers.size():
+				_water_outline_build_active = false
+				_commit_water_outline(_water_outline_vertices)
+				_water_outline_vertices = PackedVector3Array()
+				return
+			continue
+		_water_outline_vertices.append_array(_water_outline_tile_vertices(terrain, float(layer["height"]), tiles[_water_outline_tile_idx]))
+		_water_outline_tile_idx += 1
+		if Time.get_ticks_usec() >= deadline:
+			return
 
 
 func _ensure_water_material() -> ShaderMaterial:
@@ -1960,49 +2272,157 @@ func set_mask_selection(rect: Rect2i) -> void:
 	mask_selection_marker.show()
 
 
-func show_path(path: Dictionary) -> void:
-	path_overlay = path
-	path_mesh.visible = not path.is_empty() or not extra_paths.is_empty()
-	if not path_mesh.visible:
-		return
-	var mesh := ImmediateMesh.new()
+## NS23 Wave B (F88-04): explicit UI path selection/drag rebuilds synchronously
+## (one user action), while terrain-edit-driven height updates go through the
+## time-sliced builder under the frame deadline. Both share the same jobs and
+## vertex generation so the output is identical.
+func _prepare_path_jobs(path: Dictionary) -> Array:
+	var jobs: Array = []
 	var sec_ink := StandardMaterial3D.new()
 	sec_ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	sec_ink.albedo_color = palette["accentTeal"]
 	for secondary: Dictionary in extra_paths:
-		var spts := PackedVector3Array()
-		for pt: Vector2 in secondary["points"]:
-			spts.append(path_point_world(pt))
-		if spts.size() > 1:
-			mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP, sec_ink)
-			for pt in spts:
-				mesh.surface_add_vertex(pt)
-			if int(secondary["type"]) == 2:
-				mesh.surface_add_vertex(spts[0])
-			mesh.surface_end()
-	if not path.is_empty():
-		var points := PackedVector3Array()
-		for point: Vector2 in path["points"]:
-			points.append(path_point_world(point))
-		var ink := StandardMaterial3D.new()
-		ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		ink.albedo_color = palette["borderHighlight"]
+		var points: Variant = secondary.get("points", [])
 		if points.size() > 1:
-			mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP, ink)
-			for point in points:
-				mesh.surface_add_vertex(point)
-			if path["type"] == 2:
-				mesh.surface_add_vertex(points[0])
-			mesh.surface_end()
-		mesh.surface_begin(Mesh.PRIMITIVE_LINES, ink)
-		for i in points.size():
-			var point := points[i]
-			for axis in [Vector3.RIGHT, Vector3.FORWARD, Vector3.UP]:
-				var radius := 14.0 if i == selected_path_point else 8.0
-				mesh.surface_add_vertex(point - axis * radius)
-				mesh.surface_add_vertex(point + axis * radius)
-		mesh.surface_end()
+			jobs.append({"kind": "strip", "points": points, "closed": int(secondary.get("type", 1)) == 2, "material": sec_ink})
+	if not path.is_empty():
+		var points: Variant = path.get("points", [])
+		if points.size() > 1:
+			var ink := StandardMaterial3D.new()
+			ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			ink.albedo_color = palette["borderHighlight"]
+			jobs.append({"kind": "strip", "points": points, "closed": int(path.get("type", 1)) == 2, "material": ink})
+			jobs.append({"kind": "cross", "points": points, "material": ink})
+	return jobs
+
+
+## Records the terrain sample cells every displayed path point interpolates
+## from (its 2x2 bilinear cell). Only dirty regions intersecting one of these
+## cells invalidate the overlay; unrelated chunks leave it untouched.
+func _record_path_dependencies() -> void:
+	_path_dependency_cells.clear()
+	if document == null or document.package == null or document.package.terrain == null:
+		return
+	var terrain := document.package.terrain
+	var max_point := Vector2(terrain.dimensions - Vector2i.ONE)
+	var sources: Array = [path_overlay]
+	for secondary: Dictionary in extra_paths:
+		sources.append(secondary)
+	for source: Variant in sources:
+		if not source is Dictionary or (source as Dictionary).is_empty():
+			continue
+		var points: Variant = (source as Dictionary).get("points", [])
+		for point: Vector2 in points:
+			var sample: Vector2 = (point / terrain.SPACING - Vector2(terrain.origin)).clamp(Vector2.ZERO, max_point)
+			var lo := Vector2i(sample)
+			var hi := (lo + Vector2i.ONE).min(terrain.dimensions - Vector2i.ONE)
+			_path_dependency_cells.append(Rect2i(lo, Vector2i.ONE))
+			if hi != lo:
+				_path_dependency_cells.append(Rect2i(hi, Vector2i.ONE))
+
+
+func _cancel_path_build() -> void:
+	_path_build_active = false
+	_path_build_jobs = []
+	_path_build_job_index = 0
+	_path_build_point_index = 0
+	_path_build_job_vertices = PackedVector3Array()
+	_path_build_surfaces.clear()
+
+
+func _start_path_build_jobs(path: Dictionary) -> void:
+	_cancel_path_build()
+	_path_build_jobs = _prepare_path_jobs(path)
+	_path_build_active = not _path_build_jobs.is_empty()
+	if not _path_build_active:
+		path_mesh.mesh = ArrayMesh.new()
+
+
+func _start_path_overlay_build() -> void:
+	_path_overlay_dirty = false
+	_cancel_path_build()
+	if path_overlay.is_empty() and extra_paths.is_empty():
+		return
+	path_mesh.visible = true
+	_start_path_build_jobs(path_overlay)
+
+
+func show_path(path: Dictionary) -> void:
+	path_overlay = path
+	_record_path_dependencies()
+	_path_overlay_dirty = false
+	_cancel_path_build()
+	path_mesh.visible = not path.is_empty() or not extra_paths.is_empty()
+	if not path_mesh.visible:
+		_refresh_process()
+		return
+	_start_path_build_jobs(path)
+	while _path_build_active:
+		_path_build_one_unit()
+	_refresh_process()
+
+
+## Advances the budgeted path overlay rebuild within the shared frame deadline.
+func _step_path_build(deadline: int) -> void:
+	if not _path_build_active:
+		return
+	while _path_build_active:
+		_path_build_one_unit()
+		if Time.get_ticks_usec() >= deadline:
+			return
+
+
+func _path_build_one_unit() -> void:
+	if _path_build_jobs.is_empty():
+		_finish_path_build()
+		return
+	var job: Dictionary = _path_build_jobs[_path_build_job_index]
+	var points: Variant = job["points"]
+	if _path_build_point_index >= points.size():
+		_complete_path_job(job)
+		return
+	if String(job["kind"]) == "strip":
+		_path_build_job_vertices.append(path_point_world(points[_path_build_point_index]))
+	else:
+		var point := path_point_world(points[_path_build_point_index])
+		var index: int = _path_build_point_index
+		for axis in [Vector3.RIGHT, Vector3.FORWARD, Vector3.UP]:
+			var radius := PATH_CROSS_RADIUS_SELECTED if index == selected_path_point else PATH_CROSS_RADIUS
+			_path_build_job_vertices.append(point - axis * radius)
+			_path_build_job_vertices.append(point + axis * radius)
+	_path_build_point_index += 1
+	if _path_build_point_index >= points.size():
+		if String(job["kind"]) == "strip" and bool(job["closed"]):
+			_path_build_job_vertices.append(path_point_world(points[0]))
+		_complete_path_job(job)
+
+
+func _complete_path_job(job: Dictionary) -> void:
+	if not _path_build_job_vertices.is_empty():
+		_path_build_surfaces.append({
+			"primitive": Mesh.PRIMITIVE_LINE_STRIP if String(job["kind"]) == "strip" else Mesh.PRIMITIVE_LINES,
+			"material": job["material"],
+			"vertices": _path_build_job_vertices,
+		})
+	_path_build_job_vertices = PackedVector3Array()
+	_path_build_point_index = 0
+	_path_build_job_index += 1
+	if _path_build_job_index >= _path_build_jobs.size():
+		_finish_path_build()
+
+
+func _finish_path_build() -> void:
+	_path_build_active = false
+	var mesh := ArrayMesh.new()
+	for surface: Dictionary in _path_build_surfaces:
+		var arrays: Array = []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = surface["vertices"]
+		mesh.add_surface_from_arrays(surface["primitive"], arrays)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, surface["material"])
 	path_mesh.mesh = mesh
+	_path_build_jobs = []
+	_path_build_surfaces.clear()
 
 
 func path_point_world(point: Vector2) -> Vector3:
