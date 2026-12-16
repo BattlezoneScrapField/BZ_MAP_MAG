@@ -35,6 +35,13 @@
       "ticket": "T-272",
       "ledger": "docs/NIGHT_SHIFT_22_LEDGER.md",
       "status": "CERTIFIED_B8D56ED",
+      "current": false
+    },
+    {
+      "wave": "NS23",
+      "ticket": "T-273",
+      "ledger": "docs/NIGHT_SHIFT_23_LEDGER.md",
+      "status": "CERTIFICATION_PENDING",
       "current": true
     }
   ]

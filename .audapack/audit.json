@@ -45,6 +45,7 @@
       "description": "Night Shift execution ledgers mapping every handoff clause to a ticket or a terminal disposition. REQUIRED_CURRENT_WAVE: docs/WAVE_REGISTRY.json is the maintained authority naming the one current wave; its ledger must exist and appear in this list, so the requirement never goes stale by hardcoding a wave name here (NS21 Wave H).",
       "paths": [
         "docs/WAVE_REGISTRY.json",
+        "docs/NIGHT_SHIFT_23_LEDGER.md",
         "docs/NIGHT_SHIFT_21_LEDGER.md",
         "docs/NIGHT_SHIFT_22_LEDGER.md",
         "docs/NIGHT_SHIFT_20_LEDGER.md",
