@@ -8137,3 +8137,37 @@ the honest failed attempts:
 - **Wave I/J.** Measurements recorded in PERFORMANCE_METRICS; Rust-first
   no-admission disposition recorded in NIGHT_SHIFT_22_LEDGER with re-entry
   condition; long-session memory trend NOT_RUN; physical desktop NOT_RUN.
+
+### T-272 (NS22 final boundary) — certification at b8d56ed (2026-12-16)
+
+- **Build.** `tools/Build-Desktop.ps1 -RequireClean -ToRoot` from clean HEAD
+  `b8d56ed`; artifact `b8d56ed-bcac5d30109e-clean-5d257b82d483`
+  (pck `fdb027dc6f51b9c639b3843aa2c3d3fad82718e672dd9d08066c965ceb172a35`,
+  exe `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  sourceDigest `bcac5d30109ee02dc31ab5d0ce4686e710ac1b004815c35da0750e433b25beec`,
+  artifactDigest `5d257b82d4831cddaa71f1e6c5f03d846994fa953a3ba65cc0cf89d58d7e1871`,
+  helpersDigest `0ed257296d5adf60fa5a368afa27ce8d294ab549ab60db03a159251b9a8991ea`).
+- **Mandatory INTEGRATION.** `Test-Acceptance.ps1 -Level INTEGRATION
+  -StageTimeoutMs 480000` on clean `b8d56ed`: PASS_PARTIAL, 39 PASS, 0 FAIL,
+  0 TIMEOUT, 0 BLOCKED, 5 reason-coded SKIPPED, run
+  `bzmag-accept-1e269f607f5749c2ab2c32aeab3a3c6f`, master `godot.log`
+  SHA-256 `7D2443CBCE2ED20BEC6880C74F7BF84D1E2D2DE9E6D30381A51473587864C891`.
+- **RELEASE (canonical, GPU).** `Test-Acceptance.ps1 -Level RELEASE -WithGpu
+  -StageTimeoutMs 480000`: **VERDICT=READY_FOR_RELEASE, PASS=42 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=2**; run
+  `bzmag-accept-a7f5f0ae5a80476d8677996ef2897f44`, master `godot.log`
+  SHA-256
+  `136DF88862AB2962506B6FE1A77C8C722480292C1A4F614519F0CB7FB3E9BF89`;
+  summed PASS 1522.7 s (loaded host); `syntheticReadiness.strictReleaseReady=true`,
+  `artifact.verified=true`, `nativeVerification.status=NOT_REQUESTED`;
+  `graphics.gpuFailedStages=[]`, 19 interaction-audit PNGs; `failures[]`
+  present and empty. No Battlezone process launched. Compact summary:
+  `docs/acceptance-summary.json`.
+- **Identity.** Pointer, manifest, checkpoint and summary name `b8d56ed`;
+  identity validator PASS (EXACT_HEAD_CERTIFIED at `b8d56ed` before the records
+  commit, IMPLEMENTATION_EQUIVALENT after). NS21 certificate `df45479` remains
+  immutable history.
+- **Status.** SYNTHETIC_VERIFIED + GPU_VERIFIED at `b8d56ed`; NATIVE_NOT_RUN
+  (NOT_REQUESTED); PHYSICAL_DESKTOP NOT_RUN; PUBLICATION_PENDING (remote
+  publication not authorized; v0.0.1 tag not moved). Candidate and certified
+  launch routes both available (`BZ_MAP_MAG.cmd --certified`).

@@ -26,7 +26,7 @@ was reopened.
 | H | Real user journeys and maturity labels | PRESERVED + run by RELEASE with GPU | `beginner_journey` (create→profile→terrain→layers→bake→env→object→path→undo/redo→save→reopen→export→reimport), `gui_journey` (real wizard activation→open→shell), `interaction_audit`, `workspace-dock`, `t80/t82` window matrices (1120×690, 1280×720, 1920×1080), `terrain_workflow`; labels kept separate: MODEL_VERIFIED / SYNTHETIC_GUI_VERIFIED / GPU_RENDER_VERIFIED / PHYSICAL_DESKTOP_VERIFIED (NOT_RUN) / NATIVE_ENGINE_VERIFIED (NOT_RUN/NOT_REQUESTED) |
 | I | Performance measurement | RECORDED (new RELEASE summary below) | NS19/NS20/NS21 observed summed PASS 1828.8/1505.4/1448.1 s remain historical observations, not causal acceleration; NS22 measurements above; headless idle gains preserved in code (no runtime-idle change beyond the autosave worker); long-session memory trend NOT_RUN (no extrapolated leak-free claim) |
 | J | RUST FIRST | DISPOSITIONED — no admission | Consulted maintained record (`_SAIPEN/tools/rust_anything_update.py`, prior NS17–NS21 decisions; rust-anything present, no GDExtension surface in this project). Measured costs are Godot `ArrayMesh`/scene/stage orchestration + GDScript dictionary conversion; a Rust kernel would need a new GDExtension packaging/FFI surface and parity proof with no measured hotspot clearing that cost. GDScript retained; re-entry needs measured hotspot + bridge parity plan |
-| K | Certification and release identity | EXECUTED — see Certification boundary | Implementation commits in local history; clean build from the intended clean subject; mandatory INTEGRATION; canonical RELEASE with `-WithGpu -StageTimeoutMs 480000`; certificate regenerated; no remote push/tag move; NS21 certificate kept as history |
+| K | Certification and release identity | VERIFIED — see Certification boundary | Implementation commits in local history; clean build from the intended clean subject; mandatory INTEGRATION; canonical RELEASE with `-WithGpu -StageTimeoutMs 480000`; certificate regenerated; no remote push/tag move; NS21 certificate kept as history |
 | L | Independent recursive reviews I–V | COMPLETED — summaries below | Confirmed findings repaired; affected suites re-run; complete final gates executed |
 
 ## F87 finding dispositions
@@ -139,7 +139,40 @@ was reopened.
 
 ## Certification boundary
 
-<!-- NS22-CERTIFICATION-BOUNDARY -->
+- **Implementation commits.** `407d428` (Wave A launcher), `6dfe8a0` (Wave B
+  autosave), `1af73d7` (Wave C focus/refresh), `30c6957` (Wave D terrain),
+  `91906f6` (Waves E/F layers & nodes), `b8d56ed` (Publication SHA-256
+  fallback; final implementation HEAD; generated `.uid` sidecars for the two
+  profilers were committed in `d195546` then superseded before build).
+- **Clean build.** `tools/Build-Desktop.ps1 -RequireClean -ToRoot` from clean
+  HEAD `b8d56ed` -> artifact `b8d56ed-bcac5d30109e-clean-5d257b82d483`
+  (PCK `fdb027dc6f51b9c639b3843aa2c3d3fad82718e672dd9d08066c965ceb172a35`,
+  EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`,
+  sourceDigest `bcac5d30109ee02dc31ab5d0ce4686e710ac1b004815c35da0750e433b25beec`,
+  artifactDigest `5d257b82d4831cddaa71f1e6c5f03d846994fa953a3ba65cc0cf89d58d7e1871`,
+  helpersDigest `0ed257296d5adf60fa5a368afa27ce8d294ab549ab60db03a159251b9a8991ea`).
+- **Mandatory INTEGRATION.** `Test-Acceptance.ps1 -Level INTEGRATION
+  -StageTimeoutMs 480000` on clean `b8d56ed` -> `PASS_PARTIAL EXIT=0 PASS=39
+  FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=5`, run
+  `bzmag-accept-1e269f607f5749c2ab2c32aeab3a3c6f`, master SHA-256
+  `7D2443CBCE2ED20BEC6880C74F7BF84D1E2D2DE9E6D30381A51473587864C891`.
+  (A first attempt failed only because PowerShell 7 hosts resolved a 5.1 child
+  session without `Get-FileHash`; fixed in `b8d56ed` by the .NET SHA-256
+  fallback and re-run to PASS.)
+- **RELEASE (canonical, GPU).** `Test-Acceptance.ps1 -Level RELEASE
+  -WithGpu -StageTimeoutMs 480000` -> **READY_FOR_RELEASE PASS=42 FAIL=0
+  TIMEOUT=0 BLOCKED=0 SKIPPED=2**, run
+  `bzmag-accept-a7f5f0ae5a80476d8677996ef2897f44`, master SHA-256
+  `136DF88862AB2962506B6FE1A77C8C722480292C1A4F614519F0CB7FB3E9BF89`,
+  summed PASS 1522.7 s, `strictReleaseReady=true`, `artifact.verified=true`,
+  `nativeVerification.status=NOT_REQUESTED`, `graphics.gpuFailedStages=[]`.
+- **Identity.** Pointer, manifest, checkpoint certificate block and
+  `docs/acceptance-summary.json` name `b8d56ed`; NS21 artifact `df45479`
+  remains immutable history. The records commit (docs-only) follows the
+  certified subject; `Test-ReleaseIdentity.ps1` must report
+  IMPLEMENTATION_EQUIVALENT after it.
+- **Status.** SYNTHETIC_VERIFIED + GPU_VERIFIED at `b8d56ed`; NATIVE_NOT_RUN;
+  PHYSICAL_DESKTOP NOT_RUN; PUBLICATION_PENDING (no remote push, no tag move).
 
 ## Evidence ledger entries
 

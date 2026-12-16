@@ -557,3 +557,16 @@ the static-memory counter does not include all engine-side mesh storage, so the
 estimate and the measured static delta are reported separately. Local slope
 preview stays proportional to the edited region, not the map size. Undo history
 remains sparse edit dictionaries; no new full-array copy was introduced.
+
+## NS22 — canonical RELEASE stage facts (2026-12-16, T-272)
+
+`Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000` on clean
+`b8d56ed`, run `bzmag-accept-a7f5f0ae5a80476d8677996ef2897f44`: summed PASS
+**1522.7 s** across 44 records (42 PASS, 2 reason-coded GAME skips), VERDICT
+READY_FOR_RELEASE. Historical summed PASS observations remain NS19 1828.8 s /
+NS20 1505.4 s / NS21 1448.1 s; differences are host-load observations, not a
+causal claim. New NS22 stages: launch-route 43.9 s, autosave-store 88.9 s,
+autosave-cadence 13.4 s, autosave-cross-process 10.9 s, camera-views GPU run
+included in the GPU-backed set with `gpuFailedStages=[]`. The packaged headless
+idle code path is unchanged from the NS21 1.95 % / 197 MB measurement; long
+session memory trend and physical desktop FPS/GPU/disk telemetry are NOT_RUN.
