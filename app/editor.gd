@@ -5954,7 +5954,10 @@ func _idle_housekeeping() -> void:
 	if gray_visual != _top_grayscale_state:
 		_top_grayscale_state = gray_visual
 		if document != null:
-			top.enqueue_refresh(Rect2i(Vector2i.ZERO, document.package.terrain.dimensions))
+			# NS23 B2: repaint the whole 2D surface through the existing bounded
+			# surface-rebuild queue (6 ms budget) instead of one synchronous
+			# whole-map loop; the first frames restore the surface progressively.
+			top._request_surface_rebuild()
 
 
 func _input(event: InputEvent) -> void:
