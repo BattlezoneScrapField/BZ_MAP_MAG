@@ -16,3 +16,30 @@ Original reflects the supplied CFG and `EditorReadMe.txt`. VRV reflects local im
 | Sounds | VRV `SoundPoints.h`, `SoundPointsHost.cpp`, `vrv_sndpoint.odf` | IMPLEMENTED structured Sound Point editor (`app/tools/sound_editor.gd`) strictly gated to `vrv_sndpoint` objects (ordinary labels stay in Object Label editor), `vrvsnd:` parser/formatter/clamping (`volume`, `range`, `interval`, `jitter`, `pitch`, `near`), sound filename validation and local/game audio scan, atomic Duplicate Sound Point (single undo step from selected template), Undo/Redo, BZMAG save/reopen and native BZN export/re-import. Placing `vrv_sndpoint` from scratch without an in-map template and runtime playback (VRV client only) remain pending. |
 | Layers, Nodes & Shader Graph | BZMAP / Houdini / C4D non-destructive procedural workflow | IMPLEMENTED unified non-destructive layers across Sculpt (masked sparse), Color (masked sparse), Shape (Slope Studio + VRV Smooth/Rough/Relief with ordered `add`/`max`/`min`/`replace` blends, Terrain Layer Groups, transient Solo), Procedural Node Graph (`NodeStudio` with Examples, Problems, Reset, searchable `+ Nodes` drawer, per-node inline status badges, upstream/downstream highlight, Auto-Arrange, Zoom Fit, Focus, Dup/Copy/Paste, Live toggle, Selected-Node Mini Preview, UID three-way merge, crash-safe draft autosave), and **Procedural Terrain Shader Graph** (`app/nodes/shader_graph.gd` 26+ typed DAG nodes, exact spatial halo, deterministic CPU evaluator, cycle/type validation, Tier A Preview vs Tier B Native TER output separation, interactive `ShaderGraphStudio` with Solo preview & one-Undo Bake, independently verified via `build/terrain_oracle.exe`). Includes cross-domain layer-local history filtering & dependency-safe compensating reversal, `export_effects_report()`, and full BZMAG round-trip/migration. Arbitrary live GPU-compiled GLSL subgraph export to BZCC engine shaders does not exist natively and is explicitly labeled Editor-only (Tier A). Shader Layers expose reorder, rename and opacity controls in the Layers panel; the ShaderGraphStudio swatch/preview binding refuses stale graphs and `Bake to TER` mutes the consumed saved shader layer in the same Undo transaction to prevent double native application. Node Studio's selected-node swatch evaluates the real upstream graph (incomplete inputs are named), async previews guard document color/sculpt/shape revisions and material hashes, coalesce a queued latest retry, and unbaked procedural node layers are reported `EDITOR_ONLY` in `export_effects_report`. |
 | UI theme | Wintage Golden Default, Vintage Dark, Vintage Classic, Nord, 21 tokens | IMPLEMENTED Wintage theme registry (`goldendefault`, `vintagedark`, `vintageclassic`, `nord`), embedded crisp `Verdana_m1` 1-bit bitmap strikes without AA (`app/themes/fonts/`), Houdini-style MMB Value Ladder `SliderField` controls with 13 px diagonal-drag rung hysteresis and single-Undo commit/cancel, `ChoiceGroup` toggle buttons with compact searchable overflow and bounded ellipsis clipping for long Workshop mod names (>22 chars), Wintage `Tree`/`MenuButton`/`TabBar`/`TabContainer` & collapsible inspector sections, `[ui]`/`[workspace]`/`[dock_tree]` persistence, live command filter (`tool_search`), and multi-resolution acceptance across `1120×690`, `1280×720`, `1920×1080`, `2560×1440`. Global shortcut remapping remains future work. |
+
+
+## NS23 parity notes (T-273, 2026-12-16)
+
+- **Terrain frame scheduling:** terrain height edits no longer rebuild the
+  water surface mesh (height-dependent guide outlines only) and mission-path
+  overlays invalidate only when the dirty region intersects a displayed path
+  point's height cell; water outlines, path overlays, material channel maps and
+  2D tiles all drain through the existing bounded per-frame queues. A terrain
+  material update no longer blocks the frame for whole-map RGB/weight image
+  rebuilds. Verified by `terrain_workflow.gd::test_frame_schedule_dependencies`.
+- **Layers workflow:** Sculpt, Color and Shader layers now support one-step
+  Duplicate (content/mask/graph copied, fresh stable UID) and Solo preview
+  toggles in the Layers panel, matching the Shape solo contract; logical Shape
+  groups appear in the Scene Tree hierarchy. Generic grouping for Sculpt/Color
+  and a single shared selection model remain future work.
+- **Shader Graph Studio:** working draft tracks dirty state and supports local
+  Draft Undo/Redo independent of the committed shader layer stack; Color Ramp
+  stops can be removed down to the two-stop minimum with Undo. Draft autosave/
+  recovery integration, conflict resolution and background evaluation remain
+  future work (the synchronous evaluator and stale-preview binding stay as
+  before).
+- **Node Studio:** architecture unchanged this shift — still the fixed
+  multi-channel template with stable layer UIDs, draft autosave/merge and the
+  real selected-node upstream swatch; free-form multi-instance graphs remain
+  the next architecture step (documented in `docs/LAYER_CAPABILITY_MATRIX.md`
+  and the NS23 ledger residuals).

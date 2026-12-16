@@ -570,3 +570,86 @@ autosave-cadence 13.4 s, autosave-cross-process 10.9 s, camera-views GPU run
 included in the GPU-backed set with `gpuFailedStages=[]`. The packaged headless
 idle code path is unchanged from the NS21 1.95 % / 197 MB measurement; long
 session memory trend and physical desktop FPS/GPU/disk telemetry are NOT_RUN.
+
+
+## NS23 — frame-budgeted terrain scheduling, autosave lifecycle and preparation cost (2026-12-16, T-273)
+
+### Wave B frame budget measurements (headless synthetic 1024²)
+
+Harness: `app/tests/terrain_frame_budget.gd` (1024² flat TER, 8 dense water
+layers = 32,768 outline tiles, five displayed mission paths: 2000 + 4×800
+points, RGB/weight/tile material maps). Oracle witness line:
+`terrain_workflow.gd::test_frame_schedule_dependencies` prints
+`NS23_FRAME_COST`. Headless/synthetic only; GPU submission, OS input latency
+and physical desktop frame pacing are NOT measured here.
+
+| Work item | Old single-frame synchronous cost | Budgeted drain steps / worst step |
+|---|---|---|
+| Water guide outline (8 dense layers) | 72.3 ms | 17 steps (16 outline slices), worst 12.2 ms |
+| Long mission-path overlay (5200 points) | 16.9 ms | 5 steps (4 path slices), worst 4.0 ms |
+| Material COLOR map (whole 1024²) | 2725.7 ms | 473 steps, worst 8.3 ms |
+| Material weight map layer 2 (whole 1024²) | 2433.7 ms | 474 steps, worst 8.0 ms |
+| Material TILES slots map (whole 1024²) | 9.3 ms | 4 steps, worst 4.3 ms |
+| Top View 2D color tiles (whole 1024², Color preview) | 628.6 ms | 178 steps, worst 9.1 ms |
+| Combined frame (chunks + tiles + material + water + paths) | — (was unbounded after chunk budget) | 58 steps, worst 20.3 ms, total 301.3 ms |
+
+- Water surface separation (F88-04): a height edit rebuilds only the
+  height-dependent outline; the surface mesh object is unchanged
+  (`terrain_workflow.gd` NS23 B witness).
+- Mission paths invalidate only when the dirty region intersects a displayed
+  point's 2×2 height cell; an unrelated 16×16 region left the path mesh
+  untouched while a region under a point rebuilt it to the exact synchronous
+  vertex arrays.
+- Material regions (F88-05) coalesce per layer and share the frame deadline;
+  mid-drain texture uploads are throttled to 100 ms, and the completed region
+  always uploads the exact final image. Top View 2D repaints use the existing
+  budgeted tile queue.
+- Per-frame context (headless, same harness): brush mutation
+  (`begin_stroke`/`dab`/`end_stroke`) 2.4 ms, synthetic `_input` 7 µs, editor
+  `_idle_housekeeping` 21 µs. Object updates and background job coordination
+  are covered by `object_*` suites and `autosave_cost.gd`; GPU submission and
+  foreground UI paint are not measurable headless (NOT_RUN).
+
+### F88-06 runtime responsiveness policy (headless)
+
+Harness: `app/tests/runtime_responsiveness.gd` (a real background autosave
+publication held at the store lock barrier): `_has_live_frame_work()=false`,
+focused frame-policy target **30 FPS** (idle cap) instead of the pre-fix
+forced-live 60 FPS display-rate basis; the bounded completion poll timer ticked
+8×/s (100 ms interval), the idle timer 1×/s, and the editor was not processing
+between wakes. Physical desktop focused/unfocused/FPS/frame-time/CPU/GPU/disk/
+input-latency telemetry remains NOT_RUN.
+
+### F88-03 quit latency during background autosave phases (headless)
+
+`autosave_cadence.gd` prints `NS23-QUIT-LATENCY` per phase (request → quit
+callback after the registered barrier release; host-dependent):
+
+| Phase | Cancel behavior | Elapsed |
+|---|---|---|
+| lock | cancelled before any write | ~11 ms |
+| snapshot | write completes, private stage cleaned | ~0.8 s |
+| verify | reopen verify completes, stage cleaned | ~0.4–0.5 s |
+| publish | point of no return, completes and quits | ~11 ms |
+| retention | commit completes prune then quits | ~11 ms |
+
+The previous generation survived every cancelled phase (same latest slot, no
+abandoned stage directory) and the worker always finished before quit.
+
+### Wave H autosave preparation cost (headless, 1024²)
+
+Harness: `app/tests/autosave_cost.gd` (Brave fixture; clean/light/heavy).
+
+| Scenario | Before (this shift) | After native dict copy in state_record/indexed_record |
+|---|---|---|
+| clean UI prepare | 88.4 ms | 55.6 ms |
+| light UI prepare | 60.9 ms | 57.9 ms |
+| heavy (262k-edit) UI prepare | 288.7 ms | 190.0 ms |
+
+Before optimization the heavy `state_record` phase was 284 ms
+(`state_terrain_heights` 180 ms + `state_terrain_materials` 103 ms) due to
+per-key `str(index)` dictionary rebuilds on the UI thread; both now copy
+natively and rely on JSON decimal member names. Fingerprints remain identical
+(parse + sorted-stringify canonicalization); autosave store/cadence and parity
+checks pass. Background heavy publication stayed ~11.8–12.1 s on this host
+(worker thread, UI not blocked; host-load variance, not a causal claim).

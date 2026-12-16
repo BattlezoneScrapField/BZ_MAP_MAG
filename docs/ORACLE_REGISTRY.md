@@ -229,3 +229,15 @@ history (PS runner count is now 32).
 | `app/tests/terrain_dirty_cost.gd` | Benchmark (not a verdict stage) | 3D/2D dirty-queue vs synchronous updates, per-step max latency, chunk/tile/geometry/preview memory amplification on 256²/1024²/2048² terrains |
 | `app/tests/terrain_workflow.gd` | Mandatory INTEGRATION stage `terrain-workflow` | new dirty-region parity (partial vs complete rebuild) and stroke-parity (hold cadences, motion event frequencies, frame processing) suites |
 | `app/tests/shader_graph.gd` / `shader_composition_audit.gd` | Extended standalone | empty/no-output validation, ExistingTile scalar socket, bake-mute no-double-export, shader composition invariants |
+
+
+## NS23 additions (2026-12-16)
+
+| Runner / script | Class | Predicate |
+|---|---|---|
+| `app/tests/autosave_cadence.gd` | Mandatory FAST stage `autosave-cadence` (extended) | deterministic phase barriers: document switch identity, stale failure, manual save, reopen generation, `Thread.start()` failure, safe shutdown phases (previous generation preserved, no abandoned stage dir), `autosave_now` overlap refusal, idle policy/poll-timer responsiveness |
+| `app/tests/terrain_workflow.gd::test_frame_schedule_dependencies` | Mandatory INTEGRATION stage `terrain-workflow` (extended) | dense-water outline vs surface separation, path dependency invalidation, budgeted parity (outline/path/material pixels), combined queue drain and bounds |
+| `app/tests/unified_layers.gd` | Standalone layer suite (extended) | sculpt/color/shader duplicate + Undo/Redo + panel UI, solo UI parity, shape groups rendered in Scene Tree, save/reopen persistence, transient solo |
+| `app/tests/shader_graph.gd` | Standalone shader suite (extended) | Shader Graph draft dirty state + draft Undo/Redo + discard, ColorRamp stop removal with 2-stop minimum rule |
+| `app/tests/terrain_frame_budget.gd` | Benchmark (not a verdict stage) | sync vs budgeted water/path/material/top drains + combined frame, brush/input/housekeeping costs |
+| `app/tests/runtime_responsiveness.gd` | Benchmark (not a verdict stage) | frame policy + bounded poll/idle tick cadence during a real background autosave job (headless; physical desktop NOT_RUN) |

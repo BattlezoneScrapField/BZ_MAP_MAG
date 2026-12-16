@@ -8171,3 +8171,58 @@ the honest failed attempts:
   (NOT_REQUESTED); PHYSICAL_DESKTOP NOT_RUN; PUBLICATION_PENDING (remote
   publication not authorized; v0.0.1 tag not moved). Candidate and certified
   launch routes both available (`BZ_MAP_MAG.cmd --certified`).
+
+
+## NS23 — procedural authoring, unified layers, responsive editor (T-273)
+
+- **Wave A autosave lifecycle (F88-01..03).** `app/tests/autosave_cadence.gd`
+  extended with deterministic semaphore barriers at named worker phases:
+  document switch A→B (A's held job publishes a valid historical slot; B's
+  clock, last_autosave and status stay untouched; B receives its own snapshot
+  at its due time), stale worker failure, manual save while a job is in flight,
+  reopen as a new document generation, `Thread.start()` failure injection (no
+  thread/job state, bounded retry, diagnostic, previous slot preserved, later
+  autosave succeeds), safe shutdown during lock/snapshot/verify/publish/
+  retention (previous generation preserved for cancelled phases; quit fires
+  after the worker finishes; no abandoned stage dirs), and `autosave_now`
+  refusing while a background publication is in flight. Stage `autosave-cadence`
+  FAILURES: 0.
+- **Wave B frame scheduling (F88-04/F88-05).**
+  `terrain_workflow.gd::test_frame_schedule_dependencies` proves: dense water
+  height edits never rebuild the water surface mesh (surface object identical),
+  the time-sliced outline matches a complete rebuild, unrelated regions never
+  invalidate displayed mission paths (mesh object unchanged), edits under path
+  points rebuild to byte-identical synchronous vertex arrays, whole-map
+  material color/weight/tile drains match committed pixels, Top View color
+  tiles match after drain, combined geometry+2D+material+water+path queues drain
+  under bound; printed `NS23_FRAME_COST` line recorded in
+  `docs/PERFORMANCE_METRICS.md`. Stage `terrain-workflow` FAILURES: 0.
+- **Wave C runtime responsiveness (F88-06).** `autosave_cadence.gd`
+  `lifecycle_responsiveness`: while a worker is held, `_has_live_frame_work()`
+  is false, focused policy is the 30 FPS idle cap, bounded poll timer is
+  active, input wakes processing, timer stops on completion.
+  `app/tests/runtime_responsiveness.gd` measured 8 polls/s and 1 idle tick/s
+  with `editor_processing=false` (headless); physical desktop NOT_RUN.
+- **Wave D layers.** `unified_layers.gd` NS23 D witnesses: duplicate
+  sculpt/color/shader with fresh stable UID, copied deltas/samples/graph, one
+  Undo step, undo/redo; Layers panel duplicate/solo buttons for all three
+  domains; shape groups and grouped members rendered in the Scene Tree
+  hierarchy; save/reopen preserves duplicates and solo state stays transient.
+  Standalone suite FAILURES: 0.
+- **Wave G shader draft + ColorRamp.** `shader_graph.gd` NS23 G witnesses:
+  draft dirty flag and draft Undo/Redo for node add/param edit, discard restores
+  committed graph, ColorRamp stop removal 3→2 is draft-undoable, 2-stop minimum
+  refuses with message, edited draft still validates. Suite FAILURES: 0.
+  Autosave/recovery integration, conflict flow, async evaluation remain
+  documented residuals.
+- **Wave H preparation cost.** `autosave_cost.gd` re-measured: clean 88.4→55.6
+  ms, light 60.9→57.9 ms, heavy 288.7→190.0 ms UI prepare after native dict
+  copy in `RecoveryState.state_record`/`indexed_record`; fingerprints unchanged
+  and `autosave-store` / `autosave-cadence` / `autosave_cost` FAILURES: 0.
+- **Object/environment boundaries (Wave I) and Rust-first (Wave J).** Existing
+  NEW/BIN evidence tiers, 8 admitted `1YKS` SKY fields, byte-preserved unknown
+  chunks and native corpus boundary unchanged; no new formats invented.
+  Rust-first: no admission this shift (measured hotspots remain GDScript
+  per-pixel loops and engine mesh work; there is no existing GDExtension
+  packaging/bridge surface here to justify one; re-entry requires a measured
+  hotspot clearing bridge+parity cost). GDScript retained.

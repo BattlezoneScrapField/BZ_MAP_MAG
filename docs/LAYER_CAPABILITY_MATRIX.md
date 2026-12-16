@@ -36,3 +36,29 @@ Vocabulary used below:
    - **Heights:** `Native committed edits -> Sculpt Layers -> Shape Layers -> Shader HeightDelta Layers` (evaluated deterministically in order; `ShaderGraph` terrain samplers `TerrainHeight`/`TerrainSlope`/`TerrainNormal`/`TerrainCurvature` observe the composed `Native + Sculpt + Shape` baseline consistently across Preview, Bake, and Native Export without recursive Shader self-feedback).
    - **Colors:** `Native committed RGB -> enabled Color Layers -> enabled Shader Layers` using single-step `eff_alpha = mask * opacity` blended against the actual accumulated RGB word (never overwriting Color Layers with a partial blend against raw native RGB).
    - **Tiles (`OutputTile`):** Discrete integer base tile slots (`0..15`) do not linearly blend; Shader Layer `opacity < 0.5` suppresses tile writes, and `opacity >= 0.5` sets the lower 4-bit base tile nibble while preserving the upper 12 bits of the TER tile word.
+
+
+## NS23 additions (T-273, 2026-12-16)
+
+- **Sculpt/Color/Shader duplication.** `MapDocument.duplicate_sculpt_layer(index)`,
+  `duplicate_color_layer(index)` and `duplicate_shader_layer(uid)` insert a copy
+  directly after its source with a fresh stable UID, copied content (deltas /
+  samples / mask / graph / opacity / enabled), a ` copy` name suffix and one
+  Undo step; redo restores the same UID. Exposed in `LayersPanel` ("⧉ Duplicate"
+  for sculpt, color and shader). Save/reopen preserves the duplicated layers.
+- **Consistent solo UI.** Sculpt, Color and Shader sections now expose a "Solo"
+  checkbox mirroring the shape solo contract: solo is a transient analysis
+  preview (never saved, never exported, Bake refuses while active); the panel
+  toggles `set_sculpt_solo` / `set_color_solo` / `set_shader_solo`, and the
+  sculpt solo composes its owned preview through the existing sculpt preview
+  path while color solo recomposes the color preview.
+- **Shape groups in the Scene Tree.** Logical shape groups are now rendered
+  under the Terrain → Shape Layers branch as a nested "Groups (Editor-Only)"
+  hierarchy with their member layers (`shape_group:<uid>` and
+  `shape_group_member:<uid>:<layer_uid>` tree keys), while the flat layer list
+  remains for selection. Group membership stays editor-only and native export
+  remains byte-identical.
+- **Residuals (honest).** Sculpt/color layer *grouping* (a generic group record
+  for non-shape domains) is not admitted in this shift; grouping remains Shape +
+  Object logical groups. Selected-layer state still lives per panel list rather
+  than one shared selection model. Mask editing remains Sculpt + Color only.
