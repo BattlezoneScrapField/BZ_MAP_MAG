@@ -507,10 +507,16 @@ if ($runCore) {
     Invoke-PsScriptStage 'launch-route' 'FAST' (Join-Path $PSScriptRoot 'Test-LaunchRoute.ps1') @()
     if (-not (Test-Path -LiteralPath $braveBzn -PathType Leaf)) {
         Add-StageResult 'draft-safety' 'FAST' 'BLOCKED' -1 'res://tests/draft_safety.gd' 0 '' 'Missing Brave fixture.'
+        Add-StageResult 'shader-draft-safety' 'FAST' 'BLOCKED' -1 'res://tests/ns24_shader_draft_safety.gd' 0 '' 'Missing Brave fixture.'
         Add-StageResult 'decoder-fuzz' 'FAST' 'BLOCKED' -1 'tools/Test-DecoderFuzz.ps1' 0 '' 'Missing Brave fixture.'
     } else {
         $dsScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'draft-safety-scratch') -Force).FullName
         Invoke-GodotScriptStage 'draft-safety' 'FAST' 'res://tests/draft_safety.gd' @($braveBzn, $dsScratch) $false 300000
+        # NS24 Wave C/F91-07: Shader Graph draft user-data safety, conflict-aware
+        # commit, document-wide draft save decision, partial recovery and async
+        # Shader evaluation lifecycle.
+        $sdScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'shader-draft-safety-scratch') -Force).FullName
+        Invoke-GodotScriptStage 'shader-draft-safety' 'FAST' 'res://tests/ns24_shader_draft_safety.gd' @($braveBzn, $sdScratch) $false 300000
         $mcScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'mask-continuity-scratch') -Force).FullName
         Invoke-GodotScriptStage 'mask-continuity' 'FAST' 'res://tests/mask_continuity.gd' @($braveBzn, $mcScratch) $false 240000
         Invoke-GodotScriptStage 't80-texture-thumb-cache' 'FAST' 'res://tests/t80_texture_thumb_cache.gd' @() $false 180000
@@ -555,7 +561,7 @@ if ($runCore) {
     }
     Invoke-PsScriptStage 'run-hygiene' 'FAST' (Join-Path $PSScriptRoot 'Test-RunHygiene.ps1') @()
 } else {
-    foreach ($n in 'acceptance-verdict','acceptance-graphics','bzn-layouts','autosave-store','draft-safety','mask-continuity','t80-texture-thumb-cache','t80-close-guard','playtest-assets','run-hygiene','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change','conflict-recovery','semantic-merge','merge-ui','object-merge','decoder-fuzz') {
+    foreach ($n in 'acceptance-verdict','acceptance-graphics','bzn-layouts','autosave-store','autosave-cadence','autosave-cross-process','draft-safety','shader-draft-safety','mask-continuity','t80-texture-thumb-cache','t80-close-guard','playtest-assets','run-hygiene','launch-route','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change','conflict-recovery','semantic-merge','merge-ui','object-merge','decoder-fuzz') {
         Add-StageResult $n 'FAST' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     }
 }
@@ -567,6 +573,15 @@ if ($runIntegration) {
     } else {
         $twScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'terrain-workflow-scratch') -Force).FullName
         Invoke-GodotScriptStage 'terrain-workflow' $(if ($useGpuEffective) { 'GUI' } else { 'INTEGRATION' }) 'res://tests/terrain_workflow.gd' @($braveBzn, $blankBzn, $twScratch) $useGpuEffective 600000
+    }
+
+    # NS24 Wave D/D2/D3: Node Graph v2 correctness, migration parity and the
+    # Node Studio multi-instance GUI vertical slice.
+    if (-not (Test-Path -LiteralPath $braveBzn -PathType Leaf)) {
+        Add-StageResult 'node-graph-v2' 'INTEGRATION' 'BLOCKED' -1 'res://tests/ns24_node_graph_v2.gd' 0 '' 'Missing Brave fixture.'
+    } else {
+        $ngv2Scratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'node-graph-v2-scratch') -Force).FullName
+        Invoke-GodotScriptStage 'node-graph-v2' 'INTEGRATION' 'res://tests/ns24_node_graph_v2.gd' @($braveBzn, $ngv2Scratch) $false 300000
     }
 
     # NS21: camera motion lifecycle and activity-aware frame policy. The
@@ -615,7 +630,7 @@ if ($runIntegration) {
     Invoke-GodotScriptStage 'object-gestures' 'INTEGRATION' 'res://tests/object_gestures.gd' @($ogScratch) $false 180000
     Invoke-GodotScriptStage 't80-dock-persistence' 'INTEGRATION' 'res://tests/t80_dock_persistence.gd' @() $false 180000
 } else {
-    foreach ($n in 'terrain-workflow','compatibility-truth','object-authoring','env-and-mission','t80-wire-static-geometry','t81-wire-progressive','t82-view-mode-rebuild','object-gestures','t80-dock-persistence') {
+    foreach ($n in 'terrain-workflow','node-graph-v2','camera-views','compatibility-truth','object-authoring','env-and-mission','t80-wire-static-geometry','t81-wire-progressive','t82-view-mode-rebuild','object-gestures','t80-dock-persistence') {
         Add-StageResult $n 'INTEGRATION' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     }
 }
@@ -705,6 +720,8 @@ if ($runIntegration -or $runPerf) {
     }
 } else {
     Add-StageResult 'workspace-dock' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
+    Add-StageResult 'beginner-journey' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
+    Add-StageResult 'gui-journey' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     Add-StageResult 't80-ui-and-ux' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     Add-StageResult 't82-dock-matrix' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     Add-StageResult 'interaction-audit' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."

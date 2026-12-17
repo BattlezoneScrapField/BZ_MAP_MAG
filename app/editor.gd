@@ -11,6 +11,7 @@ const TopView := preload("res://render/top_view.gd")
 const TerrainView := preload("res://render/terrain_view.gd")
 const NodeStudio := preload("res://nodes/node_studio.gd")
 const ShaderGraphStudio := preload("res://nodes/shader_graph_studio.gd")
+const ShaderGraph := preload("res://nodes/shader_graph.gd")
 const PathInspector := preload("res://core/path_inspector.gd")
 const BrushPanel := preload("res://tools/brush_panel.gd")
 const NativeAssets := preload("res://formats/native_assets.gd")
@@ -1828,19 +1829,25 @@ func _build_allowed_dialogs() -> void:
 	palette_add_dialog.confirmed.connect(_commit_palette_add_command)
 	add_child(palette_add_dialog)
 
-	draft_save_dialog.title = "Uncommitted Node Graph Draft"
-	draft_save_dialog.dialog_text = "Procedural Node Graph has uncommitted draft edits. Commit them to the layer stack before saving the .bzmag project?"
-	draft_save_dialog.ok_button_text = "Commit Layers & Save"
+	draft_save_dialog.title = "Uncommitted Graph Draft"
+	draft_save_dialog.dialog_text = "Procedural graph has uncommitted draft edits. Commit them before saving the .bzmag project?"
+	draft_save_dialog.ok_button_text = "Commit Drafts & Save"
 	draft_save_dialog.add_button("Save Committed Only", false, "save_committed")
 	add_child(draft_save_dialog)
 	draft_save_dialog.confirmed.connect(func():
-		if document != null and studio.document == document and studio.has_uncommitted_draft():
-			if not studio.keep_layers():
-				report("Could not commit Node Graph draft before saving.")
-				return
+		draft_save_dialog.hide()
+		var outcome := _commit_document_drafts()
+		if not bool(outcome.get("ok", false)) and _quit_after_save:
+			_quit_after_save = false
+			report(String(outcome.get("message", "")) + " Exit cancelled: unresolved drafts remain.")
 		_open_save_dialog())
 	draft_save_dialog.custom_action.connect(func(act: StringName):
 		if String(act) == "save_committed":
+			if _quit_after_save and (_has_node_studio_draft() or _has_shader_studio_draft()):
+				draft_save_dialog.hide()
+				_quit_after_save = false
+				report("Save & Exit cancelled: commit or discard the uncommitted draft before exiting.")
+				return
 			draft_save_dialog.hide()
 			_open_save_dialog())
 	# Cancelling the draft decision cancels the whole Save & Exit attempt: a later
@@ -2320,6 +2327,7 @@ func _prepare_node_studio(layer_idx: int = -1) -> void:
 	clear_incompatible_preview("node")
 	var terrain := document.package.terrain
 	var target := last_cursor if last_cursor.x >= 0 else Vector2(terrain.dimensions) * 0.5
+	studio.document_generation = _document_open_generation
 	studio.begin(document, Vector2i(target.round()), layer_idx)
 
 
@@ -3108,6 +3116,7 @@ func clear_active_preview(announce_msg: String = "") -> void:
 		studio.clear_preview_only()
 	if shader_studio._live_timer != null:
 		shader_studio._live_timer.stop()
+	shader_studio.cancel_pending_eval()
 	# Cancel applies to the logical preview context, not only to populated
 	# preview buffers: Gray View owns the visualization with empty dictionaries.
 	var gray_active := document.mask_grayscale_domain() != ""
@@ -3595,6 +3604,7 @@ func has_unsaved_changes() -> bool:
 		or document.sculpt_layers != saved_sculpt_layers
 		or document.color_layers != saved_color_layers
 		or (studio.document == document and studio.has_uncommitted_draft())
+		or (shader_studio.document == document and shader_studio.has_uncommitted_draft())
 		or document.path_edits != saved_path_edits or document.asset_profile != saved_asset_profile
 		or document.object_groups != saved_object_groups or document.shape_layers != saved_shape_layers
 		or document.shape_groups != saved_shape_groups
@@ -3726,8 +3736,8 @@ func request_quit() -> void:
 	finish_stroke()
 	if has_unsaved_changes():
 		var mname := document.package.mission_name if document != null and document.package != null else "current project"
-		if studio.document == document and studio.has_uncommitted_draft():
-			close_confirm_dialog.dialog_text = "'%s' has unsaved edits (including uncommitted Node Graph draft).\nSave project before exiting?" % mname
+		if _has_node_studio_draft() or _has_shader_studio_draft():
+			close_confirm_dialog.dialog_text = "'%s' has unsaved edits (including %s).\nSave project before exiting?" % [mname, _draft_summary_note()]
 		else:
 			close_confirm_dialog.dialog_text = "'%s' has unsaved changes.\nSave project before exiting?" % mname
 		close_confirm_dialog.popup_centered()
@@ -3753,8 +3763,8 @@ func request_open(path: String) -> void:
 	# user actually chooses to abandon them.
 	if has_pending_edit_context():
 		pending_path = path
-		if studio.document == document and studio.has_uncommitted_draft():
-			confirmation.dialog_text = "Open another map and discard unsaved edits (including uncommitted Node Graph draft)?"
+		if _has_node_studio_draft() or _has_shader_studio_draft():
+			confirmation.dialog_text = "Open another map and discard unsaved edits (including %s)?" % _draft_summary_note()
 		else:
 			confirmation.dialog_text = "Open another map and discard unsaved edits?"
 		confirmation.popup_centered()
@@ -3962,8 +3972,7 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 		terrain_tools.live_timer.stop()
 	if shader_studio._live_timer != null:
 		shader_studio._live_timer.stop()
-	shader_studio.document = null
-	shader_studio.active_shader_layer_uid = -1
+	shader_studio.close_document()
 	slope_studio.document = null
 	slope_studio._initialized = false
 	terrain_tools.document = document
@@ -4055,38 +4064,146 @@ func _inspect_recovered_draft(payload: Dictionary, trusted: bool = false) -> Dic
 		report("Recovery draft ignored: invalid payload.")
 		return {}
 	var inner: Dictionary = (draft as Dictionary).duplicate(true)
-	var raw_base: Variant = inner.get("baseUids", [])
-	var raw_layers: Variant = inner.get("baseLayers", [])
-	if not raw_base is Array or not raw_layers is Array:
-		report("Recovery draft ignored: invalid base stack.")
-		return {}
-	document.ensure_layer_uids()
-	var recovered_base_uids: Array[int] = []
-	for uid in (raw_base as Array):
-		recovered_base_uids.append(int(uid))
-	var fingerprint := String(inner.get("baseFingerprint", ""))
-	var base_match: bool = recovered_base_uids == document.layer_uids
-	if fingerprint.is_empty():
-		base_match = base_match and int(inner.get("baseLayerRevision", -1)) == document.layer_stack_revision
-	else:
-		base_match = base_match and fingerprint == AutoSaveStore.base_stack_fingerprint(document)
-	var raw_working: Variant = inner.get("working", [])
-	var raw_work_uids: Variant = inner.get("workingUids", [])
-	var graph := NodeStudio.Graph.new()
-	if not raw_working is Array or not raw_work_uids is Array or (raw_work_uids as Array).size() != (raw_working as Array).size() or not graph.validate_stack(raw_working):
-		report("Recovery draft ignored: invalid graph payload.")
+	var has_node: bool = inner.has("working") or inner.has("workingUids") or inner.has("baseLayers") or inner.has("baseUids")
+	var has_shader: bool = inner.has("shaderGraph")
+	if not has_node and not has_shader:
+		report("Recovery draft ignored: invalid payload.")
 		return {}
 	var diff := PackedStringArray()
-	if not base_match:
-		diff.append("Base layer stack changed since the draft was captured · three-way merge required")
-	else:
-		diff.append("Base layer stack matches the recovered project")
-	diff.append("Draft layers: %d · Committed layers: %d" % [(raw_working as Array).size(), document.layers.size()])
+	var base_match_node := true
+	var base_match_shader := true
+	var node_count := 0
+	var shader_count := 0
+	var shader_unavailable_count := 0
+	var shader_max_rev := 1
+	var node_valid := has_node
+	var shader_valid := has_shader
+	var node_unavailable_reason := ""
+	var shader_unavailable_reason := ""
+	if has_node:
+		var raw_base: Variant = inner.get("baseUids", [])
+		var raw_layers: Variant = inner.get("baseLayers", [])
+		if not raw_base is Array or not raw_layers is Array:
+			node_valid = false
+			node_unavailable_reason = "invalid base stack"
+			diff.append("Node Graph draft unavailable: invalid base stack")
+		else:
+			document.ensure_layer_uids()
+			var recovered_base_uids: Array[int] = []
+			for uid in (raw_base as Array):
+				recovered_base_uids.append(int(uid))
+			var fingerprint := String(inner.get("baseFingerprint", ""))
+			base_match_node = recovered_base_uids == document.layer_uids
+			if fingerprint.is_empty():
+				base_match_node = base_match_node and int(inner.get("baseLayerRevision", -1)) == document.layer_stack_revision
+			else:
+				base_match_node = base_match_node and fingerprint == AutoSaveStore.base_stack_fingerprint(document)
+			var raw_working: Variant = inner.get("working", [])
+			var raw_work_uids: Variant = inner.get("workingUids", [])
+			var graph := NodeStudio.Graph.new()
+			if not raw_working is Array or not raw_work_uids is Array or (raw_work_uids as Array).size() != (raw_working as Array).size() or not graph.validate_stack(raw_working):
+				node_valid = false
+				node_unavailable_reason = "invalid Node Graph payload"
+				diff.append("Node Graph draft unavailable: invalid graph payload")
+			else:
+				node_count = (raw_working as Array).size()
+				if not base_match_node:
+					diff.append("Base layer stack changed since the draft was captured · three-way merge required")
+				else:
+					diff.append("Base layer stack matches the recovered project")
+				diff.append("Draft layers: %d · Committed layers: %d" % [node_count, document.layers.size()])
+	if has_shader:
+		var raw_shader: Variant = inner.get("shaderGraph")
+		if not raw_shader is Dictionary:
+			shader_valid = false
+			shader_unavailable_reason = "invalid Shader Graph payload"
+			diff.append("Shader Graph draft unavailable: invalid Shader Graph payload")
+		else:
+			var inspected_shader := ShaderGraphStudio.inspect_recovery_payload(raw_shader)
+			var valid_shader_entries: Array = inspected_shader.get("valid", [])
+			var unavailable_shader: Array = inspected_shader.get("unavailable", [])
+			shader_unavailable_count = unavailable_shader.size()
+			for bad_v in unavailable_shader:
+				if bad_v is Dictionary:
+					var bad: Dictionary = bad_v
+					diff.append("Shader Graph draft #%d unavailable: %s" % [int(bad.get("index", -1)), String(bad.get("reason", "invalid record"))])
+			if valid_shader_entries.is_empty():
+				shader_valid = false
+				shader_unavailable_reason = String(inspected_shader.get("error", "no valid Shader Graph draft records"))
+				diff.append("Shader Graph draft unavailable: " + shader_unavailable_reason)
+	if has_shader and shader_valid:
+		var raw_shader_ok: Variant = inner.get("shaderGraph")
+		var inspected_shader_ok := ShaderGraphStudio.inspect_recovery_payload(raw_shader_ok)
+		var valid_shader_entries_ok: Array = inspected_shader_ok.get("valid", [])
+		for entry_v in valid_shader_entries_ok:
+			if not (entry_v is Dictionary):
+				continue
+			var shader_snap: Dictionary = ((entry_v as Dictionary).get("snapshot", {}) as Dictionary)
+			if shader_snap.is_empty():
+				continue
+			var shader_uid := int(shader_snap.get("layer_uid", shader_snap.get("layerUid", -1)))
+			var shader_is_new := bool(shader_snap.get("is_new", shader_snap.get("isNew", false)))
+			var shader_base := String(shader_snap.get("base_digest", shader_snap.get("baseDigest", "")))
+			var shader_source := String(shader_snap.get("source_revision", shader_snap.get("sourceRevision", "")))
+			var shader_rev := maxi(int(shader_snap.get("revision", 1)), 1)
+			shader_max_rev = maxi(shader_max_rev, shader_rev)
+			shader_count += 1
+			if not shader_source.is_empty() and shader_source != document.document_id_source_revision():
+				base_match_shader = false
+				diff.append("Source files changed since the Shader Graph draft was captured")
+			if shader_is_new:
+				diff.append("Shader Graph draft: new uncommitted graph (rev %d)" % shader_rev)
+			elif shader_uid > 0:
+				var shader_rec: Dictionary = document.shader_layer_by_uid(shader_uid)
+				if shader_rec.is_empty():
+					base_match_shader = false
+					diff.append("Shader Graph target layer #%d is missing · Save as New required" % shader_uid)
+				else:
+					var committed_shader := ShaderGraph.deserialize_graph(shader_rec.get("graph", {}))
+					var committed_shader_digest := ShaderGraph.graph_digest(committed_shader if not committed_shader.is_empty() else shader_rec.get("graph", {}))
+					if not shader_base.is_empty() and committed_shader_digest != shader_base:
+						base_match_shader = false
+						diff.append("Shader Graph target layer #%d changed since the recovery draft was captured" % shader_uid)
+					else:
+						diff.append("Shader Graph target layer #%d matches the recovered project" % shader_uid)
+			else:
+				base_match_shader = false
+				diff.append("Shader Graph draft has no target layer")
+		if shader_count == 0:
+			shader_valid = false
+			shader_unavailable_reason = "no valid Shader Graph draft records"
+	if (not has_node or not node_valid) and (not has_shader or not shader_valid):
+		report("Recovery draft ignored: no valid Node or Shader Graph draft records.")
+		return {}
+	var base_match := true
+	if has_node and has_shader:
+		base_match = base_match_node and base_match_shader
+	elif has_shader and shader_valid:
+		base_match = base_match_shader
+	elif has_node and node_valid:
+		base_match = base_match_node
 	var source_label := String(payload.get("source", "unknown source"))
-	var summary := "%s · revision %d · %d draft layer(s) · %s" % [source_label,
-		maxi(int(inner.get("revision", 1)), 1), (raw_working as Array).size(),
-		"base matches" if base_match else "base changed"]
-	return {"payload": payload, "inner": inner, "base_match": base_match, "diff": diff, "summary": summary}
+	var shader_extra := (" · %d unavailable" % shader_unavailable_count) if shader_unavailable_count > 0 else ""
+	var summary := ""
+	if has_node and has_shader:
+		summary = "%s · Node draft rev %d%s · %d Shader Graph draft(s) rev %d%s · %s" % [source_label,
+			maxi(int(inner.get("revision", 1)), 1), "" if node_valid else " [unavailable]",
+			shader_count, shader_max_rev, shader_extra + ("" if shader_valid else " [unavailable]"),
+			"base matches" if base_match else "base changed"]
+	elif has_shader:
+		summary = "%s · %d Shader Graph draft(s) rev %d%s · %s" % [source_label, shader_count, shader_max_rev,
+			shader_extra, "base matches" if base_match_shader else "base changed"]
+	else:
+		summary = "%s · revision %d · %d draft layer(s) · %s" % [source_label,
+			maxi(int(inner.get("revision", 1)), 1), node_count,
+			"base matches" if base_match_node else "base changed"]
+	return {"payload": payload, "inner": inner, "base_match": base_match,
+		"base_match_node": base_match_node, "base_match_shader": base_match_shader,
+		"has_node": has_node, "has_shader": has_shader,
+		"node_valid": node_valid, "shader_valid": shader_valid,
+		"node_unavailable_reason": node_unavailable_reason,
+		"shader_unavailable_reason": shader_unavailable_reason,
+		"shader_unavailable_count": shader_unavailable_count, "diff": diff, "summary": summary}
 
 
 func _apply_recovered_draft(candidate: Dictionary) -> bool:
@@ -4094,34 +4211,62 @@ func _apply_recovered_draft(candidate: Dictionary) -> bool:
 		return false
 	var payload: Dictionary = candidate["payload"]
 	var inner: Dictionary = candidate["inner"]
-	var raw_base: Array = Array(inner.get("baseUids", []))
-	var raw_layers: Array = Array(inner.get("baseLayers", []))
-	var raw_working: Array = Array(inner.get("working", []))
-	var raw_work_uids: Array = Array(inner.get("workingUids", []))
-	var base_match := bool(candidate.get("base_match", false))
+	var has_node := bool(candidate.get("has_node", inner.has("working")))
+	var has_shader := bool(candidate.get("has_shader", inner.has("shaderGraph")))
+	var node_valid := bool(candidate.get("node_valid", has_node))
+	var shader_valid := bool(candidate.get("shader_valid", has_shader))
+	var base_match_node := bool(candidate.get("base_match_node", candidate.get("base_match", false)))
+	var base_match_shader := bool(candidate.get("base_match_shader", candidate.get("base_match", false)))
+	var applied_any := false
 	recovered_draft = inner
 	recovered_draft_slot = String(payload.get("source", ""))
-	_prepare_node_studio(clampi(int(inner.get("selected", 0)), 0, raw_working.size() - 1))
-	studio.working = raw_working.duplicate(true)
-	studio.working_uids = []
-	for uid in raw_work_uids:
-		studio.working_uids.append(int(uid))
-	studio.draft_revision = maxi(int(inner.get("revision", 1)), 1)
-	studio.conflict_pending = not base_match
-	studio.conflict_reason = "Recovered draft base revision differs from the project." if not base_match else ""
-	studio.draft_state = NodeStudio.DraftState.DRAFT
-	studio.base_snapshot = raw_layers.duplicate(true)
-	studio.base_uids = []
-	for uid in raw_base:
-		studio.base_uids.append(int(uid))
-	studio.base_layer_revision = int(inner.get("baseLayerRevision", -1))
-	studio.draft_state_changed.emit(true, not base_match, studio.conflict_reason)
-	studio.conflict_diff_changed.emit(candidate["diff"])
-	studio.set_message("Recovered project + uncommitted Node Graph draft. Keep Layers to commit or Discard Draft to reject.")
-	report("Recovered project + uncommitted Node Graph draft from " + recovered_draft_slot)
-	if not base_match:
-		studio.sync_from_document(studio.selected)
-	return true
+	if has_node and not node_valid:
+		report("Recovered Node Graph draft was unavailable and its payload was preserved: " + String(candidate.get("node_unavailable_reason", "invalid payload")))
+	if has_node and node_valid:
+		var raw_base: Array = Array(inner.get("baseUids", []))
+		var raw_layers: Array = Array(inner.get("baseLayers", []))
+		var raw_working: Array = Array(inner.get("working", []))
+		var raw_work_uids: Array = Array(inner.get("workingUids", []))
+		_prepare_node_studio(clampi(int(inner.get("selected", 0)), 0, maxi(0, raw_working.size() - 1)))
+		studio.working = raw_working.duplicate(true)
+		studio.working_uids = []
+		for uid in raw_work_uids:
+			studio.working_uids.append(int(uid))
+		studio.draft_revision = maxi(int(inner.get("revision", 1)), 1)
+		studio.conflict_pending = not base_match_node
+		studio.conflict_reason = "Recovered draft base revision differs from the project." if not base_match_node else ""
+		studio.draft_state = NodeStudio.DraftState.DRAFT
+		studio.base_snapshot = raw_layers.duplicate(true)
+		studio.base_uids = []
+		for uid in raw_base:
+			studio.base_uids.append(int(uid))
+		studio.base_layer_revision = int(inner.get("baseLayerRevision", -1))
+		studio.draft_state_changed.emit(true, not base_match_node, studio.conflict_reason)
+		studio.conflict_diff_changed.emit(candidate["diff"])
+		studio.set_message("Recovered project + uncommitted Node Graph draft. Keep Layers to commit or Discard Draft to reject.")
+		if not base_match_node:
+			studio.sync_from_document(studio.selected)
+		applied_any = true
+	if has_shader and not shader_valid:
+		report("Recovered Shader Graph draft was unavailable and its payload was preserved: " + String(candidate.get("shader_unavailable_reason", "invalid payload")))
+	if has_shader and shader_valid:
+		var raw_shader: Variant = inner.get("shaderGraph", {})
+		shader_studio.document_generation = _document_open_generation
+		var restored_shader := shader_studio.restore_recovered_draft(document, raw_shader, not base_match_shader, recovered_draft_slot)
+		if restored_shader:
+			applied_any = true
+		else:
+			report("Recovered Shader Graph draft payload was unavailable and was left untouched: " + shader_studio.status_label.text)
+	var shader_partial_note := ""
+	if applied_any and has_shader and bool(shader_studio.last_recovery_report.get("partial", false)):
+		shader_partial_note = " | " + shader_studio.recovery_report_summary(shader_studio.last_recovery_report)
+	if has_node and has_shader:
+		report("Recovered project + uncommitted Node Graph and Shader Graph drafts from " + recovered_draft_slot + shader_partial_note)
+	elif has_shader:
+		report("Recovered project + uncommitted Shader Graph draft from " + recovered_draft_slot + shader_partial_note)
+	else:
+		report("Recovered project + uncommitted Node Graph draft from " + recovered_draft_slot)
+	return applied_any
 
 
 func _offer_recovered_draft(payload: Dictionary, trusted: bool = false) -> bool:
@@ -4144,6 +4289,9 @@ func _present_recovered_draft_choice(external: Dictionary, embedded: Dictionary)
 
 
 func open_new_map_wizard() -> void:
+	if has_pending_edit_context():
+		report("Save or discard unsaved edits before creating a new map.")
+		return
 	cancel_all_slider_gestures()
 	clear_incompatible_preview("page")
 	leave_water_paint()
@@ -4162,6 +4310,9 @@ func open_new_map_wizard() -> void:
 
 
 func _on_wizard_map_created(bzn_path: String, engine_id: String, mod_id: String, mission_id: String) -> void:
+	if has_pending_edit_context():
+		report("New map was not opened: save or discard unsaved edits first.")
+		return
 	default_new_mod_profile = mod_id
 	_save_new_map_default()
 	if open_map(bzn_path):
@@ -4305,7 +4456,24 @@ func _open_save_dialog() -> void:
 func request_save() -> void:
 	if document == null:
 		return
-	if studio.document == document and studio.has_uncommitted_draft():
+	var entries := _enumerate_document_drafts()
+	if not entries.is_empty():
+		var has_node := false
+		var has_shader := false
+		for entry_v in entries:
+			var family := String((entry_v as Dictionary).get("family", ""))
+			if family == "node":
+				has_node = true
+			elif family == "shader":
+				has_shader = true
+		if has_node and has_shader:
+			draft_save_dialog.title = "Uncommitted Node and Shader Drafts"
+		elif has_shader:
+			draft_save_dialog.title = "Uncommitted Shader Graph Draft"
+		else:
+			draft_save_dialog.title = "Uncommitted Node Graph Draft"
+		draft_save_dialog.dialog_text = _draft_decision_text(entries)
+		draft_save_dialog.ok_button_text = "Commit Drafts & Save"
 		draft_save_dialog.popup_centered()
 		return
 	_open_save_dialog()
@@ -4347,7 +4515,7 @@ func draw_path(path: Dictionary) -> void:
 	scene_view.extra_paths = extras
 	top.path_overlay = path
 	top.queue_redraw()
-	scene_view.show_path(path)
+	scene_view.show_path(path, true)
 
 
 func set_extra_path_selection(indices: Array[int]) -> void:
@@ -4527,6 +4695,7 @@ func save_project(path: String) -> void:
 	# second save cannot slip through just because this poll found nothing new.
 	var verification := map_watch.verify_now()
 	if map_watch.has_unresolved_conflict():
+		_quit_after_save = false
 		# Auto-capture a recovery snapshot before refusing: local edits survive
 		# even if the user cannot save through the ordinary source-guarded path.
 		var writer_recovery := Snapshots.new()
@@ -4544,10 +4713,11 @@ func save_project(path: String) -> void:
 			var member_path := source_folder.path_join(name)
 			if FileAccess.file_exists(member_path):
 				observed[name] = FileAccess.get_sha256(member_path)
-		# The uncommitted Node Graph draft is user state too: without it the
-		# snapshot would authorize a reload that silently drops the graph work.
+		# Uncommitted Node Graph and Shader Graph drafts are user state too:
+		# without them the snapshot would authorize a reload that silently drops
+		# the graph work. Fingerprints include the whole authored state.
 		var draft := _studio_draft_record()
-		var draft_note := " including the uncommitted Node Graph draft" if not draft.is_empty() else ""
+		var draft_note := (" including the " + _draft_summary_note()) if not draft.is_empty() else ""
 		var saved_recovery := writer_recovery.save_recovery_snapshot(document, recovery_path, observed, draft)
 		if not saved_recovery:
 			# The selected folder may be read-only (a game install or a locked
@@ -4591,13 +4761,24 @@ func save_project(path: String) -> void:
 			map_watch.watch(document.package.source_path.get_base_dir(), document.package.files, document.package.source_path)
 		add_favorite(path.get_base_dir())
 		sync_actions()
-		if studio.document == document and studio.has_uncommitted_draft():
-			report("Saved " + path + " [NOTE: uncommitted Node Graph draft not included; click Keep Layers in Nodes to commit]")
+		var remaining_node := _has_node_studio_draft()
+		var remaining_shader := _has_shader_studio_draft()
+		var notes: PackedStringArray = []
+		if remaining_node:
+			notes.append("uncommitted Node Graph draft not included; click Keep Layers in Nodes to commit")
+		if remaining_shader:
+			notes.append("uncommitted Shader Graph draft not included; click Keep Shader Layer in Shader Graph to commit")
+		if not notes.is_empty():
+			report("Saved " + path + " [NOTE: " + "; ".join(notes) + "]")
 		else:
 			report("Saved " + path)
 		if _quit_after_save:
-			_quit_after_save = false
-			_terminate()
+			if remaining_node or remaining_shader:
+				_quit_after_save = false
+				report("Exit cancelled: uncommitted draft is still open after saving.")
+			else:
+				_quit_after_save = false
+				_terminate()
 	else:
 		_quit_after_save = false
 		report(writer.error)
@@ -6394,21 +6575,162 @@ func autosave_root(custom := "") -> String:
 	return root if root != "" else AutoSaveStore.DEFAULT_ROOT
 
 
-## The uncommitted Node Graph draft as the same record the autosave sidecar and
-## a recovery snapshot both carry. Empty when the studio holds no draft for the
-## open document, so a draft-free state hashes exactly as it did before.
+## The uncommitted Node Graph and/or Shader Graph drafts as the same record the
+## autosave sidecar and a recovery snapshot both carry. Empty when neither
+## studio holds a draft for the open document, so a draft-free state hashes
+## exactly as it did before. Node-only historical records keep their exact shape;
+## Shader Graph state lives under "shaderGraph" (combined records carry both).
 func _studio_draft_record() -> Dictionary:
-	if document == null or studio.document != document or not studio.has_uncommitted_draft():
+	if document == null:
 		return {}
-	return {
-		"revision": studio.draft_revision,
-		"working": studio.working.duplicate(true),
-		"workingUids": studio.working_uids.duplicate(),
-		"baseLayers": studio.base_snapshot.duplicate(true),
-		"baseUids": studio.base_uids.duplicate(),
-		"baseLayerRevision": studio.base_layer_revision,
-		"selected": studio.selected,
+	var record := {}
+	if studio.document == document and studio.has_uncommitted_draft():
+		record = {
+			"revision": studio.draft_revision,
+			"working": studio.working.duplicate(true),
+			"workingUids": studio.working_uids.duplicate(),
+			"baseLayers": studio.base_snapshot.duplicate(true),
+			"baseUids": studio.base_uids.duplicate(),
+			"baseLayerRevision": studio.base_layer_revision,
+			"selected": studio.selected,
+		}
+	if shader_studio.document == document:
+		var shader_record := shader_studio.recovery_draft_record()
+		if not shader_record.is_empty():
+			record["shaderGraph"] = shader_record
+	return record
+
+
+func _has_node_studio_draft() -> bool:
+	return document != null and studio.document == document and studio.has_uncommitted_draft()
+
+
+func _has_shader_studio_draft() -> bool:
+	return document != null and shader_studio.document == document and shader_studio.has_uncommitted_draft()
+
+
+func _draft_summary_note() -> String:
+	var has_node := _has_node_studio_draft()
+	var has_shader := _has_shader_studio_draft()
+	if has_node and has_shader:
+		return "uncommitted Node Graph and Shader Graph drafts"
+	if has_shader:
+		return "uncommitted Shader Graph draft"
+	if has_node:
+		return "uncommitted Node Graph draft"
+	return "uncommitted draft"
+
+
+func _draft_preserved_label() -> String:
+	var note := _draft_summary_note()
+	return " | " + note.substr(0, 1).to_upper() + note.substr(1) + " preserved"
+
+
+## NS24 F91-06: document-wide enumeration of every dirty draft (Node Graph
+## working stack plus all active/stashed Shader Graph drafts), with target
+## identity and conflict state.
+func _enumerate_document_drafts() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if _has_node_studio_draft():
+		var node_conflict := studio.conflict_pending
+		var node_reason := String(studio.conflict_reason)
+		if node_conflict and node_reason.is_empty():
+			node_reason = "Node Graph draft base differs from the project."
+		out.append({
+			"family": "node",
+			"key": "node:stack",
+			"target": "Node Graph full stack (%d layer(s))" % studio.working.size(),
+			"layer_uid": 0,
+			"is_new": false,
+			"active": true,
+			"name": "Node Graph",
+			"revision": studio.draft_revision,
+			"conflict": node_conflict,
+			"conflict_reason": node_reason,
+			"validation_error": "",
+		})
+	if _has_shader_studio_draft():
+		for entry_v in shader_studio.list_document_drafts():
+			if entry_v is Dictionary:
+				var entry: Dictionary = (entry_v as Dictionary).duplicate(true)
+				entry["family"] = "shader"
+				out.append(entry)
+	return out
+
+
+func _draft_decision_text(entries: Array[Dictionary]) -> String:
+	var lines := PackedStringArray(["Uncommitted authored drafts:"])
+	for entry_v in entries:
+		var entry: Dictionary = entry_v
+		var family := "Node Graph draft" if String(entry.get("family", "")) == "node" else "Shader Graph draft"
+		var state := "ready to commit"
+		if bool(entry.get("conflict", false)):
+			state = "CONFLICT: " + String(entry.get("conflict_reason", "conflict"))
+		elif not String(entry.get("validation_error", "")).is_empty():
+			state = "INVALID: " + String(entry.get("validation_error", ""))
+		lines.append("• %s: %s (rev %d) — %s" % [family, String(entry.get("target", "draft")),
+			int(entry.get("revision", 0)), state])
+	lines.append("")
+	lines.append("Commit eligible drafts before saving the .bzmag project? Conflicted or invalid drafts are preserved and reported; automatic exit is cancelled while unresolved drafts remain.")
+	return "\n".join(lines)
+
+
+## NS24 F91-06: commit every eligible dirty Node and Shader Graph draft, resolve
+## nothing silently and report exactly what was saved and what remains.
+func _commit_document_drafts() -> Dictionary:
+	var node_report := {"status": "none", "layers": 0, "undo_steps": 0, "reason": ""}
+	if _has_node_studio_draft():
+		var layers := studio.working.size()
+		if studio.conflict_pending:
+			var reason := String(studio.conflict_reason)
+			if reason.is_empty():
+				reason = "Node Graph draft base differs from the project."
+			node_report = {"status": "conflict", "layers": layers, "undo_steps": 0, "reason": reason}
+		elif studio.keep_layers():
+			node_report = {"status": "committed", "layers": layers, "undo_steps": 1, "reason": ""}
+		else:
+			var err := String(studio.message.text)
+			if err.is_empty():
+				err = "Node Graph draft commit failed."
+			node_report = {"status": "error", "layers": layers, "undo_steps": 0, "reason": err}
+	var shader_report := {
+		"ok": true, "committed": [], "unresolved": [], "invalid": [], "errors": [],
+		"undo_steps": 0, "remaining": 0, "message": "",
 	}
+	var had_shader := _has_shader_studio_draft()
+	if had_shader:
+		shader_report = shader_studio.commit_document_drafts()
+	var parts: PackedStringArray = []
+	match String(node_report["status"]):
+		"committed":
+			parts.append("Committed Node Graph draft (%d layer(s), 1 atomic Undo step)" % int(node_report["layers"]))
+		"conflict":
+			parts.append("Preserved Node Graph draft (conflict: %s)" % String(node_report["reason"]))
+		"error":
+			parts.append("Preserved Node Graph draft (commit failed: %s)" % String(node_report["reason"]))
+	if had_shader:
+		var shader_msg := String(shader_report.get("message", ""))
+		if not shader_msg.is_empty() and shader_msg != "No uncommitted Shader Graph drafts to commit.":
+			parts.append(shader_msg.trim_suffix("."))
+	var unresolved_count := 0
+	if String(node_report["status"]) in ["conflict", "error"]:
+		unresolved_count += 1
+	unresolved_count += (shader_report.get("unresolved", []) as Array).size()
+	unresolved_count += (shader_report.get("invalid", []) as Array).size()
+	unresolved_count += (shader_report.get("errors", []) as Array).size()
+	if parts.is_empty():
+		parts.append("No drafts committed")
+	var message := ". ".join(parts) + "."
+	var result := {
+		"ok": unresolved_count == 0,
+		"unresolved_count": unresolved_count,
+		"node": node_report,
+		"shader": shader_report,
+		"undo_steps": int(node_report.get("undo_steps", 0)) + int(shader_report.get("undo_steps", 0)),
+		"message": message,
+	}
+	report(message)
+	return result
 
 
 ## NS23 Wave A (F88-01): does a finished background job still describe the
@@ -6497,6 +6819,7 @@ func _start_autosave_job(custom_root := "") -> bool:
 		return false
 	var store := AutoSaveStore.new()
 	var draft := _studio_draft_record()
+	var draft_suffix := _draft_preserved_label() if not draft.is_empty() else ""
 	var prepared: Dictionary = store.prepare(document, autosave_root(custom_root), AUTOSAVE_KEEP, draft)
 	if prepared.is_empty():
 		_autosave_clock.note_failed(now_ms)
@@ -6509,6 +6832,7 @@ func _start_autosave_job(custom_root := "") -> bool:
 		"slot": "",
 		"error": "",
 		"draft": not draft.is_empty(),
+		"draft_suffix": draft_suffix,
 		"cancelled": false,
 		# NS23 Wave A (F88-01): the completion applicability context.
 		"document_id": document.document_id,
@@ -6592,8 +6916,8 @@ func _poll_autosave_job() -> bool:
 		return true
 	_autosave_clock.note_published(now_ms)
 	last_autosave = published
-	var suffix := " | Uncommitted Node Graph draft preserved" if bool(job.get("draft", false)) else ""
-	report("Autosaved " + published + suffix + " | Source map folder untouched.")
+	var draft_suffix := String(job.get("draft_suffix", " | Uncommitted Node Graph draft preserved")) if bool(job.get("draft", false)) else ""
+	report("Autosaved " + published + draft_suffix + " | Source map folder untouched.")
 	_finish_pending_quit_if_ready()
 	return true
 
@@ -6633,8 +6957,8 @@ func autosave_now(custom_root := "") -> bool:
 		return false
 	_autosave_clock.note_published(now_ms)
 	last_autosave = published
-	var suffix := " | Uncommitted Node Graph draft preserved" if not draft.is_empty() else ""
-	report("Autosaved " + published + suffix + " | Source map folder untouched.")
+	var draft_suffix := _draft_preserved_label() if not draft.is_empty() else ""
+	report("Autosaved " + published + draft_suffix + " | Source map folder untouched.")
 	return true
 
 
@@ -6658,7 +6982,7 @@ func recover_autosaves() -> void:
 	if found == 0:
 		report("No recoverable autosaves found under " + root + ".")
 		return
-	recover_dialog.dialog_text = "Open an autosave project file. A matching Node Graph draft is recovered separately. Unsaved changes are confirmed first."
+	recover_dialog.dialog_text = "Open an autosave project file. A matching Node Graph or Shader Graph draft is recovered separately. Unsaved changes are confirmed first."
 	recover_list.select(found - 1)
 	Wintage.popup_fit(recover_dialog, 520, 260)
 
@@ -6702,6 +7026,7 @@ func open_shader_studio(layer_uid: int = -1) -> void:
 	var terrain := document.package.terrain
 	var sample := last_cursor if last_cursor.x >= 0 else Vector2(terrain.dimensions) * 0.5
 	var center_pt := Vector2i(sample.round()).clamp(Vector2i.ZERO, terrain.dimensions - Vector2i.ONE)
+	shader_studio.document_generation = _document_open_generation
 	shader_studio.begin(document, center_pt, layer_uid)
 	set_center_mode(WorkspaceState.CenterMode.SHADER_GRAPH)
 	workspace_state.set_inspector_context(WorkspaceState.InspectorContext.SHADER_GRAPH, true)

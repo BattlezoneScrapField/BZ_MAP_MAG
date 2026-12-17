@@ -3375,6 +3375,88 @@ func _commit_shader_layers(state: Array, next_uid: int) -> void:
 	})
 
 
+## NS24 F91-06: commit several Shader Graph drafts as one atomic document
+## transaction (one Undo step). Operations are validated completely before any
+## layer is mutated; a rejected batch leaves shader_layers and history unchanged.
+## Each op: {"action": "update"|"add", "key": String, "uid": int, "name": String, "graph": Dictionary}
+func apply_shader_draft_batch(ops: Array) -> Dictionary:
+	if package == null or has_active_edit_gesture():
+		return {"ok": false, "error": "Finish the current edit gesture before committing Shader Graph drafts.", "results": []}
+	if ops.is_empty():
+		return {"ok": true, "error": "", "results": [], "undo_steps": 0}
+	var validator := ShaderGraph.new()
+	var planned_updates := {}
+	var planned_adds: Array[Dictionary] = []
+	var results: Array[Dictionary] = []
+	var next_uid := maxi(next_shader_uid, 1)
+	for item in shader_layers:
+		if item is Dictionary:
+			next_uid = maxi(next_uid, int((item as Dictionary).get("uid", 0)) + 1)
+	for op_v in ops:
+		if not (op_v is Dictionary):
+			return {"ok": false, "error": "Invalid Shader Graph draft batch entry.", "results": []}
+		var op: Dictionary = op_v
+		var action := String(op.get("action", ""))
+		var graph_v: Variant = op.get("graph", {})
+		if not (graph_v is Dictionary):
+			return {"ok": false, "error": "Shader Graph draft has a malformed graph payload.", "results": []}
+		var graph_dict: Dictionary = graph_v
+		if not validator.validate_graph(graph_dict):
+			return {"ok": false, "error": "Shader Graph draft is invalid: " + validator.error, "results": []}
+		var ready_err := validator.evaluation_ready_error(graph_dict)
+		if not ready_err.is_empty():
+			return {"ok": false, "error": "Shader Graph draft is not evaluation-ready: " + ready_err, "results": []}
+		var clean_graph := ShaderGraph.serialize_graph(graph_dict)
+		var key := String(op.get("key", ""))
+		if action == "update":
+			var uid := int(op.get("uid", -1))
+			var index := shader_layer_index(uid)
+			if index < 0:
+				return {"ok": false, "error": "Target Shader Layer #%d was removed." % uid, "results": []}
+			if planned_updates.has(uid):
+				return {"ok": false, "error": "Duplicate batch entry for Shader Layer #%d." % uid, "results": []}
+			var upd_name := String(op.get("name", "")).strip_edges()
+			if not upd_name.is_empty() and not ShapeLayers.valid_name(upd_name):
+				return {"ok": false, "error": "Invalid Shader Layer name.", "results": []}
+			planned_updates[uid] = {"graph": clean_graph, "name": upd_name}
+			results.append({"action": "update", "key": key, "uid": uid,
+				"name": upd_name if not upd_name.is_empty() else String((shader_layers[index] as Dictionary).get("name", ""))})
+		elif action == "add":
+			if shader_layers.size() + planned_adds.size() >= MAX_SHADER_LAYERS:
+				return {"ok": false, "error": "Too many shader layers (max %d)." % MAX_SHADER_LAYERS, "results": []}
+			var add_name := String(op.get("name", "")).strip_edges()
+			if add_name.is_empty():
+				add_name = "Terrain Shader %d" % next_uid
+			if not ShapeLayers.valid_name(add_name):
+				return {"ok": false, "error": "Invalid Shader Layer name.", "results": []}
+			var new_uid := next_uid
+			next_uid += 1
+			planned_adds.append({"uid": new_uid, "name": add_name, "graph": clean_graph})
+			results.append({"action": "add", "key": key, "uid": new_uid, "name": add_name})
+		else:
+			return {"ok": false, "error": "Unsupported Shader Graph draft batch action '%s'." % action, "results": []}
+	var next := _shader_snapshot()
+	for uid_v in planned_updates:
+		var uid := int(uid_v)
+		var index := shader_layer_index(uid)
+		if index < 0:
+			return {"ok": false, "error": "Target Shader Layer #%d was removed." % uid, "results": []}
+		next[index]["graph"] = (planned_updates[uid] as Dictionary)["graph"]
+		var upd_name := String((planned_updates[uid] as Dictionary)["name"])
+		if not upd_name.is_empty():
+			next[index]["name"] = upd_name
+	for add_v in planned_adds:
+		next.append({
+			"uid": int(add_v["uid"]),
+			"name": String(add_v["name"]),
+			"enabled": true,
+			"opacity": 1.0,
+			"graph": (add_v["graph"] as Dictionary).duplicate(true),
+		})
+	_commit_shader_layers(next, next_uid)
+	return {"ok": true, "error": "", "results": results, "undo_steps": 1}
+
+
 func shader_layer_index(uid: int) -> int:
 	for index in shader_layers.size():
 		if int((shader_layers[index] as Dictionary).get("uid", 0)) == uid:
@@ -3397,6 +3479,10 @@ func add_shader_layer(name: String, graph_dict: Dictionary) -> int:
 	var validator := ShaderGraph.new()
 	if not validator.validate_graph(graph_dict):
 		fail(validator.error)
+		return -1
+	var ready_err := validator.evaluation_ready_error(graph_dict)
+	if not ready_err.is_empty():
+		fail(ready_err)
 		return -1
 	var clean_name := name.strip_edges()
 	if clean_name.is_empty():
@@ -3425,6 +3511,9 @@ func update_shader_layer_graph(uid: int, graph_dict: Dictionary) -> bool:
 	var validator := ShaderGraph.new()
 	if not validator.validate_graph(graph_dict):
 		return fail(validator.error)
+	var ready_err := validator.evaluation_ready_error(graph_dict)
+	if not ready_err.is_empty():
+		return fail(ready_err)
 	var next := _shader_snapshot()
 	next[index]["graph"] = ShaderGraph.serialize_graph(graph_dict)
 	_commit_shader_layers(next, next_shader_uid)
@@ -3562,6 +3651,9 @@ func read_shader_layers(raw_layers: Variant, raw_next_uid: Variant) -> bool:
 			var g := ShaderGraph.deserialize_graph(d.get("graph", {}))
 			if g.is_empty() or not validator.validate_graph(g):
 				return fail("Invalid shader layer graph: " + validator.error)
+			var ready_err := validator.evaluation_ready_error(g)
+			if not ready_err.is_empty():
+				return fail("Invalid shader layer graph: " + ready_err)
 			loaded.append({
 				"uid": uid,
 				"name": lname,
@@ -7519,6 +7611,7 @@ func show_preview(values: Dictionary, materials := {}, owner := "", strict_owner
 
 
 func clear_preview() -> void:
+	preview_generation += 1
 	var had_overlay := package != null and package.terrain.grayscale_active
 	if had_overlay:
 		package.terrain.clear_grayscale_overlay()

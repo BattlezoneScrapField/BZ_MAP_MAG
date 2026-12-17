@@ -15,6 +15,11 @@ const LOD_BUDGET_PER_FRAME := 4
 ## vertices). Building that in one call froze the editor for almost a second, so
 ## the build is queued and drained with this per-frame main-thread budget.
 const WIRE_BUILD_BUDGET_USEC := 6000
+## NS24 Wave F (F89-06): interactive mission-path selection/picking must not
+## drain every path-build unit in one UI frame. Explicit one-shot callers keep
+## the deterministic synchronous default; editor interaction opts into this
+## bounded first slice and the shared dirty scheduler finishes the rest.
+const PATH_DIRECT_BUDGET_USEC := 4000
 
 signal wire_build_started(total: int)
 signal wire_build_finished()
@@ -1297,7 +1302,7 @@ func refresh(region: Rect2i) -> void:
 		_build_water_outline_from_current()
 	if not path_overlay.is_empty() or not extra_paths.is_empty():
 		if _region_affects_path_overlay(affected):
-			show_path(path_overlay)
+			show_path(path_overlay, true)
 	_refresh_process()
 
 
@@ -2352,18 +2357,26 @@ func _start_path_overlay_build() -> void:
 	_start_path_build_jobs(path_overlay)
 
 
-func show_path(path: Dictionary) -> void:
+func show_path(path: Dictionary, interactive_budget: bool = false) -> void:
 	path_overlay = path
 	_record_path_dependencies()
 	_path_overlay_dirty = false
 	_cancel_path_build()
 	path_mesh.visible = not path.is_empty() or not extra_paths.is_empty()
 	if not path_mesh.visible:
+		# Empty/deleted path: clear stale geometry instead of hiding an old mesh.
+		path_mesh.mesh = ArrayMesh.new()
 		_refresh_process()
 		return
 	_start_path_build_jobs(path)
-	while _path_build_active:
-		_path_build_one_unit()
+	if interactive_budget:
+		# First unit is guaranteed so a rapid selection still shows progress; the
+		# remaining units run inside the shared frame deadline without draining
+		# other queues synchronously.
+		_step_path_build(Time.get_ticks_usec() + PATH_DIRECT_BUDGET_USEC)
+	else:
+		while _path_build_active:
+			_path_build_one_unit()
 	_refresh_process()
 
 

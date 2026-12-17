@@ -5,6 +5,7 @@ extends VBoxContainer
 ## with the Left Dock LayersPanel and MapDocument.layers.
 
 const Graph := preload("res://nodes/height_graph.gd")
+const NodeGraphV2 := preload("res://nodes/node_graph_v2.gd")
 const Document := preload("res://core/map_document.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
 const ChoiceGroup := preload("res://themes/choice_group.gd")
@@ -92,7 +93,42 @@ var job_sculpt_revision := -1
 var job_shape_revision := -1
 var job_color_hash := -1
 var job_tile_hash := -1
+var job_document_generation := -1
+var job_focus := Vector2i(-999999, -999999)
+var job_range := -1.0
+var job_preview_generation := -1
+var job_started_usec := 0
+var job_prepare_usec := 0
+var job_v2_digests: Array[String] = []
+var document_generation := 0
+var bound_open_generation := -1
 var _preview_queued := false
+var _preview_coalesced_requests := 0
+var _preview_cancelled_jobs := 0
+var _preview_stale_rejected := 0
+## NS24 Wave D: Graph v2 multi-instance editor surface. It shares the same
+## working layer stack as v1 (no second document authority); v1 layers keep
+## their original canvas while v2 layers show the dynamic GraphEdit below.
+var v2_bar := HFlowContainer.new()
+var v2_type_select := OptionButton.new()
+var v2_add_button: Button
+var v2_remove_button: Button
+var v2_undo_button: Button
+var v2_redo_button: Button
+var v2_convert_button: Button
+var v2_example_button: Button
+var v2_hint := Label.new()
+var v2_nodes := GraphEdit.new()
+var v2_inspector_sec: CollapsibleSection
+var v2_inspector_box := VBoxContainer.new()
+var v2_node_title := Label.new()
+var selected_v2_node_id := ""
+var _v2_rebuilding := false
+var _v2_types: Array[String] = []
+var _v2_undo_stack: Array[Dictionary] = []
+var _v2_redo_stack: Array[Dictionary] = []
+const V2_HISTORY_LIMIT := 64
+var last_preview_metrics: Dictionary = {}
 
 
 func _ready() -> void:
@@ -155,6 +191,38 @@ func _ready() -> void:
 	conflict_committed_button = button(conflict_bar, "Keep Committed", func(): resolve_conflict("keep_committed"))
 	conflict_discard_button = button(conflict_bar, "Discard Draft", func(): resolve_conflict("discard_draft"))
 
+	# NS24 Wave D: Graph v2 toolbar (multi-instance schema 2).
+	v2_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v2_bar.add_theme_constant_override("h_separation", 4)
+	v2_bar.add_theme_constant_override("v_separation", 3)
+	add_child(v2_bar)
+	v2_convert_button = button(v2_bar, "Convert to Graph v2", enable_v2_for_selected)
+	v2_convert_button.tooltip_text = "Migrate this legacy v1 layer into schema 2 without changing other layers; cancels if unsupported"
+	v2_example_button = button(v2_bar, "Two-Noise v2 Example", load_v2_example)
+	v2_example_button.tooltip_text = "Load the first practical v2 graph: Input Height → Noise A + Noise B → Blend → Mask → Output Height"
+	v2_type_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v2_type_select.custom_minimum_size.x = 170
+	var v2_keys := NodeGraphV2.NODE_DEFS.keys()
+	v2_keys.sort()
+	for tk in v2_keys:
+		var tname := String(tk)
+		_v2_types.append(tname)
+		var def: Dictionary = NodeGraphV2.NODE_DEFS[tname]
+		v2_type_select.add_item("%s [%s]" % [String(def.get("title", tname)), tname])
+	v2_bar.add_child(v2_type_select)
+	v2_add_button = button(v2_bar, "+ Add V2 Node", _on_v2_add_pressed)
+	v2_add_button.tooltip_text = "Add a second/third instance of any node type to the selected Graph v2 layer"
+	v2_remove_button = button(v2_bar, "Remove V2 Node", remove_selected_v2_node)
+	v2_undo_button = button(v2_bar, "Undo V2", undo_v2)
+	v2_redo_button = button(v2_bar, "Redo V2", redo_v2)
+	v2_undo_button.disabled = true
+	v2_redo_button.disabled = true
+	for b in [v2_convert_button, v2_example_button, v2_add_button, v2_remove_button, v2_undo_button, v2_redo_button]:
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	v2_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v2_hint.text = "Graph v2: exactly one active output per channel (height/color/tile)."
+	v2_bar.add_child(v2_hint)
+
 	var view_row := HBoxContainer.new()
 	view_row.add_theme_constant_override("separation", 6)
 	add_child(view_row)
@@ -205,6 +273,20 @@ func _ready() -> void:
 	nodes.node_selected.connect(_on_graph_node_selected)
 	nodes.node_deselected.connect(_on_graph_node_deselected)
 	nodes.gui_input.connect(_on_graph_gui_input)
+
+	v2_nodes.visible = false
+	v2_nodes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v2_nodes.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v2_nodes.right_disconnects = true
+	v2_nodes.minimap_enabled = false
+	v2_nodes.snapping_enabled = false
+	v2_nodes.show_menu = false
+	add_child(v2_nodes)
+	v2_nodes.connection_request.connect(_on_v2_connection_request)
+	v2_nodes.disconnection_request.connect(_on_v2_disconnection_request)
+	v2_nodes.node_selected.connect(_on_v2_node_selected)
+	v2_nodes.node_deselected.connect(_on_v2_node_deselected)
+	v2_nodes.gui_input.connect(_on_v2_graph_gui_input)
 
 	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	message.text = "Connect Height, Color or Base Tile output. Preview around the terrain cursor."
@@ -289,6 +371,542 @@ func _ready() -> void:
 	attributes_panel.add_child(conflict_diff_label)
 	conflict_diff_changed.connect(_show_conflict_diff)
 
+	# NS24 Wave D: per-instance Graph v2 inspector.
+	v2_inspector_sec = CollapsibleSection.new("Graph v2 Node Parameters", "node_v2_inspector", false)
+	attributes_panel.add_child(v2_inspector_sec)
+	v2_node_title.text = "Select a Graph v2 node"
+	v2_node_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v2_inspector_sec.add_content(v2_node_title)
+	v2_inspector_box.add_theme_constant_override("separation", 4)
+	v2_inspector_sec.add_content(v2_inspector_box)
+	v2_inspector_sec.visible = false
+
+
+## NS24 Wave D: Graph v2 editor surface -------------------------------------
+
+func _selected_layer_has_v2() -> bool:
+	return selected >= 0 and selected < working.size() and Graph.is_v2_layer(working[selected])
+
+
+func _selected_v2_graph() -> Dictionary:
+	if not _selected_layer_has_v2():
+		return {}
+	var raw: Variant = (working[selected] as Dictionary).get("graph", {})
+	return raw as Dictionary if raw is Dictionary else {}
+
+
+func _v2_snapshot() -> Dictionary:
+	return {
+		"working": working.duplicate(true),
+		"uids": working_uids.duplicate(),
+		"selected": selected,
+		"v2_selected": selected_v2_node_id,
+	}
+
+
+func _push_v2_history_snapshot() -> void:
+	if working.is_empty():
+		return
+	_v2_undo_stack.append(_v2_snapshot())
+	if _v2_undo_stack.size() > V2_HISTORY_LIMIT:
+		_v2_undo_stack.pop_front()
+	_v2_redo_stack.clear()
+	_update_v2_undo_buttons()
+
+
+func _update_v2_undo_buttons() -> void:
+	if v2_undo_button != null:
+		v2_undo_button.disabled = _v2_undo_stack.is_empty()
+	if v2_redo_button != null:
+		v2_redo_button.disabled = _v2_redo_stack.is_empty()
+
+
+func _clear_v2_history() -> void:
+	if _v2_undo_stack.is_empty() and _v2_redo_stack.is_empty():
+		return
+	_v2_undo_stack.clear()
+	_v2_redo_stack.clear()
+	_update_v2_undo_buttons()
+
+
+func _v2_malformed_guard() -> bool:
+	if not _selected_layer_has_v2():
+		return false
+	var status := Graph.layer_graph_status(working[selected])
+	var kind := String(status.get("kind", ""))
+	if kind == NodeGraphV2.STATUS_VALID or kind == NodeGraphV2.STATUS_INCOMPLETE:
+		return false
+	set_message("[ERR] Stored Graph v2 data is %s: %s; original bytes preserved and left untouched." % [
+		kind.replace("_", " "), String(status.get("error", "invalid"))])
+	return true
+
+
+func enable_v2_for_selected() -> bool:
+	if document == null or working.is_empty():
+		return false
+	if _selected_layer_has_v2():
+		var status := Graph.layer_graph_status(working[selected])
+		var kind := String(status.get("kind", ""))
+		if kind != NodeGraphV2.STATUS_VALID and kind != NodeGraphV2.STATUS_INCOMPLETE:
+			_refresh_v2_ui()
+			set_message("[ERR] Stored Graph v2 data is " + kind.replace("_", " ") + ": " + String(status.get("error", "invalid")) + " Original bytes are preserved.")
+			return false
+		_refresh_v2_ui()
+		set_message("Layer %d already uses Graph v2." % (selected + 1))
+		return true
+	var migrated := Graph.migrate_layer_to_v2(working[selected])
+	if migrated.is_empty():
+		set_message("This v1 graph cannot be migrated safely; it stays on the working v1 route.")
+		return false
+	_push_v2_history_snapshot()
+	working[selected] = migrated
+	_mark_draft_mutated()
+	set_message("Layer %d converted to Graph v2 (schema 2). Other v1 layers keep their existing route." % (selected + 1))
+	return true
+
+
+func load_v2_example() -> bool:
+	if document == null or working.is_empty():
+		return false
+	if _v2_malformed_guard():
+		return false
+	_push_v2_history_snapshot()
+	var item: Dictionary = (working[selected] as Dictionary).duplicate(true)
+	item["graph"] = NodeGraphV2.make_example_graph()
+	working[selected] = Graph.normalize_layer(item)
+	selected_v2_node_id = "n4"
+	_mark_draft_mutated()
+	set_message("Loaded Graph v2 example: Input Height → Noise A + Noise B → Blend → Mask → Output Height.")
+	return true
+
+
+func add_v2_node(type_name: String, pos: Vector2 = Vector2(200, 200)) -> String:
+	if document == null or working.is_empty() or not NodeGraphV2.NODE_DEFS.has(type_name):
+		return ""
+	if _v2_malformed_guard():
+		return ""
+	var candidate_layer: Dictionary = (working[selected] as Dictionary).duplicate(true)
+	if not _selected_layer_has_v2():
+		var migrated := Graph.migrate_layer_to_v2(working[selected])
+		if migrated.is_empty():
+			set_message("[ERR] Cannot convert this v1 layer to Graph v2; fix its links or load Two-Noise v2 Example.")
+			return ""
+		candidate_layer = migrated.duplicate(true)
+	var graph: Dictionary = candidate_layer.get("graph", {})
+	var nid := NodeGraphV2.add_node(graph, type_name, pos)
+	if nid.is_empty():
+		set_message("[ERR] Could not add Graph v2 node (node budget or malformed graph).")
+		return ""
+	_push_v2_history_snapshot()
+	candidate_layer["graph"] = graph
+	working[selected] = Graph.normalize_layer(candidate_layer)
+	selected_v2_node_id = nid
+	_mark_draft_mutated()
+	set_message("Added Graph v2 node %s (%s)." % [nid, type_name])
+	return nid
+
+
+func remove_selected_v2_node() -> bool:
+	if document == null or selected_v2_node_id.is_empty():
+		return false
+	if _v2_malformed_guard():
+		return false
+	var graph: Dictionary = _selected_v2_graph().duplicate(true)
+	if graph.is_empty():
+		return false
+	if not NodeGraphV2.remove_node(graph, selected_v2_node_id):
+		return false
+	var removed := selected_v2_node_id
+	_push_v2_history_snapshot()
+	working[selected]["graph"] = graph
+	selected_v2_node_id = ""
+	working[selected] = Graph.normalize_layer(working[selected])
+	_mark_draft_mutated()
+	set_message("Removed Graph v2 node %s." % removed)
+	return true
+
+
+func _on_v2_add_pressed() -> void:
+	var idx := v2_type_select.selected
+	if idx < 0 or idx >= _v2_types.size():
+		return
+	var graph := _selected_v2_graph()
+	var count := (graph.get("nodes", []) as Array).size() if not graph.is_empty() else 1
+	add_v2_node(_v2_types[idx], Vector2(120.0 + float(count % 3) * 70.0, 80.0 + float(count % 5) * 55.0))
+
+
+func _on_v2_connection_request(from_node: StringName, from_port: int, to_node: StringName, to_port: int) -> void:
+	if _v2_malformed_guard():
+		return
+	var graph := _selected_v2_graph()
+	if graph.is_empty():
+		return
+	var candidate: Dictionary = graph.duplicate(true)
+	var edges: Array = candidate.get("edges", [])
+	for i in range(edges.size() - 1, -1, -1):
+		var e: Dictionary = edges[i]
+		if String(e.get("to", "")) == String(to_node) and int(e.get("to_port", -1)) == to_port:
+			edges.remove_at(i)
+	edges.append({"from": String(from_node), "from_port": from_port, "to": String(to_node), "to_port": to_port})
+	candidate["edges"] = edges
+	var validator := NodeGraphV2.new()
+	if not validator.validate_graph(candidate):
+		set_message("[ERR] " + validator.error)
+		return
+	_push_v2_history_snapshot()
+	working[selected]["graph"] = candidate
+	_mark_draft_mutated()
+	set_message("Graph v2 connected %s → %s." % [String(from_node), String(to_node)])
+
+
+func _on_v2_disconnection_request(from_node: StringName, from_port: int, to_node: StringName, to_port: int) -> void:
+	if _v2_malformed_guard():
+		return
+	var graph := _selected_v2_graph()
+	if graph.is_empty():
+		return
+	var candidate: Dictionary = graph.duplicate(true)
+	var edges: Array = candidate.get("edges", [])
+	var removed := false
+	for i in range(edges.size() - 1, -1, -1):
+		var e: Dictionary = edges[i]
+		if String(e.get("from", "")) == String(from_node) and int(e.get("from_port", -1)) == from_port \
+			and String(e.get("to", "")) == String(to_node) and int(e.get("to_port", -1)) == to_port:
+			edges.remove_at(i)
+			removed = true
+	if not removed:
+		return
+	candidate["edges"] = edges
+	_push_v2_history_snapshot()
+	working[selected]["graph"] = candidate
+	_mark_draft_mutated()
+	set_message("Graph v2 disconnected %s → %s." % [String(from_node), String(to_node)])
+
+
+func _on_v2_node_selected(node: Node) -> void:
+	if node is GraphNode:
+		selected_v2_node_id = String(node.name)
+		_rebuild_v2_inspector()
+
+
+func _on_v2_node_deselected(node: Node) -> void:
+	if node is GraphNode and String(node.name) == selected_v2_node_id:
+		selected_v2_node_id = ""
+		_rebuild_v2_inspector()
+
+
+func _on_v2_graph_gui_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		var k := (event as InputEventKey).keycode
+		if k == KEY_DELETE and not selected_v2_node_id.is_empty():
+			remove_selected_v2_node()
+			v2_nodes.accept_event()
+
+
+func _on_v2_node_moved(node_id: String, gn: GraphNode) -> void:
+	if _v2_rebuilding:
+		return
+	if _v2_malformed_guard():
+		return
+	var graph := _selected_v2_graph()
+	var node := NodeGraphV2.find_node(graph, node_id)
+	if node.is_empty():
+		return
+	var pos_arr: Array = node.get("pos", [0.0, 0.0]) if node.get("pos") is Array else [0.0, 0.0]
+	var old_pos := Vector2(float(pos_arr[0]) if pos_arr.size() >= 2 else 0.0, float(pos_arr[1]) if pos_arr.size() >= 2 else 0.0)
+	var new_pos := gn.position_offset
+	if new_pos.distance_to(old_pos) < 0.01:
+		return
+	_push_v2_history_snapshot()
+	node["pos"] = [new_pos.x, new_pos.y]
+	_mark_v2_light_mutated()
+
+
+func _mark_v2_light_mutated() -> void:
+	draft_revision += 1
+	draft_state = DraftState.DRAFT if has_uncommitted_draft() else DraftState.COMMITTED
+	invalidate()
+	_update_v2_hint()
+	_sync_draft_ui()
+	_schedule_live_preview()
+
+
+func _set_v2_node_param(node_id: String, key: String, value: Variant) -> bool:
+	if _v2_malformed_guard():
+		return false
+	var graph := _selected_v2_graph()
+	var node := NodeGraphV2.find_node(graph, node_id)
+	if node.is_empty():
+		return false
+	var params: Dictionary = node.get("params", {})
+	if params.get(key) == value:
+		return true
+	var candidate: Dictionary = params.duplicate(true)
+	candidate[key] = value
+	var ntype := String(node.get("type", ""))
+	var p_err := NodeGraphV2.validate_node_params(ntype, candidate)
+	if not p_err.is_empty():
+		set_message("[ERR] Node '%s': %s" % [node_id, p_err])
+		return false
+	_push_v2_history_snapshot()
+	node["params"] = candidate
+	_mark_v2_light_mutated()
+	return true
+
+
+func focus_v2_node(node_id: String) -> bool:
+	var graph := _selected_v2_graph()
+	if NodeGraphV2.find_node(graph, node_id).is_empty():
+		return false
+	selected_v2_node_id = node_id
+	for child in v2_nodes.get_children():
+		if child is GraphNode:
+			(child as GraphNode).selected = (String(child.name) == node_id)
+	_rebuild_v2_inspector()
+	return true
+
+
+func _refresh_v2_ui() -> void:
+	var is_v2 := _selected_layer_has_v2()
+	if nodes != null:
+		nodes.visible = not is_v2
+	if v2_nodes != null:
+		v2_nodes.visible = is_v2
+	if v2_inspector_sec != null:
+		v2_inspector_sec.visible = is_v2
+	if not is_v2:
+		return
+	if not selected_v2_node_id.is_empty() and NodeGraphV2.find_node(_selected_v2_graph(), selected_v2_node_id).is_empty():
+		selected_v2_node_id = ""
+	_update_v2_hint()
+	_rebuild_v2_graph_ui()
+	_rebuild_v2_inspector()
+	_update_v2_undo_buttons()
+
+
+func _update_v2_hint() -> void:
+	if v2_hint == null or working.is_empty() or selected < 0 or selected >= working.size():
+		return
+	if not _selected_layer_has_v2():
+		v2_hint.text = "Graph v2: exactly one active output per channel (height/color/tile)."
+		return
+	var status := Graph.layer_graph_status(working[selected])
+	var kind := String(status.get("kind", ""))
+	if kind != NodeGraphV2.STATUS_VALID and kind != NodeGraphV2.STATUS_INCOMPLETE:
+		v2_hint.text = "[ERR] " + kind.replace("_", " ") + ": " + String(status.get("error", "invalid")) + " (original bytes preserved)"
+		return
+	var graph: Dictionary = status.get("graph", {})
+	if kind == NodeGraphV2.STATUS_INCOMPLETE:
+		v2_hint.text = "Graph v2 draft (editable): " + String(status.get("error", "incomplete")) + " — preview/bake blocked until ready."
+		return
+	var comp := NodeGraphV2.compile_graph_raw(graph)
+	if not bool(comp.get("ok", false)):
+		v2_hint.text = "[ERR] " + String(comp.get("error", "evaluation not ready"))
+		return
+	var outputs: Dictionary = comp.get("outputs", {})
+	var h_id := String(outputs.get("height", ""))
+	var c_id := String(outputs.get("color", ""))
+	var t_id := String(outputs.get("tile", ""))
+	v2_hint.text = "Graph v2 ready · height=%s · color=%s · tile=%s" % [
+		h_id if not h_id.is_empty() else "none", c_id if not c_id.is_empty() else "none",
+		t_id if not t_id.is_empty() else "none"]
+
+
+func _rebuild_v2_graph_ui() -> void:
+	_v2_rebuilding = true
+	v2_nodes.clear_connections()
+	for child in v2_nodes.get_children():
+		if child is GraphNode:
+			v2_nodes.remove_child(child)
+			child.queue_free()
+	var graph := _selected_v2_graph()
+	if graph.is_empty():
+		_v2_rebuilding = false
+		return
+	for n_v in graph.get("nodes", []):
+		if not (n_v is Dictionary):
+			continue
+		var n: Dictionary = n_v
+		var nid := String(n.get("id", ""))
+		var ntype := String(n.get("type", ""))
+		var def: Dictionary = NodeGraphV2.NODE_DEFS.get(ntype, {})
+		if def.is_empty():
+			continue
+		var gn := GraphNode.new()
+		gn.name = nid
+		var nlabel := String(n.get("label", def.get("title", ntype)))
+		gn.title = "%s · %s" % [nlabel, nid]
+		gn.custom_minimum_size.x = 156
+		var pos_arr: Array = n.get("pos", [0.0, 0.0]) if n.get("pos") is Array else [0.0, 0.0]
+		gn.position_offset = Vector2(float(pos_arr[0]) if pos_arr.size() >= 2 else 0.0, float(pos_arr[1]) if pos_arr.size() >= 2 else 0.0)
+		var ins: Array = def.get("inputs", [])
+		var outs: Array = def.get("outputs", [])
+		var rows := maxi(1, maxi(ins.size(), outs.size()))
+		for r in rows:
+			var has_in := r < ins.size()
+			var has_out := r < outs.size()
+			var in_t: int = int((ins[r] as Array)[1]) if has_in else 0
+			var out_t: int = int((outs[r] as Array)[1]) if has_out else 0
+			var row_lbl := Label.new()
+			var in_txt := "%s (%s)" % [String((ins[r] as Array)[0]), NodeGraphV2.SOCKET_LABELS.get(in_t, "?")] if has_in else ""
+			var out_txt := "%s (%s)" % [String((outs[r] as Array)[0]), NodeGraphV2.SOCKET_LABELS.get(out_t, "?")] if has_out else ""
+			if not in_txt.is_empty() and not out_txt.is_empty():
+				row_lbl.text = "%s  →  %s" % [in_txt, out_txt]
+			else:
+				row_lbl.text = in_txt if not in_txt.is_empty() else out_txt
+			gn.add_child(row_lbl)
+			var in_color: Color = NodeGraphV2.SOCKET_COLORS.get(in_t, Color.WHITE)
+			var out_color: Color = NodeGraphV2.SOCKET_COLORS.get(out_t, Color.WHITE)
+			gn.set_slot(r, has_in, in_t, in_color, has_out, out_t, out_color)
+		v2_nodes.add_child(gn)
+		var nid_c := nid
+		var gn_ref: GraphNode = gn
+		gn.position_offset_changed.connect(func(): _on_v2_node_moved(nid_c, gn_ref))
+		if nid == selected_v2_node_id:
+			gn.selected = true
+	for e_v in graph.get("edges", []):
+		if not (e_v is Dictionary):
+			continue
+		var e: Dictionary = e_v
+		v2_nodes.connect_node(String(e.get("from", "")), int(e.get("from_port", 0)),
+			String(e.get("to", "")), int(e.get("to_port", 0)))
+	_v2_rebuilding = false
+
+
+func _v2_enum_options(ntype: String, key: String) -> Array[String]:
+	if ntype == "Noise" and key == "noise_type":
+		return ["simplex", "value"]
+	if ntype == "Blend" and key == "mode":
+		return ["add", "multiply", "max", "min", "lerp"]
+	return []
+
+
+func _v2_param_bounds(ntype: String, key: String, val: Variant) -> Dictionary:
+	# NS24 F91-03: UI bounds come from the same canonical PARAM_SCHEMA consumed
+	# by serialization/migration/evaluation; no parallel hardcoded table.
+	var schema: Dictionary = NodeGraphV2.PARAM_SCHEMA.get(ntype, {})
+	var spec: Variant = schema.get(key, null)
+	if spec is Dictionary:
+		var s: Dictionary = spec
+		var kind := String(s.get("type", "float"))
+		return {
+			"min": float(s.get("min", 0.0)),
+			"max": float(s.get("max", 0.0)),
+			"step": float(s.get("step", 1.0)),
+			"is_int": kind == "int" or kind == "color",
+		}
+	if val is int:
+		return {"min": -100000.0, "max": 100000.0, "step": 1.0, "is_int": true}
+	return {"min": -1000.0, "max": 1000.0, "step": 0.05, "is_int": false}
+
+
+func _rebuild_v2_inspector() -> void:
+	for child in v2_inspector_box.get_children():
+		v2_inspector_box.remove_child(child)
+		child.queue_free()
+	if not _selected_layer_has_v2():
+		v2_node_title.text = "Graph v2 not selected"
+		return
+	var graph := _selected_v2_graph()
+	var node := NodeGraphV2.find_node(graph, selected_v2_node_id)
+	if node.is_empty():
+		v2_node_title.text = "Select a Graph v2 node to edit its per-instance parameters"
+		return
+	var nid := String(node.get("id", ""))
+	var ntype := String(node.get("type", ""))
+	var def: Dictionary = NodeGraphV2.NODE_DEFS.get(ntype, {})
+	v2_node_title.text = "%s (%s) · %s" % [String(node.get("label", def.get("title", ntype))), nid, ntype]
+	var desc := Label.new()
+	desc.text = String(def.get("desc", ""))
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v2_inspector_box.add_child(desc)
+	var params: Dictionary = node.get("params", {})
+	var keys := params.keys()
+	keys.sort()
+	for key_v in keys:
+		var key := String(key_v)
+		var val: Variant = params[key_v]
+		if val is bool:
+			var chk := CheckBox.new()
+			chk.text = key
+			chk.button_pressed = bool(val)
+			chk.toggled.connect(func(on: bool): _set_v2_node_param(nid, key, on))
+			v2_inspector_box.add_child(chk)
+		elif val is String:
+			var row := HBoxContainer.new()
+			var lbl := Label.new()
+			lbl.text = key
+			lbl.custom_minimum_size.x = 90
+			row.add_child(lbl)
+			var opts := _v2_enum_options(ntype, key)
+			if not opts.is_empty():
+				var opt := OptionButton.new()
+				opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				for o in opts:
+					opt.add_item(o)
+				opt.select(maxi(0, opts.find(String(val))))
+				opt.item_selected.connect(func(idx: int): _set_v2_node_param(nid, key, opts[idx]))
+				row.add_child(opt)
+			else:
+				var le := LineEdit.new()
+				le.text = String(val)
+				le.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				le.text_changed.connect(func(t: String): _set_v2_node_param(nid, key, t))
+				row.add_child(le)
+			v2_inspector_box.add_child(row)
+		elif val is int or val is float:
+			var row := HBoxContainer.new()
+			var lbl := Label.new()
+			lbl.text = key
+			lbl.custom_minimum_size.x = 90
+			row.add_child(lbl)
+			var bounds := _v2_param_bounds(ntype, key, val)
+			var spinbox := SpinBox.new()
+			spinbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			spinbox.min_value = float(bounds["min"])
+			spinbox.max_value = float(bounds["max"])
+			spinbox.step = float(bounds["step"])
+			spinbox.value = float(val)
+			var is_int := bool(bounds["is_int"])
+			spinbox.value_changed.connect(func(v: float):
+				_set_v2_node_param(nid, key, int(round(v)) if is_int else v))
+			row.add_child(spinbox)
+			v2_inspector_box.add_child(row)
+
+
+func undo_v2() -> bool:
+	if _v2_undo_stack.is_empty():
+		return false
+	_v2_redo_stack.append(_v2_snapshot())
+	var snap: Dictionary = _v2_undo_stack.pop_back()
+	_restore_v2_snapshot(snap)
+	return true
+
+
+func redo_v2() -> bool:
+	if _v2_redo_stack.is_empty():
+		return false
+	_v2_undo_stack.append(_v2_snapshot())
+	var snap: Dictionary = _v2_redo_stack.pop_back()
+	_restore_v2_snapshot(snap)
+	return true
+
+
+func _restore_v2_snapshot(snap: Dictionary) -> void:
+	working = (snap.get("working", []) as Array).duplicate(true)
+	working_uids.clear()
+	for uid in (snap.get("uids", []) as Array):
+		working_uids.append(int(uid))
+	selected = clampi(int(snap.get("selected", 0)), 0, maxi(0, working.size() - 1))
+	selected_v2_node_id = String(snap.get("v2_selected", ""))
+	draft_revision += 1
+	draft_state = DraftState.DRAFT if has_uncommitted_draft() else DraftState.COMMITTED
+	invalidate()
+	_load_layer_ui(selected, false)
+	_sync_draft_ui()
+	_schedule_live_preview()
+	_update_v2_undo_buttons()
+
 
 static func _normalized_stack(raw: Array) -> Array:
 	var out: Array = []
@@ -324,6 +942,9 @@ func _reset_working_from_document(initial_layer: int = -1) -> void:
 	conflict_pending = false
 	conflict_reason = ""
 	draft_state = DraftState.COMMITTED
+	_v2_undo_stack.clear()
+	_v2_redo_stack.clear()
+	selected_v2_node_id = ""
 	var target_layer := clampi(initial_layer if initial_layer >= 0 else selected, 0, working.size() - 1)
 	_load_layer_ui(target_layer, false)
 	_sync_draft_ui()
@@ -355,7 +976,7 @@ func begin(value: Document, center: Vector2i, initial_layer: int = -1) -> void:
 	if value == null:
 		close_studio()
 		return
-	var same_doc := (document == value and bound_document_id == value.document_id)
+	var same_doc := (document == value and bound_document_id == value.document_id and bound_open_generation == document_generation)
 	focus = center
 	if same_doc:
 		if has_uncommitted_draft():
@@ -374,6 +995,7 @@ func begin(value: Document, center: Vector2i, initial_layer: int = -1) -> void:
 	invalidate()
 	document = value
 	bound_document_id = value.document_id
+	bound_open_generation = document_generation
 	draft_revision = 0
 	_reset_working_from_document(initial_layer)
 	set_message("Connect Height, Color or Base Tile output. Preview around the terrain cursor.")
@@ -1113,6 +1735,7 @@ func _schedule_live_preview() -> void:
 func duplicate_layer() -> void:
 	if working.is_empty() or working.size() >= Graph.MAX_LAYERS:
 		return
+	_clear_v2_history()
 	var copy: Dictionary = (working[selected] as Dictionary).duplicate(true)
 	working.insert(selected + 1, copy)
 	working_uids.insert(selected + 1, _next_draft_uid)
@@ -1133,6 +1756,7 @@ func paste_layer() -> void:
 	if _copied_layer.is_empty() or working.is_empty():
 		set_message("Copy a layer first before pasting.")
 		return
+	_clear_v2_history()
 	working[selected] = _copied_layer.duplicate(true)
 	_load_layer_ui(selected, false)
 	_mark_draft_mutated()
@@ -1144,6 +1768,10 @@ func paste_layer() -> void:
 func load_example() -> void:
 	if document == null or working.is_empty():
 		return
+	if _selected_layer_has_v2():
+		load_v2_example()
+		return
+	_clear_v2_history()
 	var item: Dictionary = working[selected]
 	item["enabled"] = true
 	item["opacity"] = 1.0
@@ -1176,6 +1804,7 @@ func load_example() -> void:
 func reset_selected_layer() -> void:
 	if document == null or working.is_empty():
 		return
+	_clear_v2_history()
 	working[selected] = Graph.layer()
 	_mark_draft_mutated()
 	_load_layer_ui(selected, false)
@@ -1193,6 +1822,26 @@ func diagnostics() -> Array[String]:
 	var graph := Graph.new()
 	if not graph.validate_stack(working):
 		result.append("Stack: " + graph.error)
+	if _selected_layer_has_v2():
+		var status := Graph.layer_graph_status(working[selected])
+		var kind := String(status.get("kind", ""))
+		if kind != NodeGraphV2.STATUS_VALID and kind != NodeGraphV2.STATUS_INCOMPLETE:
+			result.append("Graph v2: " + String(status.get("error", "malformed or unsupported graph data.")))
+			return result
+		var v2_graph: Dictionary = status.get("graph", {})
+		var comp := NodeGraphV2.compile_graph_raw(v2_graph)
+		if not bool(comp.get("ok", false)):
+			result.append("Graph v2 draft (editable, not ready for preview/bake): " + String(comp.get("error", "evaluation not ready.")))
+		else:
+			var outputs: Dictionary = comp.get("outputs", {})
+			result.append("Graph v2 nodes: %d · edges: %d · active outputs height=%s color=%s tile=%s (one per channel)" % [
+				(v2_graph.get("nodes", []) as Array).size(), (v2_graph.get("edges", []) as Array).size(),
+				String(outputs.get("height", "")) if not String(outputs.get("height", "")).is_empty() else "none",
+				String(outputs.get("color", "")) if not String(outputs.get("color", "")).is_empty() else "none",
+				String(outputs.get("tile", "")) if not String(outputs.get("tile", "")).is_empty() else "none"])
+		if result.is_empty():
+			result.append("No problems: the Graph v2 draft validates deterministically.")
+		return result
 	var item: Dictionary = working[selected] if selected >= 0 and selected < working.size() else {}
 	if not item.is_empty():
 		var links: Dictionary = item.get("links", {})
@@ -1218,6 +1867,7 @@ func show_problems() -> void:
 
 
 func load_layer(index: int) -> void:
+	_clear_v2_history()
 	_load_layer_ui(index, false)
 
 
@@ -1241,11 +1891,20 @@ func _load_layer_ui(index: int, clear_preview_flag: bool = false) -> void:
 		parameters[key].set_value_no_signal(item[key])
 	for key: String in color_parameters:
 		color_parameters[key].color = Terrain.word_color(int(item[key]))
-	render_connections()
-	_refresh_node_diagnostics()
-	_update_connection_highlights()
-	if not _selected_nodes.is_empty():
-		_update_mini_preview(_selected_nodes[_selected_nodes.size() - 1])
+	if _selected_layer_has_v2():
+		_refresh_v2_ui()
+	else:
+		if nodes != null:
+			nodes.visible = true
+		if v2_nodes != null:
+			v2_nodes.visible = false
+		if v2_inspector_sec != null:
+			v2_inspector_sec.visible = false
+		render_connections()
+		_refresh_node_diagnostics()
+		_update_connection_highlights()
+		if not _selected_nodes.is_empty():
+			_update_mini_preview(_selected_nodes[_selected_nodes.size() - 1])
 	loading = false
 
 
@@ -1253,10 +1912,13 @@ func _mark_draft_mutated() -> void:
 	draft_revision += 1
 	draft_state = DraftState.DRAFT if has_uncommitted_draft() else DraftState.COMMITTED
 	invalidate()
-	_refresh_node_diagnostics()
-	_update_connection_highlights()
-	if not _selected_nodes.is_empty():
-		_update_mini_preview(_selected_nodes[_selected_nodes.size() - 1])
+	if _selected_layer_has_v2():
+		_refresh_v2_ui()
+	else:
+		_refresh_node_diagnostics()
+		_update_connection_highlights()
+		if not _selected_nodes.is_empty():
+			_update_mini_preview(_selected_nodes[_selected_nodes.size() - 1])
 	_sync_draft_ui()
 	_schedule_live_preview()
 
@@ -1272,6 +1934,7 @@ func render_connections() -> void:
 
 
 func connect_nodes(from: StringName, _from_port: int, to: StringName, port: int) -> void:
+	_clear_v2_history()
 	var links: Dictionary = working[selected]["links"].duplicate(true)
 	links[String(to)][port] = String(from)
 	var graph := Graph.new()
@@ -1284,6 +1947,7 @@ func connect_nodes(from: StringName, _from_port: int, to: StringName, port: int)
 
 
 func disconnect_nodes(_from: StringName, _from_port: int, to: StringName, port: int) -> void:
+	_clear_v2_history()
 	working[selected]["links"][String(to)][port] = ""
 	render_connections()
 	_mark_draft_mutated()
@@ -1291,6 +1955,7 @@ func disconnect_nodes(_from: StringName, _from_port: int, to: StringName, port: 
 
 func add_layer() -> void:
 	if working.size() < Graph.MAX_LAYERS:
+		_clear_v2_history()
 		working.append(Graph.layer())
 		working_uids.append(_next_draft_uid)
 		_next_draft_uid -= 1
@@ -1300,6 +1965,7 @@ func add_layer() -> void:
 
 func remove_layer() -> void:
 	if working.size() > 1:
+		_clear_v2_history()
 		working.remove_at(selected)
 		if selected < working_uids.size():
 			working_uids.remove_at(selected)
@@ -1310,6 +1976,7 @@ func remove_layer() -> void:
 func move_layer(direction: int) -> void:
 	var next := selected + direction
 	if next >= 0 and next < working.size():
+		_clear_v2_history()
 		var item: Dictionary = working.pop_at(selected)
 		working.insert(next, item)
 		if selected < working_uids.size():
@@ -1323,26 +1990,29 @@ func set_parameter(key: String, value: Variant) -> void:
 	if not loading and selected >= 0 and selected < working.size():
 		if working[selected].get(key) == value:
 			return
+		_clear_v2_history()
 		working[selected][key] = value
 		_mark_draft_mutated()
 
 
-func invalidate() -> void:
+func invalidate(clear_preview: bool = true) -> void:
 	generation += 1
 	var had_prev := (draft_state == DraftState.PREVIEW) or (document != null and document.has_preview())
-	if bake_button != null:
-		bake_button.disabled = true
-	if preview_channel != null:
-		preview_channel.disabled = true
-	if document:
-		if document.preview_owner == "node" or document.preview_owner.is_empty():
-			document.clear_preview()
-		preview_display.emit(-1)
-	if draft_state == DraftState.PREVIEW:
-		draft_state = DraftState.DRAFT if has_uncommitted_draft() else DraftState.COMMITTED
-	if had_prev:
-		preview_state_changed.emit(false)
+	if clear_preview:
+		if bake_button != null:
+			bake_button.disabled = true
+		if preview_channel != null:
+			preview_channel.disabled = true
+		if document:
+			if document.preview_owner == "node" or document.preview_owner.is_empty():
+				document.clear_preview()
+			preview_display.emit(-1)
+		if draft_state == DraftState.PREVIEW:
+			draft_state = DraftState.DRAFT if has_uncommitted_draft() else DraftState.COMMITTED
+		if had_prev:
+			preview_state_changed.emit(false)
 	if worker.is_started():
+		_preview_cancelled_jobs += 1
 		set_message("Preview discarded. Finish the current evaluation before retrying.")
 
 
@@ -1359,6 +2029,7 @@ func preview() -> void:
 	# runs, request one latest-revision retry instead of spawning a second thread.
 	if worker.is_started():
 		_preview_queued = true
+		_preview_coalesced_requests += 1
 		return
 	if document.has_active_edit_gesture():
 		set_message("Finish the current edit gesture before evaluating Node Studio.")
@@ -1369,22 +2040,46 @@ func preview() -> void:
 	if document.has_active_preview_context() and document.preview_owner != "node":
 		set_message("Cancel the current preview before evaluating Node Studio.")
 		return
-	invalidate()
+	# Validate before touching the previous preview: an invalid evaluation must
+	# not erase a still-valid preview or mutate the committed document.
 	var preview_graph := Graph.new()
 	if not preview_graph.validate_stack(working):
-		set_message(preview_graph.error)
+		set_message("[ERR] " + preview_graph.error)
 		return
+	for layer_v in working:
+		if not (layer_v is Dictionary) or not Graph.is_v2_layer(layer_v):
+			continue
+		var layer_status := Graph.layer_graph_status(layer_v)
+		if String(layer_status.get("kind", "")) != NodeGraphV2.STATUS_VALID:
+			set_message("[ERR] Graph v2 is not evaluation-ready: " + String(layer_status.get("error", "incomplete draft")))
+			return
+	var prepare_start := Time.get_ticks_usec()
+	invalidate(false)
 	var terrain := document.package.terrain
 	var surface := preview_graph.material_snapshot(working, terrain, focus, range_field.value)
-	var job := preview_graph.compute_channels.bind(working.duplicate(true), terrain.heights.duplicate(),
+	# Immutable snapshot: the worker never touches the live working stack,
+	# terrain heights or document state. Every later mutation changes
+	# draft_revision / document revision and makes this result stale.
+	var snapshot_layers: Array = working.duplicate(true)
+	var snapshot_heights: PackedFloat32Array = terrain.heights.duplicate()
+	var v2_digests: Array[String] = []
+	for layer_v in snapshot_layers:
+		if layer_v is Dictionary and Graph.is_v2_layer(layer_v):
+			v2_digests.append(NodeGraphV2.graph_digest(Graph.v2_graph(layer_v as Dictionary)))
+	var job := preview_graph.compute_channels.bind(snapshot_layers, snapshot_heights,
 		terrain.dimensions, terrain.origin, focus, range_field.value, document.package.granularity, surface)
-	if worker.start(job) != OK:
+	var prepare_usec := Time.get_ticks_usec() - prepare_start
+	var start_usec := Time.get_ticks_usec()
+	var start_error := worker.start(job)
+	if start_error != OK:
 		set_message("Unable to start the preview worker.")
+		last_preview_metrics = {"prepare_usec": prepare_usec, "start_error": start_error, "worker_started": false}
 		return
 	job_generation = generation
 	job_graph = preview_graph
 	job_document = document
 	job_document_id = document.document_id
+	job_document_generation = document_generation
 	job_revision = document.edit_revision
 	job_layer_revision = document.layer_stack_revision
 	job_draft_revision = draft_revision
@@ -1393,27 +2088,62 @@ func preview() -> void:
 	job_shape_revision = document.shape_revision
 	job_color_hash = terrain.color_edits.hash()
 	job_tile_hash = terrain.tile_edits.hash()
+	job_focus = focus
+	job_range = float(range_field.value)
+	job_preview_generation = document.preview_generation
+	job_started_usec = start_usec
+	job_prepare_usec = prepare_usec
+	job_v2_digests = v2_digests
 	preview_button.disabled = true
 	set_message("Evaluating preview…")
 
 
+func _current_v2_digests() -> Array[String]:
+	var out: Array[String] = []
+	for layer_v in working:
+		if layer_v is Dictionary and Graph.is_v2_layer(layer_v):
+			out.append(NodeGraphV2.graph_digest(Graph.v2_graph(layer_v as Dictionary)))
+	return out
+
+
 func _process(_delta: float) -> void:
 	if worker.is_started() and not worker.is_alive():
+		var finished_usec := Time.get_ticks_usec()
 		var result: Variant = worker.wait_to_finish()
 		job_graph = null
 		preview_button.disabled = false
+		var admission_start := Time.get_ticks_usec()
+		var accepted := false
 		if result is Dictionary:
-			accept_preview(result)
+			accepted = accept_preview(result)
+		var admission_usec := Time.get_ticks_usec() - admission_start
+		last_preview_metrics = {
+			"prepare_usec": job_prepare_usec,
+			"evaluation_wall_usec": maxi(0, finished_usec - job_started_usec),
+			"admission_usec": admission_usec,
+			"worker_started": true,
+			"accepted": accepted,
+			"coalesced_requests": _preview_coalesced_requests,
+			"cancelled_jobs": _preview_cancelled_jobs,
+			"stale_rejected": _preview_stale_rejected,
+			"bounded_outstanding": 1,
+			"draft_revision": draft_revision,
+		}
 		job_document = null
 		if _preview_queued:
 			_preview_queued = false
 			preview()
 
 
-func accept_preview(result: Dictionary) -> void:
+func accept_preview(result: Dictionary) -> bool:
 	if (document == null or generation != job_generation or document != job_document
-		or document.document_id != job_document_id or document.edit_revision != job_revision
+		or document.document_id != job_document_id or document_generation != job_document_generation
+		or document.edit_revision != job_revision
 		or document.layer_stack_revision != job_layer_revision or draft_revision != job_draft_revision
+		or _current_v2_digests() != job_v2_digests
+		or focus != job_focus or not is_equal_approx(float(range_field.value), job_range)
+		or document.preview_generation != job_preview_generation
+		or (document.preview_owner != "" and document.preview_owner != "node")
 		or document.package == null or document.package.terrain == null
 		or document.color_revision != job_color_revision
 		or document.sculpt_revision != job_sculpt_revision
@@ -1421,11 +2151,15 @@ func accept_preview(result: Dictionary) -> void:
 		or document.package.terrain.color_edits.hash() != job_color_hash
 		or document.package.terrain.tile_edits.hash() != job_tile_hash
 		or document.has_active_edit_gesture()):
-		return
+		_preview_stale_rejected += 1
+		return false
+	if not bool(result.get("ok", true)):
+		set_message("[ERR] " + String(result.get("error", "Graph evaluation failed.")))
+		return false
 	var materials: Dictionary = result["materials"]
 	if not document.show_preview(result["heights"], materials, "node", true):
 		set_message(document.error)
-		return
+		return false
 	preview_generation += 1
 	draft_state = DraftState.PREVIEW
 	bake_button.disabled = not document.has_preview()
@@ -1436,6 +2170,7 @@ func accept_preview(result: Dictionary) -> void:
 	layers_changed.emit(selected)
 	set_message("Preview: %d heights · %d colors · %d tile blocks. Switch to 3D/2D to inspect or Bake to commit." % [
 		result["heights"].size(), materials[Terrain.Layer.COLOR].size(), materials[Terrain.Layer.TILES].size()])
+	return true
 
 
 func show_preview_channel() -> void:
@@ -1472,6 +2207,8 @@ func keep_layers() -> bool:
 	conflict_pending = false
 	conflict_reason = ""
 	draft_state = DraftState.COMMITTED
+	_v2_undo_stack.clear()
+	_v2_redo_stack.clear()
 	_load_layer_ui(clampi(selected, 0, working.size() - 1), false)
 	_sync_draft_ui()
 	layers_changed.emit(selected)
@@ -1483,6 +2220,17 @@ func keep_layers() -> bool:
 func bake() -> void:
 	if document == null:
 		return
+	var bake_graph := Graph.new()
+	if not bake_graph.validate_stack(working):
+		set_message("[ERR] " + bake_graph.error)
+		return
+	for layer_v in working:
+		if not (layer_v is Dictionary) or not Graph.is_v2_layer(layer_v):
+			continue
+		var layer_status := Graph.layer_graph_status(layer_v)
+		if String(layer_status.get("kind", "")) != NodeGraphV2.STATUS_VALID:
+			set_message("[ERR] Graph v2 is not evaluation-ready; bake refused and preview preserved: " + String(layer_status.get("error", "incomplete draft")))
+			return
 	var heights := document.preview_after.size()
 	var materials := document.package.terrain.material_previews
 	var colors: int = materials.get(Terrain.Layer.COLOR, {}).size()
@@ -1499,6 +2247,8 @@ func bake() -> void:
 	conflict_pending = false
 	conflict_reason = ""
 	draft_state = DraftState.BAKED
+	_v2_undo_stack.clear()
+	_v2_redo_stack.clear()
 	bake_button.disabled = true
 	preview_channel.disabled = true
 	preview_display.emit(-1)
@@ -1513,10 +2263,14 @@ func close_studio() -> void:
 	invalidate()
 	document = null
 	bound_document_id = -1
+	bound_open_generation = -1
 	base_layer_revision = -1
 	conflict_pending = false
 	conflict_reason = ""
 	draft_state = DraftState.COMMITTED
+	_v2_undo_stack.clear()
+	_v2_redo_stack.clear()
+	selected_v2_node_id = ""
 	_sync_draft_ui()
 
 

@@ -19,6 +19,7 @@ function Get-BzmagAcceptanceStageGroups {
             'autosave-cadence'
             'autosave-cross-process'
             'draft-safety'
+            'shader-draft-safety'
             'mask-continuity'
             't80-texture-thumb-cache'
             't80-close-guard'
@@ -37,6 +38,7 @@ function Get-BzmagAcceptanceStageGroups {
         )
         INTEGRATION = @(
             'terrain-workflow'
+            'node-graph-v2'
             'camera-views'
             'compatibility-truth'
             'object-authoring'

@@ -1795,6 +1795,98 @@ func test_frame_schedule_dependencies() -> void:
 	check(_path_mesh_matches(incremental_path, view.path_mesh.mesh),
 		"NS23 B: budgeted mission-path rebuild matches the synchronous rebuild exactly")
 
+	# --- 2b. NS24 Wave F (F89-06): interactive show_path budgeted route --------
+	var no_extras: Array[Dictionary] = []
+	view.extra_paths = no_extras
+	view.selected_path_point = -1
+	view.show_path({}, true)
+	check(not view.path_mesh.visible and not view._path_build_active and not view.dirty_refresh_active(),
+		"NS24 F: empty path clears overlay visibility, jobs and queue")
+	check(view.path_mesh.mesh == null or view.path_mesh.mesh.get_surface_count() == 0,
+		"NS24 F: empty/deleted path leaves no stale path geometry")
+	view.show_path({})
+	check(view._path_dependency_cells.is_empty() and not view.path_mesh.visible,
+		"NS24 F: empty synchronous route also clears dependencies and visibility")
+	view.extra_paths = extras
+	var inter_t0 := Time.get_ticks_usec()
+	view.show_path(primary, true)
+	var inter_show_ms := float(Time.get_ticks_usec() - inter_t0) / 1000.0
+	check(view._path_build_active,
+		"NS24 F: long interactive show_path does not drain every build unit synchronously")
+	check(inter_show_ms < 100.0,
+		"NS24 F: interactive show_path call stays bounded (%.2f ms)" % inter_show_ms)
+	var inter_steps := 0
+	var inter_max_us := 0
+	while view.dirty_refresh_active() and inter_steps < 100000:
+		var it0 := Time.get_ticks_usec()
+		view._step_dirty_refresh()
+		inter_max_us = maxi(inter_max_us, Time.get_ticks_usec() - it0)
+		inter_steps += 1
+	check(inter_steps > 1 and not view.dirty_refresh_active(),
+		"NS24 F: interactive path overlay eventually drains across frame slices (%d steps)" % inter_steps)
+	check(float(inter_max_us) / 1000.0 < 100.0,
+		"NS24 F: worst scheduling slice stays cooperative-bounded (%.2f ms; no hard 4 ms frame claim)" % (float(inter_max_us) / 1000.0))
+	var interactive_mesh: Mesh = view.path_mesh.mesh
+	check(interactive_mesh.get_surface_count() == 6,
+		"NS24 F: multiple long paths (primary + four extras) reach the same six surfaces (got %d)" % interactive_mesh.get_surface_count())
+	view.show_path(primary)
+	check(_path_mesh_matches(interactive_mesh, view.path_mesh.mesh),
+		"NS24 F: interactive budgeted path geometry matches synchronous deterministic rebuild")
+	# Rapid path replacement: cancel the in-flight build and finish only the newest path.
+	var replacement_pts := PackedVector2Array()
+	for i in 1200:
+		var rx := 300.0 + float(i % 150)
+		var ry := 200.0 + float(((i / 150) * 2) % 20)
+		replacement_pts.append((Vector2(rx, ry) + origin_v) * Terrain.SPACING)
+	var replacement := {"name": "replacement_path", "type": 2, "points": replacement_pts}
+	view.extra_paths = no_extras
+	view.show_path(primary, true)
+	view.show_path(replacement, true)
+	view.drain_dirty_refresh()
+	check(not view.dirty_refresh_active() and not view._path_build_active,
+		"NS24 F: rapid path replacement drains to completion")
+	var rapid_mesh: Mesh = view.path_mesh.mesh
+	view.show_path(replacement)
+	check(_path_mesh_matches(rapid_mesh, view.path_mesh.mesh),
+		"NS24 F: rapid replacement leaves only the newest closed path geometry")
+	# Selection highlighting: selected point cross uses the larger radius.
+	view.extra_paths = no_extras
+	var highlight_path := {"name": "highlight", "type": 1, "points": PackedVector2Array([Vector2(100, 100) * Terrain.SPACING])}
+	view.selected_path_point = -1
+	view.show_path(highlight_path)
+	var unselected_arrays: Array = view.path_mesh.mesh.surface_get_arrays(0)
+	var unselected_verts: PackedVector3Array = unselected_arrays[Mesh.ARRAY_VERTEX]
+	view.selected_path_point = 0
+	view.show_path(highlight_path)
+	var selected_arrays: Array = view.path_mesh.mesh.surface_get_arrays(0)
+	var selected_verts: PackedVector3Array = selected_arrays[Mesh.ARRAY_VERTEX]
+	check(unselected_verts.size() == selected_verts.size() and unselected_verts.size() == 6,
+		"NS24 F: point cross renders six vertices with/without selection highlight")
+	var highlight_changed := false
+	for i in unselected_verts.size():
+		if unselected_verts[i].distance_to(selected_verts[i]) > 0.01:
+			highlight_changed = true
+	check(highlight_changed, "NS24 F: selected path point cross highlights with larger radius")
+	# Terrain-dependent update on the interactive route reaches full parity.
+	view.selected_path_point = 3
+	view.extra_paths = extras
+	view.show_path(primary, true)
+	view.drain_dirty_refresh()
+	view.enqueue_refresh(Rect2i(Vector2i(100, 64), Vector2i(8, 8)))
+	check(view._path_overlay_dirty, "NS24 F: terrain edit under displayed path invalidates overlay")
+	while view.dirty_refresh_active():
+		view._step_dirty_refresh()
+	var terrain_updated_mesh: Mesh = view.path_mesh.mesh
+	view.show_path(primary)
+	check(_path_mesh_matches(terrain_updated_mesh, view.path_mesh.mesh),
+		"NS24 F: terrain-dependent interactive rebuild matches synchronous parity")
+	view.show_path({}, true)
+	view.extra_paths = no_extras
+	view.selected_path_point = -1
+	view.show_path({})
+	check(not view.path_mesh.visible and view.path_mesh.mesh.get_surface_count() == 0,
+		"NS24 F: path deletion clears geometry after interactive edits")
+
 	# --- 3. Material channels: whole-map regions slice under the shared budget -
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://render/terrain_surface.gdshader") as Shader

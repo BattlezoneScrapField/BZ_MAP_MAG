@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Terrain := preload("res://formats/terrain_v5.gd")
+const NodeGraphV2 := preload("res://nodes/node_graph_v2.gd")
 
 enum Port { HEIGHT, DELTA, RGB, TILE, SLOPE, MASK }
 
@@ -57,8 +58,78 @@ static func normalize_layer(value: Dictionary) -> Dictionary:
 		var parameter: Variant = result[key]
 		if parameter is float and parameter >= 0 and parameter <= 0xffffff and parameter == floorf(parameter):
 			result[key] = int(parameter)
-	result["links"] = normalize_links(result["links"])
+	var raw_links: Variant = result.get("links", null)
+	if raw_links is Dictionary:
+		result["links"] = normalize_links(raw_links)
+	else:
+		result["links"] = normalize_links({BLEND: [INPUT, NOISE], CLAMP: [BLEND], OUTPUT: [CLAMP]})
+	if result.has("graph"):
+		var raw_graph: Variant = result["graph"]
+		if raw_graph != null:
+			var status := NodeGraphV2.classify_graph(raw_graph)
+			var kind := String(status.get("kind", ""))
+			if kind == NodeGraphV2.STATUS_VALID or kind == NodeGraphV2.STATUS_INCOMPLETE:
+				result["graph"] = status["graph"]
+			# Malformed/unsupported v2 data is preserved byte-for-byte for
+			# diagnostics/recovery and never replaced with an empty record.
 	return result
+
+
+## NS24 Wave D / F91-01: any present non-null "graph" field marks a v2-intent
+## layer, even when its payload is malformed or uses an unsupported version.
+## Such a layer must never silently select the historical v1 evaluator route.
+static func is_v2_layer(value: Variant) -> bool:
+	if not (value is Dictionary):
+		return false
+	return (value as Dictionary).has("graph") and (value as Dictionary).get("graph") != null
+
+
+static func layer_graph_status(value: Variant) -> Dictionary:
+	if not (value is Dictionary):
+		return {"kind": NodeGraphV2.STATUS_V1, "error": "", "graph": {}}
+	var raw_graph: Variant = (value as Dictionary).get("graph", null)
+	return NodeGraphV2.classify_graph(raw_graph)
+
+
+static func v2_graph(value: Dictionary) -> Dictionary:
+	var raw_graph: Variant = value.get("graph", null)
+	if raw_graph is Dictionary:
+		return (raw_graph as Dictionary).duplicate(true)
+	return {}
+
+
+static func migrate_layer_to_v2(value: Dictionary) -> Dictionary:
+	var item := normalize_layer(value)
+	if is_v2_layer(item):
+		var status := NodeGraphV2.classify_graph(item.get("graph"))
+		var kind := String(status.get("kind", ""))
+		if kind == NodeGraphV2.STATUS_VALID or kind == NodeGraphV2.STATUS_INCOMPLETE:
+			return item
+		return {}
+	# Migration only accepts a complete, valid v1 layer. Invalid v1 links or
+	# out-of-range v1 parameters must stay on the working v1 route instead of
+	# being silently converted into an incomplete/relaxed v2 graph.
+	var v1_validator = load("res://nodes/height_graph.gd").new()
+	if not v1_validator.validate_stack([item]):
+		return {}
+	var graph := NodeGraphV2.migrate_v1_layer(item)
+	if graph.is_empty():
+		return {}
+	var out := item.duplicate(true)
+	out["graph"] = graph
+	return normalize_layer(out)
+
+
+static func layer_v2_example() -> Dictionary:
+	var base := layer()
+	base["graph"] = NodeGraphV2.make_example_graph()
+	return normalize_layer(base)
+
+
+static func make_v2_layer(graph: Dictionary) -> Dictionary:
+	var base := layer()
+	base["graph"] = graph.duplicate(true)
+	return normalize_layer(base)
 
 
 static func normalize_links(value: Dictionary) -> Dictionary:
@@ -95,7 +166,9 @@ func validate_stack(layers: Array) -> bool:
 	if layers.is_empty() or layers.size() > MAX_LAYERS:
 		return fail("A node stack needs one to eight layers.")
 	for value: Variant in layers:
-		if not value is Dictionary or not value.get("enabled") is bool or not value.get("links") is Dictionary:
+		if not value is Dictionary or not value.get("enabled") is bool:
+			return fail("Invalid layer record.")
+		if not value.get("links") is Dictionary and not is_v2_layer(value):
 			return fail("Invalid layer record.")
 		var item := normalize_layer(value)
 		var definitions := {"opacity": Vector2(0, 1), "seed": Vector2(0, 999999),
@@ -115,6 +188,12 @@ func validate_stack(layers: Array) -> bool:
 			return fail("Clamp minimum exceeds maximum.")
 		if item["slope_low"] > item["slope_high"]:
 			return fail("Slope minimum exceeds maximum.")
+		if is_v2_layer(item):
+			var status := NodeGraphV2.classify_graph(item.get("graph"))
+			var kind := String(status.get("kind", ""))
+			if kind != NodeGraphV2.STATUS_VALID and kind != NodeGraphV2.STATUS_INCOMPLETE:
+				return fail(String(status.get("error", "Invalid Graph v2 data.")))
+			continue
 		if not validate_links(item["links"]):
 			return false
 	return true
@@ -193,9 +272,18 @@ func material_snapshot(layers: Array, terrain: Terrain, focus: Vector2i, radius_
 	for raw: Dictionary in layers:
 		if not raw["enabled"] or raw["opacity"] == 0:
 			continue
-		var links := normalize_links(raw["links"])
-		wants_color = wants_color or links[COLOR_OUTPUT][0] != ""
-		wants_tiles = wants_tiles or links[TILE_OUTPUT][0] != ""
+		var item := normalize_layer(raw)
+		if is_v2_layer(item):
+			var status := NodeGraphV2.classify_graph(item.get("graph"))
+			if String(status.get("kind", "")) == NodeGraphV2.STATUS_VALID \
+				or String(status.get("kind", "")) == NodeGraphV2.STATUS_INCOMPLETE:
+				var v2_graph: Dictionary = status.get("graph", {})
+				wants_color = wants_color or NodeGraphV2.graph_has_connected_output(v2_graph, "OutputColor")
+				wants_tiles = wants_tiles or NodeGraphV2.graph_has_connected_output(v2_graph, "OutputTile")
+		else:
+			var links := normalize_links(item["links"])
+			wants_color = wants_color or links[COLOR_OUTPUT][0] != ""
+			wants_tiles = wants_tiles or links[TILE_OUTPUT][0] != ""
 	var surface := {Terrain.Layer.COLOR: {}, Terrain.Layer.TILES: {}}
 	if not wants_color and not wants_tiles:
 		return surface
@@ -219,18 +307,32 @@ func compute(layers: Array, source: PackedFloat32Array, size: Vector2i, origin: 
 	return compute_channels(layers, source, size, origin, focus, radius, granularity, {})["heights"]
 
 
+func _eval_failure(message: String) -> Dictionary:
+	return {"ok": false, "error": message, "heights": {}, "materials": {Terrain.Layer.COLOR: {}, Terrain.Layer.TILES: {}}}
+
+
 func compute_channels(layers: Array, source: PackedFloat32Array, size: Vector2i, origin: Vector2i, focus: Vector2i, radius: float, granularity: float, surface: Dictionary) -> Dictionary:
-	var output := {"heights": {}, "materials": {Terrain.Layer.COLOR: {}, Terrain.Layer.TILES: {}}}
+	var output := {"ok": true, "error": "", "heights": {}, "materials": {Terrain.Layer.COLOR: {}, Terrain.Layer.TILES: {}}}
 	if size.x <= 0 or size.y <= 0 or source.size() != size.x * size.y or not is_finite(radius) or radius <= 0 or not is_finite(granularity) or granularity <= 0:
-		return output
+		return _eval_failure("Invalid procedural evaluation dimensions, radius or granularity.")
 	var compiled := []
 	var rgb_source: Dictionary = surface.get(Terrain.Layer.COLOR, {})
 	var tile_source: Dictionary = surface.get(Terrain.Layer.TILES, {})
 	var needs_slope := false
 	for raw: Dictionary in layers:
-		if not raw["enabled"] or raw["opacity"] == 0:
+		if not raw.get("enabled", true) or float(raw.get("opacity", 1.0)) == 0.0:
 			continue
 		var item := normalize_layer(raw)
+		if is_v2_layer(item):
+			# F91-01: a v2-intent layer (including malformed/unsupported data)
+			# never falls back to the v1 evaluator. Failure is explicit.
+			var comp := NodeGraphV2.compile_graph_raw(item.get("graph", null))
+			if not bool(comp.get("ok", false)):
+				return _eval_failure("Graph v2 layer rejected: " + String(comp.get("error", "malformed graph")))
+			if bool(comp.get("needs_slope", false)):
+				needs_slope = true
+			compiled.append({"layer": item, "v2": true, "compiled": comp})
+			continue
 		var roots := connected_outputs(item["links"])
 		var order := []
 		var visited := {}
@@ -265,7 +367,36 @@ func compute_channels(layers: Array, source: PackedFloat32Array, size: Vector2i,
 			var slope := source_slope(source, size, sample) if needs_slope else 0.0
 			for entry: Dictionary in compiled:
 				var item: Dictionary = entry["layer"]
-				var weight: float = item["opacity"]
+				var weight: float = clampf(float(item.get("opacity", 1.0)), 0.0, 1.0)
+				if bool(entry.get("v2", false)):
+					var eval_err := NodeGraphV2.evaluate_compiled(entry, sample + origin, height, color, tile_result & 15, slope, values)
+					if not eval_err.is_empty():
+						return _eval_failure(eval_err)
+					var outputs: Dictionary = (entry["compiled"] as Dictionary).get("outputs", {})
+					var out_h := String(outputs.get("height", ""))
+					if not out_h.is_empty():
+						var hv := float(values.get(out_h, height))
+						if not is_finite(hv):
+							return _eval_failure("Graph v2 height output is non-finite.")
+						height = lerpf(height, hv, weight)
+						if not is_finite(height):
+							return _eval_failure("Graph v2 composed height is non-finite.")
+					var out_c := String(outputs.get("color", ""))
+					if not out_c.is_empty() and rgb >= 0:
+						var cv: Variant = values.get(out_c, color)
+						if not (cv is Color):
+							return _eval_failure("Graph v2 color output is not a Color.")
+						var out_color: Color = cv
+						if not is_finite(out_color.r) or not is_finite(out_color.g) or not is_finite(out_color.b) or not is_finite(out_color.a):
+							return _eval_failure("Graph v2 color output is non-finite.")
+						color = color.lerp(out_color, coverage * weight)
+					var out_t := String(outputs.get("tile", ""))
+					if not out_t.is_empty() and tile >= 0 and coverage * weight >= 0.5:
+						var tv := int(values.get(out_t, tile_result & 15))
+						if tv < 0 or tv > 15:
+							return _eval_failure("Graph v2 tile output index %d is outside 0..15." % tv)
+						tile_result = (tile_result & ~15) | tv
+					continue
 				evaluate_layer(entry, sample + origin, height, color, tile_result & 15, slope, values)
 				var roots: Dictionary = entry["roots"]
 				if roots.has(OUTPUT):
@@ -274,6 +405,8 @@ func compute_channels(layers: Array, source: PackedFloat32Array, size: Vector2i,
 					color = color.lerp(values[COLOR_OUTPUT], coverage * weight)
 				if roots.has(TILE_OUTPUT) and tile >= 0 and coverage * weight >= 0.5:
 					tile_result = (tile_result & ~15) | values[TILE_OUTPUT]
+				if not is_finite(height) or not is_finite(color.r) or not is_finite(color.g) or not is_finite(color.b):
+					return _eval_failure("Historical node layer produced a non-finite value.")
 			if height != base:
 				var target := snappedf(lerpf(base, height, coverage), granularity)
 				if is_finite(target) and absf(target) <= minf(100000.0, granularity * 32000) and target != base:

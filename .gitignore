@@ -34,3 +34,6 @@
 
 # ZAICODE session scratch (quality challenges, never product source).
 /.zaicode/
+
+# External audit inbox (operator intake; not product source).
+/audit/

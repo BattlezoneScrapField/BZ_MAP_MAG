@@ -364,7 +364,35 @@ static func deserialize_graph(raw: Variant) -> Dictionary:
 	return d
 
 
+## Structural draft validation: schema shape, node identities/types/params,
+## typed edges and acyclic order. A draft may temporarily lack an Output node
+## while the user is still wiring the graph; evaluator/commit paths use
+## validate_graph (or evaluation_ready_error) to require a usable Output.
+func validate_structure(graph: Dictionary) -> bool:
+	return _validate_graph_body(graph, false)
+
+
 func validate_graph(graph: Dictionary) -> bool:
+	return _validate_graph_body(graph, true)
+
+
+func evaluation_ready_error(graph: Dictionary) -> String:
+	if not validate_graph(graph):
+		return error
+	var incoming := {}
+	for e_v in graph.get("edges", []):
+		if e_v is Dictionary:
+			var e: Dictionary = e_v
+			incoming["%s:%d" % [String(e.get("to", "")), int(e.get("to_port", 0))]] = true
+	for n_v in graph.get("nodes", []):
+		if n_v is Dictionary and String((n_v as Dictionary).get("type", "")) in OUTPUT_NODE_TYPES:
+			var nid := String((n_v as Dictionary).get("id", ""))
+			if incoming.has(nid + ":0"):
+				return ""
+	return "A shader graph needs at least one connected Output node."
+
+
+func _validate_graph_body(graph: Dictionary, require_output: bool) -> bool:
 	error = ""
 	if not (graph.get("nodes") is Array) or not (graph.get("edges") is Array):
 		error = "Shader graph must contain 'nodes' and 'edges' arrays."
@@ -451,9 +479,10 @@ func validate_graph(graph: Dictionary) -> bool:
 		if String((n_v as Dictionary)["type"]) in ["OutputColor", "OutputTile", "OutputMask", "OutputHeightDelta", "OutputShaderPreview"]:
 			has_output = true
 			break
-	if not has_output:
+	if require_output and not has_output:
 		error = "A shader graph needs at least one Output node."
 		return false
+	error = ""
 	return true
 
 
@@ -560,8 +589,9 @@ static func _node_halo(nid: String, nodes_by_id: Dictionary, incoming: Dictionar
 func evaluate_region(graph: Dictionary, terrain: Terrain, region: Rect2i,
 		solo_node_id: String = "", committed_heights: PackedFloat32Array = PackedFloat32Array(),
 		baseline_colors: Dictionary = {}, baseline_tiles: Dictionary = {}) -> Dictionary:
-	if not validate_graph(graph):
-		return {"ok": false, "error": error}
+	var ready_err := evaluation_ready_error(graph)
+	if not ready_err.is_empty():
+		return {"ok": false, "error": ready_err}
 	if terrain == null or terrain.dimensions.x <= 0 or terrain.dimensions.y <= 0:
 		return {"ok": false, "error": "Terrain is unavailable."}
 	var bounds := Rect2i(Vector2i.ZERO, terrain.dimensions)

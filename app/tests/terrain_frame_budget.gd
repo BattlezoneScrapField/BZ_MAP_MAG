@@ -129,6 +129,30 @@ func run() -> void:
 	t0 = Time.get_ticks_usec()
 	view.show_path(primary)
 	var sync_path_ms := float(Time.get_ticks_usec() - t0) / 1000.0
+	# NS24 Wave F (F89-06): interactive editor route show_path(path, true) must
+	# not synchronously drain the full overlay; remaining units drain through the
+	# shared frame scheduler. This measures main-thread slices only (no hard 4 ms
+	# frame claim, no background-thread claim).
+	view.extra_paths = extras
+	view.selected_path_point = 3
+	view.show_path({}, true)
+	var inter_call_t0 := Time.get_ticks_usec()
+	view.show_path(primary, true)
+	var inter_call_ms := float(Time.get_ticks_usec() - inter_call_t0) / 1000.0
+	var inter_left_after_call: bool = view._path_build_active
+	var inter_t0 := Time.get_ticks_usec()
+	var inter_stats := _step_stats([view])
+	var inter_wall_ms := float(Time.get_ticks_usec() - inter_t0) / 1000.0
+	check(inter_left_after_call, "NS24 profiler: interactive show_path leaves remaining units queued")
+	check(not view.dirty_refresh_active(), "NS24 profiler: interactive path queue drains")
+	check(inter_call_ms + float(inter_stats["total_ms"]) + inter_wall_ms > 0.0,
+		"NS24 profiler: interactive path measurement captured")
+	print("NS23_FRAME_BUDGET phase=interactive_show_path call_ms=%.2f steps=%d slices=%d max_step_ms=%.2f total_ms=%.2f wall_ms=%.2f sync_path_ms=%.2f left_after_call=%s claim=cooperative_main_thread_slice_only" % [
+		inter_call_ms, int(inter_stats["steps"]), int(inter_stats["slices"]), float(inter_stats["max_ms"]), float(inter_stats["total_ms"]), inter_wall_ms, sync_path_ms, str(inter_left_after_call)])
+	view.show_path({}, true)
+	view.extra_paths = extras
+	view.selected_path_point = 3
+	view.show_path(primary)
 	# Material maps for the three channel classes.
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://render/terrain_surface.gdshader") as Shader
