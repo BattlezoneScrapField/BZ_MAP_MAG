@@ -667,3 +667,79 @@ INTEGRATION on the same clean tree: PASS=39 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=5
 (run `bzmag-accept-aa01dfdb910d40288f4b7a0ae8a71fa1`, master SHA-256
 `6CC9838148EFF83B2F2C4FBC908F2D95B298DB96AF4564C640C85A8EAB7B133A`). Physical desktop
 FPS/CPU/GPU/disk telemetry and native game execution remain NOT_RUN / NOT_REQUESTED.
+
+
+## NS24 — Graph v2, async Shader Graph evaluation and interactive mission paths (2026-12-17, T-274)
+
+Headless synthetic/reference-fixture measurements only. GPU submission, physical
+desktop frame pacing, OS input latency and native game execution are NOT_RUN /
+NOT_MEASURED. Numbers are observations on this host (loaded or quiet as noted),
+never hard frame guarantees.
+
+### Shader Graph evaluation phase profile (F91-07)
+
+Harness: `app/tests/shader_eval_cost.gd` (Brave 1024² reference fixture, default
+Shader Graph, 3 samples per radius). Synchronous `evaluate_and_preview()` is now
+the one-shot path; interactive UI uses `evaluate_and_preview_async()`: immutable
+snapshot preparation runs on the main thread (measured in `prepare_usec` in
+async metrics), the expensive ShaderGraph evaluation runs on one bounded worker
+against that detached, read-only snapshot, and materialization/upload/admission
+remain on the main thread.
+
+| Radius | Region | Prepare | Evaluate | Materialize | Upload | Admission (main thread) | Total sync |
+|---|---|---|---|---|---|---|---|
+| 64 m | 64×64 | 14 µs | 17.0 ms | 125 µs | 47 µs | 19.8 ms | 37.1 ms |
+| 128 m | 128×128 | 11 µs | 56.0 ms | 150 µs | 29 µs | 78.4 ms | 134.6 ms |
+| 256 m | 256×256 | 30 µs | 231.9 ms | 788 µs | 36 µs | 299.0 ms | 531.9 ms |
+| 512 m | 512×512 | 18 µs | 895.1 ms | 2.6 ms | 32 µs | 1249.2 ms | 2147.0 ms |
+
+The synchronous evaluation cost alone (56 ms at 128 m, 232 ms at 256 m, 895 ms
+at 512 m) justifies moving prepare/evaluate to a worker. Admission still pays
+the existing `Document.show_preview()` main-thread cost (terrain preview buffers,
+signals and material refresh) and is recorded honestly rather than claimed as
+worker time. Async identity rejects stale results and preserves the previous
+valid preview on failure; see `shader-draft-safety` F91-07 witnesses.
+
+### Node Graph v2 vs v1 controlled evaluation (Wave D / section 11 priorities)
+
+Harness: `app/tests/node_graph_v2_cost.gd` (Brave 1024², default v1 layer vs the
+exact migrated v2 layer, quantized outputs asserted equal, 3 samples median).
+
+| Radius | Samples | v1 median | migrated v2 median | v2/v1 ratio |
+|---|---|---|---|---|
+| 64 m | 3,202 heights | 23.1 ms | 60.9 ms | 2.63× |
+| 128 m | 12,844 heights | 143.9 ms | 340.2 ms | 2.36× |
+| 256 m | 51,161 heights | 564.9 ms | 1364.5 ms | 2.42× |
+
+- Graph compile median 284 µs; graph digest median 191 µs (50/500 iterations).
+- Multi-Noise scaling at radius 128 m: 1 Noise 356.7 ms, 4 Noise 646.5 ms.
+- Snapshot preparation + material snapshot + digest: 1.20 ms median.
+- Preview admission (12,844 heights on Brave) 35.4 ms; full-quality bake
+  (12,844 heights) 23.9 ms.
+- v2 incurs ~2.4× CPU amplification over v1 in the current GDScript per-sample
+  dictionary path while reusing the same noise/clamp/ramp/mask/tile kernels.
+  This is a measured optimization candidate, not hidden: a native evaluator is
+  not admitted in NS24 because no bridge cost has been measured and Rust/GDExtension
+  is not a prerequisite for graph correctness; deterministic output and native
+  compatibility are preserved.
+
+### Interactive mission path scheduling (Wave F / F89-06)
+
+Harness: `app/tests/terrain_frame_budget.gd` (1024² synthetic, five displayed
+mission paths: 2000 + 4×800 points). `show_path(path, true)` is the interactive
+editor route; synchronous `show_path(path)` remains the deterministic one-shot
+route.
+
+| Measure | Result |
+|---|---|
+| interactive `show_path(primary, true)` call | 6.13 ms (cooperative slice, may overshoot the 4 ms slice target) |
+| queue drain | 6 steps / 5 slices, worst step 4.07 ms, total 23.04 ms |
+| synchronous reference `show_path(primary)` | 30.04 ms |
+| budgeted path rebuild after terrain edit | 6 steps / 5 slices, worst 4.01 ms, total 21.60 ms |
+| combined chunk + 2D + material + water + path worst step | 30.27 ms, total 485.11 ms |
+
+`terrain_workflow.gd` NS24 F witnesses additionally prove empty/deleted path
+geometry clearing, rapid replacement cancellation, selection highlighting,
+terrain-dependent rebuild parity and eventual drainage. The 4 ms values are a
+shared cooperative main-thread deadline, not a hard frame bound and not proof of
+background-thread execution; physical desktop frame pacing is NOT_RUN.

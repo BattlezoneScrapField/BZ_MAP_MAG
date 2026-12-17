@@ -8257,3 +8257,117 @@ the honest failed attempts:
   immutable history).
 - **Status:** SYNTHETIC_VERIFIED + GPU_VERIFIED at `7b6ee88`; NATIVE_NOT_RUN
   (NOT_REQUESTED); PHYSICAL_DESKTOP NOT_RUN; PUBLICATION_PENDING (no remote push, no tag move).
+
+
+## NS24 — graph correctness, Shader draft safety, async evaluation and interactive paths (T-274)
+
+Implementation state: working tree based on `5097712`, not inheriting the NS23
+certificate until the final clean build/RELEASE is recorded below. Handoff
+sources #90 and #91 are preserved verbatim with SHA-256 sidecars.
+
+### Wave C / F91-04 / F91-06 / F91-07 — Shader Graph draft safety + async
+
+Oracle: `app/tests/ns24_shader_draft_safety.gd` (FAST stage
+`shader-draft-safety`, mandatory). Targeted runs `FAILURES: 0`:
+
+- C1 dirty-state gates across quit/open/new/reload/save/save-as;
+- C2 per-layer/panel/workspace/uncommitted-new draft preservation; zero-layer
+  default draft preservation; explicit single-uncommitted-new policy;
+- C3 shader-only/combined Node+Shader autosave/recovery with fingerprint
+  coverage and historical node-only compatibility;
+- C4 conflict-aware commit (external edit, global Undo, removed target,
+  reopened generation, source drift) and Save as New/Discard/Keep Draft;
+- F91-04 witnesses 1–12: transactional slot restore, failed-restore byte/history
+  preservation, incomplete drafts, malformed/history pruning, partial recovery,
+  unavailable raw payload preservation (including after resolving valid drafts),
+  duplicate identity refusal, recovered slot-key binding, combined-family
+  partial recovery;
+- F91-06 A/B/C: document-wide commit of two Shader drafts + Node draft, active
+  clean + stashed dirty, Save & Exit with conflict cancellation and individual
+  Save as New;
+- F91-07 async lifecycle: bounded single worker, phase metrics, coalescing,
+  stale document/draft/focus/solo/clear-preview rejection, foreign preview
+  ownership protection, failed evaluation preview preservation, active-gesture
+  refusal, worker shutdown; runtime failures preserve valid draft/preview.
+
+Mutation witnesses: `tools/Test-Ns24MutationWitness.ps1` — 5/5 mutants killed
+(malformed-v2-silent-v1-fallback, shader-dirty-state-omitted,
+shader-draft-switch-loses-draft, shader-stale-base-overwrite,
+shader-draft-restore-erases-before-apply).
+
+Performance profile: `app/tests/shader_eval_cost.gd` (`FAILURES: 0`) recorded in
+`docs/PERFORMANCE_METRICS.md`; evaluation 17 ms (64 m) / 56 ms (128 m) /
+232 ms (256 m) / 895 ms (512 m), moved to the bounded worker for interactive
+use; main-thread admission remains measured honestly (20 ms/78 ms/299 ms/1249 ms).
+
+### Wave D / D2 / D3 — Node Graph v2 correctness and GUI slice
+
+Oracle: `app/tests/ns24_node_graph_v2.gd` (INTEGRATION stage `node-graph-v2`,
+mandatory). Targeted run `FAILURES: 0`:
+
+- F91-01 malformed/unsupported classification corpus (wrong types/empty/schema/
+  version/corrupt arrays/nodes/edges/params/positions/cycles/ambiguous outputs),
+  raw-byte preservation, no silent v1 fallback;
+- F91-02 output authority (no/disconnected/two-height/multiple channels,
+  reordered arrays, deletion), output order independence;
+- F91-03 canonical parameter schema, negative/fractional/zero-weight/zero-base/
+  extreme/overflow/chained/rapid numeric admission, finite color/tile checks;
+- D4 required inputs/optional defaults/inactive closure;
+- D2 migration parity exact quantized equality across default, Noise/Blend,
+  Clamp, ColorRamp, ColorBlend, ExistingColor, ExistingTile, Slope, HeightMask,
+  TileSelect, multiple outputs, opacity, disabled layers, multi-layer
+  composition, shifted origins; invalid v1 (missing link, swap, out-of-range,
+  cycle, no roots) stays v1;
+- D3 Node Studio v2 GUI vertical slice (example, repeated Noise, inspector
+  schema, connect/disconnect/type+cycle refusal, delete/move, undo/redo,
+  preview, Keep Layers, save/reopen, mixed v1/v2, bake, Undo/Redo bake,
+  runtime/preexisting preview preservation, malformed raw mutation guard, node
+  budget, V2/legacy undo interleaving).
+
+Performance: `app/tests/node_graph_v2_cost.gd` (`FAILURES: 0`) recorded in
+`docs/PERFORMANCE_METRICS.md`: v2/v1 ratio ~2.36–2.63× CPU on Brave 1024²
+controlled default graph with exact quantized parity; compile 284 µs, digest
+191 µs, multi-Noise scaling, snapshot/material 1.20 ms, admission 35 ms, full
+bake 24 ms. Rust-first not admitted without measured bridge; no native
+evaluator introduced.
+
+### Wave E / F91-07 and Wave F / F89-06 — measurements
+
+- `app/tests/terrain_frame_budget.gd` (`FAILURES: 0`): interactive
+  `show_path(primary, true)` call 6.13 ms, 6 steps/5 slices, worst 4.07 ms,
+  total 23.04 ms vs synchronous 30.04 ms; combined worst step 30.27 ms. This is
+  cooperative main-thread slicing only; no hard 4 ms frame bound and no
+  background-thread claim. Physical desktop/GPU timing NOT_RUN.
+- `app/tests/terrain_workflow.gd` NS24 F block (`FAILURES: 0`) proves empty/
+  deleted path clearing, rapid replacement, selection highlight, terrain-
+  dependent parity and queue drainage.
+
+### Wave V — mandatory integration
+
+- `tools/Acceptance-Verdict.ps1` FAST inventory 23 (adds
+  `shader-draft-safety`), INTEGRATION 12 (adds `node-graph-v2`), RELEASE 44
+  synthetic stages + 2 GAME skips = 46 known identities.
+- `tools/Test-Acceptance.ps1` runs both new oracles with the Brave fixture and
+  blocks them reason-coded when the fixture is absent; skip lists cover all
+  identities.
+- `tools/Test-AcceptanceVerdict.ps1` passes 157 assertions.
+- `tools/Test-RunHygiene.ps1` PASS: 16 byte-bound handoff sources, wave
+  registry/current ledger and audit contract checks.
+- `docs/ORACLE_REGISTRY.md`, `.audapack/audit.json`,
+  `docs/NODE_GRAPH_V2_SCHEMA.md`, `docs/PERFORMANCE_METRICS.md` and
+  `docs/AUDAPACK_PRODUCER_NOTES.md` updated.
+
+### Independent review repairs
+
+Three independent read-only subagent reviews (draft safety, schema/numerics/
+migration/UI, async/path/acceptance) found defects; all confirmed findings were
+repaired and covered by new witnesses (see `docs/NIGHT_SHIFT_24_LEDGER.md`):
+Shader evaluator-readiness enforcement, recovery slot-key binding, zero-layer
+draft preservation, unavailable payload persistence/count, malformed undo/redo
+pruning, combined partial recovery, Save & Exit conflict latch, v1 migration
+validation, version-type malformed classification, malformed Studio raw guards,
+Node focus/range/preview-generation identity, V2 undo interleaving, node budget,
+zero-weight multiply overflow, async Solo/clear-preview identity, honest async
+admission metrics, Node runtime-failure preview preservation. DeepSeek worker
+attempts returned empty length-limited responses / insufficient balance and are
+recorded in the work register; local subagent reviews were used instead.

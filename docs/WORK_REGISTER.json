@@ -1,0 +1,245 @@
+{
+  "schema": "bzmag.work-register/1",
+  "wave": "NS24",
+  "ticket": "T-274",
+  "handoff": "docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-91.md",
+  "handoffs": [
+    "docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-90.md",
+    "docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-91.md"
+  ],
+  "updated": "2026-12-17",
+  "tasks": [
+    {
+      "id": "NS24-A",
+      "task": "Wave A: remove obsolete SAIPEN registration prerequisite from active workflow instructions; preserve handoff intake, hash binding, durable work tracking, evidence, hygiene and independent reviews.",
+      "status": "DONE",
+      "implementation_changes": [
+        "AGENTS.md",
+        "docs/handoffs/README.md",
+        "docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-90.md",
+        "docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-90.md.sha256",
+        "docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-91.md",
+        "docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-91.md.sha256",
+        "docs/WORK_REGISTER.json",
+        "docs/WAVE_REGISTRY.json"
+      ],
+      "verification": "Handoff #90 and #91 copied verbatim with SHA-256 sidecars (6fa264e2..., 3b896274...); run-hygiene checks every sidecar. NS24 handoff #91 sidecar hash recorded.",
+      "remaining": "None for Wave A; historical docs intentionally unchanged.",
+      "next_action": "Keep work register current as final gates land."
+    },
+    {
+      "id": "NS24-B",
+      "task": "Wave B: make .audapack/audit.json independent of retired .saipen evidence paths and document compact historical evidence handling.",
+      "status": "DONE",
+      "implementation_changes": [
+        ".audapack/audit.json",
+        "docs/acceptance-evidence/README.md"
+      ],
+      "verification": "Contract paths resolve to project-owned files; new schema/performance/producer notes added; run-hygiene and AUDAPACK source review consume the updated contract.",
+      "remaining": "Confirm contract completeness with AUDAPACK at delivery.",
+      "next_action": "Refresh contract readiness receipt after final implementation convergence."
+    },
+    {
+      "id": "NS24-C1",
+      "task": "Wave C1/F89-01: integrate Shader Graph dirty state into editor unsaved-change gates and confirmations.",
+      "status": "VERIFIED",
+      "implementation_changes": [
+        "app/editor.gd has_unsaved_changes, request_quit/open/new/reload/save dialogs, _has_shader_studio_draft, _draft_summary_note"
+      ],
+      "verification": "ns24_shader_draft_safety.gd C1 witnesses (quit/open/new/reload/save/save-as, clean saved map isolation) FAILURES: 0; mutation witness shader-dirty-state-omitted killed (2 FAIL lines).",
+      "remaining": "None.",
+      "next_action": "Re-run in mandatory FAST stage shader-draft-safety at convergence."
+    },
+    {
+      "id": "NS24-C2",
+      "task": "Wave C2/F89-02: preserve Shader Graph drafts across layer/panel/workspace switching and uncommitted-new creation with explicit single-new-draft policy.",
+      "status": "VERIFIED",
+      "implementation_changes": [
+        "app/nodes/shader_graph_studio.gd draft slots (document id/generation/layer UID), begin/begin_new_graph/stash/restore, transactional _apply_slot_to_active, explicit New Uncommitted policy tooltip/status",
+        "app/editor.gd open_shader_studio document_generation binding"
+      ],
+      "verification": "C2 + F91-04 witnesses (dirty valid draft, incomplete draft, zero-layer default draft, slot restore/failure, stale slot, duplicate identity) FAILURES: 0; mutation shader-draft-switch-loses-draft killed (37 FAIL lines); restore-before-apply mutant killed (20 FAIL lines).",
+      "remaining": "None.",
+      "next_action": "Keep tests in mandatory shader-draft-safety stage."
+    },
+    {
+      "id": "NS24-C3",
+      "task": "Wave C3/F91-04: extend recovery representation and fingerprints to Shader Graph drafts, shader-only autosave, combined Node+Shader drafts, transactional restore and honest partial recovery.",
+      "status": "VERIFIED",
+      "implementation_changes": [
+        "app/editor.gd _studio_draft_record, recovery inspection/apply with partial family recovery",
+        "app/nodes/shader_graph_studio.gd recovery_draft_record/schema bzmag.shader-drafts/1, parse/restore validation, unavailable payload preservation, history sanitization",
+        "app/core/map_document.gd shader draft batch atomic transaction"
+      ],
+      "verification": "ns24_shader_draft_safety.gd C3/F91-04/F91-06 witnesses incl. 2-valid+1-rejected recovery, duplicate identity, unavailable-only record carry, combined family partial recovery, malformed undo drop, editor document-wide commit; FAILURES: 0.",
+      "remaining": "None.",
+      "next_action": "Re-run in mandatory stage."
+    },
+    {
+      "id": "NS24-C4",
+      "task": "Wave C4/F89-04: conflict-aware Shader Graph commit (stale base, global Undo, removed target, document generation, source drift) and document-wide draft commit decisions.",
+      "status": "VERIFIED",
+      "implementation_changes": [
+        "app/nodes/shader_graph_studio.gd conflict detection/refusal, Keep Draft/Save as New/Discard Draft explicit outcomes, list_document_drafts, commit_document_drafts",
+        "app/core/map_document.gd apply_shader_draft_batch atomic one-Undo batch",
+        "app/editor.gd _enumerate_document_drafts, _commit_document_drafts, Save & Exit cancellation while drafts unresolved"
+      ],
+      "verification": "C4/F91-06 witnesses (external edit, Save as New, removed layer, global Undo, reopened generation, source drift, two Shader drafts + Node draft, active clean + stashed dirty, Save & Exit one conflict + one ready) FAILURES: 0; stale-base overwrite mutant killed (16 FAIL lines).",
+      "remaining": "None.",
+      "next_action": "Re-run in mandatory stage."
+    },
+    {
+      "id": "NS24-C5",
+      "task": "Wave C5: deterministic RED/GREEN and mutation coverage for Shader Graph draft safety and Node Graph v2.",
+      "status": "VERIFIED",
+      "implementation_changes": [
+        "app/tests/ns24_shader_draft_safety.gd",
+        "app/tests/ns24_node_graph_v2.gd",
+        "tools/Test-Ns24MutationWitness.ps1"
+      ],
+      "verification": "Mutation witness suite: 5/5 mutants killed (malformed-v2-fallback, dirty-state-omitted, draft-switch-loses-draft, stale-base-overwrite, restore-before-apply), script FAILURES: 0.",
+      "remaining": "Re-run mutation witness on final tree.",
+      "next_action": "Final mutation receipt before commit."
+    },
+    {
+      "id": "NS24-D1",
+      "task": "Wave D1/F91-01: classify malformed/unsupported/incomplete Graph v2 data explicitly and never silently fall back to v1; preserve raw bytes.",
+      "status": "VERIFIED",
+      "implementation_changes": [
+        "app/nodes/node_graph_v2.gd classify_graph/normalize/validation/statuses",
+        "app/nodes/height_graph.gd normalize_layer/is_v2_layer/layer_graph_status/validate_stack/compute_channels",
+        "app/nodes/node_studio.gd malformed guard and diagnostics"
+      ],
+      "verification": "ns24_node_graph_v2.gd F91-01 malformed corpus (27 cases incl. corrupt arrays/nodes/edges, invalid params/positions, wrong types, cycles, ambiguous outputs, version types) FAILURES: 0; malformed-v2-silent-v1-fallback mutant killed (13 FAIL lines).",
+      "remaining": "None.",
+      "next_action": "Re-run in mandatory node-graph-v2 stage."
+    },
+    {
+      "id": "NS24-D2",
+      "task": "Wave D2/F91-02: explicit output authority (exactly one active connected Output per channel), order-independent results, output deletion semantics.",
+      "status": "VERIFIED",
+      "implementation_changes": [
+        "app/nodes/node_graph_v2.gd validate_graph_error/evaluation_ready_error/compile_graph active output selection",
+        "app/nodes/node_studio.gd output status hint and UI validation"
+      ],
+      "verification": "F91-02 witnesses (no output, disconnected output, two connected height outputs, multiple output types, reordered nodes/edges, output deletion) FAILURES: 0.",
+      "remaining": "None.",
+      "next_action": "Re-run in mandatory stage."
+    },
+    {
+      "id": "NS24-D3",
+      "task": "Wave D3/F91-03: canonical parameter schema, finite-value admission, documented weighted multiplication semantics, valid colors/masks/tile indices.",
+      "status": "VERIFIED",
+      "implementation_changes": [
+        "app/nodes/node_graph_v2.gd PARAM_SCHEMA/REQUIRED_INPUTS/validate_node_params/evaluate_compiled finite admission and signed weighted multiply",
+        "app/nodes/node_studio.gd v2 inspector schema bounds and parameter validation",
+        "app/tests/ns24_node_graph_v2.gd numeric witnesses"
+      ],
+      "verification": "F91-03 witnesses (negative noise/heights, fractional/zero weights, zero bases, extreme params, overflow, chained blends, rapid changes, non-finite color/height, invalid tile index, zero-weight overflow) FAILURES: 0.",
+      "remaining": "None.",
+      "next_action": "Re-run in mandatory stage."
+    },
+    {
+      "id": "NS24-D4",
+      "task": "Wave D4: required inputs vs optional defaults and active dependency closure; inactive branches ignored deterministically.",
+      "status": "VERIFIED",
+      "implementation_changes": [
+        "app/nodes/node_graph_v2.gd evaluation_ready_error/REQUIRED_INPUTS/compile_graph active closure"
+      ],
+      "verification": "D4 witnesses (missing Blend b, Mask, paint, TileSelect height; optional c/mask defaults; inactive Blend/Noise/Slope branches; output identity) FAILURES: 0.",
+      "remaining": "None.",
+      "next_action": "Re-run in mandatory stage."
+    },
+    {
+      "id": "NS24-D5",
+      "task": "Wave D2 (handoff #91): dedicated v1->v2 migration parity fixtures and unsupported-conversion boundaries.",
+      "status": "VERIFIED",
+      "implementation_changes": [
+        "app/nodes/height_graph.gd migrate_layer_to_v2 validates source v1 stack before migration",
+        "app/tests/ns24_node_graph_v2.gd migration parity fixtures"
+      ],
+      "verification": "Exact quantized parity for default graph, Noise/Blend, Clamp, ColorRamp, ColorBlend, ExistingColor, ExistingTile, Slope, HeightMask, TileSelect, multiple outputs, opacity, disabled layers, multi-layer composition, shifted origins; invalid/missing/cycle/port-swap/out-of-range v1 stay v1; FAILURES: 0.",
+      "remaining": "None.",
+      "next_action": "Re-run in mandatory stage."
+    },
+    {
+      "id": "NS24-D6",
+      "task": "Wave D3 (handoff #91)/F91-05: functional Node Studio v2 GUI vertical slice and oracle.",
+      "status": "VERIFIED",
+      "implementation_changes": [
+        "app/nodes/node_studio.gd Graph v2 toolbar/canvas/inspector/undo/preview/Keep Layers/bake/mixed stack",
+        "app/tests/ns24_node_graph_v2.gd GUI vertical slice (example, repeated Noise, params, connect/disconnect, type/cycle refusal, delete, move, undo/redo, preview, Keep Layers, save/reopen, mixed v1/v2, bake, undo/redo bake, runtime failure preview preservation)"
+      ],
+      "verification": "ns24_node_graph_v2.gd GUI workflow FAILURES: 0; parser no errors.",
+      "remaining": "None.",
+      "next_action": "Re-run in mandatory INTEGRATION stage node-graph-v2."
+    },
+    {
+      "id": "NS24-E",
+      "task": "Wave E/F91-07: bounded async graph evaluation with immutable snapshots, revision identity, coalescing, stale rejection, ownership protection; Shader Graph evaluation profile and async path.",
+      "status": "VERIFIED",
+      "implementation_changes": [
+        "app/nodes/node_studio.gd job identity fields (document/generation/edit/layer/draft/focus/range/preview generation/v2 digests/hashes), preserve previous preview on failure",
+        "app/nodes/shader_graph_studio.gd evaluate_and_preview_async, _eval_worker, immutable detached snapshot, cancel_pending_eval, solo/preview identity, admission metrics",
+        "app/core/map_document.gd clear_preview preview_generation increment",
+        "app/tests/shader_eval_cost.gd, app/tests/ns24_shader_draft_safety.gd F91-07, app/tests/ns24_node_graph_v2.gd Wave E"
+      ],
+      "verification": "Async witnesses (worker bounded one, phase metrics, coalescing, stale doc/draft/focus/solo/clear rejection, previous preview preservation, foreign ownership rejection, active gesture refusal, runtime failure preservation) FAILURES: 0; shader_eval_cost FAILURES: 0.",
+      "remaining": "None for scope; physical desktop frame pacing remains NOT_RUN.",
+      "next_action": "Record measured phase timings in docs/PERFORMANCE_METRICS.md."
+    },
+    {
+      "id": "NS24-F",
+      "task": "Wave F (F89-06): interactive mission-path route uses bounded main-thread slices while preserving synchronous deterministic path.",
+      "status": "VERIFIED",
+      "implementation_changes": [
+        "app/render/terrain_view.gd PATH_DIRECT_BUDGET_USEC, show_path(path, interactive_budget), empty path geometry reset",
+        "app/editor.gd interactive draw_path/refresh callers",
+        "app/tests/terrain_workflow.gd NS24 F block, app/tests/terrain_frame_budget.gd interactive measurement"
+      ],
+      "verification": "terrain_workflow.gd FAILURES: 0 incl. interactive bounded path, empty/deleted geometry clearing, rapid replacement, selection highlight, terrain-dependent parity; terrain_frame_budget.gd FAILURES: 0 (interactive call 6.13 ms, 6 steps/5 slices, max 4.07 ms, total 23.04 ms vs sync 30.04 ms; cooperative slice only, no hard 4 ms claim).",
+      "remaining": "Final per-slice overrun of indivisible mesh finalization documented as cooperative risk; physical desktop NOT_RUN.",
+      "next_action": "Re-run mandatory terrain-workflow at convergence."
+    },
+    {
+      "id": "NS24-G",
+      "task": "Wave G/F90-04: document AUDAPACK producer field semantics; no packing engine edits in BZ_MAP_MAG.",
+      "status": "DONE",
+      "implementation_changes": [
+        "docs/AUDAPACK_PRODUCER_NOTES.md"
+      ],
+      "verification": "Note explains git_dirty vs git.dirty/source_provenance inventory semantics and transfer of producer-owned changes.",
+      "remaining": "None.",
+      "next_action": "Keep note alongside audit contract."
+    },
+    {
+      "id": "NS24-R",
+      "task": "Independent reviews I-VI: inspect draft safety, graph schema/output/finite/migration, async/path lifecycle; repair confirmed defects.",
+      "status": "VERIFIED",
+      "implementation_changes": [
+        "Repaired confirmed review findings: Shader eval readiness enforcement, recovered slot key binding, zero-layer draft preservation, unavailable-payload persistence/count, malformed undo history pruning, combined partial recovery, quit-after-save latch on conflict refusal, v1 migration source validation, malformed Studio raw guards, Node focus/range/preview-generation identity, V2 undo interleaving/history safety, node budget in add_node, zero-weight multiply overflow, async solo/clear-preview identity, honest admission metrics, Node runtime-failure preview preservation"
+      ],
+      "verification": "Independent subagent reviews I-VI recorded; DeepSeek worker unavailable (empty completion / insufficient balance) so local independent context reviews used; all repaired findings re-tested in ns24 oracles FAILURES: 0.",
+      "remaining": "None.",
+      "next_action": "Rerun full mandatory gates after final clean commit."
+    },
+    {
+      "id": "NS24-V",
+      "task": "Verification convergence: mandatory stage inventory, ORACLE_REGISTRY, evidence/audit metadata, INTEGRATION, canonical GPU RELEASE, clean coherent commit, cleanup.",
+      "status": "VERIFYING",
+      "implementation_changes": [
+        "tools/Acceptance-Verdict.ps1",
+        "tools/Test-Acceptance.ps1",
+        "tools/Test-AcceptanceVerdict.ps1",
+        "docs/ORACLE_REGISTRY.md",
+        ".audapack/audit.json",
+        "docs/NODE_GRAPH_V2_SCHEMA.md",
+        "docs/PERFORMANCE_METRICS.md",
+        "docs/NIGHT_SHIFT_24_LEDGER.md"
+      ],
+      "verification": "Test-AcceptanceVerdict.ps1 PASS 157 assertions; new stages shader-draft-safety (FAST) and node-graph-v2 (INTEGRATION) wired; targeted oracles and benchmarks PASS; final clean INTEGRATION + canonical GPU RELEASE pending commit/build.",
+      "remaining": "Commit clean tree, build desktop artifact, run mandatory INTEGRATION and RELEASE with exact identity, record receipts, update checkpoint/acceptance summary, clean temp artifacts.",
+      "next_action": "Finish docs/ledger, commit, build, run final INTEGRATION and RELEASE, record evidence, final cleanup."
+    }
+  ]
+}

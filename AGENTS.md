@@ -8,7 +8,9 @@ Operator does not archive agent leftovers. This project measured **12.64 GB** on
 - `build/asset-test-*` — dozens of per-asset smoke/acceptance sandboxes. Delete
   every `asset-test-*` directory; they are spent test runs, not deliverables.
 - Keep at most the one current release build; delete stale copies.
-- Trim old `.saipen/` evidence (0.01 GB) when the ticket closes.
+- Trim generated `.saipen/` evidence only when the ticket closes; the retired
+  `.saipen/` tree in this checkout is read-only history, not an active store.
+  Never edit it or make new delivery depend on it.
 
 Delete only generated build/test output. Never delete `src/`, `app/`, `docs/`,
 assets, git-tracked files or user inputs. Re-measure after cleanup and report
@@ -18,7 +20,7 @@ Vibe loads this file automatically at every session start in this project, and o
 agent CLIs discover `AGENTS.md` the same way. It records the working rules that are
 expensive to re-derive between sessions. Keep it short and factual.
 
-## SAIPEN handoff intake — full source, not a summary
+## Handoff intake — full source, not a summary (lightweight ZAICODE workflow)
 
 A handoff is the operator contract for the whole wave. Never start one with a
 one-line task string: SRC-044 and SRC-045 became 245-byte and 374-byte
@@ -26,15 +28,23 @@ projections of real handoffs, losing the clause matrix.
 
 1. Copy the handoff verbatim to `docs/handoffs/<name>.md`; record its exact
    SHA-256 in `<name>.md.sha256` (`<hash>  <filename>`).
-2. Start the Work with
-   `saipen start '<one-line title>' --file docs/handoffs/<name>.md --json`.
-   The CLI reads the file as the request; do not retype or summarize it.
+2. Work directly in the current ZAICODE session. Track the task, status,
+   implementation changes, verification, remaining work and exact next action
+   in `docs/WORK_REGISTER.json` and the current wave ledger under `docs/`.
+   No SAIPEN start, broker, carrier or external task registration is required;
+   the retired 8.x `saipen start` command must not be used.
 3. Map every actionable clause to a durable ticket or a terminal disposition in
-   a ledger under `docs/`. Unfinished obligations stay as tickets; a generic
-   VERIFIED status never replaces the full-source semantics.
-4. `tools/Test-RunHygiene.ps1` re-hashes every `docs/handoffs/SAIHANDOFF-*.md`
+   the ledger. Unfinished obligations stay as tickets; a generic VERIFIED
+   status never replaces the full-source semantics. Preserve historical records
+   and old handoffs as they are; do not rewrite them to pretend the old
+   workflow never existed.
+4. Use actual source changes, focused tests and user-visible behavior as the
+   measure of progress. Use the free DeepSeek worker for independent drafts or
+   review when useful, but verify every claim locally.
+5. `tools/Test-RunHygiene.ps1` re-hashes every `docs/handoffs/SAIHANDOFF-*.md`
    against its sidecar in the FAST `run-hygiene` stage, so drift fails
-   acceptance.
+   acceptance. `docs/WAVE_REGISTRY.json` names the current wave and its ledger;
+   keep the registry, ledger and `.audapack/audit.json` contract in agreement.
 
 ## Workspace hygiene — every session
 

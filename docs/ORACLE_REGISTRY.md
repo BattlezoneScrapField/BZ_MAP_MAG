@@ -1,6 +1,6 @@
 # Oracle registry — BZ_MAP_MAG (NS14 E2, T-201)
 
-Every executable oracle in `app/tests/*.gd` (76) and `tools/Test-*.ps1` (21),
+Every executable oracle in `app/tests/*.gd` (91) and `tools/Test-*.ps1` (33),
 classified by execution contract. The canonical runner
 `tools/Test-Acceptance.ps1` remains the only RELEASE authority; its stage
 inventory lives in `tools/Acceptance-Verdict.ps1`
@@ -30,7 +30,7 @@ NS16 B1 mode contract (T-220): the runner reports requested (`-WithGpu` as passe
 
 ## GDScript oracles (`app/tests/`)
 
-### Mandatory — FAST (18 stages; `decoder-fuzz` added by T-201)
+### Mandatory — FAST (23 stages; NS24 adds `shader-draft-safety`)
 
 | Script | Stage | Runner |
 |---|---|---|
@@ -38,6 +38,7 @@ NS16 B1 mode contract (T-220): the runner reports requested (`-WithGpu` as passe
 | (PowerShell) `Test-BznLayouts.ps1` → `bzn_layout_profiles.gd` | bzn-layouts | canonical |
 | (PowerShell) `Test-AutosaveStore.ps1` → `autosave_store.gd` | autosave-store | canonical |
 | `draft_safety.gd` | draft-safety | canonical |
+| `ns24_shader_draft_safety.gd` | shader-draft-safety | canonical (NS24) |
 | `mask_continuity.gd` | mask-continuity | canonical |
 | `t80_texture_thumb_cache.gd` | t80-texture-thumb-cache | canonical |
 | `t80_close_guard.gd` | t80-close-guard | canonical |
@@ -53,9 +54,10 @@ NS16 B1 mode contract (T-220): the runner reports requested (`-WithGpu` as passe
 | (PowerShell) `Test-PlaytestAssets.ps1` | playtest-assets | canonical |
 | (PowerShell) `Test-RunHygiene.ps1` | run-hygiene | canonical |
 
-### Mandatory — INTEGRATION (10 stages)
+### Mandatory — INTEGRATION (12 stages; NS24 adds `node-graph-v2`)
 
 `terrain_workflow.gd` (terrain-workflow; GUI level when GPU effective),
+`ns24_node_graph_v2.gd` (node-graph-v2; Graph v2 correctness, migration parity, Node Studio GUI vertical slice),
 `compatibility_truth.gd`, `object_authoring.gd`, `env_and_mission.gd`,
 `t80_wire_static_geometry.gd`, `t81_wire_progressive.gd`,
 `t82_view_mode_rebuild.gd`, `object_gestures.gd`, `t80_dock_persistence.gd`,
@@ -154,7 +156,7 @@ Run on demand for the surface they cover; not in the RELEASE inventory.
 |---|---|
 | `benchmark.gd` | measurement harness; output is data, not a verdict |
 
-## PowerShell runners (`tools/Test-*.ps1`, 32)
+## PowerShell runners (`tools/Test-*.ps1`, 33)
 
 | Runner | Class | Godot stage predicate |
 |---|---|---|
@@ -189,6 +191,7 @@ Run on demand for the surface they cover; not in the RELEASE inventory.
 | Test-ValidatorCacheConsistency.ps1 | Extended | validator cache identity |
 | Test-BuildProvenance.ps1 | Extended (fake-Godot fixtures) | import-failure abort, dependency refusal, mid-build mutation |
 | Test-MergeAB.ps1 | Benchmark driver (not a verdict stage) | cross-variant full-lane digest parity |
+| Test-Ns24MutationWitness.ps1 | Extended (mutation witness, no verdict stage) | disposable app copies reintroduce F91-01 silent v1 fallback, F89-01 dirty omission, F89-02 draft-switch loss, F89-04 stale-base overwrite and F91-04 restore-before-apply; each oracle must fail |
 ## NS19 additions (2026-12-14)
 
 | Runner / script | Class | Predicate |
@@ -241,3 +244,20 @@ history (PS runner count is now 32).
 | `app/tests/shader_graph.gd` | Standalone shader suite (extended) | Shader Graph draft dirty state + draft Undo/Redo + discard, ColorRamp stop removal with 2-stop minimum rule |
 | `app/tests/terrain_frame_budget.gd` | Benchmark (not a verdict stage) | sync vs budgeted water/path/material/top drains + combined frame, brush/input/housekeeping costs |
 | `app/tests/runtime_responsiveness.gd` | Benchmark (not a verdict stage) | frame policy + bounded poll/idle tick cadence during a real background autosave job (headless; physical desktop NOT_RUN) |
+
+
+## NS24 additions (2026-12-17)
+
+| Runner / script | Class | Predicate |
+|---|---|---|
+| `app/tests/ns24_shader_draft_safety.gd` | Mandatory FAST stage `shader-draft-safety` | Shader Graph draft safety C1-C4 (dirty gates, per-layer/panel draft preservation, recovery completeness, conflict-aware commit/Save as New/Save & Exit), F91-04 transactional restore + partial recovery, F91-06 document-wide draft commit, F91-07 async Shader evaluation lifecycle/ownership |
+| `app/tests/ns24_node_graph_v2.gd` | Mandatory INTEGRATION stage `node-graph-v2` | F91-01 malformed/unsupported v2 classification without silent v1 fallback, F91-02 explicit output authority, F91-03 canonical parameter schema + finite admission, D4 required inputs/active closure, D2 v1 migration quantized parity, D3 Node Studio v2 GUI vertical slice with preview/Keep Layers/save-reopen/bake/Undo-Redo and mixed v1/v2 stack, Wave E async identity/stale rejection |
+| `app/tests/shader_eval_cost.gd` | Benchmark (not a verdict stage) | ShaderGraphStudio prepare/evaluate/materialize/upload/admission phase timing across 64/128/256/512 m radii on the reference fixture |
+| `app/tests/node_graph_v2_cost.gd` | Benchmark (not a verdict stage) | controlled v1 vs migrated-v2 large-map evaluation, multi-Noise scaling, compile/digest/snapshot/material/preview admission/full bake timing |
+| `tools/Test-Ns24MutationWitness.ps1` | Extended mutation witness | five rewrite mutants (node v2 fallback, Shader dirty state, draft switch, stale base, restore ordering); every mutant must kill its oracle |
+| `app/tests/terrain_workflow.gd` (NS24 F block) | Mandatory INTEGRATION stage `terrain-workflow` (extended) | interactive `show_path(..., true)` bounded queue, empty/deleted path geometry clearing, rapid replacement, selection highlighting, terrain-dependent parity |
+| `app/tests/terrain_frame_budget.gd` | Benchmark (extended) | adds interactive `show_path(..., true)` call/slice measurement; cooperative main-thread slice only, no hard 4 ms frame claim |
+
+NS24 stage inventory: FAST 23 + INTEGRATION 12 + PERFORMANCE 3 + GUI 6 = 44
+synthetic required stages + 2 reason-coded GAME skips = 46 known identities;
+33 PowerShell `Test-*.ps1` runners.

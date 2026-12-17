@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased (2026-12-17) — Night Shift 24 (T-274)
+
+- Shader Graph draft user-data safety: dirty-state gates across every save/quit/
+  open/new/reload path; per-document/generation/layer draft slots that survive
+  layer, panel and workspace switches; explicit one-uncommitted-new-graph policy;
+  shader-only and combined Node+Shader autosave/recovery records with complete
+  fingerprints; transactional restoration, unavailable-payload preservation and
+  malformed history pruning; conflict-aware commit (Keep Draft / Save as New /
+  Discard Draft) and a document-wide draft commit decision with atomic batch
+  Shader Undo and Save & Exit cancellation while unresolved drafts remain.
+- Node Graph v2 (server-side schema 2): 17 typed node types, stable per-instance
+  IDs, repeated node instances with independent parameters, explicit one-active-
+  output-per-channel authority, canonical parameter schema and finite-value
+  admission (numbers, colors, tile indices 0–15), required-input/active-closure
+  evaluation, malformed/unsupported raw preservation with explicit refusal of
+  v1 fallback, deterministic v1→v2 migration fixtures with exact quantized
+  parity, and a GUI vertical slice (preview, Keep Layers, save/reopen, mixed
+  v1/v2 stacks, bake, Undo/Redo).
+- Asynchronous Shader Graph (F91-07) and Node Studio evaluation on one bounded
+  worker with immutable detached snapshots, document/generation/edit/layer/draft/
+  focus/range/solo/v2-digest/preview-identity stale rejection, coalescing,
+  foreign-ownership protection and preservation of the previous valid preview
+  on failure. Shader Graph evaluation phase costs measured on the Brave fixture;
+  interactive UI uses the async route while synchronous evaluation remains for
+  one-shot callers.
+- Interactive mission paths: editor `show_path(path, true)` time-slices long
+  path overlays under the shared frame deadline, clears geometry for empty/
+  deleted paths, handles rapid replacement and selection highlighting, and
+  matches the deterministic synchronous route; measurements recorded in
+  `docs/PERFORMANCE_METRICS.md` without claiming a hard 4 ms frame bound.
+- Verification: mandatory `shader-draft-safety` (FAST) and `node-graph-v2`
+  (INTEGRATION) stages, mutation witness script, updated ORACLE_REGISTRY,
+  graph schema documentation, capability matrix, performance evidence and
+  audit contract paths.
+
 ## Unreleased (2026-12-12) — Night Shift 14 (T-194/SRC-086)
 
 - Durable decoder fuzz harness replaces the deleted T-189 probe:
