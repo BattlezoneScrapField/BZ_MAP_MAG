@@ -66,7 +66,11 @@ acceptance evidence. `cc all` in this workspace closed **Night Shift 24
 ## Fast deterministic checks (non-mutating)
 
 One-command final-state oracle (checks pointer/manifest/release hashes, summary,
-ledger/evidence markers, clean tree, docs-only delta and retained run receipts):
+ledger/evidence markers, clean tree, docs-only delta, plus retained run receipts
+when `V:/_TEMP_/bzmag-accept-*` is still present; temporary run folders are
+ephemeral and may have been pruned, in which case committed hashes in
+`docs/EVIDENCE.md`, `docs/acceptance-summary.json` and the pointer remain the
+authoritative receipt and the script prints `tempChecks=0`):
 
 ```bash
 node docs/verify_final_state.mjs
