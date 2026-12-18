@@ -44,6 +44,15 @@ On this host use `pwsh` (PowerShell 7) for the PowerShell validators:
 `powershell.exe` 5.1 launched from Git Bash inherits PowerShell 7 module paths
 and cannot autoload `Get-FileHash` unless its module path is repaired first.
 
+**For runtime challenger `deterministicChecks`:** list only the four fast
+commands in the block below (each finishes far under the Host's 120 s
+per-command re-execution timeout). Do not list the full
+`tools/Test-Ns24MutationWitness.ps1` command as a Host deterministicCheck: it
+runs five headless Godot mutants sequentially and takes about 140 s on this
+host, so the 120 s Host re-execution timeout kills it even though a standalone
+run returns `FAILURES: 0`. Mutation evidence (5/5 killed) is already recorded
+in `docs/EVIDENCE.md` and `docs/NIGHT_SHIFT_24_LEDGER.md`.
+
 ```bash
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools/Test-ReleaseIdentity.ps1
 # -> 703 assertions FAILURES: 0; CERTIFICATE_IDENTITY_VALID; IMPLEMENTATION_EQUIVALENT
@@ -61,9 +70,10 @@ sha256sum BZ_MAP_MAG.pck BZ_MAP_MAG.exe BZ_MAP_MAG.manifest.json
 # manifest 4c864c498f7b229dd710d9dbbce8ecdabb69f800a322a8fcc04350cec88f2e64
 ```
 
-Optional slower oracles (require Brave fixture): `ns24_node_graph_v2.gd` and
-`ns24_shader_draft_safety.gd` both end `FAILURES: 0`; `Test-Ns24MutationWitness.ps1`
-kills 5/5 mutants and ends `FAILURES: 0`.
+Optional slower standalone oracles (require a fresh scratch directory):
+`ns24_node_graph_v2.gd` and `ns24_shader_draft_safety.gd` both end
+`FAILURES: 0` when given a fresh scratch path; do not put them or the mutation
+witness in the Host deterministicChecks list.
 
 ## Residual boundaries (unchanged)
 
