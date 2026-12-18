@@ -20,6 +20,7 @@ function Get-BzmagAcceptanceStageGroups {
             'autosave-cross-process'
             'draft-safety'
             'shader-draft-safety'
+            'ns25-architecture'
             'mask-continuity'
             't80-texture-thumb-cache'
             't80-close-guard'
@@ -39,6 +40,7 @@ function Get-BzmagAcceptanceStageGroups {
         INTEGRATION = @(
             'terrain-workflow'
             'node-graph-v2'
+            'ns25-export'
             'camera-views'
             'compatibility-truth'
             'object-authoring'
@@ -50,9 +52,9 @@ function Get-BzmagAcceptanceStageGroups {
             't80-dock-persistence'
             'build-integrity'
         )
-        PERFORMANCE = @('perf-and-ui-battery', 'gpu-merge-metrics', 'stall-calibration')
-        GUI = @('workspace-dock', 'beginner-journey', 'gui-journey', 't80-ui-and-ux', 't82-dock-matrix', 'interaction-audit')
-        GAME = @('game-playtest', 'tile-texture-playtest')
+        PERFORMANCE = @('perf-and-ui-battery', 'gpu-merge-metrics', 'stall-calibration', 'ns25-edit-cost')
+        GUI = @('workspace-dock', 'beginner-journey', 'gui-journey', 't80-ui-and-ux', 't82-dock-matrix', 'ns25-desktop-ux', 'interaction-audit')
+        GAME = @('game-playtest', 'tile-texture-playtest', 'ns25-native-game')
     }
 }
 

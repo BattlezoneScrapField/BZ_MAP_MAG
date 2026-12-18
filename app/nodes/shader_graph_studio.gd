@@ -33,6 +33,7 @@ var eval_thread := Thread.new()
 var last_eval_async_metrics: Dictionary = {}
 var _eval_job: Dictionary = {}
 var _eval_queued := false
+var _eval_cancel_token: Array = []
 var _eval_counters := {
 	"started": 0, "coalesced": 0, "stale_rejected": 0, "ownership_rejected": 0,
 	"completed": 0, "failed": 0, "start_failures": 0,
@@ -142,8 +143,8 @@ func _ready() -> void:
 	add_layer_btn.pressed.connect(commit_shader_layer)
 	actions.add_child(add_layer_btn)
 
-	bake_btn.text = "Bake Native TER"
-	bake_btn.tooltip_text = "Bake Tier B native outputs (TER Vertex Color RGB / Base Tile / Height Delta) into committed terrain (1 undo step)"
+	bake_btn.text = "Bake Full Map to TER"
+	bake_btn.tooltip_text = "Evaluate the graph over the entire terrain and bake Tier B native outputs (RGB / Base Tile / Height Delta) into committed terrain (1 undo step)"
 	bake_btn.pressed.connect(bake_to_native_ter)
 	actions.add_child(bake_btn)
 
@@ -375,8 +376,13 @@ func begin_new_graph(doc: Document, center: Vector2i) -> void:
 
 func close_document() -> void:
 	_preview_binding.clear()
-	_eval_job = {}
-	_eval_queued = false
+	if eval_thread.is_started():
+		if not _eval_cancel_token.is_empty():
+			_eval_cancel_token[0] = true
+		_eval_queued = false
+	else:
+		_eval_job = {}
+		_eval_queued = false
 	document = null
 	active_shader_layer_uid = -1
 	bound_document_id = -1
@@ -418,8 +424,13 @@ func _bind_document_context(doc: Document) -> bool:
 		return false
 	_draft_slots.clear()
 	_active_draft_key = ""
-	_eval_job = {}
-	_eval_queued = false
+	if eval_thread.is_started():
+		if not _eval_cancel_token.is_empty():
+			_eval_cancel_token[0] = true
+		_eval_queued = false
+	else:
+		_eval_job = {}
+		_eval_queued = false
 	document = doc
 	bound_document_id = doc.document_id
 	bound_open_generation = document_generation
@@ -1660,10 +1671,11 @@ func _apply_evaluation_result(res: Dictionary, region: Rect2i, solo_id: String, 
 func _eval_worker(snapshot: Dictionary) -> Dictionary:
 	var eval_start := Time.get_ticks_usec()
 	var runner := ShaderGraph.new()
+	var token: Array = snapshot.get("cancel_token", []) if snapshot.get("cancel_token", null) is Array else []
 	var res: Dictionary = runner.evaluate_region(
 		snapshot["graph"], snapshot["terrain"], snapshot["region"], String(snapshot["solo_id"]),
-		snapshot["heights"], snapshot["colors"], snapshot["tiles"])
-	return {"ok": bool(res.get("ok", false)), "res": res, "evaluate_usec": Time.get_ticks_usec() - eval_start}
+		snapshot["heights"], snapshot["colors"], snapshot["tiles"], token)
+	return {"ok": bool(res.get("ok", false)), "cancelled": bool(res.get("cancelled", false)), "res": res, "evaluate_usec": Time.get_ticks_usec() - eval_start}
 
 
 func _build_immutable_eval_snapshot(region: Rect2i, solo_id: String) -> Dictionary:
@@ -1818,6 +1830,8 @@ func evaluate_and_preview_async() -> bool:
 	if eval_thread.is_started():
 		_eval_queued = true
 		_eval_counters["coalesced"] = int(_eval_counters.get("coalesced", 0)) + 1
+		if not _eval_cancel_token.is_empty():
+			_eval_cancel_token[0] = true
 		status_label.text = "Shader Graph evaluation queued (latest request replaces stale work)."
 		return true
 	_eval_queued = false
@@ -1827,7 +1841,10 @@ func evaluate_and_preview_async() -> bool:
 	var solo_id := selected_node_id if solo_mode and not selected_node_id.is_empty() else ""
 	var request_start := Time.get_ticks_usec()
 	var binding := _capture_eval_binding()
+	var cancel_token: Array = [false]
 	var snapshot := _build_immutable_eval_snapshot(region, solo_id)
+	snapshot["cancel_token"] = cancel_token
+	_eval_cancel_token = cancel_token
 	var prepare_usec := int(snapshot.get("prepare_usec", 0))
 	var start_error := eval_thread.start(_eval_worker.bind(snapshot))
 	if start_error != OK:
@@ -1871,7 +1888,11 @@ func _process(_delta: float) -> void:
 		metrics["evaluate_usec"] = int(wrapper.get("evaluate_usec", 0))
 		var res: Dictionary = wrapper.get("res", {}) if wrapper.get("res", null) is Dictionary else {}
 		var binding: Dictionary = job.get("binding", {}) if job.get("binding", null) is Dictionary else {}
-		if bool(wrapper.get("ok", false)) and not res.is_empty():
+		if bool(wrapper.get("cancelled", false)) or bool(res.get("cancelled", false)):
+			_eval_counters["cancelled"] = int(_eval_counters.get("cancelled", 0)) + 1
+			metrics["cancelled"] = int(_eval_counters["cancelled"])
+			metrics["reject_reason"] = "cancelled"
+		elif bool(wrapper.get("ok", false)) and not res.is_empty():
 			var same_document: bool = document != null and binding.get("document", null) == document
 			if same_document and document.preview_owner != "" and document.preview_owner != "shader":
 				# A newer Node/other preview took ownership while the worker ran:
@@ -2326,11 +2347,57 @@ func _stash_snapshot() -> Dictionary:
 	}
 
 
+## Evaluates the active graph over the full terrain and publishes it as the
+## shader preview. Keeps the existing preview untouched on evaluation failure.
+func _prepare_full_map_bake_preview() -> bool:
+	var terrain := document.package.terrain
+	var region := Rect2i(Vector2i.ZERO, terrain.dimensions)
+	var runner := ShaderGraph.new()
+	var eval_heights := document.shader_height_baseline()
+	var eval_colors := ColorLayers.compose_all(terrain, document.color_layers, terrain.color_edits)
+	var eval_tiles := terrain.tile_edits
+	var res: Dictionary = runner.evaluate_region(graph, terrain, region, "", eval_heights, eval_colors, eval_tiles)
+	if not bool(res.get("ok", false)):
+		status_label.text = "[ERR] " + String(res.get("error", "Full-map shader evaluation failed."))
+		last_result = res
+		return false
+	var heights_preview := {}
+	var mats := {}
+	for idx_v in res.get("heights", {}):
+		var idx := int(idx_v)
+		if idx < 0 or idx >= document.base_heights.size():
+			continue
+		var native_base := float(document.edits.get(idx, document.base_heights[idx]))
+		heights_preview[idx] = native_base + float(res["heights"][idx_v])
+	if res.get("colors", null) is Dictionary and not (res["colors"] as Dictionary).is_empty():
+		mats[Terrain.Layer.COLOR] = res["colors"]
+	if res.get("tiles", null) is Dictionary and not (res["tiles"] as Dictionary).is_empty():
+		var tile_words := {}
+		for blk_v in res["tiles"]:
+			var blk := int(blk_v)
+			var base_word := terrain.committed_material_value(Terrain.Layer.TILES, blk)
+			tile_words[blk] = (base_word & 0xfff0) | (int(res["tiles"][blk_v]) & 15)
+		mats[Terrain.Layer.TILES] = tile_words
+	if not document.show_preview(heights_preview, mats, "shader", true):
+		status_label.text = "[ERR] " + document.error
+		return false
+	last_result = res
+	return true
+
+
 func bake_to_native_ter() -> bool:
 	if document == null or document.package == null:
 		return false
+	if solo_mode and not selected_node_id.is_empty():
+		status_label.text = "[ERR] Exit Solo before baking: Bake applies the whole graph, not a single node."
+		return false
 	if not _is_preview_binding_current():
 		status_label.text = "[ERR] Shader preview is stale or missing Tier B native outputs. Press Preview Shader before baking."
+		return false
+	# A preview is region-limited for interactive speed. Baking must never leave
+	# the rest of the map unshaded while muting the layer, so evaluate the full
+	# terrain now using the same verified graph/baseline.
+	if not _prepare_full_map_bake_preview():
 		return false
 	# The active saved shader layer (if any) produced this preview; mute it in
 	# the same atomic transaction so a later native export cannot apply the same
@@ -2341,7 +2408,7 @@ func bake_to_native_ter() -> bool:
 		return false
 	_preview_binding.clear()
 	preview_state_changed.emit(false)
-	status_label.text = "[OK] Baked Shader Graph native TER outputs (1 atomic undo step)."
+	status_label.text = "[OK] Baked Shader Graph native TER outputs over the full map (1 atomic undo step)."
 	updated.emit(status_label.text)
 	return true
 
@@ -2350,9 +2417,13 @@ func bake_to_native_ter() -> bool:
 func cancel_pending_eval() -> void:
 	_eval_job = {}
 	_eval_queued = false
+	if not _eval_cancel_token.is_empty():
+		_eval_cancel_token[0] = true
 	_preview_binding.clear()
 
 
 func _exit_tree() -> void:
+	if not _eval_cancel_token.is_empty():
+		_eval_cancel_token[0] = true
 	if eval_thread.is_started():
 		eval_thread.wait_to_finish()

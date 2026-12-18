@@ -100,6 +100,7 @@ var job_preview_generation := -1
 var job_started_usec := 0
 var job_prepare_usec := 0
 var job_v2_digests: Array[String] = []
+var job_cancel_token: Array = []
 var document_generation := 0
 var bound_open_generation := -1
 var _preview_queued := false
@@ -2011,8 +2012,10 @@ func invalidate(clear_preview: bool = true) -> void:
 			draft_state = DraftState.DRAFT if has_uncommitted_draft() else DraftState.COMMITTED
 		if had_prev:
 			preview_state_changed.emit(false)
+	_preview_queued = false
 	if worker.is_started():
-		_preview_cancelled_jobs += 1
+		if not job_cancel_token.is_empty():
+			job_cancel_token[0] = true
 		set_message("Preview discarded. Finish the current evaluation before retrying.")
 
 
@@ -2030,6 +2033,8 @@ func preview() -> void:
 	if worker.is_started():
 		_preview_queued = true
 		_preview_coalesced_requests += 1
+		if not job_cancel_token.is_empty():
+			job_cancel_token[0] = true
 		return
 	if document.has_active_edit_gesture():
 		set_message("Finish the current edit gesture before evaluating Node Studio.")
@@ -2066,8 +2071,10 @@ func preview() -> void:
 	for layer_v in snapshot_layers:
 		if layer_v is Dictionary and Graph.is_v2_layer(layer_v):
 			v2_digests.append(NodeGraphV2.graph_digest(Graph.v2_graph(layer_v as Dictionary)))
+	var cancel_token: Array = [false]
+	job_cancel_token = cancel_token
 	var job := preview_graph.compute_channels.bind(snapshot_layers, snapshot_heights,
-		terrain.dimensions, terrain.origin, focus, range_field.value, document.package.granularity, surface)
+		terrain.dimensions, terrain.origin, focus, range_field.value, document.package.granularity, surface, cancel_token)
 	var prepare_usec := Time.get_ticks_usec() - prepare_start
 	var start_usec := Time.get_ticks_usec()
 	var start_error := worker.start(job)
@@ -2114,7 +2121,11 @@ func _process(_delta: float) -> void:
 		preview_button.disabled = false
 		var admission_start := Time.get_ticks_usec()
 		var accepted := false
-		if result is Dictionary:
+		var cancelled_result: bool = result is Dictionary and bool((result as Dictionary).get("cancelled", false))
+		if cancelled_result:
+			preview_button.disabled = false
+			_preview_cancelled_jobs += 1
+		elif result is Dictionary:
 			accepted = accept_preview(result)
 		var admission_usec := Time.get_ticks_usec() - admission_start
 		last_preview_metrics = {
@@ -2123,6 +2134,7 @@ func _process(_delta: float) -> void:
 			"admission_usec": admission_usec,
 			"worker_started": true,
 			"accepted": accepted,
+			"cancelled": cancelled_result,
 			"coalesced_requests": _preview_coalesced_requests,
 			"cancelled_jobs": _preview_cancelled_jobs,
 			"stale_rejected": _preview_stale_rejected,
@@ -2280,5 +2292,7 @@ func set_message(value: String) -> void:
 
 
 func _exit_tree() -> void:
+	if not job_cancel_token.is_empty():
+		job_cancel_token[0] = true
 	if worker.is_started():
 		worker.wait_to_finish()

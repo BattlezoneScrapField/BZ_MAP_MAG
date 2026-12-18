@@ -2,6 +2,8 @@ extends Control
 
 const ConfigValues := preload("res://core/config_values.gd")
 const Document := preload("res://core/map_document.gd")
+const DocumentCheckpoint := preload("res://core/document_checkpoint.gd")
+const ProjectPaths := preload("res://core/project_paths.gd")
 const Snapshots := preload("res://bridge/snapshots.gd")
 const Layouts := preload("res://formats/bzn_layouts.gd")
 const Wintage := preload("res://themes/wintage.gd")
@@ -365,34 +367,11 @@ var pending_discard_document_id := -1
 var pending_discard_state := ""
 var pending_discard_revision := -1
 
-# Unsaved-change tracking
-var saved_edits := {}
-var saved_files := {}
-var saved_layers: Array = []
-var saved_sculpt_layers: Array = []
-var saved_color_layers: Array = []
-var saved_path_edits := {}
-var saved_object_groups: Array = []
-var saved_shape_layers: Array = []
-var saved_shape_groups: Array = []
-var saved_shader_layers: Array = []
-var saved_object_edits := {}
-var saved_object_label_edits := {}
-var saved_object_odf_edits := {}
-var saved_object_additions: Array = []
-var saved_object_removals := {}
-var saved_asset_profile := ""
-var saved_engine_profile := "bzcc-2.0.185"
-var saved_mod_profile := "stock"
-var saved_mission_profile := "blank"
-var saved_profile_explicit := false
-var saved_colors := {}
-var saved_tiles := {}
-var saved_tile_texture_edits := {}
-var saved_water_edits := {}
-var saved_water_heights := {}
-var saved_mission_dll := ""
-var saved_environment_edits := {}
+# Unsaved-change tracking: one detached baseline produced by DocumentCheckpoint.
+var saved_state := {}
+var _floating_layout_last := {}
+var _floating_layout_dirty_since_ms := 0
+var _floating_layout_last_sample_ms := 0
 
 # Continuous paint state
 const HOLD_STEP_SECONDS := 0.05
@@ -489,7 +468,12 @@ func _ready() -> void:
 	Engine.max_fps = FRAME_FPS_IDLE
 	_applying_layout = true
 	get_tree().set_auto_accept_quit(false)
-	DisplayServer.window_set_min_size(Vector2i(640, 540))
+	var min_scale := 1.0
+	if DisplayServer.get_name() != "headless":
+		var raw_scale := DisplayServer.screen_get_scale()
+		if is_finite(raw_scale) and raw_scale > 0.0:
+			min_scale = clampf(raw_scale, 1.0, 2.5)
+	DisplayServer.window_set_min_size(Vector2i(roundi(900.0 * min_scale), roundi(600.0 * min_scale)))
 	if DisplayServer.get_name() != "headless" and ResourceLoader.exists("res://assets/icon.png"):
 		var icon_tex: Variant = load("res://assets/icon.png")
 		if icon_tex is Texture2D:
@@ -504,7 +488,13 @@ func _ready() -> void:
 	if not (theme_slug in Wintage.theme_slugs()):
 		theme_slug = Wintage.DEFAULT_THEME
 	ui_compact = ConfigValues.cfg_bool(settings, "ui", "compact", false)
-	ui_font_size = clampi(ConfigValues.cfg_int(settings, "ui", "font_size", 12), 10, 24)
+	var os_scale := 1.0
+	if DisplayServer.get_name() != "headless":
+		var raw_scale := DisplayServer.screen_get_scale()
+		if is_finite(raw_scale) and raw_scale > 0.0:
+			os_scale = clampf(raw_scale, 1.0, 2.5)
+	var default_font_size := clampi(int(round(12.0 * os_scale)), 10, 24)
+	ui_font_size = clampi(ConfigValues.cfg_int(settings, "ui", "font_size", default_font_size), 10, 24)
 	object_browser.place_on_select = ConfigValues.cfg_bool(settings, "ui", "place_on_select", true)
 	object_browser.view_mode = ConfigValues.cfg_string(settings, "ui", "browser_view_mode", "list")
 	object_browser.adapter_path = asset_adapter()
@@ -719,8 +709,8 @@ func _build_top_bar(parent: Control) -> void:
 		["Exit (Ctrl+Q)", request_quit],
 	])
 	_add_menu(bar, "Edit", [
-		["Undo (Ctrl+Z)", func(): if document != null: document.undo(); sync_actions()],
-		["Redo (Ctrl+Y)", func(): if document != null: document.redo(); sync_actions()],
+		["Undo (Ctrl+Z)", Callable(self, "_ui_undo")],
+		["Redo (Ctrl+Y)", Callable(self, "_ui_redo")],
 		["Cancel Active Preview", func(): clear_active_preview("Preview cancelled.")],
 	])
 	_add_menu(bar, "View", [
@@ -795,9 +785,9 @@ func _build_top_bar(parent: Control) -> void:
 	merge_button = add_button(bar, "Merge", open_merge_dialog, "Preview and apply external terrain height and colour changes (three-way merge)")
 	toolbar_buttons.append(save_button)
 	toolbar_buttons.append(merge_button)
-	undo_button = add_button(bar, "Undo", func(): document.undo(); sync_actions(), "Undo the last edit", KEY_Z)
+	undo_button = add_button(bar, "Undo", Callable(self, "_ui_undo"), "Undo the last edit", KEY_Z)
 	toolbar_buttons.append(undo_button)
-	redo_button = add_button(bar, "Redo", func(): document.redo(); sync_actions(), "Redo the last edit", KEY_Y)
+	redo_button = add_button(bar, "Redo", Callable(self, "_ui_redo"), "Redo the last edit", KEY_Y)
 	toolbar_buttons.append(redo_button)
 	export_button = add_button(bar, "Export", request_export, "Export and re-import a new native map folder")
 	toolbar_buttons.append(export_button)
@@ -1414,6 +1404,7 @@ func _focus_layers_panel() -> void:
 func _sync_first_run_panel() -> void:
 	if first_run_panel != null:
 		first_run_panel.visible = (document == null)
+		_refresh_recovery_affordance()
 
 
 func _build_center_workspace(center: VBoxContainer, colors: Dictionary) -> void:
@@ -1758,6 +1749,7 @@ func _build_allowed_dialogs() -> void:
 
 	confirmation.title = "Open another map"
 	confirmation.dialog_text = "Open another map and discard unsaved edits?"
+	confirmation.dialog_autowrap = true
 	add_child(confirmation)
 	confirmation.confirmed.connect(func():
 		if pending_discard_reload:
@@ -1808,6 +1800,7 @@ func _build_allowed_dialogs() -> void:
 	close_confirm_dialog.dialog_text = "You have unsaved changes. Save project before exiting?"
 	close_confirm_dialog.ok_button_text = "Save & Exit"
 	close_confirm_dialog.add_button("Discard & Exit", false, "discard_exit")
+	close_confirm_dialog.dialog_autowrap = true
 	add_child(close_confirm_dialog)
 	close_confirm_dialog.confirmed.connect(func():
 		_quit_after_save = true
@@ -1833,6 +1826,7 @@ func _build_allowed_dialogs() -> void:
 	draft_save_dialog.dialog_text = "Procedural graph has uncommitted draft edits. Commit them before saving the .bzmag project?"
 	draft_save_dialog.ok_button_text = "Commit Drafts & Save"
 	draft_save_dialog.add_button("Save Committed Only", false, "save_committed")
+	draft_save_dialog.dialog_autowrap = true
 	add_child(draft_save_dialog)
 	draft_save_dialog.confirmed.connect(func():
 		draft_save_dialog.hide()
@@ -1858,6 +1852,7 @@ func _build_allowed_dialogs() -> void:
 	# user sees both summaries and picks one; cancelling keeps both sources.
 	draft_choice_dialog.title = "Two Recovered Node Graph Drafts"
 	draft_choice_dialog.min_size = Vector2i(640, 320)
+	draft_choice_dialog.dialog_autowrap = true
 	draft_choice_dialog.ok_button_text = "Use external autosave draft"
 	draft_choice_dialog.cancel_button_text = "Keep both / decide later"
 	draft_choice_dialog.add_button("Use recovered project draft", false, "use_recovered")
@@ -2652,8 +2647,8 @@ func _register_editor_commands() -> void:
 	command_registry.register_command("file.save", "Save", "File", "Save .bzmag project snapshot", request_save, "Ctrl+S", has_doc)
 	command_registry.register_command("file.export", "Export", "File", "Export and verify native map folder", request_export, "", has_doc)
 	command_registry.register_command("file.playtest", "Playtest", "File", "Launch BZCC with current edits", playtest, "F5", has_doc)
-	command_registry.register_command("edit.undo", "Undo", "Edit", "Undo last edit", func(): if document != null: document.undo(); sync_actions(), "Ctrl+Z", func() -> bool: return document != null and not document.undo_stack.is_empty())
-	command_registry.register_command("edit.redo", "Redo", "Edit", "Redo last edit", func(): if document != null: document.redo(); sync_actions(), "Ctrl+Y", func() -> bool: return document != null and not document.redo_stack.is_empty())
+	command_registry.register_command("edit.undo", "Undo", "Edit", "Undo last edit", Callable(self, "_ui_undo"), "Ctrl+Z", func() -> bool: return document != null and not document.undo_stack.is_empty())
+	command_registry.register_command("edit.redo", "Redo", "Edit", "Redo last edit", Callable(self, "_ui_redo"), "Ctrl+Y", func() -> bool: return document != null and not document.redo_stack.is_empty())
 	command_registry.register_command("terrain.brush", "Brush", "Terrain", "Terrain Brush (height/color/tile)", activate_terrain_brush, "Alt+H", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.TERRAIN_BRUSH)
 	command_registry.register_command("brush.surface_height", "Height", "Brush", "Paint terrain Height surface directly", _select_brush_surface.bind(0), "", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.TERRAIN_BRUSH and brush_panel.surface.selected == 0)
 	command_registry.register_command("brush.surface_color", "Color", "Brush", "Paint terrain Vertex Color surface directly", _select_brush_surface.bind(1), "", has_doc, func() -> bool: return workspace_state.active_tool == WorkspaceState.Tool.TERRAIN_BRUSH and brush_panel.surface.selected == 1)
@@ -3088,12 +3083,45 @@ func _on_views_split_dragged(_offset: int) -> void:
 	_save_workspace_layout()
 
 
+func _floating_layout_snapshot() -> Dictionary:
+	var out := {}
+	for pid_v in dock_layout.floating_windows:
+		var win: Window = dock_layout.floating_windows[pid_v]
+		if is_instance_valid(win) and win.visible:
+			out[String(pid_v)] = [win.position.x, win.position.y, win.size.x, win.size.y]
+	return out
+
+
+func _track_floating_layout_geometry() -> void:
+	# Window has no move/resize signal in the engine API; poll at a bounded
+	# cadence and persist once the user stops dragging (debounce 350 ms).
+	if dock_layout.floating_windows.is_empty():
+		_floating_layout_last.clear()
+		_floating_layout_dirty_since_ms = 0
+		return
+	var now_ms := Time.get_ticks_msec()
+	if now_ms - _floating_layout_last_sample_ms < 250:
+		return
+	_floating_layout_last_sample_ms = now_ms
+	var snap := _floating_layout_snapshot()
+	if snap == _floating_layout_last:
+		_floating_layout_dirty_since_ms = 0
+		return
+	if _floating_layout_dirty_since_ms == 0:
+		_floating_layout_dirty_since_ms = now_ms
+		return
+	if now_ms - _floating_layout_dirty_since_ms >= 350:
+		_save_workspace_layout()
+
+
 func _save_workspace_layout() -> void:
 	var settings := ConfigFile.new()
 	settings.load(settings_path)
 	workspace_state.save_to_config(settings)
 	dock_layout.save_to_config(settings)
 	settings.save(settings_path)
+	_floating_layout_last = _floating_layout_snapshot()
+	_floating_layout_dirty_since_ms = 0
 
 
 func clear_active_preview(announce_msg: String = "") -> void:
@@ -3305,6 +3333,15 @@ func activate_terrain_brush() -> void:
 	if mask_select_tool:
 		set_mask_select_tool(false)
 	cancel_all_slider_gestures()
+	if paint_view != null and (document == null or not document.water_stroke_active):
+		finish_stroke()
+	elif document != null and document.stroke_active:
+		document.end_stroke()
+		sync_actions()
+	if path_drag_view != null:
+		finish_point_drag(false)
+	if object_tool.drag_view != null:
+		finish_object_drag(false)
 	if document != null and document.sculpt_stroke_active:
 		document.cancel_sculpt_stroke()
 		paint_view = null
@@ -3373,6 +3410,14 @@ func _shortcut_input(event: InputEvent) -> void:
 		return
 	var focused := get_viewport().gui_get_focus_owner()
 	if focused is LineEdit or focused is TextEdit:
+		return
+	if event.keycode == KEY_Z and event.ctrl_pressed and not event.alt_pressed and not event.shift_pressed:
+		_ui_undo()
+		get_viewport().set_input_as_handled()
+		return
+	if event.keycode == KEY_Y and event.ctrl_pressed and not event.alt_pressed and not event.shift_pressed:
+		_ui_redo()
+		get_viewport().set_input_as_handled()
 		return
 	if event.keycode == KEY_Q and event.ctrl_pressed and not event.alt_pressed and not event.shift_pressed:
 		request_quit()
@@ -3600,28 +3645,9 @@ func sync_actions() -> void:
 
 
 func has_unsaved_changes() -> bool:
-	return document != null and (document.edits != saved_edits or document.package.files != saved_files or document.layers != saved_layers
-		or document.sculpt_layers != saved_sculpt_layers
-		or document.color_layers != saved_color_layers
-		or (studio.document == document and studio.has_uncommitted_draft())
-		or (shader_studio.document == document and shader_studio.has_uncommitted_draft())
-		or document.path_edits != saved_path_edits or document.asset_profile != saved_asset_profile
-		or document.object_groups != saved_object_groups or document.shape_layers != saved_shape_layers
-		or document.shape_groups != saved_shape_groups
-		or document.shader_layers != saved_shader_layers
-		or document.engine_profile != saved_engine_profile or document.mod_profile != saved_mod_profile
-		or document.mission_profile != saved_mission_profile
-		or document.profile_explicit != saved_profile_explicit
-		or document.object_edits != saved_object_edits or document.object_label_edits != saved_object_label_edits
-		or document.object_odf_edits != saved_object_odf_edits
-		or document.object_additions != saved_object_additions
-		or document.object_removals != saved_object_removals
-		or document.package.terrain.color_edits != saved_colors or document.package.terrain.tile_edits != saved_tiles
-		or document.tile_texture_edits != saved_tile_texture_edits
-		or document.water_edits != saved_water_edits or document.water_heights != saved_water_heights
-		or document.effective_mission_dll() != saved_mission_dll
-		or document.environment_edits != saved_environment_edits)
-
+	if document == null:
+		return false
+	return DocumentCheckpoint.has_changes(document, saved_state) 		or (studio.document == document and studio.has_uncommitted_draft()) 		or (shader_studio.document == document and shader_studio.has_uncommitted_draft())
 
 ## True when switching documents would silently drop something the user can still
 ## see or undo: unsaved data, a live paint stroke, an in-flight drag or a preview.
@@ -3641,34 +3667,11 @@ func _autosave_now_msec() -> int:
 
 
 func remember_saved_changes() -> void:
-	saved_edits = document.edits.duplicate()
-	saved_files = document.package.files.duplicate()
-	saved_layers = document.layers.duplicate(true)
-	saved_sculpt_layers = document.sculpt_layers.duplicate(true)
-	saved_color_layers = document.color_layers.duplicate(true)
-	saved_path_edits = document.path_edits.duplicate(true)
-	saved_object_groups = document.object_groups.duplicate(true)
-	saved_shape_layers = document.shape_layers.duplicate(true)
-	saved_shape_groups = document.shape_groups.duplicate(true)
-	saved_shader_layers = document.shader_layers.duplicate(true)
-	saved_object_edits = document.object_edits.duplicate(true)
-	saved_object_label_edits = document.object_label_edits.duplicate()
-	saved_object_odf_edits = document.object_odf_edits.duplicate()
-	saved_object_additions = document.object_additions.duplicate(true)
-	saved_object_removals = document.object_removals.duplicate()
-	saved_asset_profile = document.asset_profile
-	saved_engine_profile = document.engine_profile
-	saved_mod_profile = document.mod_profile
-	saved_mission_profile = document.mission_profile
-	saved_profile_explicit = document.profile_explicit
-	saved_colors = document.package.terrain.color_edits.duplicate()
-	saved_tiles = document.package.terrain.tile_edits.duplicate()
-	saved_tile_texture_edits = document.tile_texture_edits.duplicate()
-	saved_water_edits = document.water_edits.duplicate(true)
+	if document == null:
+		saved_state = {}
+		return
+	saved_state = DocumentCheckpoint.capture(document)
 	_autosave_clock.reset(_autosave_now_msec())
-	saved_water_heights = document.water_heights.duplicate()
-	saved_mission_dll = document.effective_mission_dll()
-	saved_environment_edits = document.environment_edits.duplicate(true)
 	# Committed state is on disk again; an older recovery artifact no longer
 	# guards anything, so a later conflict must capture a fresh one.
 	recovery_guard = {}
@@ -3684,6 +3687,7 @@ func remember_saved_changes() -> void:
 ## transaction cannot be interrupted safely, the worker finishes and the app
 ## quits immediately after applying its result.
 func _terminate(code: int = 0) -> void:
+	_save_workspace_layout()
 	_autosave_quitting = true
 	if _autosave_thread != null and _autosave_thread.is_started():
 		_autosave_quit_pending = true
@@ -3732,6 +3736,32 @@ func _update_autosave_finishing_status() -> void:
 	report("Finishing background recovery snapshot... " + autosave_progress_text())
 
 
+func _ui_undo() -> void:
+	if document == null:
+		return
+	if document.has_active_edit_gesture():
+		report("Undo unavailable: finish or cancel the active edit gesture first.")
+		return
+	if document.undo_stack.is_empty():
+		report("Nothing to undo.")
+		return
+	document.undo()
+	sync_actions()
+
+
+func _ui_redo() -> void:
+	if document == null:
+		return
+	if document.has_active_edit_gesture():
+		report("Redo unavailable: finish or cancel the active edit gesture first.")
+		return
+	if document.redo_stack.is_empty():
+		report("Nothing to redo.")
+		return
+	document.redo()
+	sync_actions()
+
+
 func request_quit() -> void:
 	finish_stroke()
 	if has_unsaved_changes():
@@ -3740,6 +3770,7 @@ func request_quit() -> void:
 			close_confirm_dialog.dialog_text = "'%s' has unsaved edits (including %s).\nSave project before exiting?" % [mname, _draft_summary_note()]
 		else:
 			close_confirm_dialog.dialog_text = "'%s' has unsaved changes.\nSave project before exiting?" % mname
+		Wintage.popup_fit(close_confirm_dialog, 480, 200)
 		close_confirm_dialog.popup_centered()
 	else:
 		_terminate()
@@ -3767,6 +3798,7 @@ func request_open(path: String) -> void:
 			confirmation.dialog_text = "Open another map and discard unsaved edits (including %s)?" % _draft_summary_note()
 		else:
 			confirmation.dialog_text = "Open another map and discard unsaved edits?"
+		Wintage.popup_fit(confirmation, 500, 190)
 		confirmation.popup_centered()
 	else:
 		open_map(path)
@@ -4474,6 +4506,7 @@ func request_save() -> void:
 			draft_save_dialog.title = "Uncommitted Node Graph Draft"
 		draft_save_dialog.dialog_text = _draft_decision_text(entries)
 		draft_save_dialog.ok_button_text = "Commit Drafts & Save"
+		Wintage.popup_fit(draft_save_dialog, 540, 240)
 		draft_save_dialog.popup_centered()
 		return
 	_open_save_dialog()
@@ -4788,7 +4821,17 @@ func export_package(folder: String) -> void:
 	var writer := Snapshots.new()
 	var name := document.package.source_path.get_file().get_basename()
 	var target := folder.path_join(name + "-bzmag-" + writer.nonce().left(8))
-	if writer.export_native(document, target):
+	_ensure_game_dir_discovered()
+	var export_game := game_path.text.strip_edges()
+	var require_stock_export := valid_game(export_game) or not document.asset_profile.is_empty()
+	var export_options := {
+		"export_dependencies": true,
+		"game_dir": export_game,
+		"vrv_dir": vrv_path.text.strip_edges(),
+		"registry": mod_registry,
+		"require_stock_resolution": require_stock_export,
+	}
+	if writer.export_native(document, target, export_options):
 		add_favorite(folder)
 		var compat := validate_playtest_profile()
 		var status_tag := String(compat.get("validationStatus", "UNKNOWN"))
@@ -5158,6 +5201,7 @@ func request_discard_reload() -> void:
 	pending_discard_revision = document.edit_revision
 	confirmation.title = "Discard unsaved changes"
 	confirmation.dialog_text = "Discard every unsaved edit and reload the version on disk? This cannot be undone. Capture a recovery snapshot first if the local work matters."
+	Wintage.popup_fit(confirmation, 540, 200)
 	confirmation.popup_centered()
 
 
@@ -5373,10 +5417,12 @@ func save_playtest_setup() -> void:
 		return
 	if document != null:
 		var profile := asset_profile_path.text.strip_edges()
-		if not Document.valid_asset_profile(profile) or (not profile.is_empty() and not FileAccess.file_exists(profile)):
+		var resolved_profile := ProjectPaths.resolve_path(document.package.source_path, profile)
+		if not Document.valid_asset_profile(profile) or (not profile.is_empty() and not FileAccess.file_exists(resolved_profile)):
 			setup_status.text = "Choose an existing JSON asset profile or clear the field."
 			return
-		document.asset_profile = profile
+		document.asset_profile = resolved_profile
+		asset_profile_path.text = resolved_profile
 		sync_actions()
 	store_playtest_settings()
 	setup_status.text = "[OK] Settings saved."
@@ -5719,7 +5765,12 @@ func playtest() -> void:
 		report("Could not reserve a temporary Playtest session.")
 		return
 	var target := game_folder.path_join("snapshot")
-	if not writer.export_native(document, target):
+	if not writer.export_native(document, target, {
+		"export_dependencies": true,
+		"game_dir": game,
+		"vrv_dir": vrv_path.text.strip_edges(),
+		"registry": mod_registry,
+	}):
 		DirAccess.remove_absolute(game_folder)
 		DirAccess.remove_absolute(run)
 		report(writer.error)
@@ -6043,6 +6094,10 @@ func _editor_app_focused() -> bool:
 		var panel: Window = floating_palette_windows[pid_v]
 		if is_instance_valid(panel) and panel.visible and DisplayServer.window_is_focused(panel.get_window_id()):
 			return true
+	for pid_v in dock_layout.floating_windows:
+		var dock_win: Window = dock_layout.floating_windows[pid_v]
+		if is_instance_valid(dock_win) and dock_win.visible and DisplayServer.window_is_focused(dock_win.get_window_id()):
+			return true
 	return false
 
 
@@ -6102,6 +6157,7 @@ func _on_child_window_focus_changed(focused: bool) -> void:
 ## it. Idle must cost almost nothing (stage 5 measured 21% of a core at
 ## ~145 fps otherwise).
 func _idle_housekeeping() -> void:
+	_track_floating_layout_geometry()
 	poll_playtest()
 	poll_objects()
 	poll_external_change()
@@ -6203,6 +6259,10 @@ func _active_display_screen() -> int:
 		var panel: Window = floating_palette_windows[pid_v]
 		if is_instance_valid(panel) and panel.visible and DisplayServer.window_is_focused(panel.get_window_id()):
 			return DisplayServer.window_get_current_screen(panel.get_window_id())
+	for pid_v in dock_layout.floating_windows:
+		var dock_win: Window = dock_layout.floating_windows[pid_v]
+		if is_instance_valid(dock_win) and dock_win.visible and DisplayServer.window_is_focused(dock_win.get_window_id()):
+			return DisplayServer.window_get_current_screen(dock_win.get_window_id())
 	return DisplayServer.window_get_current_screen(main_id)
 
 
@@ -6962,8 +7022,7 @@ func autosave_now(custom_root := "") -> bool:
 	return true
 
 
-func recover_autosaves() -> void:
-	recover_list.clear()
+func _autosave_projects() -> PackedStringArray:
 	var root := autosave_root()
 	var projects: PackedStringArray = []
 	if document != null:
@@ -6973,18 +7032,60 @@ func recover_autosaves() -> void:
 		if handle != null:
 			for name in handle.get_directories():
 				projects.push_back(root.path_join(name))
+	return projects
+
+
+func _autosave_slot_count() -> int:
+	var total := 0
+	for project in _autosave_projects():
+		total += AutoSaveStore.slots(project).size()
+	return total
+
+
+func _autosave_human_label(project: String, slot: String) -> String:
+	var file := slot.get_file()
+	var proj_parts := project.get_file().split("-")
+	var map_stem := project.get_file()
+	if proj_parts.size() >= 2 and String(proj_parts[proj_parts.size() - 1]).length() == 16:
+		map_stem = "-".join(proj_parts.slice(0, proj_parts.size() - 1))
+	var parts := file.split("-")
+	var when := "unknown time"
+	if parts.size() >= 3 and parts[1].length() == 10 and parts[2].length() >= 16:
+		var stamp := parts[2]
+		when = "%s-%s-%s %s:%s UTC" % [stamp.substr(0, 4), stamp.substr(4, 2), stamp.substr(6, 2), stamp.substr(9, 2), stamp.substr(11, 2)]
+	var seq := parts[1].to_int() if parts.size() >= 2 else 0
+	return "%s · %s · slot %d" % [map_stem, when, seq]
+
+
+func _refresh_recovery_affordance() -> void:
+	if first_run_recover_btn == null:
+		return
+	var count := _autosave_slot_count()
+	if count > 0:
+		first_run_recover_btn.text = "Recover Autosave (%d)…" % count
+		first_run_recover_btn.tooltip_text = "%d recoverable autosave snapshot(s) found. Open the newest or choose one." % count
+	else:
+		first_run_recover_btn.text = "Recover Autosave…"
+		first_run_recover_btn.tooltip_text = "Recover an interrupted autosave snapshot"
+
+
+func recover_autosaves() -> void:
+	recover_list.clear()
+	var root := autosave_root()
+	var projects := _autosave_projects()
 	var found := 0
 	for project in projects:
 		for slot in AutoSaveStore.discover(project):
-			var item := recover_list.add_item("%s · %s" % [project.get_file(), slot.get_file()])
+			var item := recover_list.add_item(_autosave_human_label(project, slot))
 			recover_list.set_item_metadata(item, slot)
+			recover_list.set_item_tooltip(item, slot)
 			found += 1
 	if found == 0:
 		report("No recoverable autosaves found under " + root + ".")
 		return
-	recover_dialog.dialog_text = "Open an autosave project file. A matching Node Graph or Shader Graph draft is recovered separately. Unsaved changes are confirmed first."
+	recover_dialog.dialog_text = "Choose a recoverable autosave. Times are UTC; newest is selected. A matching Node Graph or Shader Graph draft is recovered separately. Unsaved changes are confirmed first."
 	recover_list.select(found - 1)
-	Wintage.popup_fit(recover_dialog, 520, 260)
+	Wintage.popup_fit(recover_dialog, 560, 280)
 
 
 func open_recovered_autosave() -> void:
@@ -7415,6 +7516,11 @@ func _toggle_move_objects(enable: bool) -> void:
 
 func object_tool_changed() -> void:
 	cancel_all_slider_gestures()
+	if paint_view != null and (document == null or not document.water_stroke_active):
+		finish_stroke()
+	elif document != null and document.stroke_active:
+		document.end_stroke()
+		sync_actions()
 	if document != null and document.sculpt_stroke_active:
 		document.cancel_sculpt_stroke()
 		paint_view = null

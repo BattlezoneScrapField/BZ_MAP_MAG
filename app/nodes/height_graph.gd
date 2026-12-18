@@ -311,7 +311,7 @@ func _eval_failure(message: String) -> Dictionary:
 	return {"ok": false, "error": message, "heights": {}, "materials": {Terrain.Layer.COLOR: {}, Terrain.Layer.TILES: {}}}
 
 
-func compute_channels(layers: Array, source: PackedFloat32Array, size: Vector2i, origin: Vector2i, focus: Vector2i, radius: float, granularity: float, surface: Dictionary) -> Dictionary:
+func compute_channels(layers: Array, source: PackedFloat32Array, size: Vector2i, origin: Vector2i, focus: Vector2i, radius: float, granularity: float, surface: Dictionary, cancel_token: Array = []) -> Dictionary:
 	var output := {"ok": true, "error": "", "heights": {}, "materials": {Terrain.Layer.COLOR: {}, Terrain.Layer.TILES: {}}}
 	if size.x <= 0 or size.y <= 0 or source.size() != size.x * size.y or not is_finite(radius) or radius <= 0 or not is_finite(granularity) or granularity <= 0:
 		return _eval_failure("Invalid procedural evaluation dimensions, radius or granularity.")
@@ -351,6 +351,8 @@ func compute_channels(layers: Array, source: PackedFloat32Array, size: Vector2i,
 	var r := radius / Terrain.SPACING
 	var values := {}
 	for z in range(region.position.y, region.end.y):
+		if not cancel_token.is_empty() and bool(cancel_token[0]):
+			return {"ok": false, "cancelled": true, "error": "Procedural preview cancelled.", "heights": {}, "materials": {Terrain.Layer.COLOR: {}, Terrain.Layer.TILES: {}}}
 		for x in range(region.position.x, region.end.x):
 			var sample := Vector2i(x, z)
 			var coverage := smoothstep(0.0, 1.0, 1.0 - Vector2(sample - focus).length() / r)

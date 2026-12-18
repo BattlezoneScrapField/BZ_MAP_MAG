@@ -11,6 +11,8 @@ const Terrain := preload("res://formats/terrain_v5.gd")
 const Water := preload("res://formats/water_v5.gd")
 const SkyEnv := preload("res://formats/sky_env.gd")
 const RecoveryState := preload("res://formats/recovery_state.gd")
+const ProjectPaths := preload("res://core/project_paths.gd")
+const ExportAssets := preload("res://core/export_assets.gd")
 
 var error := ""
 ## Result of the last recovery write. The artifact may be PARTIAL while the
@@ -674,6 +676,20 @@ func _save_project_record_body(document: Document, target: String, recovery: boo
 		record.merge(RecoveryState.state_record(document, studio_draft if recovery else {}, profile))
 		if profile != null:
 			_profile_add(profile, "state_record_total", t_record)
+	# Ordinary project files are portable: store in-tree source/profile paths
+	# relative to the .bzmag folder. Recovery fingerprints keep their original
+	# representation, and legacy absolute paths still resolve unchanged.
+	if not recovery:
+		var rel_source := ProjectPaths.relative_path(target.get_base_dir(), document.package.source_path)
+		if not rel_source.is_empty():
+			record["source"] = rel_source
+		var saved_profile := String(record.get("assetProfile", ""))
+		if not saved_profile.is_empty() and saved_profile.is_absolute_path():
+			var rel_profile := ProjectPaths.relative_path(target.get_base_dir(), saved_profile)
+			if not rel_profile.is_empty():
+				record["assetProfile"] = rel_profile
+				if record.get("dependencies", null) is Dictionary:
+					(record["dependencies"] as Dictionary)["assetProfile"] = rel_profile
 	var t_prof := Time.get_ticks_usec() if profile != null else 0
 	if recovery:
 		var original_files: Dictionary = (prepared.get("original_files", {}) as Dictionary).duplicate() if prepared_mode else document.package.files.duplicate()
@@ -831,7 +847,7 @@ func _save_project_record_body(document: Document, target: String, recovery: boo
 	return fail("Project save failed. Choose a new writable path.")
 
 
-func export_native(document: Document, target: String) -> bool:
+func export_native(document: Document, target: String, options: Dictionary = {}) -> bool:
 	if document.has_active_edit_gesture():
 		return fail("Finish the active edit gesture before exporting.")
 	if document.has_preview():
@@ -845,6 +861,18 @@ func export_native(document: Document, target: String) -> bool:
 		return fail("Recovery requires external package member(s) that are missing or changed: %s. Restore the original folder or load an independent recovery." % ", ".join(missing_dependencies))
 	if not package.check_sources():
 		return fail(package.error)
+	var asset_plan := {}
+	if bool(options.get("export_dependencies", false)):
+		var reg: Variant = options.get("registry", null)
+		var registry: ModRegistry = reg if reg is Object and reg.has_method("resolve_content_environment") else ModRegistry.new()
+		var game_dir := String(options.get("game_dir", registry.last_game_dir))
+		var vrv_dir := String(options.get("vrv_dir", registry.last_vrv_dir))
+		if not game_dir.strip_edges().is_empty() and registry.last_game_dir != game_dir:
+			registry.discover_installed(game_dir, vrv_dir)
+		var extra_roots: Array = options.get("extra_roots", [])
+		asset_plan = ExportAssets.plan(document, registry, game_dir, vrv_dir, extra_roots, bool(options.get("require_stock_resolution", true)))
+		if not bool(asset_plan.get("ok", false)):
+			return fail("Could not export required user assets: " + String(asset_plan.get("error", "unknown asset resolution failure")))
 	var bzn := PackedByteArray()
 	var suffix := PackedByteArray()
 	var object_shift := 0
@@ -998,6 +1026,18 @@ func export_native(document: Document, target: String) -> bool:
 		if expected == "" or FileAccess.get_sha256(output) != expected:
 			return rollback(stage, names, "Member verification failed for " + name)
 		hashes[name] = expected
+	var extra_files: Dictionary = asset_plan.get("files", {}) if not asset_plan.is_empty() else {}
+	for key_v in extra_files:
+		var rec: Dictionary = extra_files[key_v]
+		var extra_name := String(rec.get("name", ""))
+		var extra_source := String(rec.get("source", ""))
+		var extra_output := stage.path_join(extra_name)
+		if extra_name.is_empty() or extra_source.is_empty() or FileAccess.file_exists(extra_output) 				or not FileAccess.file_exists(extra_source):
+			return rollback(stage, names, "Could not export required user asset: " + extra_name)
+		if DirAccess.copy_absolute(extra_source, extra_output) != OK:
+			return rollback(stage, names, "Could not copy required user asset " + extra_name)
+		if FileAccess.get_sha256(extra_output) != FileAccess.get_sha256(extra_source):
+			return rollback(stage, names, "User asset verification failed for " + extra_name)
 	var reimport := Package.new()
 	# Verify against the composed export heights, which may include unbaked
 	# sculpt deltas that are intentionally absent from the editable document.
@@ -1014,6 +1054,11 @@ func export_native(document: Document, target: String) -> bool:
 		for index: int in edits:
 			if reimport.terrain.material_value(layer, index) != edits[index]:
 				return rollback(stage, names, "Modified terrain material did not re-import as edited.")
+	for layer in [2, 3, 4]:
+		var lane_edits: Dictionary = package.terrain.weight_edits.get(layer, {})
+		for index: int in lane_edits:
+			if reimport.terrain.material_value(layer, index) != int(lane_edits[index]):
+				return rollback(stage, names, "Modified terrain weight lane did not re-import as edited.")
 	if not wat.is_empty():
 		if reimport.water == null or reimport.water.width != package.water.width or reimport.water.depth != package.water.depth or reimport.water.invalid_layer_flags != package.water.invalid_layer_flags:
 			return rollback(stage, names, "Modified water did not re-import as edited.")
@@ -1070,12 +1115,23 @@ func export_native(document: Document, target: String) -> bool:
 
 
 static func _rewrite_trn_textures(content: String, slot_edits: Dictionary) -> String:
-	var lines := content.replace("\r\n", "\n").split("\n")
+	# Surgical line-level patch: keep every untouched line, comment, spacing,
+	# terminator and unknown section byte-for-byte (including CRLF or LF).
+	var pieces := content.split("\r\n", true)
+	var sep := "\r\n"
+	if pieces.size() == 1:
+		pieces = content.split("\n", true)
+		sep = "\n"
+		if pieces.size() == 1:
+			pieces = content.split("\r", true)
+			sep = "\r"
 	var out: PackedStringArray = []
 	var in_tex := false
 	var saw_tex := false
 	var written_slots := {}
-	for line in lines:
+	var line_count := pieces.size()
+	for idx in line_count:
+		var line := pieces[idx]
 		var trimmed := line.strip_edges()
 		if trimmed.begins_with("[") and trimmed.ends_with("]"):
 			if in_tex:
@@ -1100,7 +1156,14 @@ static func _rewrite_trn_textures(content: String, slot_edits: Dictionary) -> St
 						written_slots[slot] = true
 						var v := String(slot_edits[slot]).strip_edges()
 						if not v.is_empty():
-							out.append('TileTexture%d = "%s"' % [slot, v])
+							# Preserve leading whitespace of a patched line.
+							var leading := ""
+							for ch in line:
+								if ch == " " or ch == "\t":
+									leading += ch
+								else:
+									break
+							out.append('%sTileTexture%d = "%s"' % [leading, slot, v])
 						continue
 		out.append(line)
 	if in_tex:
@@ -1117,7 +1180,8 @@ static func _rewrite_trn_textures(content: String, slot_edits: Dictionary) -> St
 				any_nonempty = true
 				break
 		if any_nonempty:
-			out.append("")
+			if content.ends_with(sep) or content.is_empty():
+				out.append("")
 			out.append("[Texture]")
 			var sorted_slots := slot_edits.keys()
 			sorted_slots.sort()
@@ -1126,8 +1190,7 @@ static func _rewrite_trn_textures(content: String, slot_edits: Dictionary) -> St
 				var v := String(slot_edits[slot]).strip_edges()
 				if not v.is_empty():
 					out.append('TileTexture%d = "%s"' % [slot, v])
-	return "\r\n".join(out)
-
+	return sep.join(out)
 
 static func allocate_unique_pointer_id(used_ids: Dictionary, start: int = 1, max_probes: int = 65536) -> int:
 	var candidate := start if start >= 1 and start <= 4294967295 else 1
@@ -1166,6 +1229,10 @@ func nonce() -> String:
 func discard(stage: String, names: PackedStringArray) -> void:
 	for name in names:
 		DirAccess.remove_absolute(stage.path_join(name))
+	var handle := DirAccess.open(stage)
+	if handle != null:
+		for fname in handle.get_files():
+			DirAccess.remove_absolute(stage.path_join(fname))
 	DirAccess.remove_absolute(stage)
 
 

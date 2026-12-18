@@ -19,6 +19,8 @@ const VrvShapes := preload("res://core/vrv_shapes.gd")
 const ModRegistry := preload("res://core/mod_registry.gd")
 const MissionProfiles := preload("res://core/mission_profiles.gd")
 const ObjectOrientation := preload("res://core/object_orientation.gd")
+const HistoryClassifier := preload("res://core/history_classifier.gd")
+const ProjectPaths := preload("res://core/project_paths.gd")
 const HISTORY_LIMIT := 64
 const MAX_EDITOR_ABS_HEIGHT := 100000.0
 enum Brush { OFFSET, SMOOTH, FLATTEN, SPRAY }
@@ -345,6 +347,33 @@ func _admit_tool_preview(owner: String) -> bool:
 	return not has_active_preview_context() or preview_owner == owner
 
 
+## Clears transient editing/session state that must never survive a document
+## switch or a reused MapDocument instance. Only called once the new package
+## has been opened successfully by open().
+func _reset_session_state() -> void:
+	undo_stack.clear()
+	redo_stack.clear()
+	history_journal.clear()
+	_history_next_id = 1
+	stroke = {}
+	stroke_weights = {}
+	stroke_exact = {}
+	stroke_tick = 0
+	stroke_active = false
+	stroke_layer = Terrain.Layer.HEIGHT
+	preview_before = {}
+	preview_after = {}
+	preview_owner = ""
+	preview_source_revision = ""
+	preview_sculpt_revision = -1
+	preview_generation += 1
+	_reset_grayscale_state()
+	mask_selection_rect = Rect2i()
+	mask_selection_enabled = false
+	mask_selection_inverted = false
+	external_transaction = false
+
+
 func open(path: String) -> bool:
 	var source := path
 	var saved: Dictionary = {}
@@ -362,9 +391,9 @@ func open(path: String) -> bool:
 		if RecoveryState._as_bool(data.get("recovery", false)) and RecoveryState._as_int(data.get("schema", 0)) != 2:
 			return fail("Invalid recovery snapshot schema.")
 		saved = data
-		source = saved["source"]
-		if not source.is_absolute_path() or source.get_extension().to_lower() != "bzn":
-			return fail("Project source must be an absolute BZN path.")
+		source = ProjectPaths.resolve_path(path, String(saved["source"]))
+		if source.is_empty() or source.get_extension().to_lower() != "bzn":
+			return fail("Project source must resolve to a BZN path.")
 	recovery_baseline = ""
 	recovery_edit_generation = 0
 	recovery_classification = ""
@@ -399,6 +428,13 @@ func open(path: String) -> bool:
 	layer_uids.clear()
 	next_layer_id = 1
 	layer_stack_revision = 0
+	shader_layers.clear()
+	next_shader_uid = 1
+	shader_revision = 0
+	shader_solo_uid = 0
+	_shader_export_error = ""
+	_shader_compose_cache_key = ""
+	_shader_compose_cache.clear()
 	sculpt_layers.clear()
 	next_sculpt_uid = 1
 	active_sculpt_uid = -1
@@ -547,8 +583,13 @@ func open(path: String) -> bool:
 		if deps_block is Dictionary and saved_profile is String and String(saved_profile).is_empty():
 			saved_profile = deps_block.get("assetProfile", "")
 		if not valid_asset_profile(saved_profile):
-			return fail("The project asset profile must be an absolute JSON path.")
-		asset_profile = saved_profile
+			return fail("The project asset profile must be a JSON path.")
+		if RecoveryState._as_bool(saved.get("recovery", false)):
+			# Recovery fingerprints cover the exact persisted assetProfile string;
+			# keep its legacy representation (runtime path resolution still works).
+			asset_profile = String(saved_profile) if saved_profile is String else ""
+		else:
+			asset_profile = ProjectPaths.resolve_path(path, String(saved_profile)) if saved_profile is String else ""
 		if saved.has("target"):
 			if not read_target_profile(saved["target"]):
 				return false
@@ -734,6 +775,7 @@ func open(path: String) -> bool:
 	elif not package.check_sources():
 		return fail(package.error)
 	ensure_layer_uids()
+	_reset_session_state()
 	layer_stack_revision += 1
 	edit_revision += 1
 	return true
@@ -825,7 +867,11 @@ static func format_sound_point(settings: Dictionary) -> Dictionary:
 
 
 static func valid_asset_profile(value: Variant) -> bool:
-	return value is String and (value.is_empty() or (value.is_absolute_path() and value.get_extension().to_lower() == "json"))
+	return ProjectPaths.valid_profile_value(value)
+
+
+static func resolve_asset_profile_path(base_file: String, value: String) -> String:
+	return ProjectPaths.resolve_path(base_file, value)
 
 
 static func valid_mod_profile_id(value: Variant) -> bool:
@@ -4484,6 +4530,9 @@ func _restore_history_preview(was_sculpt: bool, was_color: bool = false) -> bool
 func undo() -> void:
 	if has_active_edit_gesture() or undo_stack.is_empty():
 		return
+	if not HistoryClassifier.is_known(undo_stack[undo_stack.size() - 1]):
+		fail("Unsupported history transaction payload.")
+		return
 	var gray_domain := mask_grayscale_domain()
 	var was_sculpt := _sculpt_composition_active or _sculpt_live_preview or (has_preview() and preview_owner == "sculpt")
 	var was_color := _color_composition_active or _color_live_preview
@@ -4508,6 +4557,9 @@ func undo() -> void:
 
 func redo() -> void:
 	if has_active_edit_gesture() or redo_stack.is_empty():
+		return
+	if not HistoryClassifier.is_known(redo_stack[redo_stack.size() - 1]):
+		fail("Unsupported history transaction payload.")
 		return
 	var gray_domain := mask_grayscale_domain()
 	var was_sculpt := _sculpt_composition_active or _sculpt_live_preview or (has_preview() and preview_owner == "sculpt")
@@ -4583,78 +4635,11 @@ func push_history(change: Dictionary) -> void:
 
 
 func _history_domain(change: Dictionary) -> String:
-	if change.has("merge_state"):
-		return "merge"
-	if change.has("shape_layers") or change.has("shape_before"):
-		return "shape_layer"
-	if change.has("shader_layers"):
-		return "shader_layer"
-	if change.has("sculpt") or change.has("sculpt_before"):
-		return "sculpt_layer"
-	if change.has("color"):
-		return "color_layer"
-	if change.has("layers") or change.has("layers_before"):
-		return "procedural_graph"
-	if change.has("object") or change.has("object_batch") or change.has("object_add") \
-			or change.has("object_add_removed") or change.has("object_label") or change.has("object_odf"):
-		return "object"
-	if change.has("path") or change.has("path_batch"):
-		return "path"
-	if change.has("water") or change.has("water_height"):
-		return "water"
-	if change.has("environment"):
-		return "environment"
-	if change.has("shape_groups"):
-		return "shape_group"
-	if change.has("object_groups"):
-		return "layer_group"
-	return "terrain_height"
+	return HistoryClassifier.domain(change)
 
 
 func _history_layer_uid(change: Dictionary) -> int:
-	if change.has("shape_layers"):
-		var payload: Dictionary = change["shape_layers"]
-		var before: Array = payload.get("before", [])
-		var after: Array = payload.get("after", [])
-		var touched := _changed_layer_uids(before, after)
-		return int(touched[0]) if touched.size() == 1 else 0
-	if change.has("shape_before") and change.has("shape_after"):
-		var touched := _changed_layer_uids(change["shape_before"], change["shape_after"])
-		return int(touched[0]) if touched.size() == 1 else 0
-	if change.has("shader_layers"):
-		var payload: Dictionary = change["shader_layers"]
-		var touched := _changed_layer_uids(payload.get("before", []), payload.get("after", []))
-		return int(touched[0]) if touched.size() == 1 else 0
-	if change.has("shape_groups"):
-		var payload: Dictionary = change["shape_groups"]
-		var touched := _changed_layer_uids(payload.get("before", []), payload.get("after", []))
-		return int(touched[0]) if touched.size() == 1 else 0
-	if change.has("object_groups"):
-		var payload: Dictionary = change["object_groups"]
-		var touched := _changed_layer_uids(payload.get("before", []), payload.get("after", []))
-		return int(touched[0]) if touched.size() == 1 else 0
-	if change.has("sculpt") and change.get("before", null) is Array and change.get("after", null) is Array:
-		var touched := _changed_layer_uids(change["before"] as Array, change["after"] as Array)
-		return int(touched[0]) if touched.size() == 1 else 0
-	if change.has("sculpt") or change.has("sculpt_before"):
-		var key_before := "active_before" if change.has("active_before") else "sculpt_before_uid"
-		var key_after := "active_after" if change.has("active_after") else "sculpt_after_uid"
-		var uid_before := int(change.get(key_before, -1))
-		var uid_after := int(change.get(key_after, -1))
-		if uid_before == uid_after:
-			return uid_before if uid_before > 0 else 0
-		return 0
-	if change.has("color") and change.get("before", null) is Array and change.get("after", null) is Array:
-		var touched := _changed_layer_uids(change["before"] as Array, change["after"] as Array)
-		return int(touched[0]) if touched.size() == 1 else 0
-	if change.has("color"):
-		var uid_before := int(change.get("active_before", -1))
-		var uid_after := int(change.get("active_after", -1))
-		if uid_before == uid_after:
-			return uid_before if uid_before > 0 else 0
-		return 0
-	return 0
-
+	return HistoryClassifier.layer_uid(change, self)
 
 func _changed_layer_uids(before: Array, after: Array) -> Array[int]:
 	var before_map := {}
@@ -4928,6 +4913,9 @@ func revert_history_entry(entry_id: int) -> bool:
 
 
 func apply_history(change: Dictionary, direction: String) -> void:
+	if not HistoryClassifier.is_known(change):
+		fail("Unsupported history transaction payload.")
+		return
 	edit_revision += 1
 	if change.has("merge_state"):
 		apply_merge_state(change["merge_state"], direction)
@@ -7562,11 +7550,17 @@ func document_id_source_revision() -> String:
 
 
 func show_preview(values: Dictionary, materials := {}, owner := "", strict_owner := false) -> bool:
-	if not valid_preview(values, materials):
-		return fail("Invalid terrain preview.")
 	var admitted := _admit_tool_preview(owner) if strict_owner else _admit_preview_request(owner)
 	if not admitted:
 		return fail("The current gesture or preview owner refuses this preview.")
+	# Hot path: Shader/Node previews refresh their own owned region repeatedly.
+	# Applying only the old-vs-new diff (with validation folded into the same
+	# pass) avoids restoring the previous preview and re-applying the whole map
+	# twice per slider move.
+	if owner in ["shader", "node"] and preview_owner == owner and not _grayscale_mask_active:
+		return _show_owned_preview_in_place(values, materials, owner)
+	if not valid_preview(values, materials):
+		return fail("Invalid terrain preview.")
 	# Gray View refreshes its own buffers through this path. The internal buffer
 	# swap must not destroy the session snapshot it is rendering from, so the
 	# restore context is carried across the clear and republished afterwards.
@@ -7609,6 +7603,97 @@ func show_preview(values: Dictionary, materials := {}, owner := "", strict_owner
 		refresh_materials(layer, terrain.material_previews[layer])
 	return true
 
+
+func _show_owned_preview_in_place(values: Dictionary, materials: Dictionary, owner: String) -> bool:
+	var terrain := package.terrain
+	var size := terrain.heights.size()
+	var old_after: Dictionary = preview_after
+	var old_before: Dictionary = preview_before
+	var new_before := {}
+	var new_after := {}
+	var height_diff := {}
+	# Validate and build the new sparse maps in one pass before mutating anything.
+	for index_v in values:
+		if not index_v is int:
+			return fail("Invalid terrain preview.")
+		var index: int = index_v
+		var value_v: Variant = values[index_v]
+		if index < 0 or index >= size or not (value_v is float or value_v is int) or not is_finite(float(value_v)) or absf(float(value_v)) > MAX_EDITOR_ABS_HEIGHT:
+			return fail("Invalid terrain preview.")
+		var new_val := float(value_v)
+		var committed: float = float(old_before[index]) if old_after.has(index) else float(terrain.heights[index])
+		var old_val: float = float(old_after[index]) if old_after.has(index) else committed
+		if new_val != committed:
+			new_before[index] = committed
+			new_after[index] = new_val
+		if new_val != old_val:
+			height_diff[index] = new_val
+	for index_v in old_after:
+		var index: int = index_v
+		if values.has(index):
+			continue
+		var committed: float = float(old_before[index]) if old_before.has(index) else float(terrain.heights[index])
+		if float(old_after[index]) != committed:
+			height_diff[index] = committed
+	var new_material_previews := {}
+	var material_diff := {}
+	for layer_v in materials:
+		if not layer_v is int or not (layer_v in [Terrain.Layer.COLOR, Terrain.Layer.TILES]) or not materials[layer_v] is Dictionary:
+			return fail("Invalid terrain preview.")
+	for layer_v in [Terrain.Layer.COLOR, Terrain.Layer.TILES]:
+		var layer: int = layer_v
+		var incoming: Dictionary = materials.get(layer, {}) if materials.has(layer) else {}
+		var old_map: Dictionary = terrain.material_previews.get(layer, {}) if terrain.material_previews.get(layer, null) is Dictionary else {}
+		if incoming.is_empty() and old_map.is_empty():
+			continue
+		var limit := terrain.block_offsets.size() - 1 if layer == Terrain.Layer.TILES else size
+		var max_word := 0xffff if layer == Terrain.Layer.TILES else 0xffffff
+		var new_map := {}
+		var diff := {}
+		for index_v in incoming:
+			if not index_v is int:
+				return fail("Invalid terrain preview.")
+			var index: int = index_v
+			var value_v: Variant = incoming[index_v]
+			if index < 0 or index >= limit or not value_v is int or int(value_v) < 0 or int(value_v) > max_word:
+				return fail("Invalid terrain preview.")
+			var committed_word: int = terrain.committed_material_value(layer, index)
+			if layer == Terrain.Layer.TILES and (int(value_v) & 0xfff0) != (committed_word & 0xfff0):
+				return fail("Invalid terrain preview.")
+			var new_word := int(value_v)
+			if new_word != committed_word:
+				new_map[index] = new_word
+			var old_word: int = int(old_map[index]) if old_map.has(index) else committed_word
+			if new_word != old_word:
+				diff[index] = new_word
+		for index_v in old_map:
+			var index: int = index_v
+			if incoming.has(index):
+				continue
+			var committed_word: int = terrain.committed_material_value(layer, index)
+			if int(old_map[index_v]) != committed_word:
+				diff[index] = committed_word
+		if not new_map.is_empty():
+			new_material_previews[layer] = new_map
+		if not diff.is_empty():
+			material_diff[layer] = diff
+	error = ""
+	preview_owner = owner
+	preview_source_revision = document_id_source_revision()
+	preview_sculpt_revision = -1
+	preview_generation += 1
+	_grayscale_mask_active = false
+	_sculpt_composition_active = false
+	_color_composition_active = false
+	_reset_grayscale_state()
+	preview_before = new_before
+	preview_after = new_after
+	terrain.material_previews = new_material_previews
+	if not height_diff.is_empty():
+		apply(height_diff, false)
+	for layer_v in material_diff:
+		refresh_materials(int(layer_v), material_diff[layer_v])
+	return true
 
 func clear_preview() -> void:
 	preview_generation += 1

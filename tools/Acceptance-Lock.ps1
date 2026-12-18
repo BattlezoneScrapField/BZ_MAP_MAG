@@ -276,7 +276,7 @@ function Write-AcceptanceLockRecord($Stream, $Record) {
 # unreadable process is never proof of death: the holder may belong to another
 # Windows account or run elevated, and reclaiming on that guess would start a
 # second run on top of a live one. Start-time mismatch still proves recycling.
-function Get-BzmagProcessState([int] $ProcessId, [string] $ExpectedStartUtc) {
+function Get-BzmagProcessState([int] $ProcessId, $ExpectedStartUtc) {
     if ($ProcessId -le 0) { return 'dead' }
     try { $proc = [Diagnostics.Process]::GetProcessById($ProcessId) }
     catch [ArgumentException] { return 'dead' }
@@ -285,7 +285,11 @@ function Get-BzmagProcessState([int] $ProcessId, [string] $ExpectedStartUtc) {
         if ($proc.HasExited) { return 'dead' }
         if ($ExpectedStartUtc) {
             try {
-                $expected = [DateTime]::Parse($ExpectedStartUtc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
+                if ($ExpectedStartUtc -is [DateTime]) {
+                    $expected = ([DateTime]$ExpectedStartUtc).ToUniversalTime()
+                } else {
+                    $expected = [DateTime]::Parse([string]$ExpectedStartUtc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
+                }
             } catch { return 'unknown' }
             if ([Math]::Abs(($proc.StartTime.ToUniversalTime() - $expected).TotalSeconds) -ge 2) { return 'dead' }
         }
@@ -298,11 +302,11 @@ function Get-BzmagProcessState([int] $ProcessId, [string] $ExpectedStartUtc) {
 function Get-AcceptanceLockHolderState($Record) {
     if ($null -eq $Record) { return 'unknown' }
     $gamePid = if ($Record.PSObject.Properties.Name -contains 'game_pid' -and $Record.game_pid) { [int]$Record.game_pid } else { 0 }
-    $gameStarted = if ($Record.PSObject.Properties.Name -contains 'game_started') { [string]$Record.game_started } else { '' }
+    $gameStarted = if ($Record.PSObject.Properties.Name -contains 'game_started') { $Record.game_started } else { '' }
     $gameState = if ($gamePid -gt 0) { Get-BzmagProcessState $gamePid $gameStarted } else { 'dead' }
     if ($gameState -eq 'live') { return 'live' }
     $ownerPid = if ($Record.PSObject.Properties.Name -contains 'pid' -and $Record.pid) { [int]$Record.pid } else { 0 }
-    $ownerStarted = if ($Record.PSObject.Properties.Name -contains 'processStartedUtc') { [string]$Record.processStartedUtc } else { '' }
+    $ownerStarted = if ($Record.PSObject.Properties.Name -contains 'processStartedUtc') { $Record.processStartedUtc } else { '' }
     $ownerState = Get-BzmagProcessState $ownerPid $ownerStarted
     if ($ownerState -eq 'live') { return 'live' }
     if ($ownerState -eq 'unknown' -or $gameState -eq 'unknown') { return 'unknown' }
@@ -434,7 +438,7 @@ function Test-BzmagRecordLiveGame($Record) {
     if ($null -eq $Record -or -not ($Record.PSObject.Properties.Name -contains 'game_pid')) { return $false }
     $gamePid = [int]$Record.game_pid
     if ($gamePid -le 0) { return $false }
-    $gameStarted = if ($Record.PSObject.Properties.Name -contains 'game_started') { [string]$Record.game_started } else { '' }
+    $gameStarted = if ($Record.PSObject.Properties.Name -contains 'game_started') { $Record.game_started } else { '' }
     return ((Get-BzmagProcessState $gamePid $gameStarted) -eq 'live')
 }
 
@@ -508,7 +512,8 @@ function Set-BzmagGameSlotGame($Slot, [int] $GamePid, [string] $GameStartedUtc) 
             }
         }
         $record | Add-Member -NotePropertyName game_pid -NotePropertyValue $GamePid -Force
-        $record | Add-Member -NotePropertyName game_started -NotePropertyValue ([string]$GameStartedUtc) -Force
+        $gameStartedValue = if ($GameStartedUtc -is [DateTime]) { ([DateTime]$GameStartedUtc).ToUniversalTime().ToString('o') } else { [string]$GameStartedUtc }
+        $record | Add-Member -NotePropertyName game_started -NotePropertyValue $gameStartedValue -Force
         $bytes = [Text.Encoding]::UTF8.GetBytes(($record | ConvertTo-Json -Compress))
         $stream.SetLength(0)
         $stream.Position = 0
@@ -553,15 +558,16 @@ function Enter-BzmagGameSlot([string] $RepoRoot = '', [string] $Purpose = 'game'
         $backed = $null -ne $record -and
             ($record.PSObject.Properties.Name -contains 'pid') -and [int]$record.pid -eq [int]$delegation.pid -and
             ($record.PSObject.Properties.Name -contains 'token') -and [string]$record.token -eq [string]$delegation.token -and
-            (Get-BzmagProcessState ([int]$record.pid) ([string]$record.processStartedUtc)) -eq 'live'
+            (Get-BzmagProcessState ([int]$record.pid) $record.processStartedUtc) -eq 'live'
         if (-not $backed) {
             throw "CONCURRENT_RUN: the inherited game-slot delegation (PID $($delegation.pid)) is not backed by a live lock record; refusing to launch a second Battlezone (fail-closed)."
         }
         if (Test-BzmagRecordLiveGame $record) {
             throw ("CONCURRENT_RUN: game PID {0} already owns the BZCC slot; refusing to launch a second Battlezone." -f $record.game_pid)
         }
+        $ownerStarted = if ($record.processStartedUtc -is [DateTime]) { ([DateTime]$record.processStartedUtc).ToUniversalTime().ToString('o') } else { [string]$record.processStartedUtc }
         return @{ Delegated = $true; Path = $path; Token = [string]$record.token; Lock = $null; Gate = $null
-            OwnerPid = [int]$record.pid; OwnerStarted = [string]$record.processStartedUtc }
+            OwnerPid = [int]$record.pid; OwnerStarted = $ownerStarted }
     }
     $lock = Enter-AcceptanceLock $path $RepoRoot 'the BZCC game slot' $Purpose
     $record = Read-AcceptanceLockRecord $path
@@ -576,8 +582,9 @@ function Enter-BzmagGameSlot([string] $RepoRoot = '', [string] $Purpose = 'game'
         token = [string]$lock.Token
     }
     [Environment]::SetEnvironmentVariable($script:BzmagGameSlotEnvName, ($payload | ConvertTo-Json -Compress))
+    $ownerStarted = if ($lock.Record.processStartedUtc -is [DateTime]) { ([DateTime]$lock.Record.processStartedUtc).ToUniversalTime().ToString('o') } else { [string]$lock.Record.processStartedUtc }
     return @{ Delegated = $false; Path = $path; Token = [string]$lock.Token; Lock = $lock; Gate = $null
-        OwnerPid = [int]$lock.Record.pid; OwnerStarted = [string]$lock.Record.processStartedUtc }
+        OwnerPid = [int]$lock.Record.pid; OwnerStarted = $ownerStarted }
 }
 
 # KeepGameRecord is the launcher-exits-first case: the handle is dropped but the

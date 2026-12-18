@@ -588,7 +588,7 @@ static func _node_halo(nid: String, nodes_by_id: Dictionary, incoming: Dictionar
 ##   "has_editor_only_output": bool, "native_outputs": Array[String] }
 func evaluate_region(graph: Dictionary, terrain: Terrain, region: Rect2i,
 		solo_node_id: String = "", committed_heights: PackedFloat32Array = PackedFloat32Array(),
-		baseline_colors: Dictionary = {}, baseline_tiles: Dictionary = {}) -> Dictionary:
+		baseline_colors: Dictionary = {}, baseline_tiles: Dictionary = {}, cancel_token: Array = []) -> Dictionary:
 	var ready_err := evaluation_ready_error(graph)
 	if not ready_err.is_empty():
 		return {"ok": false, "error": ready_err}
@@ -627,6 +627,8 @@ func evaluate_region(graph: Dictionary, terrain: Terrain, region: Rect2i,
 	var spacing := terrain.SPACING
 
 	for nid: String in order:
+		if not cancel_token.is_empty() and bool(cancel_token[0]):
+			return {"ok": false, "cancelled": true, "error": "Shader evaluation cancelled."}
 		var n: Dictionary = nodes_by_id[nid]
 		var ntype := String(n["type"])
 		var p: Dictionary = n.get("params", {})
@@ -650,6 +652,8 @@ func evaluate_region(graph: Dictionary, terrain: Terrain, region: Rect2i,
 	var ch := clipped.size.y
 
 	for nid: String in order:
+		if not cancel_token.is_empty() and bool(cancel_token[0]):
+			return {"ok": false, "cancelled": true, "error": "Shader evaluation cancelled."}
 		var n: Dictionary = nodes_by_id[nid]
 		var ntype := String(n["type"])
 		var ins: Dictionary = incoming_edges[nid]
@@ -661,6 +665,8 @@ func evaluate_region(graph: Dictionary, terrain: Terrain, region: Rect2i,
 			var has_mask := not mask_buf.is_empty()
 			preview_buf_color = col_buf
 			for z in ch:
+				if not cancel_token.is_empty() and bool(cancel_token[0]):
+					return {"ok": false, "cancelled": true, "error": "Shader evaluation cancelled."}
 				var tz := clipped.position.y + z
 				var ez := (off_z + z) * ew + off_x
 				var trow := tz * dims.x
@@ -688,6 +694,8 @@ func evaluate_region(graph: Dictionary, terrain: Terrain, region: Rect2i,
 			var s_hi := clampi(int(p.get("slot_high", 3)), 0, 15)
 			var thr := float(p.get("threshold", 0.5))
 			for z in ch:
+				if not cancel_token.is_empty() and bool(cancel_token[0]):
+					return {"ok": false, "cancelled": true, "error": "Shader evaluation cancelled."}
 				var tz := clipped.position.y + z
 				if tz % Terrain.BLOCK != Terrain.BLOCK / 2:
 					continue
@@ -707,6 +715,8 @@ func evaluate_region(graph: Dictionary, terrain: Terrain, region: Rect2i,
 			var mask_buf: PackedFloat32Array = _as_scalar(cache[String(ins[1])], ecount, 1.0) if ins.has(1) else PackedFloat32Array()
 			var sc_m := float(p.get("scale_m", 12.0))
 			for z in ch:
+				if not cancel_token.is_empty() and bool(cancel_token[0]):
+					return {"ok": false, "cancelled": true, "error": "Shader evaluation cancelled."}
 				var tz := clipped.position.y + z
 				var ez := (off_z + z) * ew + off_x
 				var trow := tz * dims.x

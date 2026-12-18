@@ -363,6 +363,14 @@ func run() -> void:
 		if main_img != null:
 			main_img.save_png(scratch.path_join("ui-main-golden-1280x720.png"))
 
+	var static_mib_end := Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
+	var static_max_end := Performance.get_monitor(Performance.MEMORY_STATIC_MAX) / 1048576.0
+	var video_mib_end := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0
+	var texture_mib_end := Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0
+	var buffer_mib_end := Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED) / 1048576.0
+	var draws_end := int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
+	print("PERF_TELEMETRY static_mib=%.1f static_max_mib=%.1f video_mib=%.1f texture_mib=%.1f buffer_mib=%.1f draws=%d display=%s" % [
+		static_mib_end, static_max_end, video_mib_end, texture_mib_end, buffer_mib_end, draws_end, DisplayServer.get_name()])
 	editor.free()
 	print("Wave 7/8 Product Performance Battery & Multi-Resolution UI Acceptance complete.")
 	print("FAILURES: %d" % failures)

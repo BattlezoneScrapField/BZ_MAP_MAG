@@ -508,6 +508,7 @@ if ($runCore) {
     if (-not (Test-Path -LiteralPath $braveBzn -PathType Leaf)) {
         Add-StageResult 'draft-safety' 'FAST' 'BLOCKED' -1 'res://tests/draft_safety.gd' 0 '' 'Missing Brave fixture.'
         Add-StageResult 'shader-draft-safety' 'FAST' 'BLOCKED' -1 'res://tests/ns24_shader_draft_safety.gd' 0 '' 'Missing Brave fixture.'
+        Add-StageResult 'ns25-architecture' 'FAST' 'BLOCKED' -1 'res://tests/ns25_architecture.gd' 0 '' 'Missing Brave fixture.'
         Add-StageResult 'decoder-fuzz' 'FAST' 'BLOCKED' -1 'tools/Test-DecoderFuzz.ps1' 0 '' 'Missing Brave fixture.'
     } else {
         $dsScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'draft-safety-scratch') -Force).FullName
@@ -517,6 +518,8 @@ if ($runCore) {
         # Shader evaluation lifecycle.
         $sdScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'shader-draft-safety-scratch') -Force).FullName
         Invoke-GodotScriptStage 'shader-draft-safety' 'FAST' 'res://tests/ns24_shader_draft_safety.gd' @($braveBzn, $sdScratch) $false 300000
+        $ns25ArchScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'ns25-architecture-scratch') -Force).FullName
+        Invoke-GodotScriptStage 'ns25-architecture' 'FAST' 'res://tests/ns25_architecture.gd' @($braveBzn, $ns25ArchScratch) $false 180000
         $mcScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'mask-continuity-scratch') -Force).FullName
         Invoke-GodotScriptStage 'mask-continuity' 'FAST' 'res://tests/mask_continuity.gd' @($braveBzn, $mcScratch) $false 240000
         Invoke-GodotScriptStage 't80-texture-thumb-cache' 'FAST' 'res://tests/t80_texture_thumb_cache.gd' @() $false 180000
@@ -561,7 +564,7 @@ if ($runCore) {
     }
     Invoke-PsScriptStage 'run-hygiene' 'FAST' (Join-Path $PSScriptRoot 'Test-RunHygiene.ps1') @()
 } else {
-    foreach ($n in 'acceptance-verdict','acceptance-graphics','bzn-layouts','autosave-store','autosave-cadence','autosave-cross-process','draft-safety','shader-draft-safety','mask-continuity','t80-texture-thumb-cache','t80-close-guard','playtest-assets','run-hygiene','launch-route','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change','conflict-recovery','semantic-merge','merge-ui','object-merge','decoder-fuzz') {
+    foreach ($n in 'acceptance-verdict','acceptance-graphics','bzn-layouts','autosave-store','autosave-cadence','autosave-cross-process','draft-safety','shader-draft-safety','ns25-architecture','mask-continuity','t80-texture-thumb-cache','t80-close-guard','playtest-assets','run-hygiene','launch-route','t81-focus-loss','t81-open-cancel','t81-asset-truth','external-change','conflict-recovery','semantic-merge','merge-ui','object-merge','decoder-fuzz') {
         Add-StageResult $n 'FAST' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     }
 }
@@ -582,6 +585,15 @@ if ($runIntegration) {
     } else {
         $ngv2Scratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'node-graph-v2-scratch') -Force).FullName
         Invoke-GodotScriptStage 'node-graph-v2' 'INTEGRATION' 'res://tests/ns24_node_graph_v2.gd' @($braveBzn, $ngv2Scratch) $false 300000
+    }
+
+    if (-not (Test-Path -LiteralPath $plgrBzn -PathType Leaf) -or -not (Test-Path -LiteralPath $Game -PathType Container)) {
+        Add-StageResult 'ns25-export' 'INTEGRATION' 'BLOCKED' -1 'res://tests/ns25_export.gd' 0 '' "Missing Stock plgr.bzn or game dir ($plgrBzn)."
+    } else {
+        $ns25ExportScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'ns25-export-scratch') -Force).FullName
+        $ns25ExportArgs = @($plgrBzn, $Game, $ns25ExportScratch)
+        if ($VrvSource -and (Test-Path -LiteralPath $VrvSource -PathType Container)) { $ns25ExportArgs += $VrvSource }
+        Invoke-GodotScriptStage 'ns25-export' 'INTEGRATION' 'res://tests/ns25_export.gd' $ns25ExportArgs $false 300000
     }
 
     # NS21: camera motion lifecycle and activity-aware frame policy. The
@@ -630,7 +642,7 @@ if ($runIntegration) {
     Invoke-GodotScriptStage 'object-gestures' 'INTEGRATION' 'res://tests/object_gestures.gd' @($ogScratch) $false 180000
     Invoke-GodotScriptStage 't80-dock-persistence' 'INTEGRATION' 'res://tests/t80_dock_persistence.gd' @() $false 180000
 } else {
-    foreach ($n in 'terrain-workflow','node-graph-v2','camera-views','compatibility-truth','object-authoring','env-and-mission','t80-wire-static-geometry','t81-wire-progressive','t82-view-mode-rebuild','object-gestures','t80-dock-persistence') {
+    foreach ($n in 'terrain-workflow','node-graph-v2','ns25-export','camera-views','compatibility-truth','object-authoring','env-and-mission','t80-wire-static-geometry','t81-wire-progressive','t82-view-mode-rebuild','object-gestures','t80-dock-persistence') {
         Add-StageResult $n 'INTEGRATION' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     }
 }
@@ -654,10 +666,17 @@ if ($runPerf) {
     # NS19 Wave C1 (F84-05): calibrated stall detector -- knows its
     # injected delays, so a monitor that misses them goes RED here.
     Invoke-GodotScriptStage 'stall-calibration' 'PERFORMANCE' 'res://tests/stall_calibration.gd' @() $false 120000
+    if (-not (Test-Path -LiteralPath $braveBzn -PathType Leaf) -or -not (Test-Path -LiteralPath $plgrBzn -PathType Leaf)) {
+        Add-StageResult 'ns25-edit-cost' 'PERFORMANCE' 'BLOCKED' -1 'res://tests/ns25_edit_cost.gd' 0 '' 'Missing Brave or plgr.bzn fixture.'
+    } else {
+        $ecScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'ns25-edit-cost-scratch') -Force).FullName
+        Invoke-GodotScriptStage 'ns25-edit-cost' 'PERFORMANCE' 'res://tests/ns25_edit_cost.gd' @($braveBzn, $plgrBzn, $ecScratch) $useGpuEffective 360000
+    }
 } else {
     Add-StageResult 'perf-and-ui-battery' 'PERFORMANCE' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Omitted for level '$Level'; run with -Level GUI, PERFORMANCE or RELEASE."
     Add-StageResult 'gpu-merge-metrics' 'PERFORMANCE' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Omitted for level '$Level'; run with -Level GUI, PERFORMANCE or RELEASE."
     Add-StageResult 'stall-calibration' 'PERFORMANCE' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Omitted for level '$Level'; run with -Level PERFORMANCE or RELEASE."
+    Add-StageResult 'ns25-edit-cost' 'PERFORMANCE' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Omitted for level '$Level'; run with -Level GUI, PERFORMANCE or RELEASE."
 }
 
 if ($runIntegration -or $runPerf) {
@@ -699,6 +718,12 @@ if ($runIntegration -or $runPerf) {
     }
     $t82Scratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 't82-dock-scratch') -Force).FullName
     Invoke-GodotScriptStage 't82-dock-matrix' 'GUI' 'res://tests/t82_dock_matrix.gd' @($t82Scratch) $useGpuEffective 300000
+    if (-not (Test-Path -LiteralPath $braveBzn -PathType Leaf)) {
+        Add-StageResult 'ns25-desktop-ux' 'GUI' 'BLOCKED' -1 'res://tests/ns25_desktop_ux.gd' 0 '' 'Missing Brave fixture.'
+    } else {
+        $nuScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'ns25-desktop-ux-scratch') -Force).FullName
+        Invoke-GodotScriptStage 'ns25-desktop-ux' 'GUI' 'res://tests/ns25_desktop_ux.gd' @($braveBzn, $nuScratch) $useGpuEffective 240000
+    }
     if (-not (Test-Path -LiteralPath $plgrBzn -PathType Leaf) -or -not (Test-Path -LiteralPath $Game -PathType Container)) {
         Add-StageResult 'interaction-audit' 'GUI' 'BLOCKED' -1 'res://tests/interaction_audit.gd' 0 '' 'Missing plgr.bzn or game dir.'
     } else {
@@ -724,6 +749,7 @@ if ($runIntegration -or $runPerf) {
     Add-StageResult 'gui-journey' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     Add-StageResult 't80-ui-and-ux' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     Add-StageResult 't82-dock-matrix' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
+    Add-StageResult 'ns25-desktop-ux' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     Add-StageResult 'interaction-audit' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
 }
 
@@ -984,6 +1010,29 @@ if ($runGame) {
     }
 } else {
     Add-StageResult 'tile-texture-playtest' 'GAME' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Real BZCC Playtest omitted; pass -IncludeGame, -RequireGame or -Level GAME."
+}
+
+# 7. NS25 NATIVE PORTABILITY + NODE V2/SHADER GRAPH LAUNCH WITNESS
+if ($runGame) {
+    $ns25GameScript = Join-Path $PSScriptRoot 'Test-Ns25NativeGame.ps1'
+    if (-not (Test-Path -LiteralPath $ns25GameScript -PathType Leaf)) {
+        Add-StageResult 'ns25-native-game' 'GAME' 'BLOCKED' -1 'tools/Test-Ns25NativeGame.ps1' 0 '' 'NS25 native game witness script is missing.'
+    } elseif ($bzccVer -ne '2.0.185') {
+        Add-StageResult 'ns25-native-game' 'GAME' 'BLOCKED' -1 'tools/Test-Ns25NativeGame.ps1' 0 '' "BZCC 2.0.185 executable missing ($bzccExe, ver=$bzccVer)."
+    } elseif (-not (Test-Path -LiteralPath $VrvSource -PathType Container)) {
+        Add-StageResult 'ns25-native-game' 'GAME' 'BLOCKED' -1 'tools/Test-Ns25NativeGame.ps1' 0 '' 'VRV source checkout missing for VRV launch.'
+    } elseif (-not (Get-Process steam -ErrorAction SilentlyContinue)) {
+        Add-StageResult 'ns25-native-game' 'GAME' 'BLOCKED' -1 'tools/Test-Ns25NativeGame.ps1' 0 '' 'Steam is not running.'
+    } elseif (Get-Process battlezone2 -ErrorAction SilentlyContinue) {
+        $extBz = Get-Process battlezone2 -ErrorAction SilentlyContinue | Select-Object -First 1
+        Add-StageResult 'ns25-native-game' 'GAME' 'BLOCKED' -1 'tools/Test-Ns25NativeGame.ps1' 0 '' "External battlezone2.exe session already running (PID $($extBz.Id)); refusing to disturb the user session."
+    } else {
+        $ns25Out = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'ns25-native-game') -Force).FullName
+        $ns25GameArgs = @('-Godot', $Godot, '-Game', $Game, '-VrvSource', $VrvSource, '-OutDir', $ns25Out)
+        Invoke-PsScriptStage 'ns25-native-game' 'GAME' $ns25GameScript $ns25GameArgs 600000 | Out-Null
+    }
+} else {
+    Add-StageResult 'ns25-native-game' 'GAME' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Real BZCC Playtest omitted; pass -IncludeGame, -RequireGame or -Level GAME."
 }
 
 $verdictInfo = Get-BzmagAcceptanceVerdict -Level $Level -Stages $stages.ToArray() `

@@ -86,7 +86,10 @@ static func encode(source: PackedByteArray, coverage: Dictionary, heights: Dicti
 			var flags := result[MASK_START + block]
 			flags = flags | (1 << layer) if value else flags & ~(1 << layer)
 			result[MASK_START + block] = flags
-	for layer: int in height_layers(heights):
+	var ordered_heights := height_layers(heights)
+	if not heights.is_empty() and ordered_heights.is_empty():
+		return PackedByteArray()
+	for layer: int in ordered_heights:
 		var height: float = float(heights[layer])
 		if not is_finite(height) or absf(height) > MAX_HEIGHT:
 			return PackedByteArray()
@@ -94,15 +97,30 @@ static func encode(source: PackedByteArray, coverage: Dictionary, heights: Dicti
 	return result
 
 
+## Validates every height key and returns the sorted layer indices. Invalid keys
+## are refused explicitly instead of silently dropping valid edits on the floor.
 static func height_layers(heights: Dictionary) -> Array:
 	var keys := heights.keys()
 	var valid: Array = []
-	for key: int in keys:
-		if key < 0 or key >= LAYERS:
+	for raw_key: Variant in keys:
+		if not (raw_key is int or raw_key is float):
+			return []
+		var key := int(raw_key)
+		if float(key) != float(raw_key) or key < 0 or key >= LAYERS:
 			return []
 		valid.append(key)
 	valid.sort()
 	return valid
+
+
+static func height_layers_error(heights: Dictionary) -> String:
+	for raw_key: Variant in heights:
+		if not (raw_key is int or raw_key is float):
+			return "Water layer key must be an integer."
+		var key := int(raw_key)
+		if float(key) != float(raw_key) or key < 0 or key >= LAYERS:
+			return "Water height layer index is out of range."
+	return ""
 
 
 func fail(message: String) -> bool:
