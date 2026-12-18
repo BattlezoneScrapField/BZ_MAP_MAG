@@ -56,6 +56,10 @@ acceptance evidence. `cc all` in this workspace closed **Night Shift 24
   independent acceptance sections); certificate evidence in `docs/EVIDENCE.md`
   (`### T-274`); machine summary in `docs/acceptance-summary.json`;
   checkpoint in `docs/ROADMAP_BZMAG_CHECKPOINT.md`.
+- **Quality evidence artifact:** `docs/ns24_quality_evidence.json` records
+  root-cause research, alternative evaluation and refinement evidence for the
+  QUALITY_MAX obligations; runtime receipts for `implementation` and
+  `behavioral_verification` are bound to the active goal.
 - **Scope implemented:** Shader Graph draft dirty gates/identity/recovery/
   transactional restore/document-wide conflict-aware commit; Node Graph v2
   schema/evaluation/UI with explicit output authority, canonical parameter
