@@ -42,7 +42,7 @@ parameters. Ports are typed (`HEIGHT`, `SCALAR`, `COLOR`, `TILE`, `SLOPE`,
 other cross-type connections are rejected. Budgers: `MAX_NODES=64`,
 `MAX_EDGES=192`, `MAX_OCTAVES=8`.
 
-### Registered node types (17)
+### Registered node types (18)
 
 `InputHeight`, `Noise`, `Blend`, `Mask`, `Clamp`, `ExistingColor`,
 `ExistingTile`, `Slope`, `ConstantMask`, `ColorBlend`, `ColorRamp`,

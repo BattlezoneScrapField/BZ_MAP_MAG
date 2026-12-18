@@ -58,7 +58,7 @@
         "app/nodes/shader_graph_studio.gd draft slots (document id/generation/layer UID), begin/begin_new_graph/stash/restore, transactional _apply_slot_to_active, explicit New Uncommitted policy tooltip/status",
         "app/editor.gd open_shader_studio document_generation binding"
       ],
-      "verification": "C2 + F91-04 witnesses (dirty valid draft, incomplete draft, zero-layer default draft, slot restore/failure, stale slot, duplicate identity) FAILURES: 0; mutation shader-draft-switch-loses-draft killed (37 FAIL lines); restore-before-apply mutant killed (20 FAIL lines).",
+      "verification": "C2 + F91-04 witnesses (dirty valid draft, incomplete draft, zero-layer default draft, slot restore/failure, stale slot, duplicate identity) FAILURES: 0; mutation shader-draft-switch-loses-draft killed (38 FAIL lines); restore-before-apply mutant killed (22 FAIL lines).",
       "remaining": "None.",
       "next_action": "Keep tests in mandatory shader-draft-safety stage."
     },

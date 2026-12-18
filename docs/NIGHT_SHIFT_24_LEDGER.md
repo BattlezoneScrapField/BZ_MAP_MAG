@@ -34,7 +34,7 @@ from compact archives. No hidden work was recovered or discarded.
 | C3 | `_studio_draft_record()` omits Shader Graph drafts | VERIFIED | `bzmag.shader-drafts/1`, shader-only + combined recovery/autosave, extra fingerprints; C3 witnesses |
 | C4 | `commit_shader_layer()` overwrites stale targets | VERIFIED | conflict-aware commit + explicit Keep Draft/Save as New/Discard Draft; C4 witnesses; mutation `shader-stale-base-overwrite` killed |
 | C5 | Deterministic RED/GREEN + mutation coverage | VERIFIED | `app/tests/ns24_shader_draft_safety.gd`, `app/tests/ns24_node_graph_v2.gd`, `tools/Test-Ns24MutationWitness.ps1` (5/5 mutants killed) |
-| D | Node Studio v2 multi-instance vertical slice | VERIFIED | 17 node types, stable IDs, typed sockets, repeated instances, deterministic eval, UI, undo/redo, save/reopen, preview/bake, migration; `ns24_node_graph_v2.gd` |
+| D | Node Studio v2 multi-instance vertical slice | VERIFIED | 18 node types (actual `NODE_DEFS` entries; prior doc count corrected), stable IDs, typed sockets, repeated instances, deterministic eval, UI, undo/redo, save/reopen, preview/bake, migration; `ns24_node_graph_v2.gd` |
 | E | Async graph evaluation and measurements | VERIFIED | bounded worker snapshots/identity/coalescing/stale/ownership in Node + Shader Studio; benchmarks `shader_eval_cost.gd`, `node_graph_v2_cost.gd`; F91-07 witnesses |
 | F | Direct path editing scheduling (F89-06) | VERIFIED | `show_path(path, true)` bounded interactive route + deterministic sync route; `terrain_workflow.gd` NS24 F block; `terrain_frame_budget.gd` measurement |
 | G | AUDAPACK producer-field maintenance note | DONE | `docs/AUDAPACK_PRODUCER_NOTES.md`; producer untouched |
@@ -97,3 +97,50 @@ from compact archives. No hidden work was recovered or discarded.
 NS24 is certified and closed in synthetic/GPU scope; do not begin NS25 without a
 new handoff. Native GAME witnesses and remote publication remain opt-in and
 unauthorized until explicitly requested.
+
+## Independent final acceptance (`f82a169` / `77b6fed`)
+
+An independent read-only final-acceptance review was performed against handoff
+#90/#91 on HEAD `77b6fed` (docs-only certification commit) and certified
+implementation `f82a1696cb8d11b1a11d088b92cd56116365e644`:
+
+- Repository state: `git status --porcelain` empty; `77b6fed` differs from
+  `f82a169` only in the six certification docs; NS23 `7b6ee88` release directory
+  and certificate history remain present and untouched; no remote push or tag.
+- Receipts recomputed and matched: `bzmag-accept-d393c08b91064158af4f78c801881010`
+  (`READY_FOR_RELEASE`, PASS=44 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2,
+  recomputed master `godot.log` SHA-256
+  `1AECA850FFBAA3986A7608057FA20317A6D74BF1858D5C5318CC3BF4A22E5DA1`),
+  `bzmag-accept-7ef534366f124844b1a7066fd2fc0e1c` (`PASS_PARTIAL`, PASS=41
+  FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=5, recomputed master SHA-256
+  `67B696EEF964547394395BC124D43089E327A80402321C561D9D96F47280D728`), and
+  artifact `f82a169-4c943e4fe7c1-clean-8a7fcba297df` with recomputed root/release
+  PCK `aa12c300...86ccd`, EXE `ae29b51b...549b`, manifest
+  `4c864c49...f2e64` matching pointer/manifest/EVIDENCE/summary/checkpoint.
+- Mandatory integration: FAST inventory 23 + INTEGRATION 12 + PERFORMANCE 3 +
+  GUI 6 = 44 required stages, plus 2 GAME optional = 46 known identities;
+  `Test-Acceptance.ps1` runs/blocks both NS24 oracles by fixture; verdict matrix
+  157 assertions `FAILURES: 0`; `Test-ReleaseIdentity.ps1` 703 assertions with
+  `CERTIFICATE_IDENTITY_VALID` and `IMPLEMENTATION_EQUIVALENT`; `Test-RunHygiene.ps1`
+  PASS (16 byte-bound handoff sidecars); fresh `ns24_node_graph_v2.gd` and
+  `ns24_shader_draft_safety.gd` reruns `FAILURES: 0`; mutation witness 5/5
+  killed (`FAILURES: 0`).
+- Fix verification: `f82a169` keeps New Map wizard non-destructive while
+  `_on_wizard_map_created` retains the pending-edit gate; C1 witness updated;
+  `-StageTimeoutMs` reaches `Test-AutosaveCadence.ps1`; RELEASE logs for
+  `shader-draft-safety`, `node-graph-v2`, `workspace-dock`, `autosave-cadence`
+  all end `FAILURES: 0`.
+- Clause spot-checks: Wave C transactional draft restore/recovery/conflict
+  commit, Wave D malformed-v2 refusal/output authority/finite/active-closure,
+  D2 quantized migration parity, D3 production GUI oracle, Wave E async
+  snapshots/ownership, Wave F interactive path scheduling, Wave V mandatory
+  gates/mutation, Waves 10–13 register/ledger/performance/convergence all
+  verified with actual files and receipts.
+- Independent review minor observations fixed in docs: registered node type
+  count corrected to the actual 18 `NODE_DEFS` entries, and stale mutation
+  witness FAIL-line counts updated (38/22).
+- Residual boundaries: NATIVE_NOT_RUN (NOT_REQUESTED; `game-playtest` and
+  `tile-texture-playtest` reason-coded skips), PHYSICAL_DESKTOP NOT_RUN,
+  PUBLICATION_PENDING; no Battlezone launch, no remote publication.
+
+Verdict: `INDEPENDENT_FINAL_ACCEPTANCE: PASS`.
