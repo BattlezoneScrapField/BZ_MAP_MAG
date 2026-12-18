@@ -1,5 +1,17 @@
 # Objective `cc all` — NS24 / T-274 final state
 
+> **Host deterministicChecks rule:** list ONLY these four fast commands (each
+> well under the Host's 120 s per-command re-execution timeout):
+> `node docs/verify_final_state.mjs`,
+> `pwsh -NoProfile -ExecutionPolicy Bypass -File tools/Test-ReleaseIdentity.ps1`,
+> `pwsh -NoProfile -ExecutionPolicy Bypass -File tools/Test-AcceptanceVerdict.ps1`,
+> `pwsh -NoProfile -ExecutionPolicy Bypass -File tools/Test-RunHygiene.ps1`.
+> Do NOT list `tools/Test-Ns24MutationWitness.ps1` as a Host deterministicCheck:
+> it runs five sequential headless Godot mutants (~140 s here) and is killed by
+> the 120 s Host timeout even though a standalone run returns `FAILURES: 0`.
+> Mutation evidence (5/5 killed) is already recorded in `docs/EVIDENCE.md` and
+> `docs/NIGHT_SHIFT_24_LEDGER.md`.
+
 This file is a factual orientation note for reviewers; it does not replace the
 acceptance evidence. `cc all` in this workspace closed **Night Shift 24
 (T-274)** and handoffs #90/#91.

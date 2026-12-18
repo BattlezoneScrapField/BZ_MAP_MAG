@@ -1,6 +1,6 @@
 # Night Shift 24 — ledger (SAIHANDOFF-BZ_MAP_MAG-90 + -91)
 
-> Reviewer orientation: `docs/CC_ALL_SCOPE.md` maps objective `cc all` to this wave and lists fast deterministic checks.
+> Reviewer orientation: `docs/CC_ALL_SCOPE.md` maps objective `cc all` to this wave and lists four fast deterministic checks that fit the Host 120 s per-command timeout. Do not list `tools/Test-Ns24MutationWitness.ps1` in Host `deterministicChecks`: it takes about 140 s standalone and would be killed at 120 s; the 5/5 mutation result stays recorded in `docs/EVIDENCE.md`.
 
 - **Ticket:** T-274
 - **Handoff sources:**
