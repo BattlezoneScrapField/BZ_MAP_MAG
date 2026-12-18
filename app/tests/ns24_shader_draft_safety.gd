@@ -153,8 +153,8 @@ func _run_c1(editor, fixture_copy: String) -> void:
 
 	editor.open_new_map_wizard()
 	await process_frame
-	check(editor.status.text.contains("Save or discard") and not editor.new_map_wizard.visible,
-		"C1: New Map wizard refuses to start over unsaved Shader Graph draft")
+	check(editor.new_map_wizard.visible and editor.document == doc and studio.has_uncommitted_draft(),
+		"C1: New Map wizard opens non-destructively while the Shader Graph draft is preserved")
 	editor._on_wizard_map_created(other_copy, "bzcc-2.0.185", "stock", "blank")
 	await process_frame
 	check(editor.status.text.contains("New map was not opened") and editor.document == doc and studio.has_uncommitted_draft(),

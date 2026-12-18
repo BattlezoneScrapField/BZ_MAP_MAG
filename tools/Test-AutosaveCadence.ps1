@@ -1,6 +1,10 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)] [string] $Godot
+    [Parameter(Mandatory)] [string] $Godot,
+    # Canonical acceptance passes -StageTimeoutMs through; the historical
+    # 180 s default stays for standalone callers. This only prevents a loaded
+    # host from timing out the test process; every assertion stays unchanged.
+    [int] $TimeoutMs = 180000
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,12 +17,13 @@ if (-not (Test-Path -LiteralPath $brave -PathType Leaf)) { throw "Missing fixtur
 $scratch = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('bzmag-cadence-' + [guid]::NewGuid().ToString('N')))).FullName
 $log = Join-Path $scratch 'godot.log'
 $arguments = "--headless --path `"$app`" --log-file `"$log`" --script res://tests/autosave_cadence.gd -- `"$brave`" `"$scratch`""
+if ($TimeoutMs -le 0) { $TimeoutMs = 180000 }
 $process = Start-Process -FilePath $Godot -ArgumentList $arguments -WindowStyle Hidden -PassThru
 $record = New-BzmagRunRecord $repo $scratch $process
-if (-not $process.WaitForExit(180000)) {
+if (-not $process.WaitForExit($TimeoutMs)) {
     $process.Kill()
     if ($process.WaitForExit(10000)) { Complete-BzmagRunRecord $record $log $false }
-    throw "Autosave cadence test timed out. See $log"
+    throw "Autosave cadence test timed out after $TimeoutMs ms. See $log"
 }
 Write-Output $scratch
 $lines = @(Get-Content -LiteralPath $log)

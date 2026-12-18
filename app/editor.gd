@@ -4289,9 +4289,9 @@ func _present_recovered_draft_choice(external: Dictionary, embedded: Dictionary)
 
 
 func open_new_map_wizard() -> void:
-	if has_pending_edit_context():
-		report("Save or discard unsaved edits before creating a new map.")
-		return
+	# Opening the wizard is non-destructive; the pending-edit gate runs when a
+	# new map is actually created (_on_wizard_map_created), so an unfinished map
+	# is never silently replaced.
 	cancel_all_slider_gestures()
 	clear_incompatible_preview("page")
 	leave_water_paint()

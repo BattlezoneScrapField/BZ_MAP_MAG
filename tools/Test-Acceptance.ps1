@@ -502,7 +502,7 @@ if ($runCore) {
     Invoke-PsScriptStage 'acceptance-graphics' 'FAST' (Join-Path $PSScriptRoot 'Test-AcceptanceGraphics.ps1') @()
     Invoke-PsScriptStage 'bzn-layouts' 'FAST' (Join-Path $PSScriptRoot 'Test-BznLayouts.ps1') @('-Godot', $Godot)
     Invoke-PsScriptStage 'autosave-store' 'FAST' (Join-Path $PSScriptRoot 'Test-AutosaveStore.ps1') @('-Godot', $Godot)
-    Invoke-PsScriptStage 'autosave-cadence' 'FAST' (Join-Path $PSScriptRoot 'Test-AutosaveCadence.ps1') @('-Godot', $Godot)
+    Invoke-PsScriptStage 'autosave-cadence' 'FAST' (Join-Path $PSScriptRoot 'Test-AutosaveCadence.ps1') @('-Godot', $Godot, '-TimeoutMs', [string]$StageTimeoutMs)
     Invoke-PsScriptStage 'autosave-cross-process' 'FAST' (Join-Path $PSScriptRoot 'Test-AutosaveCrossProcess.ps1') @('-Godot', $Godot)
     Invoke-PsScriptStage 'launch-route' 'FAST' (Join-Path $PSScriptRoot 'Test-LaunchRoute.ps1') @()
     if (-not (Test-Path -LiteralPath $braveBzn -PathType Leaf)) {
