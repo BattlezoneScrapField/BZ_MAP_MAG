@@ -12,6 +12,27 @@
 > Mutation evidence (5/5 killed) is already recorded in `docs/EVIDENCE.md` and
 > `docs/NIGHT_SHIFT_24_LEDGER.md`.
 
+## Reviewer quick path (keep context small)
+
+This checkout is large; whole-file reads of `editor.gd` (7750+ lines),
+`shader_graph_studio.gd` or the 800 KB `docs/EVIDENCE.md` consume the 30-minute
+review budget. Prefer targeted diffs and excerpts:
+
+```bash
+git diff --stat 5097712..f82a169
+git diff 5097712..f82a169 -- app/nodes/node_graph_v2.gd app/nodes/height_graph.gd
+git diff 5097712..f82a169 -- app/nodes/shader_graph_studio.gd app/nodes/node_studio.gd
+git diff 5097712..f82a169 -- app/editor.gd app/core/map_document.gd app/render/terrain_view.gd
+git diff 5097712..f82a169 -- app/tests/ns24_shader_draft_safety.gd app/tests/ns24_node_graph_v2.gd
+grep -n "T-274" docs/EVIDENCE.md && sed -n '8375,8420p' docs/EVIDENCE.md
+```
+
+Handoff headings: `docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-91.md` (773 lines) and
+`-90.md`; the ledger clause matrix maps every clause to its implementation and
+witness. The four fast `deterministicChecks` above are sufficient for Host
+re-execution; write the clean verdict once those pass and the diff spot-checks
+show no defect.
+
 This file is a factual orientation note for reviewers; it does not replace the
 acceptance evidence. `cc all` in this workspace closed **Night Shift 24
 (T-274)** and handoffs #90/#91.
