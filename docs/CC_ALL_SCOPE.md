@@ -52,7 +52,8 @@ This checkout closed **Night Shift 25 (T-275)** and handoff
   recovery labels/count, guarded Undo/Redo + shortcuts, water/native
   tool-switch settlement, multi-monitor clamp.
 - **C Performance:** owned-preview single-pass diff admission (Shader 512 m
-  total 2349 -> 1623 ms, admission 1627 -> 901 ms), cooperative cancel token in
+  total 2440.5 -> 2183.0 ms, admission 1405.1 -> 1191.4 ms; raw logs
+  committed), cooperative cancel token in
   Node/Shader evaluators with bounded one-worker coalescing, 4096 m map/edit
   metrics, RSS/CPU/VRAM telemetry, 100-cycle soak.
 - **D Architecture:** `DocumentCheckpoint` (fixes weight-lane dirty tracking),

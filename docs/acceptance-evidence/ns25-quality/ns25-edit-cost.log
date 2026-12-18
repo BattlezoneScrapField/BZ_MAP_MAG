@@ -1,0 +1,23 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+OpenGL API 3.3.0 NVIDIA 610.88 - Compatibility - Using Device: NVIDIA - NVIDIA GeForce RTX 3060
+
+NS25_PERF_ENV display=Windows cpu=AMD Ryzen 7 5800X 8-Core Processor gpu=NVIDIA GeForce RTX 3060 res=1280x720
+NS25_PERF phase=start static_mib=57.3 static_max_mib=202.6 rss_mb=210.3 cpu_sec=2.94 vram_mib=13.2 texture_mib=7.1 buffer_mib=6.1 
+WARNING: Nodes with non-equal opposite anchors will have their size overridden after _ready(). 
+If you want to set size, change the anchors or consider using set_deferred().
+   at: _set_size (scene/gui/control.cpp:1519)
+   GDScript backtrace (most recent call first):
+       [0] run (res://tests/ns25_edit_cost.gd:123)
+NS25_PERF phase=large_map static_mib=175.7 static_max_mib=202.6 rss_mb=408.9 cpu_sec=7.59 vram_mib=34.5 texture_mib=13.9 buffer_mib=20.6 create_ms=773.8 open_ms=3498.6 chunks=1024 samples=4194304
+NS25_PERF phase=large_map_edit n=20 med_ms=2.54 p95_ms=3.57 max_ms=10.06 edits_after_undo=0
+NS25_PERF phase=shader_before static_mib=189.8 static_max_mib=212.2 rss_mb=446.9 cpu_sec=12.13 vram_mib=24.4 texture_mib=11.1 buffer_mib=13.4 
+NS25_PERF phase=shader_burst static_mib=226.5 static_max_mib=243.8 rss_mb=489.0 cpu_sec=15.23 vram_mib=26.9 texture_mib=13.5 buffer_mib=13.4 requests=12 burst_ms=2904.5 started=2 coalesced=11 cancelled=1 stale=0 accepted=true bounded=1 admission_usec=856751
+NS25_PERF phase=node_before static_mib=212.2 static_max_mib=244.5 rss_mb=481.6 cpu_sec=19.30 vram_mib=26.2 texture_mib=12.8 buffer_mib=13.4 
+NS25_PERF phase=node_burst static_mib=213.7 static_max_mib=244.5 rss_mb=485.9 cpu_sec=19.66 vram_mib=26.2 texture_mib=12.8 buffer_mib=13.4 requests=12 wall_ms=147.3 coalesced=11 cancelled_jobs=1 stale=0 bounded=1 accepted=true prepare_usec=57 eval_wall_usec=116598 admission_usec=20207
+NS25_PERF phase=full_map_bake static_mib=543.0 static_max_mib=625.8 rss_mb=967.1 cpu_sec=28.88 vram_mib=24.2 texture_mib=10.9 buffer_mib=13.3 bake_ms=6022.8 baked_heights=1048576 samples=1048576
+NS25_PERF phase=soak_before static_mib=298.9 static_max_mib=625.8 rss_mb=606.7 cpu_sec=33.02 vram_mib=24.2 texture_mib=10.9 buffer_mib=13.3 
+NS25_PERF phase=soak_after static_mib=297.7 static_max_mib=625.8 rss_mb=611.1 cpu_sec=33.48 vram_mib=24.2 texture_mib=10.9 buffer_mib=13.3 
+NS25_PERF phase=soak cycles=100 med_ms=1.76 p95_ms=2.46 max_ms=3.30 static_delta_mib=-1.2 rss_delta_mb=4.4
+NS25_PERF_TOTAL static_start_mib=57.3 static_end_mib=297.7 rss_start_mb=210.3 rss_end_mb=611.1 cpu_sec_start=2.94 cpu_sec_end=33.48
+NS25_EDIT_COST: PASS
+FAILURES: 0

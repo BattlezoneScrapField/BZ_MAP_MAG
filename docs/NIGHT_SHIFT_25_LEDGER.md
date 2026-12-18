@@ -72,25 +72,27 @@
 
 ## Comparative performance (same host, NS25 changes)
 
-Baseline captured before source edits in `V:/_TEMP_/ns25/baseline/`; after in
-`V:/_TEMP_/ns25/after/`. Host load varies, so values are evidence of measured
-behavior, not a hard budget claim.
+Raw baseline/after benchmark logs and the canonical `ns25-edit-cost` stage log
+are committed under `docs/acceptance-evidence/ns25-quality/` (hashes in
+`docs/ns25_quality_evidence.json` and `docs/ns25_performance_comparison.json`).
+Host load varies, so values are evidence of measured behavior, not a hard budget
+claim.
 
 | Metric | Before (baseline) | After (NS25) | Note |
 |---|---|---|---|
-| Shader eval radius 64 total / admission | 34.7 / 18.1 ms | 24.4 / 14.0 ms | `shader_eval_cost.gd` median; same fixture |
-| Shader eval radius 128 total / admission | 124.1 / 71.0 ms | 98.5 / 50.7 ms | same |
-| Shader eval radius 256 total / admission | 502.2 / 299.8 ms | 346.2 / 225.2 ms | same |
-| Shader eval radius 512 total / admission | 2349 / 1627 ms | 1623 / 901 ms | fast-path diff replaces clear+reapply |
-| Node v2 compile / digest median | 319 / 202 µs | 163 / 105 µs | host variance visible; no regression |
-| Node v2 evaluate 128 m median | 410.9 ms | 241.5 ms | host variance visible; no regression |
-| Shader async burst (12 requests, 512 m) | n/a (sync bench only) | burst 3.29 s; coalesced 11, cancelled 1, bounded 1, admission 0.97 s | `ns25_edit_cost.gd` GPU run |
-| Node async burst (12 requests, 128 m) | n/a | wall 164.5 ms; coalesced 11, bounded 1, accepted true | `ns25_edit_cost.gd` GPU run |
-| 4096 m map create / open | n/a | 1080.8 / 5246.4 ms | 2048² = 4.19M samples, 1024 chunks; host load |
-| 4096 m brush edit (20) | n/a | med 4.09 ms, p95 6.70, max 9.73 | undo returns edits to 0 |
-| Full-map Shader bake (Brave 1024²) | n/a | 5.81 s for 1,048,576 samples | explicit Bake button; 1 atomic Undo |
-| 100-cycle edit/undo soak | n/a | med 2.17 ms; static Δ -1.1 MiB; RSS Δ +4.4 MB | bounded memory |
-| Telemetry sample (GPU) | n/a | start RSS 207.4 MB → soak 615.9 MB (includes 4096 m map + full bake history); VRAM 28–39 MiB; CPU 4.8 → 40.6 s | `NS25_PERF` lines |
+| Shader eval radius 64 total / admission | 30.7 / 16.1 ms | 32.3 / 16.6 ms | `shader_eval_cost.gd` median; same fixture; host variance |
+| Shader eval radius 128 total / admission | 133.9 / 68.5 ms | 128.4 / 68.6 ms | same |
+| Shader eval radius 256 total / admission | 509.6 / 341.7 ms | 504.6 / 305.7 ms | same |
+| Shader eval radius 512 total / admission | 2440.5 / 1405.1 ms | 2183.0 / 1191.4 ms | fast-path diff replaces clear+reapply |
+| Node v2 compile / digest median | 216 / 165 µs | 294 / 181 µs | host variance; no node evaluator optimization claimed |
+| Node v2 evaluate 128 m median | 354.0 ms | 318.6 ms | host variance; no node evaluator optimization claimed |
+| Shader async burst (12 requests, 512 m) | n/a (sync bench only) | burst 2.90 s; coalesced 11, cancelled 1, bounded 1, admission 0.86 s | `ns25_edit_cost.gd` GPU run |
+| Node async burst (12 requests, 128 m) | n/a | wall 147.3 ms; coalesced 11, cancelled_jobs 1, bounded 1, accepted true | `ns25_edit_cost.gd` GPU run |
+| 4096 m map create / open | n/a | 773.8 / 3498.6 ms | 2048² = 4.19M samples, 1024 chunks; host load |
+| 4096 m brush edit (20) | n/a | med 2.54 ms, p95 3.57, max 10.06 | undo returns edits to 0 |
+| Full-map Shader bake (Brave 1024²) | n/a | 6.02 s for 1,048,576 samples | explicit Bake button; 1 atomic Undo |
+| 100-cycle edit/undo soak | n/a | med 1.76 ms; static Δ -1.2 MiB; RSS Δ +4.4 MB | bounded memory |
+| Telemetry sample (GPU) | n/a | start RSS 210.3 MB → after 4096 m 408.9 MB → soak 611.1 MB (includes 4096 m map + full bake history); VRAM 13.2–34.5 MiB; CPU 2.94 → 33.48 s | `NS25_PERF` lines |
 
 ## Evidence so far
 

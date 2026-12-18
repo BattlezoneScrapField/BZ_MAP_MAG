@@ -61,9 +61,9 @@ Direct narrow reruns on the current tree (not just canonical run logs):
 
 | Decision | Options compared | Chosen | Evidence / trade-off |
 |---|---|---|---|
-| Shader bake scope | preview-region bake; full map every preview; region preview + explicit full-map Bake | region preview + explicit full-map Bake | Preview stays 4096 samples; Bake evaluates 1,048,576 samples in 5806.6 ms and passes far-corner assertion |
-| Preview admission | clear+restore+reapply; native/Rust evaluator bridge; owned-preview validation/diff | owned-preview diff fast path | No new cross-runtime dependency; 512 m median total 2349→1623 ms and admission 1627→901 ms |
-| Async stale work | queue and discard after finish; parallel workers; one bounded worker + coalescing + cancel token | one bounded worker + coalescing + cancel token | 12-request bursts: Shader coalesced 11, cancelled 1, bounded 1; Node coalesced 11, stale 1, bounded 1 |
+| Shader bake scope | preview-region bake; full map every preview; region preview + explicit full-map Bake | region preview + explicit full-map Bake | Preview stays 4096 samples; Bake evaluates 1,048,576 samples in 6022.8 ms and passes far-corner assertion |
+| Preview admission | clear+restore+reapply; native/Rust evaluator bridge; owned-preview validation/diff | owned-preview diff fast path | No new cross-runtime dependency; 512 m median total 2440.5→2183.0 ms and admission 1405.1→1191.4 ms (ratios 0.894 / 0.848; raw logs committed) |
+| Async stale work | queue and discard after finish; parallel workers; one bounded worker + coalescing + cancel token | one bounded worker + coalescing + cancel token | 12-request bursts: Shader coalesced 11, cancelled 1, bounded 1; Node coalesced 11, cancelled_jobs 1, stale 0, bounded 1 |
 | Dirty tracking | extend 28-field mirror; serialize/hash every check; explicit checkpoint | `DocumentCheckpoint` | Removes mirror drift (weight lanes + UID counters) with one capture/compare authority |
 | History classification | more branches in `MapDocument`; silent unknown discard; classifier + refusal | `HistoryClassifier` table + `is_known` refusal | `materials` vs `material` drift fixed; unknown `{}` refused without revision bump |
 | Portability/export | copy whole mods; absolute linked roots; relative paths + user-only closure | relative paths + transitive closure with strict refusal | Relocated `.bzmag` exports standalone; missing/corrupt/packed/colliding user deps refuse; offline path warns |
@@ -93,9 +93,13 @@ Detailed measurements: `docs/ns25_performance_comparison.json` and
 - **Other native witnesses:** `game-playtest` PASS (color layer RGB `FF8080`
   at sample `102600`); `tile-texture-playtest` PASS (control 1.69%, painted
   0.18% within 3.00%, painted tile change 47.56% >= 6.00%).
-- **Performance:** Shader 512 m 2349→1623 ms total, 1627→901 ms admission;
-  4096 m map open 5246.4 ms, 20 edits median 4.09 ms; full-map bake 5806.6 ms;
-  100-cycle soak median 2.17 ms, static Δ −1.1 MiB, RSS Δ +4.4 MB.
+- **Performance:** committed raw logs (`shader-eval-baseline.log`,
+  `shader-eval-after.log`, `node-graph-v2-baseline.log`,
+  `node-graph-v2-after.log`, `ns25-edit-cost.log`): Shader 512 m
+  2440.5→2183.0 ms total (admission 1405.1→1191.4 ms; ratios 0.894/0.848);
+  4096 m map open 3498.6 ms, 20 edits median 2.54 ms (p95 3.57, max 10.06);
+  full-map bake 6022.8 ms; 100-cycle soak median 1.76 ms, static Δ −1.2 MiB,
+  RSS Δ +4.4 MB.
 - **Validators:** `node docs/verify_final_state.mjs` -> `FINAL_STATE_OK`;
   `Test-ReleaseIdentity.ps1` PASS 749 assertions (`CERTIFICATE_IDENTITY_VALID`,
   `IMPLEMENTATION_EQUIVALENT`, `NATIVE_VERIFIED`, `PUBLICATION_PENDING`);

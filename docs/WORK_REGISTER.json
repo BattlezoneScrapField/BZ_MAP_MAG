@@ -288,7 +288,7 @@
         "app/tests/ns25_edit_cost.gd",
         "app/tests/perf_and_ui_battery.gd"
       ],
-      "verification": "ns25_edit_cost.gd GPU PASS; shader_eval_cost comparison recorded (512m total 2349 -> 1623 ms, admission 1627 -> 901 ms); ns24_shader_draft_safety and ns24_node_graph_v2 PASS.",
+      "verification": "ns25_edit_cost.gd GPU PASS; shader_eval_cost comparison recorded with committed raw logs (512m total 2440.5 -> 2183.0 ms, admission 1405.1 -> 1191.4 ms); ns24_shader_draft_safety and ns24_node_graph_v2 PASS.",
       "remaining": "Store final performance docs alongside release certificate.",
       "next_action": "Update PERFORMANCE_METRICS.md and ns25_performance_comparison.json at finalization."
     },

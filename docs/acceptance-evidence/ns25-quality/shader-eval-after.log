@@ -1,0 +1,7 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+SHADER_EVAL_PHASE radius=64 region=64x64 prepare_usec=11 evaluate_usec=14870 materialize_usec=106 upload_usec=32 admission_usec=16563 total_usec=31607 median_total_usec=32268
+SHADER_EVAL_PHASE radius=128 region=128x128 prepare_usec=12 evaluate_usec=59459 materialize_usec=240 upload_usec=47 admission_usec=68644 total_usec=128437 median_total_usec=128437
+SHADER_EVAL_PHASE radius=256 region=256x256 prepare_usec=24 evaluate_usec=244524 materialize_usec=855 upload_usec=38 admission_usec=305682 total_usec=551187 median_total_usec=504635
+SHADER_EVAL_PHASE radius=512 region=512x512 prepare_usec=17 evaluate_usec=969972 materialize_usec=3212 upload_usec=36 admission_usec=1191437 total_usec=2164726 median_total_usec=2182992
+FAILURES: 0

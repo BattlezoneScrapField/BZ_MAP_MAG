@@ -748,28 +748,29 @@ background-thread execution; physical desktop frame pacing is NOT_RUN.
 ### NS25 measured comparisons (T-275)
 
 Machine: AMD Ryzen 7 5800X, NVIDIA RTX 3060, Godot 4.7.2, Windows
-10.0.26200, 3x1920x1080 @ 96 DPI. Baseline logs were captured before NS25
-source edits; after logs use the same fixtures. Host load varied; values are
+10.0.26200, 3x1920x1080 @ 96 DPI. Raw baseline/after logs and the canonical
+`ns25-edit-cost` stage log are committed at
+`docs/acceptance-evidence/ns25-quality/`; host load varied, so values are
 measured evidence, not hard budgets. Machine-readable copy:
 `docs/ns25_performance_comparison.json`.
 
 | Metric | Baseline | After NS25 |
 |---|---|---|
-| Shader eval 64 m total / admission | 34.7 / 18.1 ms | 24.4 / 14.0 ms |
-| Shader eval 128 m total / admission | 124.1 / 71.0 ms | 98.5 / 50.7 ms |
-| Shader eval 256 m total / admission | 502.2 / 299.8 ms | 346.2 / 225.2 ms |
-| Shader eval 512 m total / admission | 2349 / 1627 ms | 1623 / 901 ms |
-| Node v2 compile / digest median | 319 / 202 us | 163 / 105 us |
-| Node v2 evaluate 128 m median | 410.9 ms | 241.5 ms |
-| Node v2 preview admission 128 m | 27.8 ms | 47.6 ms (host variance; no single-shot optimization claimed) |
-| Node v2 full bake 128 m | 23.5 ms | 19.9 ms |
-| Shader async burst 12 req @512 m | n/a | 3290 ms wall; coalesced 11, cancelled 1, bounded 1, admission 967 ms |
-| Node async burst 12 req @128 m | n/a | 164.5 ms wall; coalesced 11, bounded 1, accepted true |
-| 4096 m map create / open | n/a | 1080.8 / 5246.4 ms (4.19M samples, 1024 chunks) |
-| 4096 m edit 20 dabs | n/a | med 4.09 ms, p95 6.70 ms, max 9.73 ms |
-| Full-map Shader bake 1024^2 | n/a | 5806.6 ms (1,048,576 samples; 1 atomic Undo) |
-| 100-cycle edit/undo soak | n/a | med 2.17 ms; static delta -1.1 MiB; RSS delta +4.4 MB |
-| GPU telemetry sample | n/a | start RSS 207.4 MB / VRAM 13.2 MiB -> after 4096 m 406.1 MB / 38.6 MiB -> soak 615.9 MB / 28.3 MiB; CPU 4.8 -> 40.6 s |
+| Shader eval 64 m total / admission | 30.7 / 16.1 ms | 32.3 / 16.6 ms (host variance) |
+| Shader eval 128 m total / admission | 133.9 / 68.5 ms | 128.4 / 68.6 ms |
+| Shader eval 256 m total / admission | 509.6 / 341.7 ms | 504.6 / 305.7 ms |
+| Shader eval 512 m total / admission | 2440.5 / 1405.1 ms | 2183.0 / 1191.4 ms |
+| Node v2 compile / digest median | 216 / 165 us | 294 / 181 us (host variance) |
+| Node v2 evaluate 128 m median | 354.0 ms | 318.6 ms (host variance) |
+| Node v2 preview admission 128 m | 36.4 ms | 42.2 ms (host variance; no single-shot optimization claimed) |
+| Node v2 full bake 128 m | 32.5 ms | 28.2 ms |
+| Shader async burst 12 req @512 m | n/a | 2904.5 ms wall; coalesced 11, cancelled 1, bounded 1, admission 856.8 ms |
+| Node async burst 12 req @128 m | n/a | 147.3 ms wall; coalesced 11, cancelled_jobs 1, bounded 1, accepted true |
+| 4096 m map create / open | n/a | 773.8 / 3498.6 ms (4.19M samples, 1024 chunks) |
+| 4096 m edit 20 dabs | n/a | med 2.54 ms, p95 3.57 ms, max 10.06 ms |
+| Full-map Shader bake 1024^2 | n/a | 6022.8 ms (1,048,576 samples; 1 atomic Undo) |
+| 100-cycle edit/undo soak | n/a | med 1.76 ms; static delta -1.2 MiB; RSS delta +4.4 MB |
+| GPU telemetry sample | n/a | start RSS 210.3 MB / VRAM 13.2 MiB -> after 4096 m 408.9 MB / 34.5 MiB -> soak 611.1 MB / 24.2 MiB; CPU 2.94 -> 33.48 s |
 
 Optimization applied: `MapDocument._show_owned_preview_in_place` validates and
 diffs repeated Shader/Node owned previews in one pass instead of clearing and

@@ -12,179 +12,209 @@
   },
   "shader_eval_cost": {
     "command": "godot --headless --path app --script res://tests/shader_eval_cost.gd -- <Brave 1024^2> <scratch>",
+    "baseline_log": "docs/acceptance-evidence/ns25-quality/shader-eval-baseline.log",
+    "baseline_log_sha256": "166145dae62eda5973b889215a46aaf91e9c092a5cb0b29e0cc8e3f541bd43cf",
+    "after_log": "docs/acceptance-evidence/ns25-quality/shader-eval-after.log",
+    "after_log_sha256": "ad322a595929f0d4addc75a27e6e87c816f84332805045c9e77eb2f40483915d",
     "baseline": [
       {
         "radius_m": 64,
-        "evaluate_usec": 16418,
-        "admission_usec": 18125,
-        "total_usec": 34672,
-        "median_total_usec": 34672
+        "evaluate_usec": 12323,
+        "materialize_usec": 68,
+        "upload_usec": 22,
+        "admission_usec": 16146,
+        "total_usec": 28588,
+        "median_total_usec": 30739
       },
       {
         "radius_m": 128,
-        "evaluate_usec": 52904,
-        "admission_usec": 70977,
-        "total_usec": 124069,
-        "median_total_usec": 124069
+        "evaluate_usec": 62107,
+        "materialize_usec": 234,
+        "upload_usec": 35,
+        "admission_usec": 68453,
+        "total_usec": 130884,
+        "median_total_usec": 133855
       },
       {
         "radius_m": 256,
-        "evaluate_usec": 206612,
-        "admission_usec": 299791,
-        "total_usec": 507141,
-        "median_total_usec": 502212
+        "evaluate_usec": 228516,
+        "materialize_usec": 730,
+        "upload_usec": 35,
+        "admission_usec": 341672,
+        "total_usec": 571039,
+        "median_total_usec": 509612
       },
       {
         "radius_m": 512,
-        "evaluate_usec": 963172,
-        "admission_usec": 1627422,
-        "total_usec": 2593287,
-        "median_total_usec": 2348951
+        "evaluate_usec": 1032162,
+        "materialize_usec": 3104,
+        "upload_usec": 55,
+        "admission_usec": 1405097,
+        "total_usec": 2440497,
+        "median_total_usec": 2440497
       }
     ],
     "after_ns25": [
       {
         "radius_m": 64,
-        "evaluate_usec": 10104,
-        "admission_usec": 13998,
-        "total_usec": 24221,
-        "median_total_usec": 24373
+        "evaluate_usec": 14870,
+        "materialize_usec": 106,
+        "upload_usec": 32,
+        "admission_usec": 16563,
+        "total_usec": 31607,
+        "median_total_usec": 32268
       },
       {
         "radius_m": 128,
-        "evaluate_usec": 47521,
-        "admission_usec": 50749,
-        "total_usec": 98467,
-        "median_total_usec": 98467
+        "evaluate_usec": 59459,
+        "materialize_usec": 240,
+        "upload_usec": 47,
+        "admission_usec": 68644,
+        "total_usec": 128437,
+        "median_total_usec": 128437
       },
       {
         "radius_m": 256,
-        "evaluate_usec": 166620,
-        "admission_usec": 225157,
-        "total_usec": 392480,
-        "median_total_usec": 346193
+        "evaluate_usec": 244524,
+        "materialize_usec": 855,
+        "upload_usec": 38,
+        "admission_usec": 305682,
+        "total_usec": 551187,
+        "median_total_usec": 504635
       },
       {
         "radius_m": 512,
-        "evaluate_usec": 705255,
-        "admission_usec": 900507,
-        "total_usec": 1608818,
-        "median_total_usec": 1623272
+        "evaluate_usec": 969972,
+        "materialize_usec": 3212,
+        "upload_usec": 36,
+        "admission_usec": 1191437,
+        "total_usec": 2164726,
+        "median_total_usec": 2182992
       }
     ],
     "delta": {
       "radius_512_admission_usec": {
-        "before": 1627422,
-        "after": 900507,
-        "ratio_after_before": 0.553
+        "before": 1405097,
+        "after": 1191437,
+        "ratio_after_before": 0.848
       },
       "radius_512_median_total_usec": {
-        "before": 2348951,
-        "after": 1623272,
-        "ratio_after_before": 0.691
+        "before": 2440497,
+        "after": 2182992,
+        "ratio_after_before": 0.894
       }
-    }
+    },
+    "note": "Fresh same-host headless baseline (5e26a83) and after (current tree) rerun; raw logs committed. Host load varies; values are measured evidence, not hard budgets."
   },
   "node_graph_v2_cost": {
     "command": "godot --headless --path app --script res://tests/node_graph_v2_cost.gd -- <Brave 1024^2>",
+    "baseline_log": "docs/acceptance-evidence/ns25-quality/node-graph-v2-baseline.log",
+    "baseline_log_sha256": "24af51fba4c7cf441bb51b895066334b4765738ec4fe71248fba8f993e3ba0e4",
+    "after_log": "docs/acceptance-evidence/ns25-quality/node-graph-v2-after.log",
+    "after_log_sha256": "c98c94cff03e9be1306e88f77764e14ec4216c8826f205009af71342645653e7",
     "baseline": {
-      "compile_usec": 319,
-      "digest_usec": 202,
-      "evaluate_128_v1_usec": 148478,
-      "evaluate_128_v2_usec": 410911,
-      "preview_admission_128_usec": 27828,
-      "full_bake_128_usec": 23515
+      "compile_usec": 216,
+      "digest_usec": 165,
+      "evaluate_128_v1_usec": 155536,
+      "evaluate_128_v2_usec": 353964,
+      "preview_admission_128_usec": 36411,
+      "full_bake_128_usec": 32483
     },
     "after_ns25": {
-      "compile_usec": 163,
-      "digest_usec": 105,
-      "evaluate_128_v1_usec": 106877,
-      "evaluate_128_v2_usec": 241492,
-      "preview_admission_128_usec": 47616,
-      "full_bake_128_usec": 19898
+      "compile_usec": 294,
+      "digest_usec": 181,
+      "evaluate_128_v1_usec": 140109,
+      "evaluate_128_v2_usec": 318629,
+      "preview_admission_128_usec": 42184,
+      "full_bake_128_usec": 28225
     },
-    "note": "Single-run host variance affects both sides; no node evaluator optimization was claimed. Admission single-shot fast path requires prior owned preview; first admission still pays validation/apply."
+    "note": "Fresh same-host headless baseline/after rerun; host variance affects both sides and no node evaluator optimization is claimed."
   },
   "ns25_edit_cost": {
     "command": "godot --resolution 1280x720 --path app --script res://tests/ns25_edit_cost.gd -- <Brave> <plgr> <scratch>",
     "display": "Windows (GPU-backed, RTX 3060), 1280x720",
+    "stage_log": "docs/acceptance-evidence/ns25-quality/ns25-edit-cost.log",
+    "stage_log_sha256": "3a94be429e136740bd2ed244a14fc667374f5b4489c06526e2e2c412240f8300",
     "large_map": {
-      "create_ms": 1080.8,
-      "open_ms": 5246.4,
+      "create_ms": 773.8,
+      "open_ms": 3498.6,
       "chunks": 1024,
       "samples": 4194304,
-      "vram_mib": 38.6
+      "vram_mib": 34.5
     },
     "large_map_edit_20": {
-      "median_ms": 4.09,
-      "p95_ms": 6.7,
-      "max_ms": 9.73,
+      "n": 20,
+      "median_ms": 2.54,
+      "p95_ms": 3.57,
+      "max_ms": 10.06,
       "edits_after_undo": 0
     },
     "shader_async_burst": {
       "requests": 12,
-      "burst_ms": 3290.4,
+      "burst_ms": 2904.5,
       "started": 2,
       "coalesced": 11,
       "cancelled": 1,
       "stale": 0,
       "accepted": true,
       "bounded_outstanding": 1,
-      "admission_usec": 966543
+      "admission_usec": 856751
     },
     "node_async_burst": {
       "requests": 12,
-      "wall_ms": 164.5,
+      "wall_ms": 147.3,
       "coalesced": 11,
-      "stale": 1,
+      "cancelled_jobs": 1,
+      "stale": 0,
       "accepted": true,
       "bounded_outstanding": 1,
-      "prepare_usec": 51,
-      "evaluation_wall_usec": 134298,
-      "admission_usec": 20988
+      "prepare_usec": 57,
+      "evaluation_wall_usec": 116598,
+      "admission_usec": 20207
     },
     "full_map_bake": {
-      "bake_ms": 5806.6,
+      "bake_ms": 6022.8,
       "baked_heights": 1048576,
       "samples": 1048576
     },
     "soak_100_edit_undo": {
-      "median_ms": 2.17,
-      "p95_ms": 2.56,
-      "max_ms": 2.92,
-      "static_delta_mib": -1.1,
+      "cycles": 100,
+      "median_ms": 1.76,
+      "p95_ms": 2.46,
+      "max_ms": 3.3,
+      "static_delta_mib": -1.2,
       "rss_delta_mb": 4.4
     },
     "telemetry": {
       "start": {
-        "static_mib": 57.6,
-        "rss_mb": 207.4,
-        "cpu_sec": 4.8,
+        "static_mib": 57.3,
+        "rss_mb": 210.3,
+        "cpu_sec": 2.94,
         "vram_mib": 13.2
       },
       "large_map": {
-        "static_mib": 178.8,
-        "rss_mb": 406.1,
-        "cpu_sec": 11.36,
-        "vram_mib": 38.6
+        "static_mib": 175.7,
+        "rss_mb": 408.9,
+        "cpu_sec": 7.59,
+        "vram_mib": 34.5
       },
       "shader_burst_after": {
-        "static_mib": 220.4,
-        "rss_mb": 483.2,
-        "cpu_sec": 21.19,
-        "vram_mib": 30.7
+        "static_mib": 226.5,
+        "rss_mb": 489,
+        "cpu_sec": 15.23,
+        "vram_mib": 26.9
       },
       "full_map_bake_after": {
-        "static_mib": 540.1,
-        "rss_mb": 1025.8,
-        "cpu_sec": 35.28,
-        "vram_mib": 28.3
+        "static_mib": 543,
+        "rss_mb": 967.1,
+        "cpu_sec": 28.88,
+        "vram_mib": 24.2
       },
       "soak_after": {
-        "static_mib": 294.7,
-        "rss_mb": 615.9,
-        "cpu_sec": 40.56,
-        "vram_mib": 28.3
+        "static_mib": 297.7,
+        "rss_mb": 611.1,
+        "cpu_sec": 33.48,
+        "vram_mib": 24.2
       }
     }
   },
@@ -238,5 +268,10 @@
     "vsr": "SKIPPED_WITH_REASON: installed VSR profile missing dependency 3627212766",
     "vrv_signature_note": "Installed VRV Workshop DLLs updated 2026-12-17 do not match old maintained signatures or installed vrv-build-manifest.json; witness uses verified Stock LuaMission.dll explicit inheritance and makes no updated-binary signature claim.",
     "note": "Canonical certificate-run profiles replace earlier pre-release standalone witness logs (18:55/18:56)."
+  },
+  "provenance": {
+    "canonical_master_9bf6794_log": "docs/acceptance-evidence/ns25-quality/canonical-master-9bf6794.log",
+    "canonical_master_9bf6794_sha256": "398f12904163fb47ffc0027b9af028b25c682434f68c7a754c8b04a22c9f97d2",
+    "note": "ns25_edit_cost values match the committed 9bf6794 canonical stage log; shader/node comparisons match freshly rerun committed baseline/after logs."
   }
 }
