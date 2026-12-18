@@ -743,3 +743,38 @@ geometry clearing, rapid replacement cancellation, selection highlighting,
 terrain-dependent rebuild parity and eventual drainage. The 4 ms values are a
 shared cooperative main-thread deadline, not a hard frame bound and not proof of
 background-thread execution; physical desktop frame pacing is NOT_RUN.
+
+
+### NS25 measured comparisons (T-275)
+
+Machine: AMD Ryzen 7 5800X, NVIDIA RTX 3060, Godot 4.7.2, Windows
+10.0.26200, 3x1920x1080 @ 96 DPI. Baseline logs were captured before NS25
+source edits; after logs use the same fixtures. Host load varied; values are
+measured evidence, not hard budgets. Machine-readable copy:
+`docs/ns25_performance_comparison.json`.
+
+| Metric | Baseline | After NS25 |
+|---|---|---|
+| Shader eval 64 m total / admission | 34.7 / 18.1 ms | 24.4 / 14.0 ms |
+| Shader eval 128 m total / admission | 124.1 / 71.0 ms | 98.5 / 50.7 ms |
+| Shader eval 256 m total / admission | 502.2 / 299.8 ms | 346.2 / 225.2 ms |
+| Shader eval 512 m total / admission | 2349 / 1627 ms | 1623 / 901 ms |
+| Node v2 compile / digest median | 319 / 202 us | 163 / 105 us |
+| Node v2 evaluate 128 m median | 410.9 ms | 241.5 ms |
+| Node v2 preview admission 128 m | 27.8 ms | 47.6 ms (host variance; no single-shot optimization claimed) |
+| Node v2 full bake 128 m | 23.5 ms | 19.9 ms |
+| Shader async burst 12 req @512 m | n/a | 3290 ms wall; coalesced 11, cancelled 1, bounded 1, admission 967 ms |
+| Node async burst 12 req @128 m | n/a | 164.5 ms wall; coalesced 11, bounded 1, accepted true |
+| 4096 m map create / open | n/a | 1080.8 / 5246.4 ms (4.19M samples, 1024 chunks) |
+| 4096 m edit 20 dabs | n/a | med 4.09 ms, p95 6.70 ms, max 9.73 ms |
+| Full-map Shader bake 1024^2 | n/a | 5806.6 ms (1,048,576 samples; 1 atomic Undo) |
+| 100-cycle edit/undo soak | n/a | med 2.17 ms; static delta -1.1 MiB; RSS delta +4.4 MB |
+| GPU telemetry sample | n/a | start RSS 207.4 MB / VRAM 13.2 MiB -> after 4096 m 406.1 MB / 38.6 MiB -> soak 615.9 MB / 28.3 MiB; CPU 4.8 -> 40.6 s |
+
+Optimization applied: `MapDocument._show_owned_preview_in_place` validates and
+diffs repeated Shader/Node owned previews in one pass instead of clearing and
+re-applying the prior preview plus the new one. Stale background work is
+cooperatively cancelled in Shader/Node evaluators with bounded one-worker
+coalescing; `ns25_edit_cost.gd` asserts outstanding=1, queued drain and bounded
+memory growth. Full-map Shader bake intentionally pays the whole-map evaluation
+cost once so it never mutes a layer while leaving the rest of the map unshaded.

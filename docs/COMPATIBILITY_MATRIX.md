@@ -24,4 +24,11 @@
 | Volumetric cuts, caves and true terrain overhangs | UNSUPPORTED by TER heightfield | Supported terrain has one sample height per X/Z. Prop workflows need separate proof. |
 | Newer BZCC executables | EXPERIMENTAL | No newer executable was run in this cycle. |
 
+## NS25 native export closure and portability
+
+- Snapshots.export_native(..., {"export_dependencies": true, ...}) resolves the layered content environment and copies required non-stock user assets next to the map: placed ODFs and inheritance chain, mesh, material, diffuse/normal/specular/emissive textures, ODF/referenced sounds, Vrvsnd files, mission DLL and Lua script. Collisions/ambiguous basenames and packed non-stock user entries are refused explicitly rather than silently omitted. Stock runtime assets are not duplicated (except an explicitly supplied portable runtime file in the witness fixture).
+- .bzmag project saves store in-tree source and assetProfile paths relative to the project folder when on the same drive; opening resolves them against the artifact directory and still accepts legacy absolute paths.
+- NS25 real Battlezone verification (same self-contained exported folder, no asset profile/linked roots): Stock PASS, VRV PASS, custom Workshop mod custom:ws-1603658658 PASS; VSR skipped because installed VSR is missing Workshop dependency 3627212766. The witness uses a verified Stock LuaMission.dll beside the map (VRV explicit inheritance); updated VRV Workshop DLLs from 2026-12-17 do not match the maintained signature table and remain unclaimed at binary-signature level.
+- TRN texture edits are line-surgical (untouched lines/comments/line endings preserved); WAT invalid height dictionaries are refused instead of dropping valid edits; native export reimport verifies weight lanes 2-4.
+
 See the [engine run and hashes](EVIDENCE.md).

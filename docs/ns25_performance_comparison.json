@@ -1,0 +1,78 @@
+{
+  "schema": "bzmag.ns25-performance-comparison/1",
+  "wave": "NS25",
+  "ticket": "T-275",
+  "host": {
+    "cpu": "AMD Ryzen 7 5800X 8-Core Processor",
+    "gpu": "NVIDIA GeForce RTX 3060",
+    "godot": "4.7.2.stable.official.ed1daf0bf",
+    "os": "Windows 10.0.26200",
+    "displays": "3 x 1920x1080 @ 96 DPI",
+    "note": "Host load varied between baseline and after runs; values are measured evidence, not hard budgets. Node v2 evaluate differences show host variance; Shader admission/total reductions come from the owned-preview diff fast path plus host variance."
+  },
+  "shader_eval_cost": {
+    "command": "godot --headless --path app --script res://tests/shader_eval_cost.gd -- <Brave 1024^2> <scratch>",
+    "baseline": [
+      {"radius_m": 64, "evaluate_usec": 16418, "admission_usec": 18125, "total_usec": 34672, "median_total_usec": 34672},
+      {"radius_m": 128, "evaluate_usec": 52904, "admission_usec": 70977, "total_usec": 124069, "median_total_usec": 124069},
+      {"radius_m": 256, "evaluate_usec": 206612, "admission_usec": 299791, "total_usec": 507141, "median_total_usec": 502212},
+      {"radius_m": 512, "evaluate_usec": 963172, "admission_usec": 1627422, "total_usec": 2593287, "median_total_usec": 2348951}
+    ],
+    "after_ns25": [
+      {"radius_m": 64, "evaluate_usec": 10104, "admission_usec": 13998, "total_usec": 24221, "median_total_usec": 24373},
+      {"radius_m": 128, "evaluate_usec": 47521, "admission_usec": 50749, "total_usec": 98467, "median_total_usec": 98467},
+      {"radius_m": 256, "evaluate_usec": 166620, "admission_usec": 225157, "total_usec": 392480, "median_total_usec": 346193},
+      {"radius_m": 512, "evaluate_usec": 705255, "admission_usec": 900507, "total_usec": 1608818, "median_total_usec": 1623272}
+    ],
+    "delta": {
+      "radius_512_admission_usec": {"before": 1627422, "after": 900507, "ratio_after_before": 0.553},
+      "radius_512_median_total_usec": {"before": 2348951, "after": 1623272, "ratio_after_before": 0.691}
+    }
+  },
+  "node_graph_v2_cost": {
+    "command": "godot --headless --path app --script res://tests/node_graph_v2_cost.gd -- <Brave 1024^2>",
+    "baseline": {
+      "compile_usec": 319, "digest_usec": 202,
+      "evaluate_128_v1_usec": 148478, "evaluate_128_v2_usec": 410911,
+      "preview_admission_128_usec": 27828, "full_bake_128_usec": 23515
+    },
+    "after_ns25": {
+      "compile_usec": 163, "digest_usec": 105,
+      "evaluate_128_v1_usec": 106877, "evaluate_128_v2_usec": 241492,
+      "preview_admission_128_usec": 47616, "full_bake_128_usec": 19898
+    },
+    "note": "Single-run host variance affects both sides; no node evaluator optimization was claimed. Admission single-shot fast path requires prior owned preview; first admission still pays validation/apply."
+  },
+  "ns25_edit_cost": {
+    "command": "godot --resolution 1280x720 --path app --script res://tests/ns25_edit_cost.gd -- <Brave> <plgr> <scratch>",
+    "display": "Windows (GPU-backed, RTX 3060), 1280x720",
+    "large_map": {"create_ms": 1080.8, "open_ms": 5246.4, "chunks": 1024, "samples": 4194304, "vram_mib": 38.6},
+    "large_map_edit_20": {"median_ms": 4.09, "p95_ms": 6.70, "max_ms": 9.73, "edits_after_undo": 0},
+    "shader_async_burst": {"requests": 12, "burst_ms": 3290.4, "started": 2, "coalesced": 11, "cancelled": 1, "stale": 0, "accepted": true, "bounded_outstanding": 1, "admission_usec": 966543},
+    "node_async_burst": {"requests": 12, "wall_ms": 164.5, "coalesced": 11, "stale": 1, "accepted": true, "bounded_outstanding": 1, "prepare_usec": 51, "evaluation_wall_usec": 134298, "admission_usec": 20988},
+    "full_map_bake": {"bake_ms": 5806.6, "baked_heights": 1048576, "samples": 1048576},
+    "soak_100_edit_undo": {"median_ms": 2.17, "p95_ms": 2.56, "max_ms": 2.92, "static_delta_mib": -1.1, "rss_delta_mb": 4.4},
+    "telemetry": {
+      "start": {"static_mib": 57.6, "rss_mb": 207.4, "cpu_sec": 4.8, "vram_mib": 13.2},
+      "large_map": {"static_mib": 178.8, "rss_mb": 406.1, "cpu_sec": 11.36, "vram_mib": 38.6},
+      "shader_burst_after": {"static_mib": 220.4, "rss_mb": 483.2, "cpu_sec": 21.19, "vram_mib": 30.7},
+      "full_map_bake_after": {"static_mib": 540.1, "rss_mb": 1025.8, "cpu_sec": 35.28, "vram_mib": 28.3},
+      "soak_after": {"static_mib": 294.7, "rss_mb": 615.9, "cpu_sec": 40.56, "vram_mib": 28.3}
+    }
+  },
+  "real_desktop": {
+    "t82_focus_desktop": {"failures": 0, "skipped": 0, "display": "Windows real window 1280x720, 3 screens"},
+    "ns25_desktop_ux": {"failures": 0, "display": "Windows real window 1280x720"},
+    "physical_dpi_scaling": "Host reports 100% (96 DPI); 125/150/200% OS DPI changes were not available for physical measurement. Content-scale/font matrix and Wintage.popup_fit cover the layout side."
+  },
+  "native_game": {
+    "fixture": "Stock 1192 Lua map 512 m with Node Graph v2 baked region + enabled Shader Graph Tier-B, saved/reopened .bzmag, export_native with dependency closure; Stock LuaMission.dll beside map",
+    "runs": [
+      {"profile": "stock", "status": "PASS", "reachedMission": true, "normalExit": true, "savegameCorrupt": false, "log": "Battlezone 2026-12-18 18.55.09.2796.log", "logSha256": "395cb1718eb6af8d2ee6946558faf1f4be86c3e43b0ebd95d751314fdb79ce7f"},
+      {"profile": "vrv", "status": "PASS", "reachedMission": true, "normalExit": true, "savegameCorrupt": false, "log": "Battlezone 2026-12-18 18.55.40.2796.log", "logSha256": "4ece3e450d66a6205bc9286d15cbf2e51263ff6ed629373e2a7534f7f65e8d02"},
+      {"profile": "custom:ws-1603658658", "status": "PASS", "reachedMission": true, "normalExit": true, "savegameCorrupt": false, "log": "Battlezone 2026-12-18 18.56.00.3203.log", "logSha256": "ea65e2a73a1c5f0d9b2c33790a02b3861f69dc5f2f89675f6ac2ca046f4c7270"}
+    ],
+    "vsr": "SKIPPED_WITH_REASON: installed VSR profile missing dependency 3627212766",
+    "vrv_signature_note": "Installed VRV Workshop DLLs updated 2026-12-17 and do not match old maintained signatures or installed vrv-build-manifest.json; witness uses verified Stock LuaMission.dll explicit inheritance and makes no updated-binary signature claim."
+  }
+}

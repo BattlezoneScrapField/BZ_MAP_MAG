@@ -1,11 +1,12 @@
 {
   "schema": "bzmag.work-register/1",
-  "wave": "NS24",
-  "ticket": "T-274",
-  "handoff": "docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-91.md",
+  "wave": "NS25",
+  "ticket": "T-275",
+  "handoff": "docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-92.md",
   "handoffs": [
     "docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-90.md",
-    "docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-91.md"
+    "docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-91.md",
+    "docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-92.md"
   ],
   "updated": "2026-12-18",
   "tasks": [
@@ -240,6 +241,87 @@
       "verification": "Targeted: Test-AcceptanceVerdict.ps1 PASS 157 assertions; ns24_shader_draft_safety.gd, ns24_node_graph_v2.gd, workspace_dock.gd FAILURES: 0. Clean f82a169 build artifact f82a169-4c943e4fe7c1-clean-8a7fcba297df. Mandatory Test-Acceptance.ps1 -Level INTEGRATION -StageTimeoutMs 480000 on clean f82a169: VERDICT=PASS_PARTIAL EXIT=0 PASS=41 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=5, run bzmag-accept-7ef534366f124844b1a7066fd2fc0e1c, master SHA-256 67B696EEF964547394395BC124D43089E327A80402321C561D9D96F47280D728. Canonical GPU RELEASE: Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000 on clean f82a169: VERDICT=READY_FOR_RELEASE, PASS=44 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2, run bzmag-accept-d393c08b91064158af4f78c801881010, master SHA-256 1AECA850FFBAA3986A7608057FA20317A6D74BF1858D5C5318CC3BF4A22E5DA1; strictReleaseReady=true, artifact.verified=true, native=NOT_REQUESTED.",
       "remaining": "None for NS24 synthetic/GPU scope. Native GAME witnesses (game-playtest, tile-texture-playtest) remain reason-coded opt-in skips; physical desktop NOT_RUN; remote publication PENDING.",
       "next_action": "None — NS24 certified at f82a169. Do not begin NS25 without a new handoff; native launches/remote publication require explicit authorization."
+    },
+    {
+      "id": "NS25-A",
+      "task": "Native compatibility: asset export closure, portable relative .bzmag paths, format preservation fixes, full-map Shader bake, real Stock/VRV/custom GAME launch witness.",
+      "status": "IN_PROGRESS",
+      "implementation_changes": [
+        "app/core/export_assets.gd",
+        "app/core/project_paths.gd",
+        "app/bridge/snapshots.gd",
+        "app/core/map_document.gd",
+        "app/formats/water_v5.gd",
+        "app/nodes/shader_graph_studio.gd",
+        "app/editor.gd",
+        "app/tests/ns25_export.gd",
+        "app/tests/ns25_native_fixture.gd",
+        "tools/Test-Ns25NativeGame.ps1",
+        "tools/Acceptance-Lock.ps1"
+      ],
+      "verification": "ns25_export.gd PASS; ns25_architecture.gd PASS; Test-AcceptanceVerdict.ps1 PASS; real GAME witness result pending final run.",
+      "remaining": "Final native GAME stage receipt in canonical RELEASE and docs certificate.",
+      "next_action": "Complete GAME witness and final RELEASE receipts."
+    },
+    {
+      "id": "NS25-B",
+      "task": "Real desktop UX: floating dock focus/geometry persistence, dialog fit/autowrap, DPI-aware defaults, human recovery UX, guarded undo/redo and tool-switch stroke settlement.",
+      "status": "VERIFIED",
+      "implementation_changes": [
+        "app/editor.gd",
+        "app/tests/ns25_desktop_ux.gd"
+      ],
+      "verification": "ns25_desktop_ux.gd real windowed PASS; t82_focus_desktop.gd real windowed PASS/SKIPPED 0; t80_close_guard.gd PASS; 3x1920x1080 host; DPI 100% physical, 125/150 simulated boundary recorded.",
+      "remaining": "DPI >100% physical OS check unavailable on host (documented).",
+      "next_action": "Carry into final RELEASE GUI stages."
+    },
+    {
+      "id": "NS25-C",
+      "task": "Performance: 4096m map/edit metrics, Shader/Node async burst/cancel/bounded queues, memory/VRAM/RSS/CPU telemetry, show_preview fast path with before/after numbers.",
+      "status": "VERIFIED",
+      "implementation_changes": [
+        "app/core/map_document.gd",
+        "app/nodes/height_graph.gd",
+        "app/nodes/shader_graph.gd",
+        "app/nodes/node_studio.gd",
+        "app/nodes/shader_graph_studio.gd",
+        "app/tests/ns25_edit_cost.gd",
+        "app/tests/perf_and_ui_battery.gd"
+      ],
+      "verification": "ns25_edit_cost.gd GPU PASS; shader_eval_cost comparison recorded (512m total 2349 -> 1623 ms, admission 1627 -> 901 ms); ns24_shader_draft_safety and ns24_node_graph_v2 PASS.",
+      "remaining": "Store final performance docs alongside release certificate.",
+      "next_action": "Update PERFORMANCE_METRICS.md and ns25_performance_comparison.json at finalization."
+    },
+    {
+      "id": "NS25-D",
+      "task": "Architecture: analyze editor.gd/map_document.gd and extract proven-benefit pure components without mass rewrite.",
+      "status": "VERIFIED",
+      "implementation_changes": [
+        "app/core/document_checkpoint.gd",
+        "app/core/history_classifier.gd",
+        "app/core/map_document.gd",
+        "app/editor.gd",
+        "app/tests/ns25_architecture.gd"
+      ],
+      "verification": "weight-only dirty tracking fixed; history domain classification fixed/unknown refused; open session reset; ns25_architecture.gd PASS; draft_safety.gd PASS.",
+      "remaining": "Remaining hotspots intentionally deferred with rationale in ledger.",
+      "next_action": "Record final review disposition."
+    },
+    {
+      "id": "NS25-V",
+      "task": "Acceptance integration and independent final verification: new FAST/INTEGRATION/PERFORMANCE/GUI/GAME stages, clean build, GPU RELEASE with mandatory GAME, certificate, independent review, cleanup.",
+      "status": "IN_PROGRESS",
+      "implementation_changes": [
+        "tools/Acceptance-Verdict.ps1",
+        "tools/Test-Acceptance.ps1",
+        "tools/Test-AcceptanceVerdict.ps1",
+        "docs/NIGHT_SHIFT_25_LEDGER.md",
+        "docs/WORK_REGISTER.json",
+        "docs/WAVE_REGISTRY.json"
+      ],
+      "verification": "Verdict inventory 51 identities PASS; full RELEASE/GAME receipt pending.",
+      "remaining": "Build clean artifact, run RELEASE with mandatory GAME, record EVIDENCE/summary/checkpoint, independent review, cleanup.",
+      "next_action": "Run final clean build and canonical RELEASE after implementation commit."
     }
   ]
 }

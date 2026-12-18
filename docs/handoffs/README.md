@@ -36,7 +36,8 @@ summary and SRC-045 a 374-byte projection instead of the handoff.
 | `SAIHANDOFF-BZ_MAP_MAG-74.md` (Night Shift 10, 35,343 bytes) | `bc13e6a7de4bf33f242472b995769d6e0a2d1235a0729eeae706356028797ebd` |
 | `SAIHANDOFF-BZ_MAP_MAG-75.md` (Night Shift 10 continuation, 29,020 bytes) | `39866c3970c3e85dbf23639031de931b10c7edf38b6638b563dd6d0d0bfd0713` |
 | `SAIHANDOFF-BZ_MAP_MAG-90.md` (NS24 resume, full source) | `6fa264e2cabe9d18bdb0009712ae702135cc5ce53a91fc37b60d19411d759489` |
+| `SAIHANDOFF-BZ_MAP_MAG-92.md` (NS25 native compatibility, UX, performance & architecture, full source) | `0fcbe7f36d52d9307c0a139627df93936cb6b15c8451d453e4f1378a7eebe838` |
 
 The Night Shift 10 obligation matrix is disposed in
 `docs/NIGHT_SHIFT_10_LEDGER.md`; its open clauses are tickets T-107 through
-T-113. NS24 clause dispositions are tracked in `docs/NIGHT_SHIFT_24_LEDGER.md`.
+T-113. NS24 clause dispositions are tracked in `docs/NIGHT_SHIFT_24_LEDGER.md`; NS25 dispositions in `docs/NIGHT_SHIFT_25_LEDGER.md`.

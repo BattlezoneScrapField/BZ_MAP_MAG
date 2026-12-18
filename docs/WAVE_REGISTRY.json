@@ -49,6 +49,13 @@
       "ticket": "T-274",
       "ledger": "docs/NIGHT_SHIFT_24_LEDGER.md",
       "status": "CERTIFIED_F82A169",
+      "current": false
+    },
+    {
+      "wave": "NS25",
+      "ticket": "T-275",
+      "ledger": "docs/NIGHT_SHIFT_25_LEDGER.md",
+      "status": "IN_PROGRESS",
       "current": true
     }
   ]
