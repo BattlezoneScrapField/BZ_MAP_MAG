@@ -221,7 +221,7 @@ public static class BzTileWin32 {
         }
     }
 }
-"@ -ReferencedAssemblies System.Drawing
+"@ -ReferencedAssemblies @('System.Drawing.Common','System.Drawing.Primitives','System.Collections','System.Runtime','System.Threading.Thread','System.Private.Windows.GdiPlus','System.Private.Windows.Core')
 }
 
 function Take-EngineShot([hashtable] $Seen, [string] $Tag, [IntPtr] $Window = [IntPtr]::Zero) {
