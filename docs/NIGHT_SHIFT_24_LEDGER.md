@@ -9,10 +9,10 @@
 - **Base checkout:** `main` at `5097712e228c97bb89c1bbecbe0d6f23cba41f56`
 - **Previous certified implementation:** `7b6ee8825b5eb4bfbaeacae0e30642ec7095c09e`
   (NS23 RELEASE PASS=42, immutable history)
-- **Status:** IN_PROGRESS / VERIFYING — implementation verified by targeted
-  mandatory-style oracles; final clean commit, desktop artifact identity,
-  mandatory INTEGRATION and canonical GPU RELEASE are recorded at the bottom
-  as they complete. Work state: `docs/WORK_REGISTER.json`.
+- **Status:** CERTIFIED / READY_FOR_RELEASE at `f82a169` — clean artifact,
+  mandatory INTEGRATION PASS=41 and canonical GPU RELEASE PASS=44 receipts are
+  recorded at the bottom; NS23 `7b6ee88` certificate remains immutable history.
+  Work state: `docs/WORK_REGISTER.json`.
 
 ## Archive/checkout finding (F90-00)
 
@@ -38,8 +38,8 @@ from compact archives. No hidden work was recovered or discarded.
 | E | Async graph evaluation and measurements | VERIFIED | bounded worker snapshots/identity/coalescing/stale/ownership in Node + Shader Studio; benchmarks `shader_eval_cost.gd`, `node_graph_v2_cost.gd`; F91-07 witnesses |
 | F | Direct path editing scheduling (F89-06) | VERIFIED | `show_path(path, true)` bounded interactive route + deterministic sync route; `terrain_workflow.gd` NS24 F block; `terrain_frame_budget.gd` measurement |
 | G | AUDAPACK producer-field maintenance note | DONE | `docs/AUDAPACK_PRODUCER_NOTES.md`; producer untouched |
-| 9 | Preserve certified `7b6ee88` release until NS24 convergence | DONE | Historical release directory/certificate untouched; new build/RELEASE recorded after clean NS24 commit |
-| 10 | Final archive progress, coherent commit and verification status | VERIFYING | Register/ledger/docs updated; final commit/build/INTEGRATION/RELEASE steps below |
+| 9 | Preserve certified `7b6ee88` release until NS24 convergence | DONE | Historical release directory/certificate untouched; clean NS24 artifact `f82a169-4c943e4fe7c1-clean-8a7fcba297df` built and certified separately |
+| 10 | Final archive progress, coherent commit and verification status | VERIFIED | `f82a169` implementation commit, docs inventory `ad71775`, clean build, INTEGRATION PASS=41 and RELEASE PASS=44 receipts below |
 
 ## Handoff #91 clause matrix
 
@@ -64,7 +64,7 @@ from compact archives. No hidden work was recovered or discarded.
 | 10 | Reconcile work register with reality; update ledger after each workstream | VERIFIED | `docs/WORK_REGISTER.json` tasks mapped to code/tests; this ledger updated |
 | 11 | Performance priorities/profile v2 vs v1, compile/digest/snapshot/material/admission/bake/shader/path; Rust not prerequisite | VERIFIED | `node_graph_v2_cost.gd` + `shader_eval_cost.gd` + `terrain_frame_budget.gd` measured; v2 ~2.4× CPU over v1 in GDScript per-sample dictionary path recorded as optimization candidate; Rust not admitted without measured bridge |
 | 12 | Independent reviews I–VI; repair confirmed defects; repeat targeted tests | VERIFIED | Three independent read-only subagent reviews (draft safety, numerics/migration/UI, async/path/acceptance) produced defects; all confirmed findings repaired and re-tested; DeepSeek worker attempt failed (empty answer/insufficient balance) recorded in work register |
-| 13 | Final NS24 convergence: all F91/F89 dispositions, docs, clean coherent commit, final INTEGRATION + canonical GPU RELEASE, immutable old certificates, no remote publication/native launch | VERIFYING | Final clean commit/build/INTEGRATION/RELEASE receipts are recorded below when complete; NS23 certificate remains immutable |
+| 13 | Final NS24 convergence: all F91/F89 dispositions, docs, clean coherent commit, final INTEGRATION + canonical GPU RELEASE, immutable old certificates, no remote publication/native launch | VERIFIED | Clean `f82a169` build + INTEGRATION PASS=41 (run `bzmag-accept-7ef534366f124844b1a7066fd2fc0e1c`) + canonical GPU RELEASE PASS=44 (run `bzmag-accept-d393c08b91064158af4f78c801881010`); receipts below; NS23 certificate immutable |
 
 ## Review dispositions (independent review pass)
 
@@ -84,11 +84,16 @@ from compact archives. No hidden work was recovered or discarded.
   balance. Independent subagent reviews were used instead; all findings were
   re-verified locally.
 
+## Final verification receipts (`f82a169`)
+
+- **Clean build:** `tools/Build-Desktop.ps1 -Godot V:/__STORE_V/_SOFT/Godot/4.7.2-stable/Godot_v4.7.2-stable_win64.exe -RequireClean -ToRoot` from clean `f82a1696cb8d11b1a11d088b92cd56116365e644` produced artifact `f82a169-4c943e4fe7c1-clean-8a7fcba297df` (sourceDigest `4c943e4fe7c107dfd1c3fee0dd382164193e4fb44c8f93133de151ac39cac82b`, PCK `aa12c300b375b5394903591ca95a54d872b5276d6b9d18d1a6d1ce4a26286ccd`, EXE `ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b`, artifactDigest `8a7fcba297df7d191b3c9fe4351a4a8f84b613cee9ce0c4cc19ff7fe11274009`).
+- **Mandatory INTEGRATION:** `tools/Test-Acceptance.ps1 -Level INTEGRATION -StageTimeoutMs 480000` on clean `f82a169` -> `VERDICT=PASS_PARTIAL EXIT=0 PASS=41 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=5`, run `bzmag-accept-7ef534366f124844b1a7066fd2fc0e1c`, master `godot.log` SHA-256 `67B696EEF964547394395BC124D43089E327A80402321C561D9D96F47280D728`; new stages `shader-draft-safety` and `node-graph-v2` included and PASS.
+- **Canonical GPU RELEASE:** `tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu -StageTimeoutMs 480000` on clean `f82a169` -> `VERDICT=READY_FOR_RELEASE, PASS=44 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2`, run `bzmag-accept-d393c08b91064158af4f78c801881010`, master `godot.log` SHA-256 `1AECA850FFBAA3986A7608057FA20317A6D74BF1858D5C5318CC3BF4A22E5DA1`; summed PASS 2210.8 s; `strictReleaseReady=true`, `artifact.verified=true`, `nativeVerification.status=NOT_REQUESTED`, `gpuFailedStages=[]`, `failures=[]`, 2 reason-coded opt-in GAME skips.
+- **Final review fix (`f82a169`):** New Map wizard opens non-destructively while `_on_wizard_map_created` still refuses to replace unsaved work; updated C1 witness and passed `-StageTimeoutMs` into `Test-AutosaveCadence.ps1` so a loaded host cannot trip the historical inner 180 s cap (assertions unchanged). Targeted `ns24_shader_draft_safety.gd`, `ns24_node_graph_v2.gd` and `workspace_dock.gd` reruns all `FAILURES: 0`.
+- **Identity:** pointer, manifest, checkpoint certificate block, `docs/acceptance-summary.json` and the `T-274` EVIDENCE certificate name implementation revision `f82a169` and artifact `f82a169-4c943e4fe7c1-clean-8a7fcba297df`; old certificates remain untouched. `Test-ReleaseIdentity.ps1` is expected `IMPLEMENTATION_EQUIVALENT` after the docs-only certification commit.
+
 ## Exact next action
 
-Finalize clean implementation commit, build desktop artifact on the clean tree,
-run mandatory `Test-Acceptance.ps1 -Level INTEGRATION` and canonical
-`-Level RELEASE -WithGpu -StageTimeoutMs 480000`, record exact receipts in
-`docs/EVIDENCE.md` / `docs/ROADMAP_BZMAG_CHECKPOINT.md` /
-`docs/acceptance-summary.json`, clean agent-owned temporary files, and commit
-the certification records.
+NS24 is certified and closed in synthetic/GPU scope; do not begin NS25 without a
+new handoff. Native GAME witnesses and remote publication remain opt-in and
+unauthorized until explicitly requested.
