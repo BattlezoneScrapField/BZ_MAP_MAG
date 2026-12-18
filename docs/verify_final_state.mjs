@@ -81,6 +81,20 @@ check(nativeEv.profiles.filter((p) => p.status === 'PASS').length === 3, 'three 
 const perf = readJson('docs/ns25_performance_comparison.json');
 check(perf.schema === 'bzmag.ns25-performance-comparison/1' && perf.shader_eval_cost && perf.ns25_edit_cost, 'performance comparison artifact');
 
+const quality = readJson('docs/ns25_quality_evidence.json');
+check(quality.schema === 'bzmap.ns25-quality-evidence/1', 'quality evidence schema');
+for (const key of ['root_cause_research', 'alternative_evaluation', 'behavioral_verification', 'refinement']) {
+  check(typeof quality[key] === 'string' && quality[key].length > 200, 'quality evidence ' + key);
+  check(quality.quality_obligations && quality.quality_obligations[key] === true, 'quality obligation flag ' + key);
+}
+check(quality.narrow_reproduction.prefix_run.exit_code === 1 && quality.narrow_reproduction.prefix_run.failures === 3, 'narrow pre-fix failures');
+check(quality.narrow_reproduction.fixed_run.exit_code === 0 && quality.narrow_reproduction.fixed_run.failures === 0, 'narrow fixed pass');
+for (const entry of quality.evidence_index || []) {
+  check(fs.existsSync(rel(entry.path)), 'quality evidence file present: ' + entry.path);
+  if (entry.sha256) check(sha256(rel(entry.path)) === entry.sha256, 'quality evidence hash: ' + entry.path);
+}
+check(fs.readFileSync(rel('docs/NS25_QUALITY_EVIDENCE.md'), 'utf8').includes('narrow-prefix.log'), 'readable quality report present');
+
 const git = (args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 check(git(['status', '--porcelain']) === '', 'git working tree clean');
 const delta = git(['diff', '--name-only', CERT_REV + '..HEAD']).split(/\r?\n/).filter(Boolean);

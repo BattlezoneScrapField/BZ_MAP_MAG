@@ -33,6 +33,12 @@ This checkout closed **Night Shift 25 (T-275)** and handoff
   evidence: `docs/ns25_native_game_evidence.json`; performance comparison:
   `docs/ns25_performance_comparison.json`; certificate evidence: `docs/EVIDENCE.md`
   (`### T-275`).
+- **Quality evidence artifact:** `docs/ns25_quality_evidence.json` (readable
+  report `docs/NS25_QUALITY_EVIDENCE.md`) records root-cause research,
+  alternative evaluation, behavioral verification and refinement with narrow
+  base-vs-fixed reproduction logs under `docs/acceptance-evidence/ns25-quality/`.
+  Pre-fix `5e26a83` failed 3 checks; fixed `9bf6794` tree passed all; direct
+  stage rerun log hashes match canonical stage logs.
 
 ## Scope implemented
 

@@ -1,0 +1,371 @@
+{
+  "schema": "bzmap.ns25-quality-evidence/1",
+  "objective": "cc all: NS25/T-275 final acceptance evidence and quality-obligation evidence for handoff docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-92.md",
+  "root_cause_research": "Root cause research reproduced and explained the failure mechanism of the NS25 defects instead of attributing them to test noise. On base commit 5e26a83, app/editor.gd has_unsaved_changes() mirrored 28 saved fields but omitted terrain.weight_edits, so a weight/blend lane edit left the document reported clean (no dirty marker, autosave, or close prompt). ShaderGraphStudio.bake_to_native_ter() consumed only the interactive preview, which is bounded by eval_radius_m (4096 samples of a 1048576-sample 1024^2 map), then muted the layer; the non-previewed map was never baked and was left unshaded. Traced mechanisms: WAT encode iterated height_layers() and silently skipped invalid mixed keys, losing valid edits; TRN rewrite normalized CRLF to LF and rebuilt all lines; Snapshots.export_native() copied package files without an asset-closure plan; MapDocument.open() did not clear shader layers/session state; editor tool switching could call finish_stroke() and clear paint_view before leave_water_paint(); dock floating-window focus/screen/geometry was absent from focus and screen helpers; menu/registry Undo/Redo bypassed active-gesture guards. Narrow reproduction on base 5e26a83: 3 FAILURES (weight dirty false; bake edited 4096/1048576 samples; far corner missing). Fixed 9bf6794 tree: 0 FAILURES (editor dirty true; bake edited 1048576/1048576; far corner base+2.0). Evidence logs are committed under docs/acceptance-evidence/ns25-quality/; pre-fix log SHA-256 b1ec1f81f3ee1d1a1f523426cded16a1b9f8eaa6fa88e78c294953498aa6c629, fixed log SHA-256 2f1ab40ba22002fc5a8310c4baa4385afc23304cb7501e7f726b371dc570a8c6. Detailed mechanisms and source locations are in root_cause_research_details.",
+  "alternative_evaluation": "Alternative evaluation compared concrete options before choosing, with measured trade-offs rather than assuming the first design. Shader bake: baking the current preview region and muting the layer was rejected (partial map); full-map evaluation on every preview was rejected because 512 m interactive evaluation baseline was already 2349 ms total; chosen explicit full-map evaluation only on Bake while keeping the bounded region preview (4096 preview samples vs 1048576 baked samples, Bake 5806.6 ms on Brave 1024^2; far-corner test passes). Preview admission: keeping clear+restore+reapply (baseline 512 m 2349 ms total / 1627 ms admission) versus adding a native/Rust evaluator (new cross-runtime build/portability surface, not justified by the measured bottleneck) versus owned-preview single-pass validation/diff in MapDocument._show_owned_preview_in_place(): chosen the GDScript diff fast path, measured after 1623 ms total / 901 ms admission (0.691 / 0.553 of baseline). Async: unbounded queued workers or discard-only-after-finish was rejected (queue/CPU growth); chosen one bounded worker with latest-request coalescing and cooperative cancel_token checked per row/node/output; 12-request bursts measured Shader coalesced=11/cancelled=1/bounded=1 and Node coalesced=11/bounded=1. Dirty tracking: extending the 28-field editor mirror was rejected because it already drifted; a serialized per-frame hash was rejected as costly/format-sensitive; chosen explicit DocumentCheckpoint.capture/has_changes including weight_edits and UID counters. History: more checks inside MapDocument were rejected (materials-vs-material drift and silent unknown acceptance); chosen single HistoryClassifier.domain/is_known with unknown-payload refusal and no revision bump. Export portability: copying whole mods was rejected (bloat/packed/collision risk), linked absolute roots rejected (hidden local dependency), relative-only breaking legacy rejected; chosen transitive user-only closure with strict refusal, relative project paths preserving legacy absolute spelling, and offline warning path. UX: save-on-close-only floating geometry was rejected in favor of debounced auto-save plus terminate save; guarded Undo/Redo handlers were chosen over UI-only disabling. Automation: converting DateTime at boundaries was chosen over changing the lock JSON format globally. Detailed option comparisons are in alternative_evaluation_details and docs/PERFORMANCE_METRICS.md.",
+  "behavioral_verification": "Behavioral verification used real execution, not manifest inspection alone. Canonical clean 9bf6794 build ran tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu -IncludeGame -RequireGame -StageTimeoutMs 480000 -> VERDICT=READY_FOR_RELEASE PASS=51 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0, run bzmag-accept-ecd67ade94014f5c9fa8e7b04c7d90f0, master godot.log SHA-256 398F12904163FB47FFC0027B9AF028B25C682434F68C7A754C8B04A22C9F97D2, artifact 9bf6794-a86032f8bf5c-clean-8b7f31920181, nativeVerification.status=PASS. Narrow reproduction against base 5e26a83 exited 1 with FAILURES: 3; the same script against the fixed 9bf6794 tree exited 0 with FAILURES: 0. Direct narrow reruns on the current tree of ns25_architecture (headless), ns25_export (headless), and ns25_desktop_ux (real window) all exited 0 with FAILURES: 0; their logs are byte-identical (SHA-256 equal) to the canonical RELEASE stage logs: architecture 1f243315c4d99ae64162a3c57f89488a4ae667c25e0a3c5b1c242714f7f50cf1, export c24f8082e335c9f1df16fa753b683ab061e82539c7caae6f1de3614912b29b25, desktop-ux 2ce2fa9c620c1fec8967059088b627f35873e0efbb77817b843af3e38a84b15e. Real Battlezone 2.0.185 launched the same self-contained exported map in Stock (log SHA-256 0713c38684b607ddd03bfbe582e0d54387978c9b0adbc34433b1920bb27efa3a), VRV (1a08e684089f9976655e6d9a1b5ce35b71a04b692f4444008ce5a8f7386f482d), and custom Workshop mod ws-1603658658 (3b34a3e64f8b96ba1b3fca6ea6533f0c81299da937ced032c5fc7a078c25dce5): MISSION/RUN reached, normal shutdown, zero SAVEGAME CORRUPT; VSR is honestly SKIPPED_WITH_REASON (installed profile missing dependency 3627212766). Performance behavior is recorded in docs/ns25_performance_comparison.json (for example Shader 512 m median total 2349 -> 1623 ms, admission 1627 -> 901 ms; 4096 m map open 5246.4 ms, edit median 4.09 ms; 100-cycle soak median 2.17 ms, static delta -1.1 MiB). Fast validators are listed in behavioral_verification_details.",
+  "refinement": "Refinement was a second pass driven by independent review and real failed runs, not a cosmetic rewrite. A pre-release read-only review found a critical PowerShell 7 JSON DateTime UTC-kind bug in Acceptance-Lock.ps1 (ConvertFrom-Json DateTime lost UTC string kind, making a live game-slot look dead and breaking nested delegation), plus major findings: water tool-switch could orphan an active water stroke; export closure silently accepted missing mesh/parents; reused MapDocument retained stale shader layers; offline export failed without a game dir; Shader close/rebind did not cancel its worker; Node invalidate did not clear queued requests; HistoryClassifier missed materials-only; DocumentCheckpoint omitted UID counters; project profile spelling/separator normalization; missing Vrvsnd/Lua checks; command-palette undo guard; recovery label truncation; blocked FAST row; witness argument quoting; relocation export dependencies. Each confirmed finding was repaired, covered, and rerun before certification (main commit 0bac582). Follow-up repairs: 15c33b3/5792c31 selected a working Python for icon tooling and tracked generated uid sidecars; 628b4f4 preserved absolute profile spelling and canonicalized relocation checks; 9bf6794 added .NET drawing/GdiPlus references for Test-TileTextureGame.ps1 after the second full RELEASE failed 50/51 pre-launch in tile-texture-playtest (standalone tile witness then PASS: control 1.69%, painted 0.18%, tile change 47.56%); rebuild and third RELEASE passed 51/51. Independent final acceptance at 8c1fde7 found only stale pre-release pending wording and perf JSON log references; corrected in the final docs record and revalidated. Independent pre-release/final reviews and exact fix locations are in refinement_details.",
+  "behavioral_verification_reference": "Canonical GPU+mandatory-GAME RELEASE run bzmag-accept-ecd67ade94014f5c9fa8e7b04c7d90f0 on clean 9bf6794: READY_FOR_RELEASE PASS=51 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0; master godot.log SHA-256 398F12904163FB47FFC0027B9AF028B25C682434F68C7A754C8B04A22C9F97D2. Narrow pre-fix/fixed reproduction logs and direct stage reruns are committed under docs/acceptance-evidence/ns25-quality/. Native evidence: docs/ns25_native_game_evidence.json. Performance comparison: docs/ns25_performance_comparison.json. Fast final-state oracle: node docs/verify_final_state.mjs.",
+  "narrow_reproduction": {
+    "script": "docs/acceptance-evidence/ns25-quality/narrow_repro.gd",
+    "script_sha256": "c8a1569cb18887ccf408f1c563de907d71d6bc06192b6a1a9a8bc2f1bb9d5b75",
+    "base_commit": "5e26a83f0c8fdbd6039a3bf4fb3f9460b3eb025e",
+    "fixed_commit": "9bf6794573ca8c78e98ba5e29e326a812b2ae2bf",
+    "fixed_tree_docs_head": "c55e61609bb32da3185e310be1715b389be83e03",
+    "fixture": "map_references/Brave Lil Toaster/braveliltoaster.bzn",
+    "command_template": "Godot_v4.7.2-stable_win64.exe --headless --path <tree>/app --log-file <log> --script res://tests/ns25_narrow_repro.gd -- <brave.bzn> <scratch>",
+    "prefix_run": {
+      "exit_code": 1,
+      "failures": 3,
+      "log": "docs/acceptance-evidence/ns25-quality/narrow-prefix.log",
+      "log_sha256": "b1ec1f81f3ee1d1a1f523426cded16a1b9f8eaa6fa88e78c294953498aa6c629",
+      "outputs": [
+        "FAIL: weight-only edit marks editor dirty",
+        "FAIL: bake edits every map sample (4096/1048576)",
+        "FAIL: far corner sample is included in full-map bake"
+      ]
+    },
+    "fixed_run": {
+      "exit_code": 0,
+      "failures": 0,
+      "log": "docs/acceptance-evidence/ns25-quality/narrow-fixed.log",
+      "log_sha256": "2f1ab40ba22002fc5a8310c4baa4385afc23304cb7501e7f726b371dc570a8c6",
+      "outputs": [
+        "PASS: weight-only edit marks editor dirty",
+        "PASS: bake edits every map sample (1048576/1048576)",
+        "PASS: far corner sample is included in full-map bake"
+      ]
+    }
+  },
+  "root_cause_research_details": [
+    {
+      "defect": "weight/blend lane edits reported clean",
+      "mechanism": "app/editor.gd has_unsaved_changes() compared the saved mirror fields but not terrain.weight_edits; a weight-only edit changed undo/history state without dirty state.",
+      "fix": "app/core/document_checkpoint.gd captures weight_edits and compares them via _weight_maps_changed; editor.gd delegates saved_state/has_unsaved_changes to DocumentCheckpoint.",
+      "witness": "docs/acceptance-evidence/ns25-quality/narrow-prefix.log vs narrow-fixed.log",
+      "source_lines": [
+        "app/core/document_checkpoint.gd:58",
+        "app/core/document_checkpoint.gd:86"
+      ]
+    },
+    {
+      "defect": "Shader Graph Bake covered only preview region",
+      "mechanism": "bake_to_native_ter() baked the region-limited preview (eval_radius_m around focus: 4096 samples on Brave) and muted the layer, leaving 1044480 samples unshaded/unbaked.",
+      "fix": "ShaderGraphStudio._prepare_full_map_bake_preview() evaluates Rect2i(ZERO, terrain.dimensions) and publishes that full preview before bake_preview; bake_to_native_ter refuses Solo and reports full-map scope.",
+      "witness": "docs/acceptance-evidence/ns25-quality/narrow-prefix.log (4096/1048576) vs narrow-fixed.log (1048576/1048576, far corner base+2.0)",
+      "source_lines": [
+        "app/nodes/shader_graph_studio.gd:2352",
+        "app/nodes/shader_graph_studio.gd:2388"
+      ]
+    },
+    {
+      "defect": "WAT invalid height mixture silently dropped valid edits",
+      "mechanism": "Water.encode looped height_layers(heights) which skipped non-integer/invalid layer keys, so a mixed dictionary could encode a partial subset instead of refusing.",
+      "fix": "height_layers() validates all keys and height_layers_error() reports invalid indices; encode returns empty for a non-empty invalid request.",
+      "witness": "app/tests/ns25_architecture.gd section 5; canonical + direct stage PASS",
+      "source_lines": [
+        "app/formats/water_v5.gd:116"
+      ]
+    },
+    {
+      "defect": "TRN texture rewrite changed unrelated bytes/line endings",
+      "mechanism": "The rewrite normalized CRLF to LF, split into lines and rebuilt the whole text, risking comments, spacing/unknown fields and line terminators.",
+      "fix": "Snapshots._rewrite_trn_textures performs line-surgical replacement, preserving termination, untouched lines, comments and spacing.",
+      "witness": "app/tests/ns25_architecture.gd section 6 checks one changed line and byte-exact untouched CRLF lines",
+      "source_lines": [
+        "app/bridge/snapshots.gd:1117"
+      ]
+    },
+    {
+      "defect": "export omitted required user assets",
+      "mechanism": "Snapshots.export_native() exported the map package only, with no transitive plan for placed custom ODFs/parents/mesh/material/textures/sounds/mission DLL; missing/corrupt user deps could silently be absent.",
+      "fix": "app/core/export_assets.gd plan() builds a transitive user closure, refuses missing/corrupt/packed/collision cases, and snapshots.gd copies/verifies assets with rollback on failure; optional offline warnings when no game dir is configured.",
+      "witness": "app/tests/ns25_export.gd sections 1, 2b, relocation and offline export",
+      "source_lines": [
+        "app/core/export_assets.gd:20",
+        "app/bridge/snapshots.gd:850",
+        "app/bridge/snapshots.gd:873"
+      ]
+    },
+    {
+      "defect": "reopened MapDocument kept stale shader/session state",
+      "mechanism": "MapDocument.open() replaced package but did not clear shader_layers/UID/revision/cache, undo/redo/journal, preview, mask selection and active gesture state; reusing the object leaked old layers into the next map.",
+      "fix": "MapDocument._reset_session_state() clears all transient state and open() clears shader fields.",
+      "witness": "app/tests/ns25_architecture.gd section 4",
+      "source_lines": [
+        "app/core/map_document.gd:353"
+      ]
+    },
+    {
+      "defect": "water/native tool-switch gesture lock",
+      "mechanism": "Switching tools while a water stroke was live could call finish_stroke(), which cleared paint_view before leave_water_paint() observed paint_view and water_stroke_active; the resulting active gesture/water transaction could remain locked.",
+      "fix": "activate_terrain_brush() and object_tool_changed() settle native strokes only when water is not active, then let leave_water_paint() finish the water transaction; tests assert both native and water switch produce one Undo entry and clear active gesture.",
+      "witness": "app/tests/ns25_desktop_ux.gd sections 4 and 4b",
+      "source_lines": [
+        "app/editor.gd:3336",
+        "app/editor.gd:7519"
+      ]
+    },
+    {
+      "defect": "dock floating windows lost focus/screen/geometry",
+      "mechanism": "_editor_app_focused() and _active_display_screen() inspected only main window focus; floating dock windows were treated as lost focus; rect changes were not persisted.",
+      "fix": "Focus/screen helpers scan dock_layout.floating_windows; _track_floating_layout_geometry debounces and saves layout after 350 ms, and _terminate saves latest geometry.",
+      "witness": "app/tests/ns25_desktop_ux.gd sections 1 and 6; real windowed t82_focus_desktop PASS",
+      "source_lines": [
+        "app/editor.gd:3086"
+      ]
+    },
+    {
+      "defect": "PowerShell 7 game-slot DateTime UTC-kind bug",
+      "mechanism": "ConvertFrom-Json returns DateTime objects under PowerShell 7; stringifying them dropped RoundtripKind/UTC, so process-start comparison could read a live lock as dead (days/seconds offset), breaking nested game-slot delegation.",
+      "fix": "Acceptance-Lock.ps1 handles DateTime directly and writes .ToUniversalTime().ToString('o') for processStartedUtc/game_started and record/slot comparisons.",
+      "witness": "full RELEASE with mandatory GAME acquired nested slots for game-playtest, tile-texture-playtest and ns25-native-game; PASS=51",
+      "source_lines": [
+        "tools/Acceptance-Lock.ps1:279",
+        "tools/Acceptance-Lock.ps1:515"
+      ]
+    },
+    {
+      "defect": "tile witness Add-Type missing .NET references",
+      "mechanism": "Under PowerShell 7, Add-Type -ReferencedAssemblies System.Drawing alone did not supply System.Threading/GDI+ private assemblies needed by the inline C# screenshot helper; stage failed pre-launch.",
+      "fix": "Test-TileTextureGame.ps1 references System.Drawing.Common, System.Drawing.Primitives, System.Collections, System.Runtime, System.Threading.Thread, System.Private.Windows.GdiPlus and System.Private.Windows.Core.",
+      "witness": "commit 9bf6794; tile-texture-playtest PASS (1.69%/0.18%/47.56%) in canonical run",
+      "source_lines": [
+        "tools/Test-TileTextureGame.ps1:224"
+      ]
+    }
+  ],
+  "alternative_evaluation_details": [
+    {
+      "decision": "Shader bake scope",
+      "options": [
+        "bake current preview region and mute layer",
+        "evaluate full map on every preview",
+        "bounded region preview + explicit full-map evaluation at Bake"
+      ],
+      "chosen": "bounded region preview + explicit full-map evaluation at Bake",
+      "rationale": "Regional preview keeps interactive cost bounded (4096 samples); Bake must be complete and atomic. Full-map bake measured 5806.6 ms for 1,048,576 samples on Brave 1024^2; far-corner inclusion and 1048576/1048576 edits are asserted."
+    },
+    {
+      "decision": "Preview admission optimization",
+      "options": [
+        "keep clear+restore+reapply",
+        "build a native/Rust evaluator bridge",
+        "owned-preview single-pass validation/diff in MapDocument"
+      ],
+      "chosen": "owned-preview single-pass validation/diff",
+      "rationale": "Avoids new cross-runtime build/portability surface while directly removing repeated clear/restore/reapply work. Same-host shader_eval_cost at 512 m: median total 2349 -> 1623 ms; admission 1627 -> 901 ms (ratio 0.691 / 0.553)."
+    },
+    {
+      "decision": "Async stale-job control",
+      "options": [
+        "queue every request and discard stale results after completion",
+        "parallel workers for latest requests",
+        "single bounded worker with latest-request coalescing and cooperative cancel tokens"
+      ],
+      "chosen": "single bounded worker + coalescing + cancel tokens",
+      "rationale": "Prevents unbounded queues/CPU and shared-document races; cancels at row/node/output loops. 12-request bursts: Shader coalesced=11/cancelled=1/bounded=1; Node coalesced=11/bounded=1, stale=1."
+    },
+    {
+      "decision": "Dirty tracking architecture",
+      "options": [
+        "append weight_edits to the 28-field editor mirror",
+        "serialize/hash the whole document each check",
+        "DocumentCheckpoint capture/compare of persisted state"
+      ],
+      "chosen": "DocumentCheckpoint capture/compare",
+      "rationale": "The mirror had already drifted and missed weight lanes/UID counters; explicit capture covers persisted state with a single authority and is directly tested."
+    },
+    {
+      "decision": "Undo/Redo during active gestures",
+      "options": [
+        "disable UI controls only",
+        "call document.undo/redo directly and rely on MapDocument",
+        "guarded _ui_undo/_ui_redo used by toolbar, menu, shortcuts and command registry"
+      ],
+      "chosen": "guarded handlers",
+      "rationale": "Bypass paths existed through shortcut and palette; guarding all entry points preserves active stroke invariants. Tests assert refusal during stroke and success via Ctrl+Z after cancellation."
+    },
+    {
+      "decision": "Project portability and asset export",
+      "options": [
+        "copy entire mods",
+        "keep absolute linked roots",
+        "relative project paths + transitive user closure with strict refusal"
+      ],
+      "chosen": "relative project paths + transitive user closure",
+      "rationale": "Self-contained exported map launches under Stock/VRV/custom profiles without BZ_MAP_MAG; legacy absolute projects still open; missing/corrupt/packed user dependencies refuse rather than export silently incomplete maps."
+    },
+    {
+      "decision": "Floating dock geometry persistence",
+      "options": [
+        "save only on explicit close",
+        "restore only defaults",
+        "debounced auto-save on move/resize + terminate save"
+      ],
+      "chosen": "debounced auto-save + terminate save",
+      "rationale": "Covers crash/forced exit and normal restart; real-window test waits past debounce and restarts to verify restored pos/size."
+    }
+  ],
+  "behavioral_verification_details": {
+    "canonical_release": {
+      "command": "tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu -IncludeGame -RequireGame -StageTimeoutMs 480000",
+      "subject_commit": "9bf6794573ca8c78e98ba5e29e326a812b2ae2bf",
+      "artifact": "9bf6794-a86032f8bf5c-clean-8b7f31920181",
+      "run_id": "bzmag-accept-ecd67ade94014f5c9fa8e7b04c7d90f0",
+      "verdict": "READY_FOR_RELEASE",
+      "exit_code": 0,
+      "counts": {
+        "pass": 51,
+        "fail": 0,
+        "timeout": 0,
+        "blocked": 0,
+        "skipped": 0
+      },
+      "master_log_sha256": "398F12904163FB47FFC0027B9AF028B25C682434F68C7A754C8B04A22C9F97D2",
+      "native_status": "PASS",
+      "strict_release_ready": true,
+      "artifact_verified": true
+    },
+    "direct_narrow_reruns": [
+      {
+        "stage": "ns25-architecture",
+        "command": "Godot --headless --path app --script res://tests/ns25_architecture.gd -- <brave.bzn> <scratch>",
+        "exit_code": 0,
+        "result": "NS25_ARCHITECTURE: PASS; FAILURES: 0",
+        "log": "docs/acceptance-evidence/ns25-quality/ns25-architecture.log",
+        "log_sha256": "1f243315c4d99ae64162a3c57f89488a4ae667c25e0a3c5b1c242714f7f50cf1",
+        "matches_canonical_stage_log": true
+      },
+      {
+        "stage": "ns25-export",
+        "command": "Godot --headless --path app --script res://tests/ns25_export.gd -- <plgr.bzn> <game_dir> <scratch> <vrv_dir>",
+        "exit_code": 0,
+        "result": "NS25_EXPORT: PASS; FAILURES: 0",
+        "log": "docs/acceptance-evidence/ns25-quality/ns25-export.log",
+        "log_sha256": "c24f8082e335c9f1df16fa753b683ab061e82539c7caae6f1de3614912b29b25",
+        "matches_canonical_stage_log": true
+      },
+      {
+        "stage": "ns25-desktop-ux",
+        "command": "Godot --resolution 1280x720 --path app --script res://tests/ns25_desktop_ux.gd -- <brave.bzn> <scratch>",
+        "exit_code": 0,
+        "result": "NS25_DESKTOP_UX: PASS; FAILURES: 0",
+        "log": "docs/acceptance-evidence/ns25-quality/ns25-desktop-ux.log",
+        "log_sha256": "2ce2fa9c620c1fec8967059088b627f35873e0efbb77817b843af3e38a84b15e",
+        "matches_canonical_stage_log": true
+      }
+    ],
+    "native_game": {
+      "evidence": "docs/ns25_native_game_evidence.json",
+      "stock": "PASS; log SHA-256 0713c38684b607ddd03bfbe582e0d54387978c9b0adbc34433b1920bb27efa3a",
+      "vrv": "PASS; log SHA-256 1a08e684089f9976655e6d9a1b5ce35b71a04b692f4444008ce5a8f7386f482d",
+      "custom_ws_1603658658": "PASS; log SHA-256 3b34a3e64f8b96ba1b3fca6ea6533f0c81299da937ced032c5fc7a078c25dce5",
+      "vsr": "SKIPPED_WITH_REASON: installed VSR profile missing dependency 3627212766",
+      "all_passed_reached_mission": true,
+      "all_passed_normal_exit": true,
+      "all_passed_zero_savegame_corrupt": true
+    },
+    "performance": {
+      "evidence": "docs/ns25_performance_comparison.json",
+      "shader_512m_total_ms": "2349 -> 1623",
+      "shader_512m_admission_ms": "1627 -> 901",
+      "node_v2_128m_evaluate_ms": "410.9 -> 241.5 (host variance noted)",
+      "map_4096_open_ms": 5246.4,
+      "map_4096_edit_median_ms": 4.09,
+      "full_map_bake_ms": 5806.6,
+      "soak_100_median_ms": 2.17,
+      "soak_static_delta_mib": -1.1,
+      "soak_rss_delta_mb": 4.4
+    },
+    "validators": [
+      "node docs/verify_final_state.mjs -> FINAL_STATE_OK",
+      "pwsh -NoProfile -ExecutionPolicy Bypass -File tools/Test-ReleaseIdentity.ps1 -> PASS 749 assertions (CERTIFICATE_IDENTITY_VALID; IMPLEMENTATION_EQUIVALENT; NATIVE_VERIFIED; PUBLICATION_PENDING)",
+      "pwsh -NoProfile -ExecutionPolicy Bypass -File tools/Test-AcceptanceVerdict.ps1 -> PASS 157 assertions, FAILURES: 0",
+      "pwsh -NoProfile -ExecutionPolicy Bypass -File tools/Test-RunHygiene.ps1 -> PASS (17 handoff sidecars)"
+    ]
+  },
+  "refinement_details": {
+    "commits": [
+      "0bac582 feat(ns25): native export closure, portability, UX and async performance repairs",
+      "c95381d docs(ns25): handoff intake, ledger, evidence and performance comparison",
+      "15c33b3 fix(ns25): select working Python for icon tooling and track generated uid sidecars",
+      "5792c31 fix(ns25): complete Build-Desktop working-Python fallback for icon tooling",
+      "628b4f4 fix(ns25): preserve absolute profile spelling and canonicalize relocation checks",
+      "9bf6794 fix(ns25): provide .NET drawing/GdiPlus references for tile witness Add-Type",
+      "8c1fde7 docs(ns25): certification records for 9bf6794 (T-275)",
+      "c55e616 docs(ns25): record independent final acceptance for 9bf6794 (T-275)"
+    ],
+    "independent_review_findings_repaired": [
+      "PowerShell 7 DateTime UTC-kind game-slot liveness/nested delegation (critical)",
+      "water tool-switch orphaned water stroke",
+      "export closure accepted missing mesh/parents and missed Vrvsnd/Lua checks",
+      "reused MapDocument retained stale shader layers",
+      "offline export without game dir failed",
+      "Shader close/rebind did not cancel worker",
+      "Node invalidate left queued request",
+      "HistoryClassifier missed materials-only payload",
+      "DocumentCheckpoint omitted UID counters",
+      "relative profile spelling/separator normalization",
+      "command-palette Undo/Redo bypassed gesture guard",
+      "recovery label truncation and blocked FAST row",
+      "witness argument quoting and relocation export dependencies"
+    ],
+    "failed_runs_and_followups": [
+      "First full RELEASE exposed path/profile failures in terrain-workflow and ns25-export; source fixes landed and suite rerun.",
+      "Second full RELEASE passed 50/51 but tile-texture-playtest failed pre-launch because Add-Type references omitted System.Threading/GDI+ private assemblies; fixed in 9bf6794, standalone tile witness PASS (control 1.69%, painted 0.18%, tile change 47.56%), artifact rebuilt and third RELEASE passed 51/51.",
+      "Independent final read-only audit at 8c1fde7 returned INDEPENDENT_FINAL_ACCEPTANCE: PASS; stale pending wording and performance JSON pre-release log references were corrected in the final docs record and revalidated."
+    ]
+  },
+  "quality_obligations": {
+    "root_cause_research": true,
+    "alternative_evaluation": true,
+    "behavioral_verification": true,
+    "refinement": true
+  },
+  "evidence_index": [
+    {
+      "path": "docs/acceptance-evidence/ns25-quality/narrow_repro.gd",
+      "sha256": "c8a1569cb18887ccf408f1c563de907d71d6bc06192b6a1a9a8bc2f1bb9d5b75"
+    },
+    {
+      "path": "docs/acceptance-evidence/ns25-quality/narrow-prefix.log",
+      "sha256": "b1ec1f81f3ee1d1a1f523426cded16a1b9f8eaa6fa88e78c294953498aa6c629"
+    },
+    {
+      "path": "docs/acceptance-evidence/ns25-quality/narrow-fixed.log",
+      "sha256": "2f1ab40ba22002fc5a8310c4baa4385afc23304cb7501e7f726b371dc570a8c6"
+    },
+    {
+      "path": "docs/acceptance-evidence/ns25-quality/ns25-architecture.log",
+      "sha256": "1f243315c4d99ae64162a3c57f89488a4ae667c25e0a3c5b1c242714f7f50cf1"
+    },
+    {
+      "path": "docs/acceptance-evidence/ns25-quality/ns25-export.log",
+      "sha256": "c24f8082e335c9f1df16fa753b683ab061e82539c7caae6f1de3614912b29b25"
+    },
+    {
+      "path": "docs/acceptance-evidence/ns25-quality/ns25-desktop-ux.log",
+      "sha256": "2ce2fa9c620c1fec8967059088b627f35873e0efbb77817b843af3e38a84b15e"
+    },
+    {
+      "path": "docs/ns25_native_game_evidence.json"
+    },
+    {
+      "path": "docs/ns25_performance_comparison.json"
+    },
+    {
+      "path": "docs/acceptance-summary.json"
+    },
+    {
+      "path": "docs/EVIDENCE.md"
+    }
+  ],
+  "implementation_reference": "Certified implementation 9bf6794573ca8c78e98ba5e29e326a812b2ae2bf; base 5e26a83f0c8fdbd6039a3bf4fb3f9460b3eb025e; clean artifact 9bf6794-a86032f8bf5c-clean-8b7f31920181; docs-only final HEAD c55e61609bb32da3185e310be1715b389be83e03.",
+  "residual_boundaries": [
+    "VSR real launch unavailable: installed VSR Workshop profile missing dependency 3627212766 (SKIPPED_WITH_REASON)",
+    "VRV updated Workshop DLLs (2026-12-17) do not match old maintained signature table/installed vrv-build-manifest.json; witness uses verified Stock LuaMission.dll explicit inheritance and claims no updated-binary signature",
+    "Physical OS DPI 125/150/200% unavailable on 96-DPI host; real 3x1920x1080 multi-monitor and content-scale/font matrix exercised",
+    "PUBLICATION_PENDING: no remote push/tag performed"
+  ]
+}

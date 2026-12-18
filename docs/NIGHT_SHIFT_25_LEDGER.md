@@ -174,3 +174,33 @@ verify_final_state.mjs now checks INDEPENDENT_FINAL_ACCEPTANCE: PASS here and
 in EVIDENCE.
 
 INDEPENDENT_FINAL_ACCEPTANCE: PASS
+
+## Quality evidence obligations (`docs/ns25_quality_evidence.json`)
+
+Post-certificate docs-only record for QUALITY_MAX obligations; no implementation
+or artifact change, certificate remains `9bf6794`.
+
+- **Root-cause research + narrow reproduction:** temporary script
+  `docs/acceptance-evidence/ns25-quality/narrow_repro.gd` run against base
+  `5e26a83` exited 1 with 3 failures (`weight-only edit marks editor dirty`,
+  `bake edits every map sample (4096/1048576)`, far-corner missing) and against
+  fixed `9bf6794` tree exited 0 with `FAILURES: 0` (`1048576/1048576`). Raw logs:
+  `narrow-prefix.log` SHA-256 `b1ec1f81f3ee1d1a1f523426cded16a1b9f8eaa6fa88e78c294953498aa6c629`,
+  `narrow-fixed.log` SHA-256 `2f1ab40ba22002fc5a8310c4baa4385afc23304cb7501e7f726b371dc570a8c6`.
+- **Alternative evaluation:** documented options and measured trade-offs for
+  Shader bake scope, preview admission (clear/restore vs native/Rust bridge vs
+  owned-preview diff), async stale-job control, DocumentCheckpoint vs mirror,
+  HistoryClassifier vs branches, export closure/portability, dock layout and
+  PowerShell DateTime handling.
+- **Behavioral verification:** canonical RELEASE remains 51/51 PASS; direct
+  `ns25-architecture`, `ns25-export`, `ns25-desktop-ux` reruns PASS with log
+  hashes byte-equal to canonical stage logs; real Stock/VRV/custom Battlezone
+  runs PASS; VSR reason-coded skip; performance comparison recorded.
+- **Refinement:** independent pre-release review findings (critical DateTime
+  game-slot bug plus major findings) repaired before certification; failed
+  first/second RELEASE attempts fixed (`628b4f4`, `9bf6794` and tooling), third
+  RELEASE 51/51; final independent audit at `8c1fde7` PASS with stale wording
+  corrected and revalidated.
+- Readable report: `docs/NS25_QUALITY_EVIDENCE.md`; machine-readable:
+  `docs/ns25_quality_evidence.json`; `docs/verify_final_state.mjs` now checks
+  the artifact fields and evidence log hashes.

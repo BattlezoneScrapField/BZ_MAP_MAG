@@ -325,10 +325,13 @@
         "docs/acceptance-summary.json",
         "docs/ns25_native_game_evidence.json",
         "docs/ns25_performance_comparison.json",
+        "docs/ns25_quality_evidence.json",
+        "docs/NS25_QUALITY_EVIDENCE.md",
+        "docs/acceptance-evidence/ns25-quality/",
         "docs/verify_final_state.mjs",
         "docs/CC_ALL_SCOPE.md"
       ],
-      "verification": "Clean artifact 9bf6794-a86032f8bf5c-clean-8b7f31920181; canonical RELEASE -WithGpu -IncludeGame -RequireGame PASS=51 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0 (run bzmag-accept-ecd67ade94014f5c9fa8e7b04c7d90f0, master SHA 398F1290...97D2); verdict matrix 157 assertions PASS; run-hygiene PASS; independent final acceptance PASS (749 assertions; no blockers).",
+      "verification": "Clean artifact 9bf6794-a86032f8bf5c-clean-8b7f31920181; canonical RELEASE -WithGpu -IncludeGame -RequireGame PASS=51 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0 (run bzmag-accept-ecd67ade94014f5c9fa8e7b04c7d90f0, master SHA 398F1290...97D2); quality evidence narrow repro base 5e26a83 FAILURES: 3 vs fixed 9bf6794 FAILURES: 0 committed under docs/acceptance-evidence/ns25-quality/; direct ns25-architecture/export/desktop-ux rerun logs hash-equal to canonical stage logs; verdict matrix 157 assertions PASS; run-hygiene PASS; independent final acceptance PASS (749 assertions; no blockers).",
       "remaining": "None; temporary test scratch cleaned after final verification.",
       "next_action": "Closed; no remote publication."
     }
