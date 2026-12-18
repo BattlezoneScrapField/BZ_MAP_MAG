@@ -104,9 +104,10 @@ An independent read-only final-acceptance review was performed against handoff
 #90/#91 on HEAD `77b6fed` (docs-only certification commit) and certified
 implementation `f82a1696cb8d11b1a11d088b92cd56116365e644`:
 
-- Repository state: `git status --porcelain` empty; `77b6fed` differs from
-  `f82a169` only in the six certification docs; NS23 `7b6ee88` release directory
-  and certificate history remain present and untouched; no remote push or tag.
+- Repository state: `git status --porcelain` empty; `f82a169..HEAD` is docs-only
+  (8 docs files: certification records plus the independent-acceptance errata);
+  NS23 `7b6ee88` release directory and certificate history remain present and
+  untouched; no remote push or tag.
 - Receipts recomputed and matched: `bzmag-accept-d393c08b91064158af4f78c801881010`
   (`READY_FOR_RELEASE`, PASS=44 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2,
   recomputed master `godot.log` SHA-256
@@ -144,3 +145,15 @@ implementation `f82a1696cb8d11b1a11d088b92cd56116365e644`:
   PUBLICATION_PENDING; no Battlezone launch, no remote publication.
 
 Verdict: `INDEPENDENT_FINAL_ACCEPTANCE: PASS`.
+
+### Challenger follow-up (`f9d5fd1`)
+
+A fresh independent read-only Explore challenger was run after the first
+acceptance record. It verified empty `git status`, HEAD `f9d5fd1` with an
+8-file docs-only delta from `f82a169`, the `T-274` certificate and summary
+(`READY_FOR_RELEASE`, PASS=44), `CERTIFIED_F82A169` / `NS24-V VERIFIED`, root
+and release artifact hashes (`aa12c300...86ccd` PCK, `ae29b51b...549b` EXE,
+`4c864c49...f2e64` manifest), `18` registered node types, mutation counts
+`38`/`22`, and the RELEASE report/log SHA-256 recomputation
+(`1AECA850...E5DA1`). Result: `CHALLENGER_VERDICT: PASS`; the minor stale
+"six certification docs" wording was corrected to 8 docs files.
