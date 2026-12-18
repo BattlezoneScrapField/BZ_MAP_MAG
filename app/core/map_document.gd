@@ -419,6 +419,8 @@ func open(path: String) -> bool:
 	water_edits = {}
 	water_heights = {}
 	water_base = {}
+	edits.clear()
+	path_edits.clear()
 	water_stroke = {}
 	water_stroke_active = false
 	water_stroke_layer = -1

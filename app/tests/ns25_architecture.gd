@@ -97,6 +97,30 @@ func run() -> void:
 	check(not doc.has_preview() and not doc.has_active_edit_gesture(), "reopen clears preview and active gesture state")
 	check(not doc.mask_selection_enabled and doc.mask_selection_rect == Rect2i(), "reopen clears mask selection")
 
+	# 4b. Reopening a document must discard stale height and path edits from the previous package.
+	var stale_height_idx := 10 * int(doc.package.terrain.dimensions.x) + 10
+	doc.set_height(stale_height_idx, float(doc.base_heights[stale_height_idx]) + 1.5)
+	check(doc.edits.has(stale_height_idx), "height edit staged before reopen")
+	var stale_path_slot := -1
+	for candidate in doc.path_indices():
+		if not doc.path_at(candidate).is_empty():
+			stale_path_slot = candidate
+			break
+	if stale_path_slot < 0:
+		stale_path_slot = doc.create_path("ns25_stale_path", PackedVector2Array([Vector2(0, 0), Vector2(10, 10)]), 0)
+		check(stale_path_slot >= 0, "path created for stale edit reset test")
+	else:
+		var stale_path: Dictionary = doc.path_at(stale_path_slot).duplicate(true)
+		var moved_points := PackedVector2Array()
+		for point in stale_path["points"]:
+			moved_points.append(point + Vector2(1, 1))
+		stale_path["points"] = moved_points
+		doc.set_path_edit(stale_path_slot, stale_path)
+	check(not doc.path_edits.is_empty(), "path edit staged before reopen")
+	check(doc.open(brave_bzn), "same MapDocument reopens fixture after edits: " + doc.error)
+	check(doc.edits.is_empty(), "reopen clears stale height edits from the previous package")
+	check(doc.path_edits.is_empty(), "reopen clears stale path edits from the previous package")
+
 	# 5. WAT invalid height dictionary is refused instead of dropping valid edits.
 	check(Water.height_layers({2: 10.0, 3: 20.0}) == [2, 3], "valid WAT height layers sort normally")
 	check(Water.height_layers({2: 10.0, 99: 20.0}).is_empty(), "invalid WAT height key makes the whole request invalid")

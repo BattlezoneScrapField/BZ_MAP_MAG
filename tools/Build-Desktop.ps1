@@ -33,6 +33,15 @@ function Get-BzmagWorkingPython {
     }
     return @()
 }
+function Get-BzmagPythonArgs([string[]] $Command, [string[]] $ScriptArgs) {
+    # A single-element command array (python.exe without a py --version prefix)
+    # must not turn into a descending PowerShell range and pass the interpreter
+    # path itself as script argument 0.
+    $result = @()
+    for ($i = 1; $i -lt $Command.Count; $i++) { $result += $Command[$i] }
+    foreach ($arg in $ScriptArgs) { $result += $arg }
+    return $result
+}
 # Mandatory build dependencies fail explicitly (F84-03): a missing Godot
 # binary must name itself, never surface as a raw Start-Process error
 # deep inside the staging sequence.
@@ -99,7 +108,7 @@ $iconPatcher = Join-Path $PSScriptRoot 'Set-ExeIcon.py'
 if ((Test-Path -LiteralPath $iconIco -PathType Leaf) -and (Test-Path -LiteralPath $iconPatcher -PathType Leaf)) {
     $pythonCmd = @(Get-BzmagWorkingPython)
     if ($pythonCmd.Count -eq 0) { throw 'No working Python 3 interpreter found for the EXE icon tooling.' }
-    $pyArgs = @($pythonCmd[1..($pythonCmd.Count - 1)]) + @($iconPatcher, $stageExe, $iconIco)
+    $pyArgs = @(Get-BzmagPythonArgs $pythonCmd @($iconPatcher, $stageExe, $iconIco))
     & $pythonCmd[0] @pyArgs | Out-Null
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to embed Windows PE icon resource into $stageExe (exit $LASTEXITCODE)."
@@ -110,7 +119,7 @@ if ((Test-Path -LiteralPath $iconIco -PathType Leaf) -and (Test-Path -LiteralPat
     $pythonCmd = @(Get-BzmagWorkingPython)
     if ($pythonCmd.Count -eq 0) { throw 'No working Python 3 interpreter found for the EXE icon verification.' }
     $verifyLog = Join-Path $stage 'icon-verify.json'
-    $pyArgs = @($pythonCmd[1..($pythonCmd.Count - 1)]) + @($iconVerifier, $stageExe, $iconIco)
+    $pyArgs = @(Get-BzmagPythonArgs $pythonCmd @($iconVerifier, $stageExe, $iconIco))
     & $pythonCmd[0] @pyArgs | Out-File -LiteralPath $verifyLog -Encoding utf8
     if ($LASTEXITCODE -ne 0) {
         throw "Packaged EXE icon does not match app/assets/icon.ico byte-for-byte. See $verifyLog"
