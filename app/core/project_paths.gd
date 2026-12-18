@@ -23,6 +23,23 @@ static func valid_profile_value(value: Variant) -> bool:
 	return raw.is_absolute_path() or not raw.begins_with("/") and not raw.begins_with("~")
 
 
+static func resolve_asset_profile(base_file: String, raw: String) -> String:
+	var value := raw.strip_edges()
+	if value.is_empty():
+		return ""
+	if value.is_absolute_path():
+		# Legacy absolute profiles keep their exact spelling (identity equality
+		# and recovery fingerprints compare this string verbatim).
+		return value
+	var base := base_file.strip_edges()
+	if base.is_empty():
+		return ""
+	var joined := base.get_base_dir().path_join(value)
+	if value.contains("..") or value.begins_with("./") or value.begins_with(".\\"):
+		return slash(joined).simplify_path()
+	return joined
+
+
 static func resolve_path(base_file: String, raw: String) -> String:
 	var value := slash(raw)
 	if value.is_empty():

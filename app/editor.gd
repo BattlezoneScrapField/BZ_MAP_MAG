@@ -5417,7 +5417,7 @@ func save_playtest_setup() -> void:
 		return
 	if document != null:
 		var profile := asset_profile_path.text.strip_edges()
-		var resolved_profile := ProjectPaths.resolve_path(document.package.source_path, profile)
+		var resolved_profile := ProjectPaths.resolve_asset_profile(document.package.source_path, profile)
 		if not Document.valid_asset_profile(profile) or (not profile.is_empty() and not FileAccess.file_exists(resolved_profile)):
 			setup_status.text = "Choose an existing JSON asset profile or clear the field."
 			return

@@ -116,7 +116,9 @@ func run() -> void:
 	# The exported folder alone resolves the user ODF closure (no asset profile).
 	var only_export := AssetIndex.index_layered_roots([{"path": export_dir, "source": "map", "recurse": true, "volatile": true}])
 	var dep := AssetIndex.inspect_odf_dependencies("ns25custom", only_export)
-	check(bool(dep.get("found", false)) and String(dep.get("meshPath", "")).begins_with(export_dir), "exported folder resolves custom ODF and mesh standalone")
+	var dep_mesh_norm := String(dep.get("meshPath", "")).replace("\\", "/").simplify_path()
+	var export_dir_norm := export_dir.replace("\\", "/").simplify_path()
+	check(bool(dep.get("found", false)) and dep_mesh_norm.begins_with(export_dir_norm), "exported folder resolves custom ODF and mesh standalone")
 	check((dep.get("missingParents", []) as Array).is_empty() and (dep.get("requiredMissingTextures", []) as Array).is_empty() and (dep.get("missingSounds", []) as Array).is_empty(), "exported folder has no missing user dependencies")
 
 	# 2. Portable .bzmag: relative source and asset profile survive folder relocation.
@@ -137,8 +139,8 @@ func run() -> void:
 	check(_copy_tree(map_dir, moved), "map+project folder copied to a new location")
 	var reopened := Document.new()
 	check(reopened.open(moved.path_join("ns25portable.bzmag")), "relocated .bzmag reopens: " + reopened.error)
-	check(reopened.package.source_path == moved.path_join(plgr.get_file()).simplify_path(), "relocated source resolves to moved map")
-	check(reopened.asset_profile == moved.path_join("assets.json").simplify_path(), "relocated asset profile resolves next to project")
+	check(reopened.package.source_path.replace("\\", "/").simplify_path() == moved.path_join(plgr.get_file()).replace("\\", "/").simplify_path(), "relocated source resolves to moved map")
+	check(reopened.asset_profile.replace("\\", "/").simplify_path() == moved.path_join("assets.json").replace("\\", "/").simplify_path(), "relocated asset profile resolves next to project")
 	var moved_export := scratch.path_join("ns25-moved-export")
 	var moved_writer := Snapshots.new()
 	check(moved_writer.export_native(reopened, moved_export, {

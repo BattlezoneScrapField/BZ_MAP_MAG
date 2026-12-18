@@ -589,7 +589,7 @@ func open(path: String) -> bool:
 			# keep its legacy representation (runtime path resolution still works).
 			asset_profile = String(saved_profile) if saved_profile is String else ""
 		else:
-			asset_profile = ProjectPaths.resolve_path(path, String(saved_profile)) if saved_profile is String else ""
+			asset_profile = ProjectPaths.resolve_asset_profile(path, String(saved_profile)) if saved_profile is String else ""
 		if saved.has("target"):
 			if not read_target_profile(saved["target"]):
 				return false
@@ -871,7 +871,7 @@ static func valid_asset_profile(value: Variant) -> bool:
 
 
 static func resolve_asset_profile_path(base_file: String, value: String) -> String:
-	return ProjectPaths.resolve_path(base_file, value)
+	return ProjectPaths.resolve_asset_profile(base_file, value)
 
 
 static func valid_mod_profile_id(value: Variant) -> bool:
