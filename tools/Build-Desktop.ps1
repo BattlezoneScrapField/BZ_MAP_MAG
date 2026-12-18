@@ -14,6 +14,25 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Publication.ps1')
 $repo = Split-Path -Parent $PSScriptRoot
 $app = Join-Path $repo 'app'
+function Get-BzmagWorkingPython {
+    $pyLauncher = Get-Command 'py' -ErrorAction SilentlyContinue
+    $pythonCmd = Get-Command 'python' -ErrorAction SilentlyContinue
+    if ($pyLauncher) {
+        foreach ($ver in '-3.11', '-3') {
+            & $pyLauncher.Source $ver --version *> $null
+            if ($LASTEXITCODE -eq 0) { return @($pyLauncher.Source, $ver) }
+        }
+    }
+    if ($pythonCmd -and $pythonCmd.Source -notlike '*\WindowsApps\*') {
+        & $pythonCmd.Source --version *> $null
+        if ($LASTEXITCODE -eq 0) { return @($pythonCmd.Source) }
+    }
+    if ($pythonCmd) {
+        & $pythonCmd.Source --version *> $null
+        if ($LASTEXITCODE -eq 0) { return @($pythonCmd.Source) }
+    }
+    return @()
+}
 # Mandatory build dependencies fail explicitly (F84-03): a missing Godot
 # binary must name itself, never surface as a raw Start-Process error
 # deep inside the staging sequence.
@@ -78,37 +97,26 @@ Copy-Item -LiteralPath $WindowsReleaseTemplate -Destination $stageExe -Force
 $iconIco = Join-Path $app 'assets/icon.ico'
 $iconPatcher = Join-Path $PSScriptRoot 'Set-ExeIcon.py'
 if ((Test-Path -LiteralPath $iconIco -PathType Leaf) -and (Test-Path -LiteralPath $iconPatcher -PathType Leaf)) {
-    $pyCmd = Get-Command 'py' -ErrorAction SilentlyContinue
-    $pythonCmd = Get-Command 'python' -ErrorAction SilentlyContinue
-    if ($pyCmd) {
-        & $pyCmd.Source -3.11 $iconPatcher $stageExe $iconIco | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            & $pyCmd.Source -3 $iconPatcher $stageExe $iconIco | Out-Null
-        }
-    } elseif ($pythonCmd) {
-        & $pythonCmd.Source $iconPatcher $stageExe $iconIco | Out-Null
-    }
+    $pythonCmd = @(Get-BzmagWorkingPython)
+    if ($pythonCmd.Count -eq 0) { throw 'No working Python 3 interpreter found for the EXE icon tooling.' }
+    $pyArgs = @($pythonCmd[1..($pythonCmd.Count - 1)]) + @($iconPatcher, $stageExe, $iconIco)
+    & $pythonCmd[0] @pyArgs | Out-Null
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to embed Windows PE icon resource into $stageExe (exit $LASTEXITCODE)."
     }
 }
 $iconVerifier = Join-Path $PSScriptRoot 'Verify-ExeIcon.py'
 if ((Test-Path -LiteralPath $iconIco -PathType Leaf) -and (Test-Path -LiteralPath $iconVerifier -PathType Leaf)) {
-    $pyVerify = Get-Command 'py' -ErrorAction SilentlyContinue
-    $pythonVerify = Get-Command 'python' -ErrorAction SilentlyContinue
+    $pythonCmd = @(Get-BzmagWorkingPython)
+    if ($pythonCmd.Count -eq 0) { throw 'No working Python 3 interpreter found for the EXE icon verification.' }
     $verifyLog = Join-Path $stage 'icon-verify.json'
-    if ($pyVerify) {
-        & $pyVerify.Source -3.11 $iconVerifier $stageExe $iconIco | Out-File -LiteralPath $verifyLog -Encoding utf8
-        if ($LASTEXITCODE -ne 0) {
-            & $pyVerify.Source -3 $iconVerifier $stageExe $iconIco | Out-File -LiteralPath $verifyLog -Encoding utf8
-        }
-    } elseif ($pythonVerify) {
-        & $pythonVerify.Source $iconVerifier $stageExe $iconIco | Out-File -LiteralPath $verifyLog -Encoding utf8
-    }
+    $pyArgs = @($pythonCmd[1..($pythonCmd.Count - 1)]) + @($iconVerifier, $stageExe, $iconIco)
+    & $pythonCmd[0] @pyArgs | Out-File -LiteralPath $verifyLog -Encoding utf8
     if ($LASTEXITCODE -ne 0) {
         throw "Packaged EXE icon does not match app/assets/icon.ico byte-for-byte. See $verifyLog"
     }
 }
+
 # Fail-closed git identity (F84-03): an unresolvable HEAD or a failed
 # status query is UNKNOWN dirtiness, never "clean". -RequireClean refuses;
 # a non-clean build records the unknown state in the manifest instead of
