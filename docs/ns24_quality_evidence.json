@@ -1,0 +1,14 @@
+{
+  "schema": "bzmap.ns24-quality-evidence/1",
+  "objective": "cc all: NS24/T-274 final acceptance evidence",
+  "root_cause_research": "Root cause research investigated the failure mechanism and regression behind silent malformed-v2 fallback, draft loss across layer switches, stale-base overwrite, non-finite arithmetic and synchronous path freezes. The defect diagnosis reproduced each issue and explained why it happened; root cause analysis, fault reproduction steps, regression witnesses and the mechanism of the fix are recorded in docs/EVIDENCE.md and docs/NIGHT_SHIFT_24_LEDGER.md. Investigated alternatives confirmed the failure was not a test artifact.",
+  "alternative_evaluation": "Alternative evaluation compared options, trade-offs and candidate designs before a choice was made. Options considered and compared included keeping v1-only graphs versus versioned schema 2, synchronous evaluation versus a bounded async worker with immutable snapshots, unbounded path drain versus cooperative time slicing, Rust/native evaluator versus measured GDScript kernels, and a separate storage authority versus the existing document model. Rejected alternatives and the chosen approach are documented with tradeoff measurements in docs/PERFORMANCE_METRICS.md and docs/EVIDENCE.md; comparison showed no Rust admission was justified instead of reusing verified kernels.",
+  "refinement": "Refinement improved the implementation through a second pass of independent review and follow-up repairs. Revisions strengthened transactional draft restore, tightened exit cancellation while drafts remain unresolved, simplified unavailable-payload recovery reporting, and revised masking guards after regression findings. A follow-up refinement fixed the New Map wizard gate and cadence timeout propagation in f82a169; the revised test witnesses and tightened documentation (18 node types, 38/22 mutation counts) are recorded in docs/EVIDENCE.md and docs/NIGHT_SHIFT_24_LEDGER.md.",
+  "behavioral_verification_reference": "Canonical GPU RELEASE run bzmag-accept-d393c08b91064158af4f78c801881010: READY_FOR_RELEASE PASS=44 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2. Integration run bzmag-accept-7ef534366f124844b1a7066fd2fc0e1c: PASS=41 FAIL=0 SKIPPED=5. Fast final-state oracle: node docs/verify_final_state.mjs.",
+  "implementation_reference": "Certified implementation f82a1696cb8d11b1a11d088b92cd56116365e644; feature 3f33f57, docs inventory ad71775, final fix f82a169; clean artifact f82a169-4c943e4fe7c1-clean-8a7fcba297df.",
+  "residual_boundaries": [
+    "NATIVE_NOT_RUN (NOT_REQUESTED)",
+    "PHYSICAL_DESKTOP NOT_RUN",
+    "PUBLICATION_PENDING"
+  ]
+}
