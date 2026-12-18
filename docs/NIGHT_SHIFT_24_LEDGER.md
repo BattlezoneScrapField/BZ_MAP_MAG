@@ -1,5 +1,7 @@
 # Night Shift 24 — ledger (SAIHANDOFF-BZ_MAP_MAG-90 + -91)
 
+> Reviewer orientation: `docs/CC_ALL_SCOPE.md` maps objective `cc all` to this wave and lists fast deterministic checks.
+
 - **Ticket:** T-274
 - **Handoff sources:**
   - `docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-90.md` — SHA-256
