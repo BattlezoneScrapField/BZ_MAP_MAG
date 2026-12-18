@@ -32,9 +32,17 @@ acceptance evidence. `cc all` in this workspace closed **Night Shift 24
 
 ## Fast deterministic checks (non-mutating)
 
-On this host use `pwsh` (PowerShell 7): `powershell.exe` 5.1 launched from Git
-Bash inherits PowerShell 7 module paths and cannot autoload `Get-FileHash`
-unless its module path is repaired first.
+One-command final-state oracle (checks pointer/manifest/release hashes, summary,
+ledger/evidence markers, clean tree, docs-only delta and retained run receipts):
+
+```bash
+node docs/verify_final_state.mjs
+# -> FINAL_STATE_OK cert=f82a169 artifact=f82a169-4c943e4fe7c1-clean-8a7fcba297df ... exit 0
+```
+
+On this host use `pwsh` (PowerShell 7) for the PowerShell validators:
+`powershell.exe` 5.1 launched from Git Bash inherits PowerShell 7 module paths
+and cannot autoload `Get-FileHash` unless its module path is repaired first.
 
 ```bash
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools/Test-ReleaseIdentity.ps1
