@@ -11,14 +11,14 @@
   mandatory GAME `PASS=51 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0`, run
   `bzmag-accept-ecd67ade94014f5c9fa8e7b04c7d90f0`, master godot.log SHA-256
   `398F12904163FB47FFC0027B9AF028B25C682434F68C7A754C8B04A22C9F97D2`.
-  Independent final review pending this docs record.
+  Independent final acceptance recorded below (PASS).
 - **Work state:** `docs/WORK_REGISTER.json`
 
 ## Clause matrix
 
 | Clause | Requirement | Disposition | Implementation / evidence |
 |---|---|---|---|
-| A1 | Allow real Battlezone launch for automated checks; run RELEASE with GPU and mandatory GAME stages | VERIFIED | `tools/Test-Ns25NativeGame.ps1` added to GAME inventory; real Stock/VRV/custom launches executed locally in `V:/_TEMP_/ns25/nativegame*` (see Evidence); final canonical `Test-Acceptance.ps1 -Level RELEASE -WithGpu -IncludeGame -RequireGame` receipt pending build/commit |
+| A1 | Allow real Battlezone launch for automated checks; run RELEASE with GPU and mandatory GAME stages | VERIFIED | `Test-Acceptance.ps1 -Level RELEASE -WithGpu -IncludeGame -RequireGame` on clean `9bf6794` PASS=51 FAIL=0 SKIPPED=0; real Stock/VRV/custom launches plus game-playtest and tile-texture-playtest PASS |
 | A2 | Create, save, reopen and launch maps in Stock, VRV and other available compatible mods | VERIFIED | `app/tests/ns25_native_fixture.gd` creates 512 m Stock Lua map, applies/bakes Graph v2, adds Shader Graph layer, saves/reopens `.bzmag`, exports native folder + Stock `LuaMission.dll`; `Test-Ns25NativeGame.ps1` launches same folder under `stock`, `vrv`, `custom:ws-1603658658`; VSR honestly skipped (installed VSR missing Workshop dep `3627212766`) |
 | A3 | Verify map portability between mods without BZ_MAP_MAG dependency | VERIFIED | Self-contained exported folder launched in three profiles with no asset profile/linked roots; `ns25_export.gd` relocation + standalone asset resolution PASS |
 | A4 | Implement/improve export of user assets next to map | VERIFIED | New `app/core/export_assets.gd`: transitive ODF inheritance, meshes, materials, textures, sounds, mission DLL/Lua, Vrvsnd assets; `Snapshots.export_native(..., export_dependencies)` copies/verifies assets, refuses collisions/packed user assets; `ns25_export.gd` covers custom ODF→parent→mesh→material→2 textures→WAV→DLL closure PASS; editor Export and Playtest pass context |
@@ -38,11 +38,11 @@
 | D1 | Analyze `editor.gd` / `map_document.gd` coupling | VERIFIED | Independent analysis mapped responsibilities/hotspots (dirty mirror drift, duplicated history classification, open session reset, preview ownership mirrors); selected only proven-benefit extractions |
 | D2 | Gradual independent component extraction | VERIFIED | `app/core/document_checkpoint.gd` (fixes missing weight_edits dirty tracking), `app/core/history_classifier.gd` (fixes domain misclassification/unknown payload refusal), `MapDocument._reset_session_state()`; no mass rewrite |
 | D3 | No map format/save/Undo/Redo regressions | VERIFIED | `draft_safety.gd` PASS; `ns24_shader_draft_safety.gd` PASS; `ns24_node_graph_v2.gd` PASS; `ns25_architecture.gd` PASS; `t80_close_guard.gd` PASS; `shader_graph.gd` regression tracked |
-| E1 | Parallel subagents and independent verification | VERIFIED | Four read-only Explore audits (native compatibility, desktop UX, performance, architecture) executed in parallel; independent final review pending at convergence |
+| E1 | Parallel subagents and independent verification | VERIFIED | Four read-only Explore audits in parallel; pre-release code review findings repaired; independent final acceptance read-only audit returned `INDEPENDENT_FINAL_ACCEPTANCE: PASS` |
 | E2 | Fix defects before passing checks, do not stop at plan, no administrative bloat | VERIFIED | Defects found and repaired: missing weight_edits dirty tracking, WAT mixed-drop, TRN rewrite, Shader regional bake muting layer, absolute .bzmag paths, missing asset closure, dock float focus/geometry, dialog overflow, PowerShell JSON DateTime game-slot bug (`Acceptance-Lock.ps1`), Shader cancellation granularity |
 | E3 | Honest unavailable external environments; no fabricated results | VERIFIED | VSR missing dependency `3627212766` skipped and recorded; installed VRV DLL hashes do not match old maintained signatures/build manifest, so witness uses map-local verified Stock `LuaMission.dll` (VRV explicit inheritance) and claims only what ran; physical 125/150% OS DPI not available on host |
 | E4 | Clean temporary test files without touching user data | VERIFIED | Scratch under `V:/_TEMP_/ns25/`; prune before final certificate; preserve `build/object-preview`, `terrain_oracle.exe`, releases, user profiles |
-| DoD | Working build, verified maps, real Battlezone runs, comparative perf metrics, independent verification; no remote publication | VERIFIED | Implementation/focused tests done; clean build + canonical GPU RELEASE with mandatory GAME + independent final review + docs certificate pending; no remote push |
+| DoD | Working build, verified maps, real Battlezone runs, comparative perf metrics, independent verification; no remote publication | VERIFIED | Clean artifact `9bf6794-a86032f8bf5c-clean-8b7f31920181`; GPU RELEASE with mandatory GAME PASS=51; Stock/VRV/custom real launches; comparative metrics artifact; independent final acceptance PASS; no remote push |
 
 ## Implementation summary
 
@@ -141,7 +141,36 @@ commit after the certificate. VSR native launch remains honestly unavailable
 until the installed Workshop profile supplies dependency 3627212766. Remote
 publication remains `PUBLICATION_PENDING` (no remote push/tag).
 
-## Independent final acceptance (`9bf6794`)
+## Independent final acceptance (`9bf6794` / `8c1fde7`)
 
-Pending final read-only verification of the certified clean tree, receipt hashes,
-stage inventory (51 identities), GAME evidence, and docs-only certificate delta.
+A fresh read-only Explore reviewer audited the clean tree at docs HEAD `8c1fde7`
+(certified implementation `9bf6794`) and returned
+`INDEPENDENT_FINAL_ACCEPTANCE: PASS` with no concrete defects/blockers:
+
+- Clean `git status`; `9bf6794` ancestor; docs-only delta from `9bf6794`;
+  recomputed root/release PCK `945aa51f...dd7a78`, EXE `ae29b51b...db57b549b`,
+  manifest `20962e0c...7d8298`, helper hashes.
+- Pointer, manifest, checkpoint certificate, acceptance summary and EVIDENCE
+  T-275 agree on source revision `9bf6794573ca8c78e98ba5e29e326a812b2ae2bf`,
+  artifact `9bf6794-a86032f8bf5c-clean-8b7f31920181`, counts `51/0/0/0/0`,
+  run `bzmag-accept-ecd67ade94014f5c9fa8e7b04c7d90f0`, master SHA-256
+  `398F12904163FB47FFC0027B9AF028B25C682434F68C7A754C8B04A22C9F97D2`.
+- Recomputed master/GAME stage logs and Battlezone logs: 51/51 PASS,
+  nativeVerification.status=PASS; Stock `0713c386...efa3a`, VRV
+  `1a08e684...6f482d`, custom ws-1603658658 `3b34a3e6...5dce5` all reached
+  MISSION/RUN, normal shutdown, zero SAVEGAME CORRUPT; VSR reason-coded missing
+  dependency `3627212766`; tile witness PASS (1.69%/0.18%/47.56%);
+  ns25-architecture/export/desktop-ux/edit-cost end FAILURES: 0.
+- Handoff #92 SHA-256, ledger A/B/C/D/E/DoD dispositions and boundaries
+  (VSR, VRV updated DLL signatures, 96-DPI host, no remote push) verified;
+  Test-ReleaseIdentity PASS 749 assertions (CERTIFICATE_IDENTITY_VALID,
+  IMPLEMENTATION_EQUIVALENT, NATIVE_VERIFIED, PUBLICATION_PENDING),
+  Test-AcceptanceVerdict PASS 157, Test-RunHygiene PASS (17 sidecars).
+  Spot-check of certified diff found no critical breakage.
+
+Residual non-blocking wording and stale pre-release native log references in
+the performance JSON were corrected in the final docs record.
+verify_final_state.mjs now checks INDEPENDENT_FINAL_ACCEPTANCE: PASS here and
+in EVIDENCE.
+
+INDEPENDENT_FINAL_ACCEPTANCE: PASS

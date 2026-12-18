@@ -328,9 +328,9 @@
         "docs/verify_final_state.mjs",
         "docs/CC_ALL_SCOPE.md"
       ],
-      "verification": "Clean artifact 9bf6794-a86032f8bf5c-clean-8b7f31920181; canonical RELEASE -WithGpu -IncludeGame -RequireGame PASS=51 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0 (run bzmag-accept-ecd67ade94014f5c9fa8e7b04c7d90f0, master SHA 398F1290...97D2); verdict matrix 157 assertions PASS; run-hygiene PASS; independent review pending recorded in ledger.",
-      "remaining": "Independent final acceptance verification and temp cleanup.",
-      "next_action": "Record independent acceptance verdict and prune temporary run folders; no remote publication."
+      "verification": "Clean artifact 9bf6794-a86032f8bf5c-clean-8b7f31920181; canonical RELEASE -WithGpu -IncludeGame -RequireGame PASS=51 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0 (run bzmag-accept-ecd67ade94014f5c9fa8e7b04c7d90f0, master SHA 398F1290...97D2); verdict matrix 157 assertions PASS; run-hygiene PASS; independent final acceptance PASS (749 assertions; no blockers).",
+      "remaining": "None; temporary test scratch cleaned after final verification.",
+      "next_action": "Closed; no remote publication."
     }
   ]
 }
