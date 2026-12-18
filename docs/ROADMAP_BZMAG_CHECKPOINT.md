@@ -1,40 +1,46 @@
 # BZ_MAP_MAG roadmap checkpoint
 
-Updated: 2026-12-18 (NS24/T-274 graph correctness, Shader Graph draft safety, async evaluation and interactive paths;
+Updated: 2026-12-18 (NS25/T-275 native asset closure, portable projects, real GAME runs, desktop UX, async performance and architecture repairs;
 generated sections below are
 the one authoritative current-state source — older prose is labeled history and never current
 truth by inheritance).
 Long form: `docs/ROADMAP_BZMAG_EXECUTION.md`; evidence ledger: `docs/EVIDENCE.md`; capability
 matrix: `docs/LAYER_CAPABILITY_MATRIX.md`; parity ledger: `docs/EDITOR_PARITY.md`; metrics CSV:
-`docs/ROADMAP_BZMAG_METRICS.csv`; current wave ledger: `docs/NIGHT_SHIFT_24_LEDGER.md`;
+`docs/ROADMAP_BZMAG_METRICS.csv`; current wave ledger: `docs/NIGHT_SHIFT_25_LEDGER.md`;
 project audit contract: `.audapack/audit.json`.
 
 ## Live state
 
-<!-- bzmag.release-certificate:{"sourceRevision":"f82a1696cb8d11b1a11d088b92cd56116365e644","buildRevision":"f82a169-4c943e4fe7c1-clean-8a7fcba297df","sourceDigest":"4c943e4fe7c107dfd1c3fee0dd382164193e4fb44c8f93133de151ac39cac82b","artifactDigest":"8a7fcba297df7d191b3c9fe4351a4a8f84b613cee9ce0c4cc19ff7fe11274009","pckSha256":"aa12c300b375b5394903591ca95a54d872b5276d6b9d18d1a6d1ce4a26286ccd","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"0ed257296d5adf60fa5a368afa27ce8d294ab549ab60db03a159251b9a8991ea","passCount":"44","runId":"bzmag-accept-d393c08b91064158af4f78c801881010","masterLogSha256":"1AECA850FFBAA3986A7608057FA20317A6D74BF1858D5C5318CC3BF4A22E5DA1","uncertifiedDelta":[]} -->
+<!-- bzmag.release-certificate:{"sourceRevision":"9bf6794573ca8c78e98ba5e29e326a812b2ae2bf","buildRevision":"9bf6794-a86032f8bf5c-clean-8b7f31920181","sourceDigest":"a86032f8bf5c04bd30404b4f1b0d8144cc49267d37127078afdeb79b6c8fc256","artifactDigest":"8b7f31920181b76e09b90d061775d61079d5349c66211f571108d37ba76b429e","pckSha256":"945aa51f387107157525def0cd56845ea3703639522be8b37d31203c17dd7a78","exeSha256":"ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b","helpersDigest":"9aa2ffc70b9c695b51f1e043f4a7f02b9372f27f25fa00d825cf60a0c048fda6","passCount":"51","runId":"bzmag-accept-ecd67ade94014f5c9fa8e7b04c7d90f0","masterLogSha256":"398F12904163FB47FFC0027B9AF028B25C682434F68C7A754C8B04A22C9F97D2","uncertifiedDelta":[]} -->
 <!-- bzmag.generated-current-state:begin -->
-- **Latest source revision:** generated from git at validation time (HEAD begins f82a169).
-  **Latest certified implementation revision:** f82a169 (f82a1696cb8d11b1a11d088b92cd56116365e644).
-  **Certified artifact:** f82a169-4c943e4fe7c1-clean-8a7fcba297df — sourceDigest
-  4c943e4fe7c107dfd1c3fee0dd382164193e4fb44c8f93133de151ac39cac82b, artifactDigest
-  8a7fcba297df7d191b3c9fe4351a4a8f84b613cee9ce0c4cc19ff7fe11274009, PCK
-  aa12c300b375b5394903591ca95a54d872b5276d6b9d18d1a6d1ce4a26286ccd, EXE
+- **Latest source revision:** generated from git at validation time (HEAD begins 9bf6794).
+  **Latest certified implementation revision:** 9bf6794 (9bf6794573ca8c78e98ba5e29e326a812b2ae2bf).
+  **Certified artifact:** 9bf6794-a86032f8bf5c-clean-8b7f31920181 — sourceDigest
+  a86032f8bf5c04bd30404b4f1b0d8144cc49267d37127078afdeb79b6c8fc256, artifactDigest
+  8b7f31920181b76e09b90d061775d61079d5349c66211f571108d37ba76b429e, PCK
+  945aa51f387107157525def0cd56845ea3703639522be8b37d31203c17dd7a78, EXE
   ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b, helpers
-  0ed257296d5adf60fa5a368afa27ce8d294ab549ab60db03a159251b9a8991ea (see BZ_MAP_MAG.release.json,
+  9aa2ffc70b9c695b51f1e043f4a7f02b9372f27f25fa00d825cf60a0c048fda6 (see BZ_MAP_MAG.release.json,
   bzmag.release-pointer/2).
   **Uncertified implementation delta past the certificate:** none — HEAD implementation equals the certified tree.
 <!-- bzmag.generated-current-state:end -->
 - Product version stays `0.0.1`. Remote publication is `PUBLICATION_PENDING`: local DONE is
   not publication and must not be inferred from completion.
-- Verification kinds (historical certificate context, explicitly dated): the `e031245`
-  certificate was **SYNTHETIC_VERIFIED** + **GPU_VERIFIED** (canonical RELEASE, PASS=34
-  FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2) — superseded by the generated certificate above,
-  which is the current truth. **NATIVE_NOT_RUN** for every tree since — no Battlezone
-  process is launched without explicit opt-in; **AUDIT_INCOMPLETE** for SAIPEN protocol
-  history (`PARTIAL_ACCEPTED`, sealed segment `.saipen/logs/LOG-002.md` genuinely absent —
-  see NS14 ledger A2), while the project audit contract `.audapack/audit.json` is complete
-  on its own terms. These statements are independent; none implies another.
+- Verification kinds (current certificate): **SYNTHETIC_VERIFIED** + **GPU_VERIFIED** +
+  **NATIVE_VERIFIED** at `9bf6794` — canonical RELEASE with mandatory GAME stages
+  (`-IncludeGame -RequireGame`) passed 51/51 with Stock, VRV and custom Workshop mod real
+  Battlezone launches; VSR unavailable (missing Workshop dep 3627212766); VRV binary
+  signatures updated 2026-12-17 are not claimed (map-local verified Stock LuaMission.dll
+  used with explicit inheritance). Historical `e031245` was SYNTHETIC+GPU only and
+  `NATIVE_NOT_RUN`; **AUDIT_INCOMPLETE** for retired SAIPEN protocol history
+  (`PARTIAL_ACCEPTED`), while `.audapack/audit.json` is complete on its own terms.
 - Recent history, newest first:
+  - NS25 (T-275, `9bf6794` + records): portable user asset export closure and relative
+    `.bzmag` paths; full-map Shader Graph bake; Node/Shader cooperative cancellation and
+    preview diff admission; desktop UX (dock float focus/geometry, dialogs, recovery labels,
+    guarded undo/redo, water/native tool-switch); DocumentCheckpoint/HistoryClassifier/
+    session reset; Acceptance-Lock PowerShell 7 UTC fix; real GAME witness across Stock,
+    VRV and custom Workshop mod (VSR reason-coded unavailable); NS25 acceptance stages.
   - NS24 (T-274, `f82a169` + records): Node Graph v2 schema/evaluation/UI with explicit
     output authority, canonical parameter schema, finite admission and migration parity;
     Shader Graph draft safety, transactional recovery and document-wide conflict-aware
@@ -66,13 +72,13 @@ project audit contract: `.audapack/audit.json`.
 ## Verification snapshot
 
 <!-- bzmag.generated-current-certificate:begin -->
-- **Current certificate (f82a169):** tools/Test-Acceptance.ps1 -Level RELEASE
-  -WithGpu -StageTimeoutMs 480000 on clean f82a169 →
-  VERDICT=READY_FOR_RELEASE PASS=44 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2 (the reason-coded
-  opt-in GAME rows; nativeVerification.status=NOT_REQUESTED,
+- **Current certificate (9bf6794):** tools/Test-Acceptance.ps1 -Level RELEASE
+  -WithGpu -StageTimeoutMs 480000 on clean 9bf6794 →
+  VERDICT=READY_FOR_RELEASE PASS=51 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0 (the reason-coded
+  opt-in GAME rows; nativeVerification.status=PASS,
   syntheticReadiness.strictReleaseReady=true, artifact.verified=true, run
-  bzmag-accept-d393c08b91064158af4f78c801881010, master godot.log SHA-256
-  1AECA850FFBAA3986A7608057FA20317A6D74BF1858D5C5318CC3BF4A22E5DA1). Older certificates are superseded history;
+  bzmag-accept-ecd67ade94014f5c9fa8e7b04c7d90f0, master godot.log SHA-256
+  398F12904163FB47FFC0027B9AF028B25C682434F68C7A754C8B04A22C9F97D2). Older certificates are superseded history;
   full records in docs/EVIDENCE.md.
 <!-- bzmag.generated-current-certificate:end -->
 - **Historical NS14 additions (certified at `e031245`, superseded as current truth):** durable decoder fuzz harness

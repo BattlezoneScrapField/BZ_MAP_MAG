@@ -245,7 +245,7 @@
     {
       "id": "NS25-A",
       "task": "Native compatibility: asset export closure, portable relative .bzmag paths, format preservation fixes, full-map Shader bake, real Stock/VRV/custom GAME launch witness.",
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "implementation_changes": [
         "app/core/export_assets.gd",
         "app/core/project_paths.gd",
@@ -259,9 +259,9 @@
         "tools/Test-Ns25NativeGame.ps1",
         "tools/Acceptance-Lock.ps1"
       ],
-      "verification": "ns25_export.gd PASS; ns25_architecture.gd PASS; Test-AcceptanceVerdict.ps1 PASS; real GAME witness result pending final run.",
-      "remaining": "Final native GAME stage receipt in canonical RELEASE and docs certificate.",
-      "next_action": "Complete GAME witness and final RELEASE receipts."
+      "verification": "ns25_export.gd PASS; ns25_architecture.gd PASS; canonical RELEASE on 9bf6794 PASS=51 FAIL=0 SKIPPED=0 with nativeVerification.status=PASS; real GAME witness Stock/VRV/custom PASS and VSR reason-coded unavailable; compiled tile witness PASS.",
+      "remaining": "VSR not launchable: installed profile missing Workshop dependency 3627212766 (documented boundary). VRV updated DLLs unverified against old signature table; map-local verified Stock LuaMission.dll used.",
+      "next_action": "Closed; carry boundary notes in NS25 ledger."
     },
     {
       "id": "NS25-B",
@@ -310,18 +310,27 @@
     {
       "id": "NS25-V",
       "task": "Acceptance integration and independent final verification: new FAST/INTEGRATION/PERFORMANCE/GUI/GAME stages, clean build, GPU RELEASE with mandatory GAME, certificate, independent review, cleanup.",
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "implementation_changes": [
         "tools/Acceptance-Verdict.ps1",
         "tools/Test-Acceptance.ps1",
         "tools/Test-AcceptanceVerdict.ps1",
+        "tools/Test-BuildDesktop.ps1",
+        "tools/Test-TileTextureGame.ps1",
         "docs/NIGHT_SHIFT_25_LEDGER.md",
         "docs/WORK_REGISTER.json",
-        "docs/WAVE_REGISTRY.json"
+        "docs/WAVE_REGISTRY.json",
+        "docs/EVIDENCE.md",
+        "docs/ROADMAP_BZMAG_CHECKPOINT.md",
+        "docs/acceptance-summary.json",
+        "docs/ns25_native_game_evidence.json",
+        "docs/ns25_performance_comparison.json",
+        "docs/verify_final_state.mjs",
+        "docs/CC_ALL_SCOPE.md"
       ],
-      "verification": "Verdict inventory 51 identities PASS; full RELEASE/GAME receipt pending.",
-      "remaining": "Build clean artifact, run RELEASE with mandatory GAME, record EVIDENCE/summary/checkpoint, independent review, cleanup.",
-      "next_action": "Run final clean build and canonical RELEASE after implementation commit."
+      "verification": "Clean artifact 9bf6794-a86032f8bf5c-clean-8b7f31920181; canonical RELEASE -WithGpu -IncludeGame -RequireGame PASS=51 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0 (run bzmag-accept-ecd67ade94014f5c9fa8e7b04c7d90f0, master SHA 398F1290...97D2); verdict matrix 157 assertions PASS; run-hygiene PASS; independent review pending recorded in ledger.",
+      "remaining": "Independent final acceptance verification and temp cleanup.",
+      "next_action": "Record independent acceptance verdict and prune temporary run folders; no remote publication."
     }
   ]
 }

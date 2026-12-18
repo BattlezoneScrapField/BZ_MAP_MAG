@@ -261,3 +261,18 @@ history (PS runner count is now 32).
 NS24 stage inventory: FAST 23 + INTEGRATION 12 + PERFORMANCE 3 + GUI 6 = 44
 synthetic required stages + 2 reason-coded GAME skips = 46 known identities;
 33 PowerShell `Test-*.ps1` runners.
+
+
+## NS25/T-275 additions
+
+- FAST 24 (adds `ns25-architecture` -> `app/tests/ns25_architecture.gd`);
+  INTEGRATION 13 (adds `ns25-export` -> `app/tests/ns25_export.gd`);
+  PERFORMANCE 4 (adds `ns25-edit-cost` -> `app/tests/ns25_edit_cost.gd`);
+  GUI 7 (adds `ns25-desktop-ux` -> `app/tests/ns25_desktop_ux.gd`);
+  GAME 3 (adds `ns25-native-game` -> `tools/Test-Ns25NativeGame.ps1` with
+  `app/tests/ns25_native_fixture.gd`). Known identity inventory = 51.
+- Focused helpers: `ns25_native_fixture.gd` (self-contained Lua map with Node
+  Graph v2 Bake + Shader Graph + portable export), `Test-Ns25NativeGame.ps1`
+  (real Stock/VRV/custom-mod launches; VSR reason-coded unavailable).
+- NS24 counts above remain historical; canonical runner/verdict now carry the
+  NS25 inventory and 157 verdict assertions.

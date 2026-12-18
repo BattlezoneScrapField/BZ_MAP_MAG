@@ -1,123 +1,90 @@
-# Objective `cc all` — NS24 / T-274 final state
+# Objective `cc all` — NS25 / T-275 final state
 
-> **Host deterministicChecks rule:** list ONLY these four fast commands (each
-> well under the Host's 120 s per-command re-execution timeout):
-> `node docs/verify_final_state.mjs`,
-> `pwsh -NoProfile -ExecutionPolicy Bypass -File tools/Test-ReleaseIdentity.ps1`,
-> `pwsh -NoProfile -ExecutionPolicy Bypass -File tools/Test-AcceptanceVerdict.ps1`,
-> `pwsh -NoProfile -ExecutionPolicy Bypass -File tools/Test-RunHygiene.ps1`.
-> Do NOT list `tools/Test-Ns24MutationWitness.ps1` as a Host deterministicCheck:
-> it runs five sequential headless Godot mutants (~140 s here) and is killed by
-> the 120 s Host timeout even though a standalone run returns `FAILURES: 0`.
-> Mutation evidence (5/5 killed) is already recorded in `docs/EVIDENCE.md` and
-> `docs/NIGHT_SHIFT_24_LEDGER.md`.
+This checkout closed **Night Shift 25 (T-275)** and handoff
+`docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-92.md` (SHA-256
+`0fcbe7f36d52d9307c0a139627df93936cb6b15c8451d453e4f1378a7eebe838`).
 
-## Reviewer quick path (keep context small)
+## Certificate
 
-This checkout is large; whole-file reads of `editor.gd` (7750+ lines),
-`shader_graph_studio.gd` or the 800 KB `docs/EVIDENCE.md` consume the 30-minute
-review budget. Prefer targeted diffs and excerpts:
-
-```bash
-git diff --stat 5097712..f82a169
-git diff 5097712..f82a169 -- app/nodes/node_graph_v2.gd app/nodes/height_graph.gd
-git diff 5097712..f82a169 -- app/nodes/shader_graph_studio.gd app/nodes/node_studio.gd
-git diff 5097712..f82a169 -- app/editor.gd app/core/map_document.gd app/render/terrain_view.gd
-git diff 5097712..f82a169 -- app/tests/ns24_shader_draft_safety.gd app/tests/ns24_node_graph_v2.gd
-grep -n "T-274" docs/EVIDENCE.md && sed -n '8375,8420p' docs/EVIDENCE.md
-```
-
-Handoff headings: `docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-91.md` (773 lines) and
-`-90.md`; the ledger clause matrix maps every clause to its implementation and
-witness. The four fast `deterministicChecks` above are sufficient for Host
-re-execution; write the clean verdict once those pass and the diff spot-checks
-show no defect.
-
-This file is a factual orientation note for reviewers; it does not replace the
-acceptance evidence. `cc all` in this workspace closed **Night Shift 24
-(T-274)** and handoffs #90/#91.
-
-- **Certified implementation:** `f82a1696cb8d11b1a11d088b92cd56116365e644`
-  (feature `3f33f57`, docs inventory `ad71775`, final fix `f82a169`).
-- **Documentation HEAD:** docs-only commits after `f82a169`; run
-  `git diff --name-only f82a169..HEAD` and verify every path is under `docs/`.
-- **Artifact:** `f82a169-4c943e4fe7c1-clean-8a7fcba297df`; pointer
+- **Certified implementation:** `9bf6794573ca8c78e98ba5e29e326a812b2ae2bf`
+  (`0bac582` feature, `c95381d` docs intake/ledger, `15c33b3`/`5792c31`
+  build tooling + uid sidecars, `628b4f4` portable profile/path fix,
+  `9bf6794` tile witness .NET reference fix).
+- **Artifact:** `9bf6794-a86032f8bf5c-clean-8b7f31920181` (pointer
   `BZ_MAP_MAG.release.json`, manifest `BZ_MAP_MAG.manifest.json`, release copy
-  under `build/releases/f82a169-4c943e4fe7c1-clean-8a7fcba297df/`.
-- **Canonical RELEASE:** run `bzmag-accept-d393c08b91064158af4f78c801881010`,
-  `READY_FOR_RELEASE`, PASS=44 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=2, master
-  `godot.log` SHA-256
-  `1AECA850FFBAA3986A7608057FA20317A6D74BF1858D5C5318CC3BF4A22E5DA1`.
-- **Mandatory INTEGRATION:** run `bzmag-accept-7ef534366f124844b1a7066fd2fc0e1c`,
-  `PASS_PARTIAL`, PASS=41 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=5, master
-  `godot.log` SHA-256
-  `67B696EEF964547394395BC124D43089E327A80402321C561D9D96F47280D728`.
-- **Clause map:** `docs/NIGHT_SHIFT_24_LEDGER.md` (handoff #90/#91 matrix and
-  independent acceptance sections); certificate evidence in `docs/EVIDENCE.md`
-  (`### T-274`); machine summary in `docs/acceptance-summary.json`;
-  checkpoint in `docs/ROADMAP_BZMAG_CHECKPOINT.md`.
-- **Quality evidence artifact:** `docs/ns24_quality_evidence.json` records
-  root-cause research, alternative evaluation and refinement evidence for the
-  QUALITY_MAX obligations; runtime receipts for `implementation` and
-  `behavioral_verification` are bound to the active goal.
-- **Scope implemented:** Shader Graph draft dirty gates/identity/recovery/
-  transactional restore/document-wide conflict-aware commit; Node Graph v2
-  schema/evaluation/UI with explicit output authority, canonical parameter
-  schema, finite admission, active closure and v1→v2 parity; bounded async
-  Shader/Node evaluation; cooperative interactive path scheduling; mandatory
-  `shader-draft-safety` and `node-graph-v2` stages; mutation witnesses.
+  under `build/releases/9bf6794-a86032f8bf5c-clean-8b7f31920181/`).
+- **Canonical RELEASE (GPU + mandatory GAME):**
+  `tools/Test-Acceptance.ps1 -Level RELEASE -WithGpu -IncludeGame -RequireGame -StageTimeoutMs 480000`
+  on clean `9bf6794` -> `VERDICT=READY_FOR_RELEASE, PASS=51 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0`,
+  run `bzmag-accept-ecd67ade94014f5c9fa8e7b04c7d90f0`, master `godot.log`
+  SHA-256 `398F12904163FB47FFC0027B9AF028B25C682434F68C7A754C8B04A22C9F97D2`,
+  summed PASS 2094.4 s.
+- **Native verification:** `nativeVerification.status=PASS`; real Battlezone
+  2.0.185 launched the same self-contained exported map (Node Graph v2 Bake +
+  Shader Graph) in Stock, VRV and custom Workshop mod `custom:ws-1603658658`
+  (MISSION/RUN reached, normal shutdown, zero `SAVEGAME CORRUPT`). VSR was not
+  launchable: installed Workshop profile missing dependency `3627212766`;
+  VRV updated Workshop DLL signatures (2026-12-17) are not claimed — the
+  witness places verified Stock `LuaMission.dll` beside the map using VRV's
+  explicit inheritance rule.
+- **Stage inventory:** FAST 24, INTEGRATION 13, PERFORMANCE 4, GUI 7, GAME 3 =
+  51 known identities. Ledger: `docs/NIGHT_SHIFT_25_LEDGER.md`; work state:
+  `docs/WORK_REGISTER.json`; summary: `docs/acceptance-summary.json`; GAME
+  evidence: `docs/ns25_native_game_evidence.json`; performance comparison:
+  `docs/ns25_performance_comparison.json`; certificate evidence: `docs/EVIDENCE.md`
+  (`### T-275`).
+
+## Scope implemented
+
+- **A Native compatibility:** export closure of user ODF/mesh/material/texture/
+  sound/DLL/Lua assets; relative portable `.bzmag` paths preserving legacy
+  absolute spelling; full-map Shader Graph Bake; WAT invalid-height refusal and
+  line-surgical TRN; weight-lane export verification; real GAME witness across
+  Stock/VRV/custom mod; honest VSR/VRV boundaries.
+- **B Desktop UX:** dock floating focus/screen tracking, debounced geometry
+  persistence and quit save, dialog fit/autowrap, DPI-aware defaults, human
+  recovery labels/count, guarded Undo/Redo + shortcuts, water/native
+  tool-switch settlement, multi-monitor clamp.
+- **C Performance:** owned-preview single-pass diff admission (Shader 512 m
+  total 2349 -> 1623 ms, admission 1627 -> 901 ms), cooperative cancel token in
+  Node/Shader evaluators with bounded one-worker coalescing, 4096 m map/edit
+  metrics, RSS/CPU/VRAM telemetry, 100-cycle soak.
+- **D Architecture:** `DocumentCheckpoint` (fixes weight-lane dirty tracking),
+  `HistoryClassifier` (domain/unknown refusal), `MapDocument._reset_session_state`,
+  no mass rewrite.
+- **E Automation:** `Acceptance-Lock.ps1` PowerShell 7 DateTime UTC fix for
+  nested game-slot delegation; new FAST/INTEGRATION/PERFORMANCE/GUI/GAME
+  stages and focused oracles.
 
 ## Fast deterministic checks (non-mutating)
 
-One-command final-state oracle (checks pointer/manifest/release hashes, summary,
-ledger/evidence markers, clean tree, docs-only delta, plus retained run receipts
-when `V:/_TEMP_/bzmag-accept-*` is still present; temporary run folders are
-ephemeral and may have been pruned, in which case committed hashes in
-`docs/EVIDENCE.md`, `docs/acceptance-summary.json` and the pointer remain the
-authoritative receipt and the script prints `tempChecks=0`):
-
 ```bash
 node docs/verify_final_state.mjs
-# -> FINAL_STATE_OK cert=f82a169 artifact=f82a169-4c943e4fe7c1-clean-8a7fcba297df ... exit 0
-```
+# -> FINAL_STATE_OK cert=9bf6794 artifact=9bf6794-a86032f8bf5c-clean-8b7f31920181 ...
 
-On this host use `pwsh` (PowerShell 7) for the PowerShell validators:
-`powershell.exe` 5.1 launched from Git Bash inherits PowerShell 7 module paths
-and cannot autoload `Get-FileHash` unless its module path is repaired first.
-
-**For runtime challenger `deterministicChecks`:** list only the four fast
-commands in the block below (each finishes far under the Host's 120 s
-per-command re-execution timeout). Do not list the full
-`tools/Test-Ns24MutationWitness.ps1` command as a Host deterministicCheck: it
-runs five headless Godot mutants sequentially and takes about 140 s on this
-host, so the 120 s Host re-execution timeout kills it even though a standalone
-run returns `FAILURES: 0`. Mutation evidence (5/5 killed) is already recorded
-in `docs/EVIDENCE.md` and `docs/NIGHT_SHIFT_24_LEDGER.md`.
-
-```bash
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools/Test-ReleaseIdentity.ps1
-# -> 703 assertions FAILURES: 0; CERTIFICATE_IDENTITY_VALID; IMPLEMENTATION_EQUIVALENT
+# -> CERTIFICATE_IDENTITY_VALID; IMPLEMENTATION_EQUIVALENT after docs-only records
 
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools/Test-AcceptanceVerdict.ps1
-# -> 157 assertions FAILURES: 0
+# -> 157 assertions, FAILURES: 0
 
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools/Test-RunHygiene.ps1
-# -> PASS (16 byte-bound handoff sidecars)
-
-git status --porcelain
-sha256sum BZ_MAP_MAG.pck BZ_MAP_MAG.exe BZ_MAP_MAG.manifest.json
-# PCK aa12c300b375b5394903591ca95a54d872b5276d6b9d18d1a6d1ce4a26286ccd
-# EXE ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b
-# manifest 4c864c498f7b229dd710d9dbbce8ecdabb69f800a322a8fcc04350cec88f2e64
+# -> PASS (17 byte-bound handoff sidecars)
 ```
 
-Optional slower standalone oracles (require a fresh scratch directory):
-`ns24_node_graph_v2.gd` and `ns24_shader_draft_safety.gd` both end
-`FAILURES: 0` when given a fresh scratch path; do not put them or the mutation
-witness in the Host deterministicChecks list.
+On this host use `pwsh` (PowerShell 7); the `py -3.11` launcher points at a
+missing SAIPEN Python path, while `C:\Users\vacster\AppData\Local\Programs\Python\Python314\python.exe`
+and `Python311\python.exe` are present.
 
-## Residual boundaries (unchanged)
+## Residual boundaries
 
-`NATIVE_NOT_RUN` (`NOT_REQUESTED`; `game-playtest` and
-`tile-texture-playtest` are reason-coded skips), `PHYSICAL_DESKTOP NOT_RUN`,
-`PUBLICATION_PENDING` (no remote push or tag move).
+- VSR real launch unavailable: installed VSR Workshop profile missing dependency
+  `3627212766`; recorded as `SKIPPED_WITH_REASON`, never claimed.
+- VRV updated Workshop DLL binaries (2026-12-17) do not match the old
+  maintained signature table or installed `vrv-build-manifest.json`; witness
+  uses verified Stock `LuaMission.dll` explicit inheritance and claims no
+  updated-binary signature.
+- Physical OS DPI 125/150/200% could not be measured on this 96-DPI host;
+  real multi-monitor (3×1920×1080) is exercised and content-scale/font matrices
+  cover layout behavior.
+- Remote publication: `PUBLICATION_PENDING` (no remote push/tag).
