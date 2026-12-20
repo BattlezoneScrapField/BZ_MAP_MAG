@@ -98,6 +98,29 @@ function Get-LogProblems([string] $LogPath) {
     $problems = @()
     if ($text -match 'SCRIPT ERROR') { $problems += 'SCRIPT ERROR in log' }
     if ($text -match '(?m)^Parse Error:') { $problems += 'Parse Error in log' }
+    # Godot's --quit fast teardown prints known RID/ObjectDB/resource-leak
+    # diagnostics even for source Godot (exit 0). Anything else in the log is
+    # an unexpected runtime diagnostic and must fail the probe.
+    $allowedTeardown = @(
+        '^Godot Engine v[0-9]',
+        '^ERROR: \d+ RID allocations of type ''.+'' were leaked at exit\.$',
+        '^ERROR: \d+ resources still in use at exit \(run with --verbose for details\)\.$',
+        '^WARNING: \d+ RID of type ".+" was leaked\.$',
+        '^WARNING: \d+ RIDs of type ".+" were leaked\.$',
+        '^WARNING: \d+ ObjectDB instances were leaked at exit \(run with --verbose for details\)\.$',
+        '^\s+at: _free_rids \(servers/rendering/renderer_canvas_cull\.cpp:\d+\)$',
+        '^\s+at: cleanup \(core/object/object\.cpp:\d+\)$',
+        '^\s+at: clear \(core/io/resource\.cpp:\d+\)$'
+    )
+    foreach ($raw in ($text -split "`r?`n")) {
+        $line = $raw.TrimEnd()
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        $ok = $false
+        foreach ($pattern in $allowedTeardown) {
+            if ($line -match $pattern) { $ok = $true; break }
+        }
+        if (-not $ok) { $problems += ("unexpected log line: " + $line) }
+    }
     return $problems
 }
 
@@ -229,7 +252,7 @@ compact=true
     $oldRun = Invoke-ArtifactHeadless (Join-Path $installDir 'BZ_MAP_MAG.exe') $installDir $oldLog $profileAppData @('--quit')
     Assert-Life (-not $oldRun.TimedOut -and $oldRun.ExitCode -eq 0) "older installed artifact started headless (exit $($oldRun.ExitCode), timedOut=$($oldRun.TimedOut))"
     $oldLogProblems = @(Get-LogProblems $oldLog)
-    Assert-Life ($oldLogProblems.Count -eq 0) ("older artifact log clean of script/parse errors: " + ($(if ($oldLogProblems.Count -eq 0) { 'ok' } else { $oldLogProblems -join '; ' })))
+    Assert-Life ($oldLogProblems.Count -eq 0) ("older artifact log contains only expected startup output: " + ($(if ($oldLogProblems.Count -eq 0) { 'ok' } else { $oldLogProblems -join '; ' })))
     $oldCfgText = [IO.File]::ReadAllText($cfgPath)
     $oldSettingsIntact = ($oldCfgText -match '(?s)\[upgrade_probe\].*?marker="keep-me"' -and
         $oldCfgText -match '(?s)\[upgrade_probe\].*?count=7' -and
@@ -254,7 +277,7 @@ compact=true
     $newRun = Invoke-ArtifactHeadless (Join-Path $installDir 'BZ_MAP_MAG.exe') $installDir $newLog $profileAppData @('--quit')
     Assert-Life (-not $newRun.TimedOut -and $newRun.ExitCode -eq 0) "upgraded artifact started headless (exit $($newRun.ExitCode), timedOut=$($newRun.TimedOut))"
     $newLogProblems = @(Get-LogProblems $newLog)
-    Assert-Life ($newLogProblems.Count -eq 0) ("upgraded artifact log clean of script/parse errors: " + ($(if ($newLogProblems.Count -eq 0) { 'ok' } else { $newLogProblems -join '; ' })))
+    Assert-Life ($newLogProblems.Count -eq 0) ("upgraded artifact log contains only expected startup output: " + ($(if ($newLogProblems.Count -eq 0) { 'ok' } else { $newLogProblems -join '; ' })))
     $newCfgHashAfter = Get-BzmagSha256 $cfgPath
     $newCfgMtimeAfter = (Get-Item -LiteralPath $cfgPath).LastWriteTimeUtc
     Assert-Life ($newCfgHashAfter -eq $postOldHash) "upgraded artifact preserved settings bytes and unknown [upgrade_probe] section"
@@ -281,7 +304,7 @@ compact=true
         $valRun = Invoke-ArtifactHeadless (Join-Path $installDir 'BZ_MAP_MAG.exe') $installDir $validateLog $profileAppData @('--', '--validate-playtest', $stageBzn, $validateOut, '--game', $Game, '--mod', 'stock', '--noscript')
         Assert-Life (-not $valRun.TimedOut -and $valRun.ExitCode -eq 0) "packaged validator command exited 0 (exit $($valRun.ExitCode))"
         $valLogProblems = @(Get-LogProblems $validateLog)
-        Assert-Life ($valLogProblems.Count -eq 0) ("packaged validator log clean of script/parse errors: " + ($(if ($valLogProblems.Count -eq 0) { 'ok' } else { $valLogProblems -join '; ' })))
+        Assert-Life ($valLogProblems.Count -eq 0) ("packaged validator log contains only expected output: " + ($(if ($valLogProblems.Count -eq 0) { 'ok' } else { $valLogProblems -join '; ' })))
         $valJson = $null
         if (Test-Path -LiteralPath $validateOut -PathType Leaf) {
             try { $valJson = Read-Json $validateOut } catch { $valJson = $null }

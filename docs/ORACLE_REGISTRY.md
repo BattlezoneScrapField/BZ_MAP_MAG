@@ -1,6 +1,6 @@
 # Oracle registry — BZ_MAP_MAG (NS14 E2, T-201)
 
-Every executable oracle in `app/tests/*.gd` (91) and `tools/Test-*.ps1` (34),
+Every executable oracle in `app/tests/*.gd` (100) and `tools/Test-*.ps1` (37),
 classified by execution contract. The canonical runner
 `tools/Test-Acceptance.ps1` remains the only RELEASE authority; its stage
 inventory lives in `tools/Acceptance-Verdict.ps1`
@@ -156,7 +156,7 @@ Run on demand for the surface they cover; not in the RELEASE inventory.
 |---|---|
 | `benchmark.gd` | measurement harness; output is data, not a verdict |
 
-## PowerShell runners (`tools/Test-*.ps1`, 34)
+## PowerShell runners (`tools/Test-*.ps1`, 37)
 
 | Runner | Class | Godot stage predicate |
 |---|---|---|
@@ -297,15 +297,21 @@ synthetic required stages + 2 reason-coded GAME skips = 46 known identities;
   exited 1 with 6 failures; fixed `eb14f45` exited 0 with 0 failures; Node
   Studio NODES+Textures font-24 refinement included in `eb14f45`.
 
-## Night Hunt 8–9 additions (2026-12-20)
+## Night Hunt 8–10 additions (2026-12-20/21)
 
 | Runner / script | Class | Predicate |
 |---|---|---|
 | `app/tests/camera_views.gd` | Mandatory INTEGRATION/GUI stage `camera-views` (extended) | startup reads `editor.cfg` without creating or rewriting it; unknown sections and existing settings bytes are preserved until a persisted setting changes |
+| `app/tests/stranger_eyes.gd` | Mandatory GUI stage `stranger-eyes` (extended) | 60 PASS checks after Stage 8 disabled-reason, full-title header tooltip and Shader Graph font-24 containment additions |
+| `app/tests/locks_and_doors.gd` + `tools/Test-LocksAndDoors.ps1` | Extended lock/ownership oracle | foreign lock directories are refused, only validated single-owner lock records are reclaimed, and target-lock shape mutations kill the test |
+| `app/tests/stage_hold_child.gd` | Helper/child — spawned by `ns25_architecture.gd` | holds a staged recovery owner marker for bounded-lifecycle checks |
 | `tools/Test-BuildProvenance.ps1` | Extended (fake-Godot fixtures) | unchanged 10 assertions; now runs under a broken `py` launcher because Python candidate probing tolerates failed native stderr |
-| `tools/Test-ArtifactLifecycle.ps1` | Extended (portable artifact road, 29 assertions) | installs older certified bundle with real settings in private `APPDATA`, upgrades to current clean artifact, verifies manifest/helper hashes, startup leaves settings bytes and mtime unchanged, packaged validator READY on Stock 1192 PLGR, uninstall keeps user data, live operator profile untouched |
+| `tools/Test-ArtifactLifecycle.ps1` | Extended (portable artifact road, 29 assertions) | installs older certified bundle with real settings in private `APPDATA`, upgrades to current clean artifact, verifies manifest/helper hashes, startup leaves settings bytes and mtime unchanged, rejects unexpected artifact log lines, packaged validator READY on Stock 1192 PLGR, uninstall keeps user data, live operator profile untouched |
+| `tools/Test-ReleaseStore.ps1` | Extended (storage oracle, extended) | barrier child uses the current PowerShell host so pwsh 7 does not leak PSModulePath to a 5.1 child; passes under both hosts |
 
-PowerShell runners count is now 34; `stranger_eyes.gd` has 60 PASS checks after
-Stage 8 disabled-reason/header-tooltip/Shader-Graph font-24 additions. Build and
+Night start had 97 app test scripts and 35 PowerShell `Test-*.ps1` runners;
+tonight added `app/tests/locks_and_doors.gd`, `stage_hold_child.gd`,
+`stranger_eyes.gd` and `tools/Test-LocksAndDoors.ps1`,
+`Test-ArtifactLifecycle.ps1` → 100 app test scripts and 37 runners. Build and
 Test-Acceptance headless smoke starts use a private `APPDATA` and bounded
 30 s timeout with PID-scoped cleanup on timeout.
