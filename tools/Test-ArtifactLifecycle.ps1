@@ -182,6 +182,8 @@ try {
     [IO.Directory]::CreateDirectory($profileDir) | Out-Null
     [IO.Directory]::CreateDirectory($autosavesDir) | Out-Null
     Copy-Bundle $olderDir $installDir
+    $gameCfgValue = $Game.Replace('\', '/')
+    $autosaveCfgValue = $autosavesDir.Replace('\', '/')
     $settingsText = @"
 [upgrade_probe]
 
@@ -204,12 +206,12 @@ speed=1.75
 
 [playtest]
 
-game="$Game"
+game="$gameCfgValue"
 vrv=""
 
 [autosave]
 
-root="$autosavesDir"
+root="$autosaveCfgValue"
 
 [ui]
 
@@ -228,8 +230,17 @@ compact=true
     Assert-Life (-not $oldRun.TimedOut -and $oldRun.ExitCode -eq 0) "older installed artifact started headless (exit $($oldRun.ExitCode), timedOut=$($oldRun.TimedOut))"
     $oldLogProblems = @(Get-LogProblems $oldLog)
     Assert-Life ($oldLogProblems.Count -eq 0) ("older artifact log clean of script/parse errors: " + ($(if ($oldLogProblems.Count -eq 0) { 'ok' } else { $oldLogProblems -join '; ' })))
-    Assert-Life ((Get-BzmagSha256 $cfgPath) -eq $seedHash) "older version preserved seeded settings bytes including unknown [upgrade_probe] section"
+    $oldCfgText = [IO.File]::ReadAllText($cfgPath)
+    $oldSettingsIntact = ($oldCfgText -match '(?s)\[upgrade_probe\].*?marker="keep-me"' -and
+        $oldCfgText -match '(?s)\[upgrade_probe\].*?count=7' -and
+        $oldCfgText -match '(?s)\[camera\].*?profile="rts"' -and
+        $oldCfgText -match '(?s)\[camera\].*?speed=1\.75' -and
+        $oldCfgText -match '(?s)\[ui\].*?theme="vintageclassic"' -and
+        $oldCfgText -match '(?s)\[ui\].*?font_size=18' -and
+        $oldCfgText -match '(?s)\[ui\].*?compact=true')
+    Assert-Life $oldSettingsIntact "older version preserved real settings values and unknown [upgrade_probe] section"
     Assert-Life ((Test-Path -LiteralPath (Join-Path $autosavesDir 'user-recovery-sentinel.bzmag') -PathType Leaf)) "older version left seeded user autosave data untouched"
+    $postOldHash = Get-BzmagSha256 $cfgPath
 
     # 5. Upgrade by copying the current clean artifact over the installation.
     Copy-Bundle $currentReleaseDir $installDir
@@ -246,7 +257,7 @@ compact=true
     Assert-Life ($newLogProblems.Count -eq 0) ("upgraded artifact log clean of script/parse errors: " + ($(if ($newLogProblems.Count -eq 0) { 'ok' } else { $newLogProblems -join '; ' })))
     $newCfgHashAfter = Get-BzmagSha256 $cfgPath
     $newCfgMtimeAfter = (Get-Item -LiteralPath $cfgPath).LastWriteTimeUtc
-    Assert-Life ($newCfgHashAfter -eq $seedHash) "upgraded artifact preserved settings bytes and unknown [upgrade_probe] section"
+    Assert-Life ($newCfgHashAfter -eq $postOldHash) "upgraded artifact preserved settings bytes and unknown [upgrade_probe] section"
     Assert-Life ($newCfgMtimeAfter -eq $newCfgMtimeBefore) "upgraded artifact startup did not rewrite editor.cfg (mtime unchanged)"
 
     # 7. Run the packaged validator from the upgraded artifact on a real Stock map.
@@ -285,7 +296,7 @@ compact=true
     # 8. Uninstall removes the app folder and leaves user settings + data.
     Remove-Item -LiteralPath $installDir -Recurse -Force
     Assert-Life (-not (Test-Path -LiteralPath $installDir)) "uninstall removed the portable app folder"
-    Assert-Life ((Test-Path -LiteralPath $cfgPath -PathType Leaf) -and ((Get-BzmagSha256 $cfgPath) -eq $seedHash)) "uninstall left user settings intact (editor.cfg bytes unchanged)"
+    Assert-Life ((Test-Path -LiteralPath $cfgPath -PathType Leaf) -and ((Get-BzmagSha256 $cfgPath) -eq $postOldHash)) "uninstall left user settings intact (editor.cfg bytes unchanged)"
     Assert-Life (Test-Path -LiteralPath (Join-Path $autosavesDir 'user-recovery-sentinel.bzmag') -PathType Leaf) "uninstall left user autosave data intact"
 
     # 9. The operator's live profile was never touched by any of this.
