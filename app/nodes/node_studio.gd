@@ -132,6 +132,13 @@ const V2_HISTORY_LIMIT := 64
 var last_preview_metrics: Dictionary = {}
 
 
+func _set_tip_state(button: Button, enabled: bool, reason: String) -> void:
+	if not button.has_meta("base_tooltip"):
+		button.set_meta("base_tooltip", button.tooltip_text)
+	button.disabled = not enabled
+	button.tooltip_text = String(button.get_meta("base_tooltip")) if enabled else reason
+
+
 func _ready() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -149,6 +156,7 @@ func _ready() -> void:
 	actions.add_theme_constant_override("separation", 4)
 	actions_scroll.add_child(actions)
 	preview_button = button(actions, "Preview", preview)
+	preview_button.tooltip_text = "Evaluate the current layer around the terrain cursor and preview without committing."
 	live_check.text = "Live"
 	live_check.tooltip_text = "Automatically re-evaluate preview after edits (debounced 0.25 s)"
 	live_check.button_pressed = false
@@ -157,9 +165,11 @@ func _ready() -> void:
 			_schedule_live_preview())
 	actions.add_child(live_check)
 	bake_button = button(actions, "Bake to Terrain", bake)
+	bake_button.tooltip_text = "Bake the current layer preview into native terrain (1 undo step)."
 	keep_button = button(actions, "Keep Layers", keep_layers)
 	discard_button = button(actions, "Discard Draft", discard_draft)
-	discard_button.disabled = true
+	discard_button.tooltip_text = "Discard the uncommitted layer draft and restore the committed layer."
+	_set_tip_state(discard_button, false, "No uncommitted layer draft to discard.")
 	viewport_button = button(actions, "View 3D/2D", func(): viewport_requested.emit())
 	examples_button = button(actions, "Examples", load_example)
 	problems_button = button(actions, "Problems", show_problems)
@@ -226,9 +236,11 @@ func _ready() -> void:
 	v2_add_button.tooltip_text = "Add a second/third instance of any node type to the selected Graph v2 layer"
 	v2_remove_button = button(v2_bar, "Remove V2 Node", remove_selected_v2_node)
 	v2_undo_button = button(v2_bar, "Undo V2", undo_v2)
+	v2_undo_button.tooltip_text = "Undo the last Graph v2 edit in the selected layer."
 	v2_redo_button = button(v2_bar, "Redo V2", redo_v2)
-	v2_undo_button.disabled = true
-	v2_redo_button.disabled = true
+	v2_redo_button.tooltip_text = "Redo the last undone Graph v2 edit."
+	_set_tip_state(v2_undo_button, false, "Nothing to undo in this Graph v2 layer.")
+	_set_tip_state(v2_redo_button, false, "Nothing to redo in this Graph v2 layer.")
 	for b in [v2_convert_button, v2_example_button, v2_add_button, v2_remove_button, v2_undo_button, v2_redo_button]:
 		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	v2_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -431,9 +443,9 @@ func _push_v2_history_snapshot() -> void:
 
 func _update_v2_undo_buttons() -> void:
 	if v2_undo_button != null:
-		v2_undo_button.disabled = _v2_undo_stack.is_empty()
+		_set_tip_state(v2_undo_button, not _v2_undo_stack.is_empty(), "Nothing to undo in this Graph v2 layer.")
 	if v2_redo_button != null:
-		v2_redo_button.disabled = _v2_redo_stack.is_empty()
+		_set_tip_state(v2_redo_button, not _v2_redo_stack.is_empty(), "Nothing to redo in this Graph v2 layer.")
 
 
 func _clear_v2_history() -> void:
@@ -981,7 +993,7 @@ func _sync_draft_ui() -> void:
 			_:
 				draft_badge.text = "[DRAFT]" if is_draft else "[COMMITTED]"
 	if discard_button != null:
-		discard_button.disabled = not is_draft and not conflict_pending
+		_set_tip_state(discard_button, is_draft or conflict_pending, "No uncommitted layer draft to discard.")
 	if keep_button != null:
 		keep_button.text = "Keep Layers *" if is_draft else "Keep Layers"
 	draft_state_changed.emit(is_draft, conflict_pending, conflict_reason)
@@ -2015,7 +2027,7 @@ func invalidate(clear_preview: bool = true) -> void:
 	var had_prev := (draft_state == DraftState.PREVIEW) or (document != null and document.has_preview())
 	if clear_preview:
 		if bake_button != null:
-			bake_button.disabled = true
+			_set_tip_state(bake_button, false, "No preview is available to bake; run Preview first.")
 		if preview_channel != null:
 			preview_channel.disabled = true
 		if document:
@@ -2115,7 +2127,7 @@ func preview() -> void:
 	job_started_usec = start_usec
 	job_prepare_usec = prepare_usec
 	job_v2_digests = v2_digests
-	preview_button.disabled = true
+	_set_tip_state(preview_button, false, "Preview is already evaluating…")
 	set_message("Evaluating preview…")
 
 
@@ -2132,12 +2144,12 @@ func _process(_delta: float) -> void:
 		var finished_usec := Time.get_ticks_usec()
 		var result: Variant = worker.wait_to_finish()
 		job_graph = null
-		preview_button.disabled = false
+		_set_tip_state(preview_button, true, "")
 		var admission_start := Time.get_ticks_usec()
 		var accepted := false
 		var cancelled_result: bool = result is Dictionary and bool((result as Dictionary).get("cancelled", false))
 		if cancelled_result:
-			preview_button.disabled = false
+			_set_tip_state(preview_button, true, "")
 			_preview_cancelled_jobs += 1
 		elif result is Dictionary:
 			accepted = accept_preview(result)
@@ -2188,7 +2200,7 @@ func accept_preview(result: Dictionary) -> bool:
 		return false
 	preview_generation += 1
 	draft_state = DraftState.PREVIEW
-	bake_button.disabled = not document.has_preview()
+	_set_tip_state(bake_button, document.has_preview(), "No preview is available to bake; run Preview first.")
 	preview_channel.disabled = bake_button.disabled
 	show_preview_channel()
 	preview_state_changed.emit(document.has_preview())
@@ -2275,7 +2287,8 @@ func bake() -> void:
 	draft_state = DraftState.BAKED
 	_v2_undo_stack.clear()
 	_v2_redo_stack.clear()
-	bake_button.disabled = true
+	_update_v2_undo_buttons()
+	_set_tip_state(bake_button, false, "No preview is available to bake; run Preview first.")
 	preview_channel.disabled = true
 	preview_display.emit(-1)
 	preview_state_changed.emit(false)

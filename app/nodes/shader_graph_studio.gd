@@ -108,16 +108,28 @@ var draft_label := Label.new()
 const DRAFT_HISTORY_LIMIT := 64
 
 
+func _set_tip_state(button: Button, enabled: bool, reason: String) -> void:
+	if not button.has_meta("base_tooltip"):
+		button.set_meta("base_tooltip", button.tooltip_text)
+	button.disabled = not enabled
+	button.tooltip_text = String(button.get_meta("base_tooltip")) if enabled else reason
+
+
 func _ready() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_theme_constant_override("separation", 4)
 
-	var actions := HFlowContainer.new()
+	# One-row horizontal scroll strip keeps the Shader toolbar compact at large UI fonts.
+	var actions_scroll := ScrollContainer.new()
+	actions_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	actions_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(actions_scroll)
+	var actions := HBoxContainer.new()
 	actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_theme_constant_override("h_separation", 4)
-	actions.add_theme_constant_override("v_separation", 3)
-	add_child(actions)
+	actions.add_theme_constant_override("separation", 4)
+	actions_scroll.add_child(actions)
 
 	eval_btn.text = "Preview Shader"
 	eval_btn.pressed.connect(evaluate_and_preview_async)
@@ -290,7 +302,8 @@ func _ready() -> void:
 	node_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	nhead.add_child(node_title_label)
 	delete_node_btn.text = "Delete Node"
-	delete_node_btn.disabled = true
+	delete_node_btn.tooltip_text = "Remove the selected node from this Shader Graph draft."
+	_set_tip_state(delete_node_btn, false, "Select a node to delete from the Shader Graph draft.")
 	delete_node_btn.pressed.connect(delete_selected_node)
 	nhead.add_child(delete_node_btn)
 	node_inspector_box.add_theme_constant_override("separation", 4)
@@ -1254,13 +1267,13 @@ func _rebuild_node_inspector() -> void:
 	var n := _find_node(selected_node_id)
 	if n.is_empty():
 		node_title_label.text = "No node selected"
-		delete_node_btn.disabled = true
+		_set_tip_state(delete_node_btn, false, "Select a node to delete from the Shader Graph draft.")
 		return
 	var ntype := String(n["type"])
 	var edit_nid := String(n["id"])
 	var def: Dictionary = ShaderGraph.NODE_DEFS.get(ntype, {})
 	node_title_label.text = "%s (%s)" % [String(def.get("title", ntype)), selected_node_id]
-	delete_node_btn.disabled = false
+	_set_tip_state(delete_node_btn, true, "")
 	var desc_lbl := Label.new()
 	desc_lbl.text = String(def.get("desc", ""))
 	desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

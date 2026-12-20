@@ -28,6 +28,7 @@ func _init(caption: String = "", id: String = "", start_collapsed: bool = false)
 	header_button.focus_mode = Control.FOCUS_ALL
 	header_button.clip_text = true
 	header_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	header_button.tooltip_text = caption
 	header_button.pressed.connect(_on_toggle)
 	add_child(header_button)
 

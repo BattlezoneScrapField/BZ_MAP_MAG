@@ -151,6 +151,9 @@ func run() -> void:
 	editor._toggle_move_paths(true)
 	check(String(editor.status.text).contains("Open a map first") and not editor.move_path_button.button_pressed,
 		"Move Path before map reports the reason without crashing")
+	editor.object_tool.set_active(true)
+	check(not editor.object_tool.active,
+		"MoveObject.set_active refuses safely without a document")
 
 	# 3. Disabled primary actions explain why; enabling restores the action tooltip.
 	check(editor.save_button.disabled and editor.save_button.tooltip_text.contains("Open a map first")
@@ -194,6 +197,18 @@ func run() -> void:
 		and attrs.group_new_btn.disabled and String(attrs.group_new_btn.tooltip_text).contains("Open a map first")
 		and attrs.group_rename_btn.disabled and String(attrs.group_rename_btn.tooltip_text).contains("Open a map first"),
 		"object attribute actions explain why they are disabled when nothing is available")
+	editor.open_target_profile(0)
+	await _settle(3)
+	var profile = editor.target_profile_dialog
+	check(profile.analyze_btn.disabled and String(profile.analyze_btn.tooltip_text).contains("Open a map")
+		and profile.convert_btn.disabled and String(profile.convert_btn.tooltip_text).contains("Open a map")
+		and profile.switch_btn.disabled and String(profile.switch_btn.tooltip_text).contains("Open a map"),
+		"target profile actions explain that a map must be opened first")
+	editor.open_target_profile(1)
+	await _settle(3)
+	if profile.toggle_mod_btn.disabled:
+		check(String(profile.toggle_mod_btn.tooltip_text).contains("Stock profile"),
+			"mods manager explains why Stock cannot be toggled")
 
 	# 4. Open a map: toolbar tooltips restore, menus enable, object actions enable.
 	editor.game_path.text = game_dir
@@ -289,6 +304,24 @@ func run() -> void:
 			and (String(env.apply_button.tooltip_text).contains("Read-only") or String(env.apply_button.tooltip_text).contains("No readable") or String(env.apply_button.tooltip_text).contains("No environment"))
 			and not String(env.fog_start_field.tooltip_text).is_empty(),
 			"environment studio explains why writable controls are disabled on a read-only .SKY")
+	editor.open_sound_editor()
+	await _settle(3)
+	var sound = editor.sound_editor
+	check(sound.apply_btn.disabled and String(sound.apply_btn.tooltip_text).contains("sound point")
+		and sound.duplicate_btn.disabled and String(sound.duplicate_btn.tooltip_text).contains("sound point"),
+		"sound editor explains disabled Apply/Duplicate when no sound point is selected")
+	editor.open_merge_dialog()
+	await _settle(4)
+	var merge = editor.merge_dialog
+	check(merge.prev_button.disabled and String(merge.prev_button.tooltip_text).contains("conflict")
+		and String(merge.prev_button.tooltip_text).contains("navigate")
+		and String(merge.next_button.tooltip_text).contains("navigate"),
+		"merge dialog disabled conflict navigation explains why")
+	check(merge.local_button.disabled and (String(merge.local_button.tooltip_text).contains("Select a conflict") or String(merge.local_button.tooltip_text).contains("No conflict selected"))
+		and merge.external_button.disabled and (String(merge.external_button.tooltip_text).contains("Select a conflict") or String(merge.external_button.tooltip_text).contains("No conflict selected")),
+		"merge dialog disabled local/external actions explain why")
+	merge.dismissed.emit()
+	await _settle(2)
 	editor.open_object_browser()
 	await _settle(4)
 	var browser = editor.object_browser
@@ -317,11 +350,17 @@ func run() -> void:
 	var sections := editor.find_children("*", "Button", true, false).filter(func(n: Node) -> bool:
 		return n is Button and (n as Button).text.begins_with("▾ ") or n is Button and (n as Button).text.begins_with("▸ "))
 	var focusable := 0
+	var titled := 0
 	for s in sections:
-		if (s as Button).focus_mode == Control.FOCUS_ALL:
+		var btn := s as Button
+		if btn.focus_mode == Control.FOCUS_ALL:
 			focusable += 1
+		var caption := btn.text.trim_prefix("▾ ").trim_prefix("▸ ")
+		if btn.tooltip_text.strip_edges() == caption.strip_edges() and not caption.strip_edges().is_empty():
+			titled += 1
 	if not sections.is_empty():
 		check(focusable == sections.size(), "all collapsible section headers are keyboard-focusable")
+		check(titled == sections.size(), "clipped collapsible section headers keep their full title in a tooltip")
 
 	# 6. Palette tooltips do not duplicate a shortcut that is already in the tip.
 	var duplicate_tip := ""
@@ -376,8 +415,21 @@ func run() -> void:
 	await _settle(3)
 	editor.open_studio()
 	await _settle(4)
+	var nodes = editor.studio
+	check(nodes.bake_button.disabled and String(nodes.bake_button.tooltip_text).contains("No preview")
+		and nodes.discard_button.disabled and String(nodes.discard_button.tooltip_text).contains("No uncommitted")
+		and nodes.v2_undo_button.disabled and String(nodes.v2_undo_button.tooltip_text).contains("Nothing to undo")
+		and nodes.v2_redo_button.disabled and String(nodes.v2_redo_button.tooltip_text).contains("Nothing to redo"),
+		"Node Studio disabled actions explain why")
 	var out_nodes := _top_level_outside(win_rect)
 	check(out_nodes.is_empty(), "Node Graph workspace at font 24 stays inside 1120x690: " + "; ".join(out_nodes.slice(0, 4)))
+	editor.open_shader_studio(-1)
+	await _settle(4)
+	var shader_studio = editor.shader_studio
+	check(shader_studio.delete_node_btn.disabled and String(shader_studio.delete_node_btn.tooltip_text).contains("Select a node"),
+		"Shader Studio disabled Delete Node explains why")
+	var out_shader := _top_level_outside(win_rect)
+	check(out_shader.is_empty(), "Shader Graph workspace at font 24 stays inside 1120x690: " + "; ".join(out_shader.slice(0, 4)))
 	editor.set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
 	await _settle(3)
 	check(editor.attributes_inspector.scroll.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_AUTO

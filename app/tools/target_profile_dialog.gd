@@ -84,9 +84,11 @@ func _ready() -> void:
 	switch_btn.pressed.connect(apply_environment_switch)
 	actions.add_child(switch_btn)
 	analyze_btn.text = "Analyze Conversion"
+	analyze_btn.tooltip_text = "Analyze compatibility differences before converting objects (read-only)."
 	analyze_btn.pressed.connect(run_conversion_analysis)
 	actions.add_child(analyze_btn)
 	convert_btn.text = "Convert Objects"
+	convert_btn.tooltip_text = "Convert incompatible objects to verified native classes for the active environment."
 	convert_btn.pressed.connect(apply_verified_conversion)
 	actions.add_child(convert_btn)
 
@@ -112,12 +114,14 @@ func _ready() -> void:
 	scan_btn.pressed.connect(rescan_mods)
 	scan_row.add_child(scan_btn)
 	toggle_mod_btn.text = "Toggle On/Off"
+	toggle_mod_btn.tooltip_text = "Enable or disable the selected mod profile for playtest and asset discovery."
 	toggle_mod_btn.pressed.connect(toggle_selected_mod)
 	scan_row.add_child(toggle_mod_btn)
 	set_default_btn.text = "Set Default"
 	set_default_btn.pressed.connect(set_selected_as_default)
 	scan_row.add_child(set_default_btn)
 	workshop_btn.text = "Workshop"
+	workshop_btn.tooltip_text = "Open the selected mod's Steam Workshop page in the browser."
 	workshop_btn.pressed.connect(open_selected_workshop)
 	scan_row.add_child(workshop_btn)
 
@@ -202,13 +206,21 @@ func _refresh_mod_lists() -> void:
 		show_selected_mod_detail()
 
 
+func _set_tip_state(button: Button, enabled: bool, reason: String) -> void:
+	if not button.has_meta("base_tooltip"):
+		button.set_meta("base_tooltip", button.tooltip_text)
+	button.disabled = not enabled
+	button.tooltip_text = String(button.get_meta("base_tooltip")) if enabled else reason
+
+
 func _refresh_project_tab() -> void:
 	var has_doc := document != null
-	switch_btn.disabled = not has_doc
-	analyze_btn.disabled = not has_doc
-	convert_btn.disabled = not has_doc
+	var open_reason := "Open a map or BZMAG project to inspect or switch its Target Profile."
+	_set_tip_state(switch_btn, has_doc, open_reason)
+	_set_tip_state(analyze_btn, has_doc, open_reason)
+	_set_tip_state(convert_btn, has_doc, open_reason)
 	if not has_doc:
-		detected_label.text = "Open a map or BZMAG project to inspect or switch its Target Profile."
+		detected_label.text = open_reason
 		_set_analysis_text("")
 		return
 	var info := document.detected_profile_info
@@ -344,8 +356,8 @@ func show_selected_mod_detail() -> void:
 	var p := registry.get_profile(mid)
 	var diag := registry.get_mod_diagnostic(mid, game_dir, vrv_dir)
 	var url := String(p.get("homepage", ""))
-	workshop_btn.disabled = not is_trusted_workshop_url(url)
-	toggle_mod_btn.disabled = (mid == "stock")
+	_set_tip_state(workshop_btn, is_trusted_workshop_url(url), "This mod has no trusted Steam Workshop homepage.")
+	_set_tip_state(toggle_mod_btn, mid != "stock", "The Stock profile is always enabled and cannot be toggled.")
 	var lines: Array[String] = [
 		"ID: %s | Playtest: %s" % [mid, String(diag["playtestStatus"])],
 		"Name: %s" % String(p.get("displayName", mid)),

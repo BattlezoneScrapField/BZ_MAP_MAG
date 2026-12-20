@@ -77,9 +77,11 @@ func _ready() -> void:
 	actions.add_theme_constant_override("h_separation", 4)
 	add_child(actions)
 	apply_btn.text = "Apply Sound Point"
+	apply_btn.tooltip_text = "Apply the edited sound-point values to the selected VRV sound point (1 undo step)."
 	apply_btn.pressed.connect(apply_sound_point)
 	actions.add_child(apply_btn)
 	duplicate_btn.text = "Duplicate"
+	duplicate_btn.tooltip_text = "Duplicate the selected VRV sound point object at the same position."
 	duplicate_btn.pressed.connect(duplicate_sound_point)
 	actions.add_child(duplicate_btn)
 
@@ -192,9 +194,17 @@ func begin(doc: Document, view_index: int, game_path: String = "", vrv_path: Str
 	refresh_asset_status()
 
 
+func _set_tip_state(button: Button, enabled: bool, reason: String) -> void:
+	if not button.has_meta("base_tooltip"):
+		button.set_meta("base_tooltip", button.tooltip_text)
+	button.disabled = not enabled
+	button.tooltip_text = String(button.get_meta("base_tooltip")) if enabled else reason
+
+
 func ok_button_disabled(flag: bool) -> void:
-	apply_btn.disabled = flag
-	duplicate_btn.disabled = flag
+	var reason := "Select a valid %s sound point first." % Document.SOUND_POINT_ODF
+	_set_tip_state(apply_btn, not flag, reason)
+	_set_tip_state(duplicate_btn, not flag, reason)
 
 
 func encoded_label() -> Dictionary:

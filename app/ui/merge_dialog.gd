@@ -184,16 +184,20 @@ func _ready() -> void:
 	var nav := HBoxContainer.new()
 	nav.add_theme_constant_override("separation", 4)
 	prev_button.text = "◀ Previous Conflict"
+	prev_button.tooltip_text = "Move to the previous conflict in the selected category"
 	prev_button.pressed.connect(func(): _step(-1))
 	nav.add_child(prev_button)
 	next_button.text = "Next Conflict ▶"
+	next_button.tooltip_text = "Move to the next conflict in the selected category"
 	next_button.pressed.connect(func(): _step(1))
 	nav.add_child(next_button)
 	nav.add_child(Control.new())
 	local_button.text = "Keep Local Here"
+	local_button.tooltip_text = "Keep the local version for this conflict (one undoable merge decision)"
 	local_button.pressed.connect(func(): _decide("local"))
 	nav.add_child(local_button)
 	external_button.text = "Take External Here"
+	external_button.tooltip_text = "Take the external disk version for this conflict (one undoable merge decision)"
 	external_button.pressed.connect(func(): _decide("external"))
 	nav.add_child(external_button)
 	root.add_child(nav)
@@ -1947,6 +1951,13 @@ func _on_overlay_opacity(value: float) -> void:
 	_emit_overlay_settings()
 
 
+func _set_tip_state(button: Button, enabled: bool, reason: String) -> void:
+	if not button.has_meta("base_tooltip"):
+		button.set_meta("base_tooltip", button.tooltip_text)
+	button.disabled = not enabled
+	button.tooltip_text = String(button.get_meta("base_tooltip")) if enabled else reason
+
+
 func _update_controls() -> void:
 	_flush_overlay_deltas()
 	_queue_composed_preview()
@@ -1962,10 +1973,12 @@ func _update_controls() -> void:
 		region_decided = _region_decided_count(String(region_entry["kind"]), int(region_entry["id"])) > 0
 	get_ok_button().text = "Accept External Identity" if state == SemanticMerge.STATE_IDENTITY_ONLY else "Apply Merge"
 	get_ok_button().disabled = not ready or undecided > 0
-	prev_button.disabled = active_keys.size() <= 1
-	next_button.disabled = active_keys.size() <= 1
-	local_button.disabled = cursor < 0
-	external_button.disabled = cursor < 0
+	var nav_reason := "Only one conflict is available in this category." if has_conflicts else "No conflicts available to navigate."
+	_set_tip_state(prev_button, active_keys.size() > 1, nav_reason)
+	_set_tip_state(next_button, active_keys.size() > 1, nav_reason)
+	var cursor_reason := "Select a conflict to keep local or take external." if has_conflicts else "No conflict selected."
+	_set_tip_state(local_button, cursor >= 0, cursor_reason)
+	_set_tip_state(external_button, cursor >= 0, cursor_reason)
 	remaining_local_button.disabled = not ready or undecided == 0
 	remaining_external_button.disabled = not ready or undecided == 0
 	bulk_local_button.disabled = not ready or not has_conflicts
