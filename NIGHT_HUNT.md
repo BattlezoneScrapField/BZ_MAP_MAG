@@ -464,3 +464,136 @@ Open picker → reopen saved project:
   RELEASE on a clean commit, regenerate summary/certificate/checkpoint and
   re-run the post-build artifact road; then continue with remaining user roads
   (wizard validation errors, open-without-game, recovery and export/playtest).
+
+
+## Night Hunt 3/10 — The dark corners (2026-12-20)
+
+Headless only: no windowed GPU stage and no Battlezone launch were started
+(operator asked not to steal desktop focus). External probes live in
+`V:/_TEMP_/nh3/`; product regressions are in `app/tests/`.
+
+### What was walked
+
+- **Empty / huge / malformed input:** empty `.bzmag`, empty `.bzn`, a 64 MiB+
+  `.bzmag` (rejected by declared length before reading), corrupt JSON, 45+
+  malformed project field variants, corrupt/missing/oversized `.ter` templates
+  and corrupt BZN templates. Refusals are visible; current document and output
+  folders remain untouched.
+- **Unicode / spaces:** new map into `карта 地図 テスト χάρτης`, project
+  `проект 地図.bzmag`, Unicode map stem `карта.bzn` with `.TER/.TRN/.SKY/.WAT/.inf`,
+  export into `экспорт`, Unicode settings file and favourites. Save, reopen,
+  edit, export and re-import preserve bytes and values (probe `dark_unicode.gd`:
+  `FAILURES: 0`, `V:/_TEMP_/nh3/uni2/stdout.log` SHA-256
+  `dbfe6d5f8e0c2204d056bbc0c75fad0986f079b46f7f2ed50b0933a50cbd8287`).
+- **Missing files / foreign state:** missing source BZN, missing output folder,
+  missing or malformed linked asset profile, stale wizard template after the
+  game registry changes, no-game wizard with an absent fallback template.
+- **Wrong order / repeated action:** save during an active edit gesture
+  (refused, edits kept), failed open while dirty (old document and edits kept),
+  New Map Create while dirty, invalid TER template Create, and a second Create
+  activation after the editor already opened the first map.
+- **No permission:** an `icacls` write-deny probe still saved and exported in
+  this session context, so a real ACL-denied write could not be reproduced.
+  Probe removed; permission-denial behavior is NOT VERIFIED (see below).
+
+### Defects repaired this stage
+
+1. **Malformed project fields were silently dropped.** `tileTextureEdits` with a
+   bad slot/type/array was ignored, and a non-dictionary `dependencies` block
+   was accepted. `MapDocument.open()` now refuses both with explicit errors
+   (`app/core/map_document.gd`). Regression: `ns25_architecture.gd` section 4d;
+   project probe `mal4` (`FAILURES: 0`, SHA-256
+   `f8ac41aaa4fcc077df0f014747637ca54a093e038b83399517e395cdfe1d60e9`).
+2. **Malformed active-layer selection was ignored when its stack was empty or
+   absent.** `activeSculptUid` was validated only inside a non-empty
+   `sculptLayers` block (and `activeColorUid` only when `colorLayers` existed).
+   Both fields are now validated whenever present, even without their stack
+   key; explicit `-1` sentinels still open. Regression:
+   `ns25_architecture.gd` section 4e; probe check `active_sculpt_wrong`
+   RED → GREEN.
+3. **Missing/malformed linked asset profile vanished from content validation.**
+   `ModRegistry.resolve_content_environment()` silently skipped an absolute
+   profile path that did not exist and a non-profile JSON payload. Both now
+   appear in `unavailableRoots` with `dependenciesComplete=false`; a missing
+   relative profile path in a portable project still lets it open and is
+   reported at dependency resolution (`app/core/mod_registry.gd`). Regression:
+   `ns25_export.gd` missing/malformed profile checks, FAILURES: 0
+   (`V:/_TEMP_/nh3/export2/stdout.log` SHA-256
+   `d02381b9562c5e5022a69027fe3fa8f1ad04f010f0eca31879e2d606eaa76267`).
+4. **Engine ERROR noise on malformed input.** `JSON.parse_string` logged
+   `ERROR: Parse JSON failed` for a corrupt `.bzmag`; `HashingContext.update`
+   on an empty BZN member logged `Condition "len == 0" is true`. Switched the
+   project parser to `JSON.new().parse()` and return the fixed empty SHA-256
+   constant in `RecoveryState.sha256_bytes()`. Probe and test logs contain no
+   non-exit-leak ERROR lines from these paths.
+5. **Double Create activation minted a duplicate map folder.** `create_selected_map()`
+   now ignores activation once the wizard is no longer visible (the editor
+   switches to the created map after the first activation). Regression:
+   `gui_journey.gd` section 9 (`V:/_TEMP_/nh3/gui-ter2/stdout.log` SHA-256
+   `3fa1e1e809d94ea8e8d22dc63c26136e7335957e67eb6773d3f5883b7f94add5`);
+   probe `dark_flow.gd` DF07 (`FAILURES: 0`, SHA-256
+   `ff4430a80a1429b7e3dbdc101cccd93327225829d4a497e1e41802a6c360d7aa`).
+6. **Dirty document Create wrote an orphan map folder.** Opening New Map stays
+   non-destructive, but `editor.open_new_map_wizard()` calls
+   `set_creation_blocked("Save or discard unsaved edits before creating a new
+   map.")` when edits/gestures are pending; the button is disabled and the
+   reason is visible. Regression: `gui_journey.gd` section 6b and probe DF06
+   (no folder written for a dirty document).
+7. **A stale auto-selected BZN template survived into a new wizard session.**
+   `NewMapWizard.begin()` now clears the source field before the profile
+   refresh, so a session without a Stock template shows the missing-source
+   error instead of silently reusing a path from a previous game. Regression:
+   `gui_journey.gd` section 7; `dark_unicode.gd`; `gui-ter2`.
+8. **Wizard summary lied for corrupt/valid TER templates and invalid source
+   BZNs.** Previously a truncated `.ter` displayed `2048 × 2048` plus `[OK]
+   Native Stock BZCC template verified`, and a valid template displayed the
+   selected preset size/height instead of the template's real dimensions and
+   minimum height. Added bounded `Snapshots.inspect_ter_template()` (shared
+   with `create_native_flat_map`), cached template probe in the wizard, blocked
+   summary lines for invalid source/template, and an early Create check.
+   Now bad templates show `[ERR] Blocked: Invalid TER template: ...` before
+   Create and valid templates show their real size/height. Regression:
+   `gui_journey.gd` section 8; probe `dark_wizard.gd` (`FAILURES: 0`, SHA-256
+   `0e1320145836ca0ac20c7cf6985c8710fa894b2cfaecec701c3d56ba09f6ceb2`).
+
+### Evidence (all headless; `FAILURES: 0`)
+
+- Full `tools/Test-Terrain.ps1` chain: `SUITE_EXIT:0`; three chained stages all
+  `FAILURES: 0`:
+  - terrain workflow: `V:/_TEMP_/bzmag-terrain-b987f842cf094825a5e23d0a79b29f9a/godot.log`
+    SHA-256 `a798bdb0e360b1cab8aa512110efd46c6a1f940761fa3439949cfef742db75d4`
+  - layout: `V:/_TEMP_/bzmag-layout-5f40177dd70d4f848e2cc847cecfaf69/godot.log`
+    SHA-256 `a6ee4fdfe9f42d6af90f8f2da3bcf9d9006aba02abb26fc0dee2984ec960e19b`
+  - autosave injection: `V:/_TEMP_/bzmag-autosave-e97e9727a1dd4fcca2489954e9313d68/godot.log`
+    SHA-256 `04f48f914794b6b32cadb110eefd30879e44dcd72cfb63652d633a08414febc0`
+- `ns25_architecture.gd`: `V:/_TEMP_/nh3/arch3/stdout.log`, SHA-256
+  `3947794b45028d298f8a606ed68af63899bfec988e1df8ff2959f82c5c3e1c14`.
+- `ns25_export.gd`: `V:/_TEMP_/nh3/export2/stdout.log`, SHA-256
+  `d02381b9562c5e5022a69027fe3fa8f1ad04f010f0eca31879e2d606eaa76267`.
+- `gui_journey.gd` (sections 1–9): `V:/_TEMP_/nh3/gui-ter2/stdout.log`,
+  SHA-256 `3fa1e1e809d94ea8e8d22dc63c26136e7335957e67eb6773d3f5883b7f94add5`.
+- `draft_safety.gd` (includes `activeSculptUid` serialization matrix):
+  `V:/_TEMP_/nh3/draft/godot.log`, SHA-256
+  `73ef0ec0e136ced36446202a15f0de3aeea781183d2a833c36d5b99b111db796`.
+- `ns24_shader_draft_safety.gd`: `V:/_TEMP_/nh3/shdraft/stdout.log`,
+  SHA-256 `bb7c2ad9271bd6ffc8b935abe6caf45f2fde3f56d43368d6a981f59cadcf4c88`.
+
+### SEEN RUNNING / PROVEN BY A TEST / NOT VERIFIED / BLOCKED
+
+- **PROVEN BY A TEST:** the eight repairs above through the named headless
+  tests and probes; valid Unicode save/reopen/export; bounded refusal of empty,
+  huge and malformed inputs; missing/malformed asset profile reporting;
+  active-selection validation; TER summary truthfulness; dirty-create and
+  double-create guards.
+- **NOT VERIFIED:** real OS permission-denial behavior (ACL probe did not
+  deny writes in this context); physical desktop/GPU and native Battlezone
+  behavior on the current tree.
+- **BLOCKED (operator desktop focus request):** full GPU + mandatory-GAME
+  RELEASE run and the certificate reconciliation from stage 1 are still owed on
+  a quiet desktop. `Test-ReleaseIdentity` / `verify_final_state.mjs` therefore
+  still fail until a clean RELEASE is recorded; no fake certificate was
+  written.
+- **Next:** when the desktop is free, run the canonical RELEASE on the clean
+  commit, regenerate summary/certificate/checkpoint, then continue with the
+  remaining user roads (recovery/autosave restore UI, export/playtest setup and
+  a real permission-denial check).
