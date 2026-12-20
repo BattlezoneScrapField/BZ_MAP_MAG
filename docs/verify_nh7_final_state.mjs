@@ -79,7 +79,7 @@ const status = execFileSync('git', ['status', '--porcelain'], { cwd: root, encod
 check(status.length === 1 && status[0].trim() === 'M NIGHT_HUNT.md', 'working tree has only uncommitted M NIGHT_HUNT.md: ' + JSON.stringify(status));
 const night = readText('NIGHT_HUNT.md');
 check(night.includes('Night Hunt 7/10') && night.includes('narrow-single-fixed.log') && night.includes('### SEEN RUNNING / PROVEN BY A TEST / NOT VERIFIED / BLOCKED'), 'night log has Stage 7 section');
-check(night.includes('No windowed screenshot was taken this pass'), 'night log records deferred windowed verification');
+check(/No windowed\s+screenshot was taken this pass/.test(night), 'night log records deferred windowed verification');
 check(fs.existsSync(rel('app/tests/stranger_eyes.gd')), 'stranger_eyes test exists');
 check(readText('app/tests/stranger_eyes.gd').includes('Node Graph workspace at font 24'), 'stranger_eyes covers Node Graph font-24 layout');
 
