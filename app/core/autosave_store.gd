@@ -319,6 +319,50 @@ static func sequence_fits(sequence: int) -> bool:
 ## caller fails closed with a named reason instead of interleaving. The
 ## lock directory is never removed on release (same delete-probe protocol
 ## as the snapshot target lock): the next acquisition reclaims by probe.
+## The publish lock directory holds exactly our one regular owner record.
+static func _owned_publish_lock_shape(lock_path: String) -> bool:
+	var handle := DirAccess.open(lock_path)
+	if handle == null:
+		return false
+	if not Array(handle.get_directories()).is_empty():
+		return false
+	var files := Array(handle.get_files())
+	if files.size() != 1 or String(files[0]).to_lower() != "owner":
+		return false
+	return not handle.is_link("owner")
+
+
+static func _read_publish_lock_owner(owner_path: String) -> Dictionary:
+	var handle := FileAccess.open(owner_path, FileAccess.READ)
+	if handle == null:
+		return {}
+	var length := handle.get_length()
+	if length <= 0 or length > 64 * 1024:
+		handle.close()
+		return {}
+	var text := handle.get_as_text()
+	handle.close()
+	var parsed: Variant = Snapshots.parse_json_text(text)
+	if not parsed is Dictionary:
+		return {}
+	var record: Dictionary = parsed
+	var pid_value: Variant = record.get("pid", null)
+	var token_value: Variant = record.get("token", null)
+	if not (pid_value is int or pid_value is float) or not is_finite(float(pid_value)) \
+			or float(pid_value) != floorf(float(pid_value)) or int(pid_value) < 0:
+		return {}
+	if not token_value is String or String(token_value).is_empty():
+		return {}
+	return record
+
+
+static func _store_dir_is_empty(path: String) -> bool:
+	var handle := DirAccess.open(path)
+	if handle == null:
+		return false
+	return Array(handle.get_files()).is_empty() and Array(handle.get_directories()).is_empty()
+
+
 func _acquire_publish_lock(directory: String, wait_attempts: int = PUBLISH_LOCK_WAIT_ATTEMPTS) -> bool:
 	var lock_path := directory.path_join(PUBLISH_LOCK_DIR)
 	var token := Snapshots.new().nonce()
@@ -358,20 +402,34 @@ func _acquire_publish_lock(directory: String, wait_attempts: int = PUBLISH_LOCK_
 			OS.delay_msec(PUBLISH_LOCK_WAIT_MS)
 			continue
 		var owner_path := lock_path.path_join("owner")
-		if FileAccess.file_exists(owner_path):
+		if FileAccess.file_exists(owner_path) or DirAccess.dir_exists_absolute(owner_path):
+			# Reclaim only a lock directory shaped exactly like ours and carrying
+			# a valid owner record. Foreign trees sharing the fixed name stay.
+			if not _owned_publish_lock_shape(lock_path) or _read_publish_lock_owner(owner_path).is_empty():
+				OS.delay_msec(PUBLISH_LOCK_WAIT_MS)
+				continue
 			_lock_probe("observed_owner")
 			if DirAccess.remove_absolute(owner_path) != OK and FileAccess.file_exists(owner_path):
 				OS.delay_msec(PUBLISH_LOCK_WAIT_MS)
 				continue
 			_lock_probe("owner_deleted")
-			_remove_tree(lock_path)
+			if _store_dir_is_empty(lock_path):
+				if DirAccess.remove_absolute(lock_path) != OK and DirAccess.dir_exists_absolute(lock_path):
+					OS.delay_msec(PUBLISH_LOCK_WAIT_MS)
+			continue
+		# Non-empty ownerless directories are foreign data, not a stale half
+		# acquisition. Only an empty directory older than the grace is stale.
+		if not _store_dir_is_empty(lock_path):
+			OS.delay_msec(PUBLISH_LOCK_WAIT_MS)
 			continue
 		var age := Time.get_unix_time_from_system() - FileAccess.get_modified_time(lock_path)
 		if age < PUBLISH_LOCK_OWNERLESS_GRACE_SECONDS:
 			OS.delay_msec(PUBLISH_LOCK_WAIT_MS)
 			continue
 		_lock_probe("ownerless_old")
-		_remove_tree(lock_path)
+		if DirAccess.remove_absolute(lock_path) != OK and DirAccess.dir_exists_absolute(lock_path):
+			OS.delay_msec(PUBLISH_LOCK_WAIT_MS)
+		continue
 	return false
 
 

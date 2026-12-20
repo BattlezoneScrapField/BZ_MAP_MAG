@@ -6,6 +6,11 @@ const MAX_INDEXED_FILES := 250_000
 ## Preview images come from asset roots, not from a verified package: refuse a
 ## stray huge candidate BY FILE LENGTH before any decoder materializes it.
 const MAX_IMAGE_FILE_BYTES := 128 * 1024 * 1024
+## Header dimensions are checked before any decoder allocates pixel memory.
+## 4096 is the largest texture dimension in the installed BZCC assets; a map or
+## mod asset above it would be rejected after a tiny compressed header had
+## already expanded into gigabytes of RGBA memory.
+const MAX_IMAGE_DIMENSION := 4096
 
 var index := {}
 var indexed_roots: Array[String] = []
@@ -125,16 +130,20 @@ func convert_mesh(adapter: String, source: String) -> PackedByteArray:
 
 static func read_image(adapter: String, source: String) -> Image:
 	var extension := source.get_extension().to_lower()
-	if extension not in ["dds", "tga"]:
-		if not _image_file_is_bounded(source):
-			return null
-		return Image.load_from_file(source)
+	if extension not in ["dds", "tga", "png"]:
+		return null
 	if extension == "tga":
-		var buffer := _read_bounded_image_file(source)
-		if buffer.is_empty():
+		var tga_buffer := _read_bounded_image_file(source)
+		if tga_buffer.is_empty() or not _tga_dimensions_bounded(tga_buffer):
 			return null
 		var image := Image.new()
-		return image if image.load_tga_from_buffer(buffer) == OK else null
+		return image if image.load_tga_from_buffer(tga_buffer) == OK else null
+	if extension == "png":
+		var png_buffer := _read_bounded_image_file(source)
+		if png_buffer.is_empty() or not _png_dimensions_bounded(png_buffer):
+			return null
+		var png_image := Image.new()
+		return png_image if png_image.load_png_from_buffer(png_buffer) == OK else null
 	var pixels := bridge_output(adapter, PackedStringArray(["--dds", source]), 12 + 512 * 512 * 4)
 	if pixels.size() < 12 or pixels.slice(0, 4).get_string_from_ascii() != "BZT1":
 		return null
@@ -145,13 +154,28 @@ static func read_image(adapter: String, source: String) -> Image:
 	return Image.create_from_data(width, height, false, Image.FORMAT_RGBA8, pixels.slice(12))
 
 
-static func _image_file_is_bounded(source: String) -> bool:
-	var handle := FileAccess.open(source, FileAccess.READ)
-	if handle == null:
+static func _tga_dimensions_bounded(buffer: PackedByteArray) -> bool:
+	if buffer.size() < 18:
 		return false
-	var length := handle.get_length()
-	handle.close()
-	return length > 0 and length <= MAX_IMAGE_FILE_BYTES
+	var width := int(buffer[12]) | (int(buffer[13]) << 8)
+	var height := int(buffer[14]) | (int(buffer[15]) << 8)
+	# TGA encodes 65536 as zero; both zero and >4096 are refused here.
+	if width <= 0 or height <= 0:
+		return false
+	return width <= MAX_IMAGE_DIMENSION and height <= MAX_IMAGE_DIMENSION
+
+
+static func _png_dimensions_bounded(buffer: PackedByteArray) -> bool:
+	if buffer.size() < 24:
+		return false
+	var signature := PackedByteArray([137, 80, 78, 71, 13, 10, 26, 10])
+	if buffer.slice(0, 8) != signature or buffer.slice(12, 16).get_string_from_ascii() != "IHDR":
+		return false
+	var width := (int(buffer[16]) << 24) | (int(buffer[17]) << 16) | (int(buffer[18]) << 8) | int(buffer[19])
+	var height := (int(buffer[20]) << 24) | (int(buffer[21]) << 16) | (int(buffer[22]) << 8) | int(buffer[23])
+	if width <= 0 or height <= 0:
+		return false
+	return width <= MAX_IMAGE_DIMENSION and height <= MAX_IMAGE_DIMENSION
 
 
 static func _read_bounded_image_file(source: String) -> PackedByteArray:
@@ -168,7 +192,12 @@ static func _read_bounded_image_file(source: String) -> PackedByteArray:
 
 
 static func bridge_output(adapter: String, arguments: PackedStringArray, limit: int) -> PackedByteArray:
-	var path := OS.get_environment("TEMP").path_join("bzmesh-" + Crypto.new().generate_random_bytes(16).hex_encode() + ".bzm")
+	var temp_root := OS.get_environment("TEMP").strip_edges()
+	if temp_root.is_empty():
+		temp_root = OS.get_temp_dir()
+	if temp_root.is_empty():
+		return PackedByteArray()
+	var path := temp_root.path_join("bzmesh-" + Crypto.new().generate_random_bytes(16).hex_encode() + ".bzm")
 	arguments.append(path)
 	var code := OS.execute(adapter, arguments)
 	var bytes := PackedByteArray()

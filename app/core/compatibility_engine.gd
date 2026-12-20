@@ -808,6 +808,24 @@ static func evaluate_bzn_path(bzn_path: String, registry: ModRegistry, target_mo
 			"dll": "",
 			"conversionPlan": {"ok": false, "unsupported": ["Unreadable BZN object table."]},
 		}
+	if not BznObjects.valid_mission_dll_name(objs.mission_dll):
+		return {
+			"schema": SCHEMA,
+			"valid": false,
+			"ok": false,
+			"profileCompatible": false,
+			"validationStatus": PLAYTEST_FORMAT_UNSUPPORTED,
+			"playtestStatus": PLAYTEST_FORMAT_UNSUPPORTED,
+			"refusalReasons": ["Unsupported mission DLL name in BZN."],
+			"error": "Unsupported mission DLL name in BZN.",
+			"vsrOdfs": [],
+			"vrvOdfs": [],
+			"unknownOdfs": [],
+			"likelyStockOdfs": [],
+			"recommendedMod": "stock",
+			"dll": "",
+			"conversionPlan": {"ok": false, "unsupported": ["Unsupported mission DLL name in BZN."]},
+		}
 
 	# Build a lightweight package view without requiring a TER (blank templates may lack TER)
 	var pkg := MapPackage.new()

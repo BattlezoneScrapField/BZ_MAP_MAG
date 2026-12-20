@@ -293,6 +293,7 @@ function Test-CanonicalRecovery([string] $Path) {
 function Get-ArtifactSnapshot([string] $ArtifactPath) {
     if (-not $CanonicalValidator) { throw 'Add/Import/Migrate require -CanonicalValidator with the packaged BZ_MAP_MAG.exe.' }
     $item = Get-Item -LiteralPath $ArtifactPath -Force
+    if ($item.PSIsContainer -or -not (Test-LeafName $item.Name)) { throw 'The artifact filename is unsafe.' }
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The artifact is a reparse point.' }
     if ($item.Length -gt $MaxArtifactBytes) { throw 'The artifact exceeds the bounded artifact size.' }
     # Reject declared paths before the validator sees them: a crafted sidecar
@@ -839,6 +840,13 @@ function Export-Snapshot([string] $Root, [string] $Selector, [string] $Destinati
     $match = @($snapshots | Where-Object { $_.artifactSha -eq $Selector -or $_.artifactSha.StartsWith($Selector) -or $_.artifactName -eq $Selector })
     if ($match.Count -ne 1) { throw "Snapshot selector matched $($match.Count) snapshots." }
     $snapshot = $match[0]
+    if (-not (Test-Sha256 $snapshot.artifactSha)) { throw 'Snapshot manifest has an invalid artifact digest.' }
+    if (-not (Test-LeafName $snapshot.artifactName)) { throw 'Snapshot manifest artifact name is unsafe.' }
+    if ($snapshot.storage -ne 'embedded' -and $snapshot.storage -ne 'sidecar') { throw 'Snapshot manifest storage class is unsupported.' }
+    if ($snapshot.storage -eq 'sidecar') {
+        if (-not (Test-LeafName $snapshot.blobDir)) { throw 'Snapshot sidecar folder is unsafe.' }
+        if ($null -eq $snapshot.members) { throw 'Snapshot manifest has no members dictionary.' }
+    }
     $objectPath = Get-ObjectPath $Root $snapshot.artifactSha
     if (-not (Test-Path -LiteralPath $objectPath -PathType Leaf)) { throw 'Snapshot artifact object is missing.' }
     $destination = [IO.Path]::GetFullPath($DestinationPath)
@@ -863,6 +871,7 @@ function Export-Snapshot([string] $Root, [string] $Selector, [string] $Destinati
             foreach ($property in @($snapshot.members.PSObject.Properties)) {
                 $digest = [string]$property.Value.sha256
                 $size = Get-Int64OrMinusOne $property.Value.size
+                if (-not (Test-Sha256 $digest) -or $size -le 0) { throw "Snapshot blob manifest entry is malformed: $($property.Name)" }
                 $sourceBlob = Get-BlobPath $Root $digest
                 if (-not (Test-Path -LiteralPath $sourceBlob -PathType Leaf)) { throw "Blob is missing: $digest" }
                 $targetBlob = Join-Path $blobTarget $digest
@@ -986,9 +995,11 @@ $result = switch ($Action) {
         $snapshots = Get-Snapshots $root
         $match = @($snapshots | Where-Object { $_.artifactSha -eq $selector -or $_.artifactSha.StartsWith($selector) -or $_.artifactName -eq $selector })
         if ($match.Count -ne 1) { throw "Retain selector matched $($match.Count) snapshots." }
-        $marker = Get-RetainPath $root $match[0].artifactSha
+        $retainSha = [string]$match[0].artifactSha
+        if (-not (Test-Sha256 $retainSha)) { throw 'Snapshot manifest has an invalid artifact digest.' }
+        $marker = Get-RetainPath $root $retainSha
         if (-not (Test-Path -LiteralPath $marker)) { [IO.File]::WriteAllText($marker, '', [Text.Encoding]::UTF8) }
-        [ordered]@{ schema = 'bzmag.recovery-store-retain/1'; artifactSha = $match[0].artifactSha; retained = $true }
+        [ordered]@{ schema = 'bzmag.recovery-store-retain/1'; artifactSha = $retainSha; retained = $true }
     }
     'GcPlan' {
         if ($Keep -lt 1) { throw '-Keep must be at least 1.' }

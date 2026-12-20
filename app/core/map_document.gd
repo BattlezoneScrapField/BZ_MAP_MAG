@@ -749,7 +749,11 @@ func open(path: String) -> bool:
 				var tile_value: Variant = (raw_tt as Dictionary)[k_v]
 				if not tile_value is String:
 					return fail("Invalid project tile texture override.")
-				tile_texture_edits[slot] = String(tile_value).strip_edges()
+				var clean_tile := String(tile_value).strip_edges().trim_prefix('"').trim_suffix('"')
+				if not valid_tile_texture_name(clean_tile):
+					return fail("Invalid project tile texture override.")
+				if not clean_tile.is_empty():
+					tile_texture_edits[slot] = clean_tile
 	if RecoveryState._as_bool(saved.get("recovery", false)):
 		if saved.has("recoveryClassification") and not saved["recoveryClassification"] is String:
 			return fail("Invalid recovery classification field.")
@@ -812,6 +816,26 @@ static func valid_object_label(label: String) -> bool:
 	for i in label.length():
 		var code := label.unicode_at(i)
 		if code < 32 or code > 126:
+			return false
+	return true
+
+
+## A tile texture override is written verbatim into a quoted TRN value on
+## export, so it must be a plain filename leaf: no quotes, path separators,
+## control characters or drive/stream colons. Empty means "no override".
+static func valid_tile_texture_name(clean: String) -> bool:
+	if clean.length() > 128:
+		return false
+	if clean.is_empty():
+		return true
+	if clean in [".", ".."]:
+		return false
+	for i in clean.length():
+		var code := clean.unicode_at(i)
+		if code < 32 or code == 127:
+			return false
+		var ch := clean[i]
+		if ch in ["/", "\\", ":", "\""]:
 			return false
 	return true
 
@@ -949,16 +973,7 @@ func _apply_target_profile(state: Dictionary) -> void:
 
 
 static func valid_mission_dll_name(value: Variant) -> bool:
-	if not (value is String):
-		return false
-	var clean := String(value).strip_edges()
-	if clean.is_empty():
-		return true
-	if clean.length() > 127 or clean.get_file() != clean or ":" in clean:
-		return false
-	var re := RegEx.new()
-	re.compile("^[A-Za-z0-9_][A-Za-z0-9_. -]*\\.dll$")
-	return re.search(clean) != null
+	return BznObjects.valid_mission_dll_name(value)
 
 
 func effective_mission_dll() -> String:
@@ -1097,7 +1112,7 @@ func set_tile_texture_slot(slot: int, filename: String) -> bool:
 	if not _admit_document_mutation("changing terrain tile texture slot"):
 		return false
 	var clean := filename.strip_edges().trim_prefix('"').trim_suffix('"')
-	if clean.length() > 128 or "/" in clean or "\\" in clean or "\n" in clean or "\r" in clean or '"' in clean:
+	if not valid_tile_texture_name(clean):
 		return fail("Tile texture filename must be a plain filename without path separators or quotes.")
 	var before := tile_texture_edits.duplicate(true)
 	var after := tile_texture_edits.duplicate(true)
@@ -5647,7 +5662,8 @@ func read_object_label_edits(saved: Variant) -> bool:
 	for key: String in saved:
 		var index := key.to_int()
 		var value: Variant = saved[key]
-		if str(index) != key or index < 0 or index >= package.objects.size() or not (value is String) or String(value).length() > 128:
+		if str(index) != key or index < 0 or index >= package.objects.size() or not (value is String) \
+				or not valid_object_label(String(value)):
 			return fail("Invalid saved object label edit.")
 		set_base_object_label(index, String(value))
 	return true

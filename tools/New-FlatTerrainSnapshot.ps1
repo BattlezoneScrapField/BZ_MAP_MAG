@@ -28,7 +28,10 @@ foreach ($extension in '.trn','.inf') {
 if ('.ter' -in $members.Extension) { throw 'The source already has a TER.' }
 $sourceHashes = @{}
 foreach ($file in $members) { $sourceHashes[$file.Name] = Get-SourceDigest $file.FullName }
-$trn = Get-Content -LiteralPath (Join-Path $source.DirectoryName "$stem.trn") -Raw
+$trnPath = Join-Path $source.DirectoryName "$stem.trn"
+$trnItem = Get-Item -LiteralPath $trnPath
+if ($trnItem.Length -gt 1048576) { throw 'The TRN companion exceeds the 1 MiB template bound.' }
+$trn = Get-Content -LiteralPath $trnPath -Raw
 $sizeSection = [regex]::Match($trn, '(?im)^\s*\[size\]\s*$(?<body>[^\[]+)')
 $fields = @{}
 foreach ($match in [regex]::Matches($sizeSection.Groups['body'].Value, '(?im)^\s*(minx|minz|width|depth|height)\s*=\s*(-?\d+(?:\.\d+)?)\s*(?://[^\r\n]*)?$')) {

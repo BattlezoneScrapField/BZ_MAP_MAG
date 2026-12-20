@@ -714,7 +714,8 @@ func load_from_config(cfg: ConfigFile) -> bool:
 		return true
 	var ws_raw := ConfigValues.cfg_string(cfg, "dock_tree", "workspaces_json", "")
 	if not ws_raw.is_empty():
-		var parsed_ws: Variant = JSON.parse_string(ws_raw)
+		var ws_parser := JSON.new()
+		var parsed_ws: Variant = ws_parser.data if ws_parser.parse(ws_raw) == OK else null
 		if parsed_ws is Dictionary:
 			for k in (parsed_ws as Dictionary):
 				if (parsed_ws as Dictionary)[k] is Dictionary:
@@ -722,7 +723,8 @@ func load_from_config(cfg: ConfigFile) -> bool:
 	var state_raw := ConfigValues.cfg_string(cfg, "dock_tree", "state_json", "")
 	if state_raw.is_empty():
 		return true
-	var parsed: Variant = JSON.parse_string(state_raw)
+	var state_parser := JSON.new()
+	var parsed: Variant = state_parser.data if state_parser.parse(state_raw) == OK else null
 	return deserialize(parsed)
 
 

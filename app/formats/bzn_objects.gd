@@ -14,6 +14,22 @@ var insert_offset := -1
 var mission_dll := ""
 
 
+## A mission DLL name read from an untrusted BZN is later joined to asset and
+## map folders during compatibility/export/playtest. Accept only a plain
+## filename with the normal DLL syntax, never a path, drive or traversal.
+static func valid_mission_dll_name(value: Variant) -> bool:
+	if not (value is String):
+		return false
+	var clean := String(value).strip_edges()
+	if clean.is_empty():
+		return true
+	if clean.length() > 127 or clean.get_file() != clean or ":" in clean:
+		return false
+	var re := RegEx.new()
+	re.compile("^[A-Za-z0-9_][A-Za-z0-9_. -]*\\.dll$")
+	return re.search(clean) != null
+
+
 func read(data: PackedByteArray, version: int, stop: int) -> bool:
 	objects.clear()
 	records.clear()
@@ -906,6 +922,8 @@ static func patch_mission_dll(source: PackedByteArray, insert_offset: int, table
 	if source[dll_end] != 4 or source.decode_u16(dll_end + 1) != 4:
 		return PackedByteArray()
 	var clean_dll := new_dll.strip_edges()
+	if not valid_mission_dll_name(clean_dll):
+		return PackedByteArray()
 	var encoded_dll := PackedByteArray([2, 1, 0, 0]) if clean_dll.is_empty() else string_record(clean_dll)
 	var result := PackedByteArray()
 	result.append_array(source.slice(0, dll_start))

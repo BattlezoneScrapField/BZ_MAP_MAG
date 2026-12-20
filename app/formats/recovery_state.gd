@@ -332,7 +332,9 @@ static func _as_bool(value: Variant, fallback: bool = false) -> bool:
 
 
 static func _reserved_device_stem(name: String) -> bool:
-	var stem := name.get_basename().to_upper()
+	# Windows resolves CON/PRN/AUX/NUL/COM1..LPT9 to devices even with extra
+	# dot-separated suffixes (CON.tar.bzn still names the console device).
+	var stem := name.get_slice(".", 0).to_upper()
 	if stem == "CON" or stem == "PRN" or stem == "AUX" or stem == "NUL":
 		return true
 	if stem.length() == 4 and (stem.begins_with("COM") or stem.begins_with("LPT")):
@@ -354,6 +356,12 @@ static func _valid_leaf_name(name: String) -> bool:
 		return false
 	if name.ends_with(".") or name.ends_with(" "):
 		return false
+	for i in name.length():
+		var code := name.unicode_at(i)
+		if code < 32 or code == 127:
+			return false
+		if name[i] in ["<", ">", "\"", "|", "?", "*"]:
+			return false
 	if _reserved_device_stem(name):
 		return false
 	return true

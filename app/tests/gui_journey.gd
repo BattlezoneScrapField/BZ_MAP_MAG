@@ -387,5 +387,23 @@ func run() -> void:
 	discovery_editor.queue_free()
 	await process_frame
 
+	# 12. Open Autosave Folder never hands a non-directory path (a file or
+	# executable named in settings.cfg) to OS.shell_open.
+	var invalid_folder_path := scratch.path_join("not-an-autosave-folder.txt")
+	var invalid_folder_file := FileAccess.open(invalid_folder_path, FileAccess.WRITE)
+	invalid_folder_file.store_string("not a folder")
+	invalid_folder_file.close()
+	var folder_editor := EditorScene.instantiate()
+	folder_editor.settings_path = scratch.path_join("folder-check.cfg")
+	root.add_child(folder_editor)
+	await process_frame
+	folder_editor.autosave_custom_root = invalid_folder_path
+	folder_editor.status.text = ""
+	folder_editor.open_autosave_folder()
+	check(String(folder_editor.status.text).contains("does not exist"),
+		"gui: Open Autosave Folder refuses a non-directory target: " + String(folder_editor.status.text))
+	folder_editor.queue_free()
+	await process_frame
+
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

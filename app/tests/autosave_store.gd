@@ -733,6 +733,14 @@ func run() -> void:
 	live_owner.flush()
 	var foreign_lock := power_dir.path_join(".user-notes.lock")
 	DirAccess.make_dir_recursive_absolute(foreign_lock)
+	var foreign_named := power_dir.path_join(".foreign-target.bzmag.lock")
+	DirAccess.make_dir_recursive_absolute(foreign_named)
+	var foreign_named_owner := FileAccess.open(foreign_named.path_join("owner"), FileAccess.WRITE)
+	foreign_named_owner.store_string("{\"schema\":1,\"pid\":999999,\"token\":\"foreign\"}")
+	foreign_named_owner.close()
+	var foreign_named_keep := FileAccess.open(foreign_named.path_join("keep.txt"), FileAccess.WRITE)
+	foreign_named_keep.store_string("user data")
+	foreign_named_keep.close()
 	Snapshots.new().sweep_abandoned_stages(power_dir)
 	check(not DirAccess.dir_exists_absolute(stale_lock),
 		"a released target-lock folder is reclaimed by the next sweep")
@@ -740,11 +748,18 @@ func run() -> void:
 		"a live owner lock is skipped by the sweep")
 	check(DirAccess.dir_exists_absolute(foreign_lock),
 		"a foreign .lock directory is never owned by lock cleanup")
+	check(DirAccess.dir_exists_absolute(foreign_named)
+		and FileAccess.file_exists(foreign_named.path_join("owner"))
+		and FileAccess.file_exists(foreign_named.path_join("keep.txt")),
+		"a foreign .bzmag.lock tree with extra data is never recursively deleted")
 	live_owner.close()
 	Snapshots.new().sweep_abandoned_stages(power_dir)
 	check(not DirAccess.dir_exists_absolute(live_lock),
 		"a released live lock is reclaimed on the following sweep")
 	DirAccess.remove_absolute(foreign_lock)
+	DirAccess.remove_absolute(foreign_named.path_join("keep.txt"))
+	DirAccess.remove_absolute(foreign_named.path_join("owner"))
+	DirAccess.remove_absolute(foreign_named)
 
 	# 13. The published slot is a complete recovery artifact: it restores after
 	# the original source package is gone, not merely from the same live folder.

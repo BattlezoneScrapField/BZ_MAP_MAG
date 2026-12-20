@@ -445,7 +445,8 @@ func import_json_string(raw: String, merge: bool = false) -> bool:
 	if raw.to_utf8_buffer().size() > MAX_IMPORT_BYTES:
 		error = "Palette JSON exceeds 256 KB limit."
 		return false
-	var parsed: Variant = JSON.parse_string(raw)
+	var json_parser := JSON.new()
+	var parsed: Variant = json_parser.data if json_parser.parse(raw) == OK else null
 	if not (parsed is Dictionary):
 		error = "Invalid palette JSON object."
 		return false

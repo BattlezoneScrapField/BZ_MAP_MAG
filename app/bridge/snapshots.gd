@@ -150,18 +150,22 @@ func sweep_abandoned_stages(parent: String) -> void:
 	# writer keeps its owner file open, so the delete probe skips it.
 	for raw in handle.get_directories():
 		var lock_name := String(raw)
-		if not lock_name.begins_with(".") or not lock_name.to_lower().ends_with(".bzmag.lock"):
+		if not _is_target_lock_name(lock_name):
 			continue
 		var lock_path := parent.path_join(lock_name)
+		if _physical_entry_state(lock_path, parent) != EntryState.ENTRY_PLAIN:
+			continue
+		if not DirAccess.dir_exists_absolute(lock_path) or not _owned_target_lock_shape(lock_path):
+			continue
+		if _read_target_lock_record(lock_path).is_empty():
+			# Ownerless or malformed locks are not evidence of our generation;
+			# acquisition handles a truly abandoned empty directory itself.
+			continue
 		var owner_path := lock_path.path_join("owner")
-		if FileAccess.file_exists(owner_path):
-			if DirAccess.remove_absolute(owner_path) != OK and FileAccess.file_exists(owner_path):
-				continue
-			remove_tree(lock_path, parent)
-		else:
-			var lock_age := Time.get_unix_time_from_system() - float(FileAccess.get_modified_time(lock_path))
-			if lock_age >= LOCK_OWNERLESS_GRACE_SECONDS:
-				remove_tree(lock_path, parent)
+		if DirAccess.remove_absolute(owner_path) != OK and FileAccess.file_exists(owner_path):
+			continue
+		if _dir_is_empty(lock_path):
+			DirAccess.remove_absolute(lock_path)
 
 
 func create_flat_map(mission: String, template: String, target: String, helper: String) -> bool:
@@ -347,6 +351,9 @@ func _configure_mission_bzn(source_bytes: PackedByteArray, terrain: Terrain, hei
 	var obj_codec := BznObjects.new()
 	if not obj_codec.read(source_bytes, ver, path_codec.table_start):
 		fail("Could not decode BZN object table in template.")
+		return PackedByteArray()
+	if not BznObjects.valid_mission_dll_name(obj_codec.mission_dll):
+		fail("Unsupported mission DLL name in template.")
 		return PackedByteArray()
 
 	var current_bytes := source_bytes
@@ -593,6 +600,62 @@ static func _read_lock_record(lock_path: String) -> Dictionary:
 	return {}
 
 
+## Target lock names are derived only from our own `.<map>.bzmag.lock` form.
+static func _is_target_lock_name(name: String) -> bool:
+	if not name.begins_with(".") or not name.to_lower().ends_with(".bzmag.lock"):
+		return false
+	var leaf := name.substr(1, name.length() - 6)
+	if leaf.is_empty() or leaf.get_file() != leaf or not leaf.to_lower().ends_with(".bzmag"):
+		return false
+	return leaf.to_lower() != ".bzmag"
+
+
+## Our target lock contains exactly one regular owner file, nothing else. A
+## foreign directory that merely shares the lock name is never reclaimed.
+static func _owned_target_lock_shape(lock_path: String) -> bool:
+	var handle := DirAccess.open(lock_path)
+	if handle == null:
+		return false
+	if not Array(handle.get_directories()).is_empty():
+		return false
+	var files := Array(handle.get_files())
+	if files.size() != 1 or String(files[0]).to_lower() != "owner":
+		return false
+	return not handle.is_link("owner")
+
+
+## Accepts the current schema/pid/token owner record and the legacy pid-only
+## record this editor wrote before schema 1. Anything else is foreign data.
+static func _read_target_lock_record(lock_path: String) -> Dictionary:
+	var record := _read_lock_record(lock_path)
+	if record.is_empty():
+		return {}
+	if record.has("schema"):
+		var schema_value: Variant = record.get("schema", null)
+		var pid_value: Variant = record.get("pid", null)
+		var token_value: Variant = record.get("token", null)
+		if (schema_value is int or schema_value is float) and is_finite(float(schema_value)) \
+				and float(schema_value) == floorf(float(schema_value)) and int(schema_value) == LOCK_RECORD_SCHEMA \
+				and (pid_value is int or pid_value is float) and is_finite(float(pid_value)) \
+				and float(pid_value) == floorf(float(pid_value)) and int(pid_value) >= 0 \
+				and token_value is String and not String(token_value).is_empty():
+			return record
+		return {}
+	if record.size() == 1 and record.has("pid"):
+		var legacy_pid: Variant = record.get("pid", null)
+		if (legacy_pid is int or legacy_pid is float) and is_finite(float(legacy_pid)) \
+				and float(legacy_pid) == floorf(float(legacy_pid)) and int(legacy_pid) >= 0:
+			return record
+	return {}
+
+
+static func _dir_is_empty(path: String) -> bool:
+	var handle := DirAccess.open(path)
+	if handle == null:
+		return false
+	return Array(handle.get_files()).is_empty() and Array(handle.get_directories()).is_empty()
+
+
 ## True only while this writer still owns the exact lock generation it acquired.
 func _lock_owned() -> bool:
 	if _lock_dir.is_empty() or _lock_token.is_empty() or _lock_owner_handle == null:
@@ -652,7 +715,12 @@ func _acquire_target_lock(target: String) -> String:
 		if not DirAccess.dir_exists_absolute(lock_path):
 			return ""
 		var owner_path := lock_path.path_join("owner")
-		if FileAccess.file_exists(owner_path):
+		if FileAccess.file_exists(owner_path) or DirAccess.dir_exists_absolute(owner_path):
+			# Reclaim only a directory shaped exactly like our lock and carrying
+			# a record this editor wrote. A foreign tree sharing the name is
+			# refused rather than recursively deleted.
+			if not _owned_target_lock_shape(lock_path) or _read_target_lock_record(lock_path).is_empty():
+				return ""
 			_test_barrier("LOCK")
 			# The ownership generation is only replaceable when its owner record
 			# can actually be deleted. An open writer handle makes that deletion
@@ -660,14 +728,24 @@ func _acquire_target_lock(target: String) -> String:
 			# acquisition) leaves the record deletable and therefore stale.
 			if DirAccess.remove_absolute(owner_path) != OK and FileAccess.file_exists(owner_path):
 				return ""
-			remove_tree(lock_path, lock_path.get_base_dir())
+			if not _dir_is_empty(lock_path):
+				# A successor generation filled the directory before our final
+				# unlink; let the next attempt observe its live owner instead of
+				# touching anything inside it.
+				continue
+			if DirAccess.remove_absolute(lock_path) != OK and DirAccess.dir_exists_absolute(lock_path):
+				continue
 			continue
 		# The owner file may not have been written yet. Treat a fresh lock as
-		# busy; only an old ownerless lock is stale.
+		# busy; only an old EMPTY ownerless directory is stale. Any unknown
+		# contents make the directory foreign and fail closed.
+		if not _dir_is_empty(lock_path):
+			return ""
 		var age := Time.get_unix_time_from_system() - FileAccess.get_modified_time(lock_path)
 		if age < LOCK_OWNERLESS_GRACE_SECONDS:
 			return ""
-		remove_tree(lock_path, lock_path.get_base_dir())
+		if DirAccess.remove_absolute(lock_path) != OK and DirAccess.dir_exists_absolute(lock_path):
+			continue
 	return ""
 
 
@@ -697,8 +775,11 @@ func owner_record_matches(path: String, payload: String) -> bool:
 	return matches
 
 
-## Deterministic test hook; production never sets these variables.
+## Deterministic test hook; only the editor/test build honors it. A packaged
+## product ignores inherited environment variables and never pauses saves.
 func _test_barrier(name: String) -> void:
+	if not OS.has_feature("editor"):
+		return
 	var ready := OS.get_environment("BZMAG_RECOVERY_TEST_" + name + "_READY")
 	if ready.is_empty():
 		return
@@ -1378,13 +1459,7 @@ func nonce() -> String:
 
 
 func discard(stage: String, names: PackedStringArray) -> void:
-	for name in names:
-		DirAccess.remove_absolute(stage.path_join(name))
-	var handle := DirAccess.open(stage)
-	if handle != null:
-		for fname in handle.get_files():
-			DirAccess.remove_absolute(stage.path_join(fname))
-	DirAccess.remove_absolute(stage)
+	remove_tree(stage, stage)
 	_release_stage_owner()
 
 

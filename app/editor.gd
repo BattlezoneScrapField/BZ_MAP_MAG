@@ -5448,8 +5448,14 @@ func find_steam_game(force := false) -> bool:
 	var answer := ProjectSettings.globalize_path("user://").path_join("steam-" + Snapshots.new().nonce() + ".txt")
 	var arguments := PackedStringArray(["-NoProfile", "-NonInteractive", "-File", script, "-ResultFile", answer])
 	OS.execute("powershell.exe", arguments)
-	var folder := FileAccess.get_file_as_string(answer).trim_prefix("\uFEFF").strip_edges() if FileAccess.file_exists(answer) else ""
-	DirAccess.remove_absolute(answer)
+	var folder := ""
+	if FileAccess.file_exists(answer):
+		var answer_file := FileAccess.open(answer, FileAccess.READ)
+		if answer_file != null:
+			if answer_file.get_length() <= 4096:
+				folder = answer_file.get_as_text().trim_prefix("\uFEFF").strip_edges()
+			answer_file.close()
+		DirAccess.remove_absolute(answer)
 	if valid_game(folder):
 		game_path.text = folder
 		setup_status.text = "Found Battlezone in Steam."
@@ -5840,7 +5846,10 @@ func playtest() -> void:
 		report("Playtest helper missing at " + script)
 		return
 	var writer := Snapshots.new()
-	var scratch := playtest_root if playtest_root != "" else OS.get_environment("TEMP").path_join("bzm")
+	var temp_root := OS.get_environment("TEMP").strip_edges()
+	if temp_root.is_empty():
+		temp_root = OS.get_temp_dir()
+	var scratch := playtest_root if playtest_root != "" else temp_root.path_join("bzm")
 	_sweep_stale_playtest_runs(scratch)
 	var run := scratch.path_join("BZMAG-" + writer.nonce())
 	var game_folder := run.path_join("game")
@@ -7240,7 +7249,11 @@ func open_recovered_autosave() -> void:
 
 
 func open_autosave_folder() -> void:
-	OS.shell_open(ProjectSettings.globalize_path(autosave_root()))
+	var resolved := ProjectSettings.globalize_path(autosave_root())
+	if not DirAccess.dir_exists_absolute(resolved):
+		report("Autosave folder does not exist yet: " + resolved)
+		return
+	OS.shell_open(resolved)
 
 
 func open_studio() -> void:

@@ -144,8 +144,8 @@ func get_cached(cache_key: String) -> Dictionary:
 	if disk_cache_enabled and not disk_cache_dir.is_empty():
 		var png_path := _disk_file_for_key(disk_cache_dir, cache_key)
 		if FileAccess.file_exists(png_path):
-			var img := Image.load_from_file(png_path)
-			if img != null and not img.is_empty():
+			var img := NativeAssets.read_image("", png_path)
+			if img != null and not img.is_empty() and img.get_width() == THUMB_SIZE and img.get_height() == THUMB_SIZE:
 				var tex := ImageTexture.create_from_image(img)
 				var rec := {"tex": tex, "state": STATE_CACHED_DISK}
 				_store_mem(cache_key, rec)

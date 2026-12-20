@@ -488,7 +488,7 @@ function Get-WorkshopDependencyGraph([string] $Game, [string] $ModProfile) {
         }
         if ($traverseIni) {
             $ini = Get-ChildItem -LiteralPath $itemDir -Filter '*.ini' -File | Select-Object -First 1
-            if ($ini) {
+            if ($ini -and $ini.Length -le 1048576) {
                 $text = [IO.File]::ReadAllText($ini.FullName)
                 foreach ($line in ($text -split "`r?`n")) {
                     $clean = ($line -split ';|//')[0].Trim()
@@ -668,6 +668,7 @@ function Get-BzmagValidatorCacheHmacKey() {
         try { Add-Type -AssemblyName System.Security -ErrorAction Stop } catch {}
         $path = Get-BzmagValidatorCacheKeyPath
         if (Test-Path -LiteralPath $path -PathType Leaf) {
+            if ((Get-Item -LiteralPath $path -Force).Length -gt 4096) { throw 'Validator cache key file exceeds its 4 KiB bound.' }
             $protected = [IO.File]::ReadAllBytes($path)
             $key = [Security.Cryptography.ProtectedData]::Unprotect($protected, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
         } else {
@@ -699,6 +700,7 @@ function Get-BzmagValidatorCacheHmacKey() {
                 $key = $null
                 for ($attempt = 0; $attempt -lt 40 -and $null -eq $key; $attempt++) {
                     try {
+                        if ((Get-Item -LiteralPath $path -Force).Length -gt 4096) { throw 'Validator cache key file exceeds its 4 KiB bound.' }
                         $protected = [IO.File]::ReadAllBytes($path)
                         $key = [Security.Cryptography.ProtectedData]::Unprotect($protected, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
                     } catch {
@@ -870,6 +872,31 @@ function Get-DocpPakDirectory([string] $PakPath) {
     return $res
 }
 
+function Read-DocpBoundedDeflate([byte[]] $Raw, [int] $Offset, [long] $ExpectedSize) {
+    $inMs = [IO.MemoryStream]::new($Raw, $Offset, $Raw.Length - $Offset)
+    $def = [IO.Compression.DeflateStream]::new($inMs, [IO.Compression.CompressionMode]::Decompress)
+    $outMs = [IO.MemoryStream]::new()
+    $buffer = New-Object byte[] 16384
+    try {
+        while ($true) {
+            $read = $def.Read($buffer, 0, $buffer.Length)
+            if ($read -le 0) { break }
+            if ($outMs.Length + $read -gt $ExpectedSize) {
+                return [pscustomobject]@{ Ok = $false; Exceeded = $true; Bytes = [byte[]]@(); Error = 'Decompressed size exceeds declared size.' }
+            }
+            $outMs.Write($buffer, 0, $read)
+        }
+        if ($outMs.Length -ne $ExpectedSize) {
+            return [pscustomobject]@{ Ok = $false; Exceeded = $false; Bytes = [byte[]]@(); Error = 'Decompressed size mismatch.' }
+        }
+        return [pscustomobject]@{ Ok = $true; Exceeded = $false; Bytes = $outMs.ToArray(); Error = '' }
+    } catch {
+        return [pscustomobject]@{ Ok = $false; Exceeded = $false; Bytes = [byte[]]@(); Error = $_.Exception.Message }
+    } finally {
+        $def.Dispose(); $inMs.Dispose(); $outMs.Dispose()
+    }
+}
+
 function Read-DocpPakEntry([string] $PakPath, [string] $EntryName, [int] $MaxUnpacked = 262144) {
     $dir = Get-DocpPakDirectory $PakPath
     $leaf = [IO.Path]::GetFileName($EntryName.Replace('\','/')).ToLowerInvariant()
@@ -895,47 +922,30 @@ function Read-DocpPakEntry([string] $PakPath, [string] $EntryName, [int] $MaxUnp
                 $zCmf = [int]$raw[0]
                 $zFlg = [int]$raw[1]
                 if ((($zCmf -band 0x0F) -eq 8) -and (((($zCmf -shl 8) -bor $zFlg) % 31) -eq 0)) {
-                    $zIn = [IO.MemoryStream]::new($raw, 2, $raw.Length - 2)
-                    $zDef = [IO.Compression.DeflateStream]::new($zIn, [IO.Compression.CompressionMode]::Decompress)
-                    $zOut = [IO.MemoryStream]::new()
-                    try {
-                        $zDef.CopyTo($zOut)
-                        $zBytes = $zOut.ToArray()
-                        if ($zBytes.Length -eq $m.UnpackedSize) {
-                            return [pscustomobject]@{ Ok = $true; Status = 'CONTENT_READABLE'; Bytes = $zBytes; Error = '' }
-                        }
-                        # A zlib-looking payload that does not decompress to the
-                        # declared size is corrupt content, not readable raw bytes.
-                        return [pscustomobject]@{ Ok = $false; Status = 'ENTRY_CORRUPT'; Bytes = [byte[]]@(); Error = 'Decompressed size mismatch.' }
-                    } catch {
-                        return [pscustomobject]@{ Ok = $false; Status = 'ENTRY_CORRUPT'; Bytes = [byte[]]@(); Error = $_.Exception.Message }
-                    } finally {
-                        $zDef.Dispose(); $zIn.Dispose(); $zOut.Dispose()
+                    $decoded = Read-DocpBoundedDeflate $raw 2 ([long]$m.UnpackedSize)
+                    if ($decoded.Ok) {
+                        return [pscustomobject]@{ Ok = $true; Status = 'CONTENT_READABLE'; Bytes = $decoded.Bytes; Error = '' }
                     }
+                    # A zlib-looking payload that does not decompress to the
+                    # declared size is corrupt content, not readable raw bytes.
+                    return [pscustomobject]@{ Ok = $false; Status = 'ENTRY_CORRUPT'; Bytes = [byte[]]@(); Error = $decoded.Error }
                 }
             }
             return [pscustomobject]@{ Ok = $true; Status = 'CONTENT_READABLE'; Bytes = $raw; Error = '' }
         }
+        if ($raw.Length -lt 6) {
+            return [pscustomobject]@{ Ok = $false; Status = 'ENTRY_CORRUPT'; Bytes = [byte[]]@(); Error = 'Compressed PAK entry too short.' }
+        }
         $cmf = [int]$raw[0]
         $flg = [int]$raw[1]
-        if ($raw.Length -lt 6 -or (($cmf -band 0x0F) -ne 8) -or (((($cmf -shl 8) -bor $flg) % 31) -ne 0)) {
+        if (((($cmf -band 0x0F) -ne 8) -or (((($cmf -shl 8) -bor $flg) % 31) -ne 0))) {
             return [pscustomobject]@{ Ok = $false; Status = 'ENTRY_INDEXED'; Bytes = [byte[]]@(); Error = 'Unsupported compression method.' }
         }
-        $inMs = [IO.MemoryStream]::new($raw, 2, $raw.Length - 2)
-        $def = [IO.Compression.DeflateStream]::new($inMs, [IO.Compression.CompressionMode]::Decompress)
-        $outMs = [IO.MemoryStream]::new()
-        try {
-            $def.CopyTo($outMs)
-            $outBytes = $outMs.ToArray()
-            if ($outBytes.Length -ne $m.UnpackedSize) {
-                return [pscustomobject]@{ Ok = $false; Status = 'ENTRY_CORRUPT'; Bytes = [byte[]]@(); Error = 'Decompressed size mismatch.' }
-            }
-            return [pscustomobject]@{ Ok = $true; Status = 'CONTENT_READABLE'; Bytes = $outBytes; Error = '' }
-        } catch {
-            return [pscustomobject]@{ Ok = $false; Status = 'ENTRY_CORRUPT'; Bytes = [byte[]]@(); Error = $_.Exception.Message }
-        } finally {
-            $def.Dispose(); $inMs.Dispose(); $outMs.Dispose()
+        $decoded = Read-DocpBoundedDeflate $raw 2 ([long]$m.UnpackedSize)
+        if ($decoded.Ok) {
+            return [pscustomobject]@{ Ok = $true; Status = 'CONTENT_READABLE'; Bytes = $decoded.Bytes; Error = '' }
         }
+        return [pscustomobject]@{ Ok = $false; Status = 'ENTRY_CORRUPT'; Bytes = [byte[]]@(); Error = $decoded.Error }
     } finally {
         $stream.Dispose()
     }
@@ -990,7 +1000,9 @@ function Get-CachedAssetRootOdfIndex([string] $Root, [string] $CacheRoot, [ref] 
         $cacheDir = Get-AssetCacheDirectory $CacheRoot
         $cacheFile = Join-Path $cacheDir ((Get-StringSha256 "$resolved|$Recurse") + '.json')
         if (Test-Path -LiteralPath $cacheFile -PathType Leaf) {
-            try {
+            $cacheItem = Get-Item -LiteralPath $cacheFile -Force
+            if ($cacheItem.Length -le 67108864) {
+                try {
                 $disk = [IO.File]::ReadAllText($cacheFile) | ConvertFrom-Json
                 if ($disk.Version -eq 2 -and $disk.Root -eq $resolved -and $disk.Stamp -eq $stamp -and $disk.Odfs) {
                     $odfTable = @{}
@@ -1001,8 +1013,9 @@ function Get-CachedAssetRootOdfIndex([string] $Root, [string] $CacheRoot, [ref] 
                     $CacheStats.Value.Hits++
                     return $odfTable
                 }
-            } catch {
-                # Corrupt cache entry falls through to rebuild.
+                } catch {
+                    # Corrupt cache entry falls through to rebuild.
+                }
             }
         }
     }

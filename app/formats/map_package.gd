@@ -161,6 +161,10 @@ func open(path: String) -> bool:
 ## reads; the recorded digest still covers the bytes actually read, so use-time
 ## source checks refuse the mixed observation.
 func _maybe_test_inter_read_mutation(name: String) -> void:
+	# Only the editor/test build carries this write hook. A packaged product
+	# ignores an inherited environment variable and never mutates user maps.
+	if not OS.has_feature("editor"):
+		return
 	var victim := OS.get_environment("BZMAG_PACKAGE_TEST_MUTATE_AFTER_READ")
 	if victim.is_empty() or victim != name:
 		return
@@ -323,6 +327,8 @@ func _open_parsed(path: String, roles: Dictionary, disk_mode: bool) -> bool:
 		paths = path_codec.paths
 		var object_reader := BznObjects.new()
 		if object_reader.read(bzn_bytes, bzn_version, path_codec.table_start):
+			if not BznObjects.valid_mission_dll_name(object_reader.mission_dll):
+				return fail("Unsupported mission DLL name in BZN.")
 			objects = object_reader.objects
 			object_count_offset = object_reader.count_offset
 			object_insert_offset = object_reader.insert_offset

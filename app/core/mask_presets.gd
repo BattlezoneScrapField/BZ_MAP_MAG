@@ -478,12 +478,25 @@ func _release_lock() -> void:
 	DirAccess.remove_absolute(path)
 
 
+## Our library lock contains exactly one regular owner record, nothing else.
+static func _owned_lock_shape(path: String) -> bool:
+	var handle := DirAccess.open(path)
+	if handle == null:
+		return false
+	if not Array(handle.get_directories()).is_empty():
+		return false
+	var files := Array(handle.get_files())
+	if files.size() != 1 or String(files[0]).to_lower() != LOCK_OWNER_FILE.to_lower():
+		return false
+	return not handle.is_link(LOCK_OWNER_FILE)
+
+
 ## A lock is broken only when its recorded owner process is verifiably gone and
 ## the lock is older than the stale threshold. An unreadable owner is never
 ## guessed away: the caller waits and then fails closed.
 func _break_stale_lock(path: String) -> bool:
 	var owner_path := path.path_join(LOCK_OWNER_FILE)
-	if not FileAccess.file_exists(owner_path):
+	if not FileAccess.file_exists(owner_path) or not _owned_lock_shape(path):
 		return false
 	var raw := _read_lock_owner_raw(owner_path)
 	if raw.is_empty():
@@ -492,6 +505,12 @@ func _break_stale_lock(path: String) -> bool:
 	if json.parse(raw.get_string_from_utf8()) != OK or not (json.data is Dictionary):
 		return false
 	var owner: Dictionary = json.data
+	var purpose_value: Variant = owner.get("purpose", null)
+	if purpose_value != null and (not purpose_value is String or String(purpose_value) != "preset-library"):
+		return false
+	var root_value: Variant = owner.get("root", null)
+	if root_value != null and (not root_value is String or String(root_value) != root):
+		return false
 	var pid_value: Variant = owner.get("pid", -1)
 	if not (pid_value is int or pid_value is float) or not is_finite(float(pid_value)):
 		return false
