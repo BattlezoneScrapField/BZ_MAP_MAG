@@ -2,6 +2,8 @@
 
 The first release candidate uses the standard Godot x64 runtime in Compatibility mode. GDScript handles the first heightfield codec in-process. The editor package runs without a .NET installation. A separate C++ oracle and a .NET BZN probe keep format research outside the UI and use the local reference implementations.
 
+The distributed product is a portable folder: `BZ_MAP_MAG.exe`, `BZ_MAP_MAG.pck`, `BZ_MAP_MAG.manifest.json` and its adjacent `tools/` runtime helpers stay together and need no installer, registry entries, .NET, Python or Godot installation. Installing copies that folder; upgrading replaces those files with a newer immutable release bundle; uninstalling deletes the app folder. User data stays in Godot `user://` (`%APPDATA%\Godot\app_userdata\BZ_MAP_MAG` on Windows): `editor.cfg`, autosaves, thumbnail cache and shader cache. Startup reads existing settings without rewriting `editor.cfg`; explicit setting changes persist through atomic temp-file replacement. Building from source requires Git, Godot 4.7.2 with the matching Windows release export template, PowerShell 5.1/7, and Python 3 with Pillow for EXE icon embedding; build and acceptance smoke starts use a private `APPDATA`.
+
 ```mermaid
 flowchart LR
   A[BZN and companions] --> C[Map package validators]

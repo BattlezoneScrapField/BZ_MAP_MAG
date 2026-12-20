@@ -1,6 +1,6 @@
 # Oracle registry — BZ_MAP_MAG (NS14 E2, T-201)
 
-Every executable oracle in `app/tests/*.gd` (91) and `tools/Test-*.ps1` (33),
+Every executable oracle in `app/tests/*.gd` (91) and `tools/Test-*.ps1` (34),
 classified by execution contract. The canonical runner
 `tools/Test-Acceptance.ps1` remains the only RELEASE authority; its stage
 inventory lives in `tools/Acceptance-Verdict.ps1`
@@ -156,7 +156,7 @@ Run on demand for the surface they cover; not in the RELEASE inventory.
 |---|---|
 | `benchmark.gd` | measurement harness; output is data, not a verdict |
 
-## PowerShell runners (`tools/Test-*.ps1`, 33)
+## PowerShell runners (`tools/Test-*.ps1`, 34)
 
 | Runner | Class | Godot stage predicate |
 |---|---|---|
@@ -185,6 +185,7 @@ Run on demand for the surface they cover; not in the RELEASE inventory.
 | Test-ResourceAdmission.ps1 | Extended | dependency admission guards |
 | Test-RunHygiene.ps1 | Mandatory (FAST `run-hygiene`) | cleanup, ownership, handoff hashes, reserved names, wave registry |
 | Test-SourceDigest.ps1 | Extended (pure asserts, no Godot) | source digest V1/V2 and mutation sensitivity |
+| Test-ArtifactLifecycle.ps1 | Extended (portable artifact road) | publication graph, install old bundle + real settings, upgrade hash identity, startup preserves settings bytes/mtime, packaged validator READY on Stock PLGR, uninstall keeps user data, operator profile untouched |
 | Test-StageLifecycle.ps1 | Extended | bounded output drain and stage lifecycle fixtures |
 | Test-Terrain.ps1 | Mandatory FAST chained runner | terrain-workflow + bzn-layouts + autosave-store |
 | Test-TileTextureGame.ps1 | GAME (opt-in) | tile texture playtest witness |
@@ -281,7 +282,7 @@ synthetic required stages + 2 reason-coded GAME skips = 46 known identities;
 
 | Runner / script | Class | Predicate |
 |---|---|---|
-| `app/tests/stranger_eyes.gd` | Mandatory GUI stage `stranger-eyes` (headless by design) | first-run clarity, menu truth, stale tooltip recovery, disabled-control reasons across Attributes/Tools/Textures/Object Browser/studios/Layers, keyboard-focusable collapsible headers, palette shortcut dedup, and 1120x690 font-24 layout across default/Textures/Object Browser/Mission/Environment/Settings/New Map; 49 PASS checks |
+| `app/tests/stranger_eyes.gd` | Mandatory GUI stage `stranger-eyes` (headless by design) | first-run clarity, menu truth, stale tooltip recovery, disabled-control reasons across Attributes/Tools/Textures/Object Browser/studios/Layers, keyboard-focusable collapsible headers, palette shortcut dedup, and 1120x690 font-24 layout across default/Textures/Object Browser/Mission/Environment/Settings/New Map; 60 PASS checks after Stage 8 additions |
 | `app/tests/interaction_audit.gd` | Mandatory GUI stage `interaction-audit` (regression fixed) | Layers panel no longer exceeds the left dock width at 1280x720 (148 <= 160 px) after HFlow rows + header ellipsis; 19 headless scenarios PASS |
 | `app/tests/layer_history.gd` | Standalone layer oracle (regression fixed) | empty `materials: {}` on height transactions classifies as `terrain_height`, populated materials still `terrain_material` |
 
@@ -295,3 +296,16 @@ synthetic required stages + 2 reason-coded GAME skips = 46 known identities;
   `docs/acceptance-evidence/nh7-quality/`. Narrow reproduction base `18feead`
   exited 1 with 6 failures; fixed `eb14f45` exited 0 with 0 failures; Node
   Studio NODES+Textures font-24 refinement included in `eb14f45`.
+
+## Night Hunt 8–9 additions (2026-12-20)
+
+| Runner / script | Class | Predicate |
+|---|---|---|
+| `app/tests/camera_views.gd` | Mandatory INTEGRATION/GUI stage `camera-views` (extended) | startup reads `editor.cfg` without creating or rewriting it; unknown sections and existing settings bytes are preserved until a persisted setting changes |
+| `tools/Test-BuildProvenance.ps1` | Extended (fake-Godot fixtures) | unchanged 10 assertions; now runs under a broken `py` launcher because Python candidate probing tolerates failed native stderr |
+| `tools/Test-ArtifactLifecycle.ps1` | Extended (portable artifact road, 29 assertions) | installs older certified bundle with real settings in private `APPDATA`, upgrades to current clean artifact, verifies manifest/helper hashes, startup leaves settings bytes and mtime unchanged, packaged validator READY on Stock 1192 PLGR, uninstall keeps user data, live operator profile untouched |
+
+PowerShell runners count is now 34; `stranger_eyes.gd` has 60 PASS checks after
+Stage 8 disabled-reason/header-tooltip/Shader-Graph font-24 additions. Build and
+Test-Acceptance headless smoke starts use a private `APPDATA` and bounded
+30 s timeout with PID-scoped cleanup on timeout.

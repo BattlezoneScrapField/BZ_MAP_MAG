@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased (2026-12-20) — Night Hunt 7–9
+
+- Stage 7 “The stranger's eyes”: first-run clarity, menu truth and action
+  disabled reasons, stale-tooltip recovery, keyboard-focusable collapsible
+  headers, palette shortcut dedup, Layers dock width and 1120×690 font-24
+  containment across docks/studios; empty-materials height history
+  classification; new headless GUI stage `stranger-eyes`.
+- Stage 8 “Dead of night: the prosecution”: mutation wave over earlier claims;
+  direct `MoveObject.set_active` null-safety check; disabled-action reasons for
+  Sound Editor, Merge dialog, Target Profile/Mods, Node Studio and Shader
+  Studio; full-title tooltip for clipped collapsible headers; Shader Graph
+  toolbar horizontal containment at font 24.
+- Stage 9 “Before dawn: ready to ship”: tracked generated `.uid` sidecars so a
+  clean `-RequireClean` checkout builds; startup loads `user://editor.cfg`
+  without rewriting it until a persisted setting changes; build and
+  acceptance headless smoke runs use a private `APPDATA` with bounded timeout;
+  `Build-Desktop.ps1` tolerates a broken `py` launcher when resolving Python;
+  new `Test-ArtifactLifecycle.ps1` portable install → upgrade with real
+  settings → start → packaged validator → uninstall oracle; README documents
+  dependencies, portable install/upgrade/uninstall and user-data location;
+  root artifact rebuilt clean from HEAD (remote publication remains pending).
+
 ## Unreleased (2026-12-17) — Night Shift 24 (T-274)
 
 - Shader Graph draft user-data safety: dirty-state gates across every save/quit/

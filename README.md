@@ -29,12 +29,29 @@ $map = (Resolve-Path 'map_references/Brave Lil Toaster/braveliltoaster.bzn').Pat
 - **Export Native** writes a fresh folder, validates the saved files by re-opening them, and keeps the map's original filename. **Playtest** or **F5** runs the unified compatibility validator (`bzmag.compatibility-result/1`) before launching the current edits. Stock Combat Commander 2.0.185 1192 maps launch natively without needing a VRV checkout (even if an optional VRV path is empty or stale), including verified 1192/1196 object-count edits (template clones, unreferenced removals, and verified native new-class placements). Verified 1196 maps require the VRV converter checkout (`tools/bzn_compat.py`) selected in **Settings**. Keep Steam running. A normal game exit removes the temporary runtime and returns control to the editor.
 - **Settings** (embedded center workspace page) configures Steam/BZCC paths, optional VRV converter checkout, autosave root, theme (`goldendefault`, `vintagedark`, `vintageclassic`, `nord`), UI scale, an optional `[performance] max_fps` cap for live editing (`0` = follow the display refresh; idle and unfocused caps stay internal), and can link a JSON asset profile to the current project, for example `{"folders":["map-assets","D:/MyMod/Data"]}`. Relative entries start at the profile file. Playtest checks the mission DLL and the same-stem Lua script for Lua missions before launching. The linked folders follow the map snapshot in search order.
 
+## Dependencies
+
+**Runtime (release bundle):** Windows x64. Keep `BZ_MAP_MAG.exe`, `BZ_MAP_MAG.pck`, `BZ_MAP_MAG.manifest.json` and the adjacent `tools/` helper folder together. No .NET, Python or Godot installation is required to run the packaged editor. Battlezone Combat Commander 2.0.185 and Steam are optional and needed only for Playtest/native validation; the VRV converter checkout is optional and only for 1196 conversion.
+
+**Build and test from source:** Git; Godot 4.7.2 stable; the matching `windows_release_x86_64.exe` export template (auto-discovered under `%APPDATA%\Godot\export_templates\4.7.2.stable` or beside the Godot executable, or pass `-WindowsReleaseTemplate`); PowerShell 5.1 or PowerShell 7; Python 3 with Pillow (`PIL`) for EXE icon embedding and verification. The real-map artifact probe also needs the BZCC 2.0.185 game directory (`-Game`) and the repository fixtures.
+
+## Install, upgrade, uninstall
+
+The product is portable: a release folder is installed by copying `BZ_MAP_MAG.exe`, `BZ_MAP_MAG.pck`, `BZ_MAP_MAG.manifest.json` and the adjacent `tools/` folder (for example the immutable bundle under `build/releases/<buildRevision>/`) into a writable folder you own. No administrator rights, registry entries or background service are used.
+
+- **Start:** run `BZ_MAP_MAG.exe`, or pass a map/project (`BZ_MAP_MAG.exe -- "path\to\map.bzn"`). From the repository root, `BZ_MAP_MAG.cmd` applies the candidate/certified launch policy described below.
+- **Upgrade:** close the editor, then copy the new release bundle's `BZ_MAP_MAG.exe`, `BZ_MAP_MAG.pck`, `BZ_MAP_MAG.manifest.json` and `tools/` over the installed folder, replacing the old files. The manifest/pointer identity names the exact build. User settings and data live outside the app folder and are preserved.
+- **User data:** Godot stores the editor profile under `user://` — on Windows `%APPDATA%\Godot\app_userdata\BZ_MAP_MAG\` (`editor.cfg`, `autosaves/`, `thumb_cache/`, shader cache). Back up that folder to keep settings, layout, favorites and recovery slots. Starting or exiting an unchanged build does not rewrite `editor.cfg`; settings are written only when a persisted setting changes.
+- **Uninstall:** close the editor and delete the installed app folder. Your user data under `%APPDATA%\Godot\app_userdata\BZ_MAP_MAG\` remains until you remove it yourself.
+- **Verify the road:** `./tools/Test-ArtifactLifecycle.ps1` installs the previous release bundle into a private temp folder with real seeded settings and a private `APPDATA`, starts it, upgrades over it with the current clean artifact, checks EXE/PCK/helper hashes and unchanged settings (bytes and mtime), runs the packaged validator on Stock PLGR, then uninstalls and confirms settings/autosaves stay and the live profile is untouched. It writes `FAILURES: 0` on success.
+
 ## Verify and build
 
 ```powershell
 ./tools/Test-Acceptance.ps1 -Level RELEASE -Godot $godot -Game 'path/to/BZ2R' -VrvSource 'path/to/vrv'
 ./tools/Test-Terrain.ps1 -Godot $godot
 ./tools/Test-Terrain.ps1 -Godot $godot -WithGpu
+./tools/Test-ArtifactLifecycle.ps1
 ./tools/Build-ObjectPreview.ps1 -VrvSource 'path/to/vrv'
 ./tools/Test-ObjectPreview.ps1 -Godot $godot -Game 'path/to/BZ2R' -WithGpu
 ./tools/Build-Desktop.ps1 -Godot $godot -ToRoot -RequireClean
