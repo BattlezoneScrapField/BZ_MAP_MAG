@@ -276,3 +276,17 @@ synthetic required stages + 2 reason-coded GAME skips = 46 known identities;
   (real Stock/VRV/custom-mod launches; VSR reason-coded unavailable).
 - NS24 counts above remain historical; canonical runner/verdict now carry the
   NS25 inventory and 157 verdict assertions.
+
+## Night Hunt 7/10 additions (2026-12-20)
+
+| Runner / script | Class | Predicate |
+|---|---|---|
+| `app/tests/stranger_eyes.gd` | Mandatory GUI stage `stranger-eyes` (headless by design) | first-run clarity, menu truth, stale tooltip recovery, disabled-control reasons across Attributes/Tools/Textures/Object Browser/studios/Layers, keyboard-focusable collapsible headers, palette shortcut dedup, and 1120x690 font-24 layout across default/Textures/Object Browser/Mission/Environment/Settings/New Map; 49 PASS checks |
+| `app/tests/interaction_audit.gd` | Mandatory GUI stage `interaction-audit` (regression fixed) | Layers panel no longer exceeds the left dock width at 1280x720 (148 <= 160 px) after HFlow rows + header ellipsis; 19 headless scenarios PASS |
+| `app/tests/layer_history.gd` | Standalone layer oracle (regression fixed) | empty `materials: {}` on height transactions classifies as `terrain_height`, populated materials still `terrain_material` |
+
+- GUI 8 (adds `stranger-eyes` -> `app/tests/stranger_eyes.gd`);
+  GAME 3 unchanged; RELEASE synthetic required 49; known identity inventory = 52.
+- `tools/Test-Acceptance.ps1` runs `stranger-eyes` headless (even in GPU runs,
+  preserving operator desktop focus); `Test-AcceptanceVerdict.ps1` remains 157
+  assertions with updated inventory counts.

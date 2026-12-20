@@ -8423,3 +8423,65 @@ recorded in the work register; local subagent reviews were used instead.
 - Status: SYNTHETIC_VERIFIED + GPU_VERIFIED + NATIVE_VERIFIED (Stock, VRV, custom Workshop mod; VSR honestly unavailable) at 9bf6794; physical DPI 125/150% OS change unavailable on this 96-DPI host (multimonitor real 3x1920x1080 exercised; content-scale matrix covers layout); PUBLICATION_PENDING (no remote push/tag).
 - INDEPENDENT_FINAL_ACCEPTANCE: PASS (read-only final audit of 8c1fde7 / 9bf6794; no blockers).
 - Quality obligations evidence (post-certificate docs record): `docs/ns25_quality_evidence.json` and `docs/NS25_QUALITY_EVIDENCE.md` record root-cause research, alternative evaluation, behavioral verification and refinement. Narrow reproduction on base `5e26a83` exited 1 with `FAILURES: 3` (weight dirty false; Shader bake 4096/1048576; far corner missing) while fixed `9bf6794` tree exited 0 with `FAILURES: 0`; raw logs committed at `docs/acceptance-evidence/ns25-quality/` (`narrow-prefix.log` SHA-256 `b1ec1f81...6c629`, `narrow-fixed.log` `2f1ab40b...70a8c6`). Direct `ns25_architecture`, `ns25_export` and `ns25_desktop_ux` reruns PASS with log hashes byte-equal to canonical stage logs. No implementation or artifact change; certificate remains `9bf6794`.
+
+### Night Hunt 7/10 — The stranger's eyes (2026-12-20, headless)
+
+- Operator desktop focus request: headless checks only; no windowed GPU run,
+  no Battlezone launch, no desktop focus taken.
+- Repairs: no-document menu/action refusals and `MoveObject.set_active` null
+  guard; restored base tooltips after enabling; quiet boot wire-grid status;
+  disabled "No Autosaves Yet" empty state with explanation; palette shortcut
+  tooltip dedup; disabled-control reasons across Attributes, Tools, Textures,
+  Object Browser, Environment/Mission studios, New Map wizard, Layers (with
+  boot `refresh()`); 1120x690 font-24 layout fixed (flow bars, scroll wrappers
+  for Object Browser/Textures, wrapping rows, ellipsis headers); Layers fits
+  left dock (148 <= 160 px); collapsible headers keyboard-focusable; history
+  classifier treats empty `materials: {}` as non-material so height transactions
+  index under `terrain_height`.
+- Canonical stage `stranger-eyes`: `app/tests/stranger_eyes.gd` (49 PASS) wired
+  into `tools/Test-Acceptance.ps1` as a headless GUI stage; verdict inventory
+  GUI 8, RELEASE synthetic required 49, known identities 52, 157 assertions.
+- Final `stranger_eyes.gd`: `V:/_TEMP_/nh7/final/stranger_eyes.log` SHA-256
+  `89e469f5064d52336c3194642385aaddcec6f1dedfabbb99443605b619012eaf`;
+  output `4d066ab6731fe7abeab7200f0331e5e23c430c3cb4d72108d016b5b391e6e832`.
+- Final `interaction_audit.gd` (19 headless scenarios): `V:/_TEMP_/nh7/final/interaction_audit.log`
+  SHA-256 `4ccac31d974d094dca10cbc5f00a784f5dbde2944d291633c947255177de7b40`;
+  pre-fix overlap failure `V:/_TEMP_/nh7/run/interaction_audit.out` SHA-256
+  `5ded56673d98efa924d34e22ad786b0ab55032bcfd13710906befb4e1c030a8a`.
+- Final `layer_history.gd`: `V:/_TEMP_/nh7/final/layer_history.log` SHA-256
+  `2531e1ec5a2c68cfba2ddcc48f8727db124d34b79a8feca88577359fcddee681`;
+  pre-fix failure `V:/_TEMP_/nh7/run/layer_history.out` SHA-256
+  `9c2c4158a2d9e3ef37e7f95786771372c0292406697a5a411929bd50debea356`.
+- Disabled-control scan (11 surfaces): pre-fix `disabled_scan.log` SHA-256
+  `a2ed2542e05d3cdf27cef88737958e45d695e3a096767a5723dba61376e47339`
+  (Layers missing=14); final `disabled_scan3.log` SHA-256
+  `f4feb1a4a34b471d8e347ac00247045b738e3d4babb1071c2d86e2b53a81f86c`
+  (missing=0 everywhere).
+- Layers geometry probes: before `layers_probe.log` SHA-256
+  `9c20011232c117220d0c140c9e9cd03d64d032bc3d362d2a4104b03d61107160`
+  (panel 346 px in 160 px dock); after `layers_probe3.log` SHA-256
+  `cbb4a53a7f66f6e8f9a744acf0cece189654f134ffeac8a20b26497df94e5781`
+  (panel 148 px).
+- Final canonical `Test-Terrain.ps1` exit 0, three chained `FAILURES: 0`:
+  `V:/_TEMP_/nh7/final/terrain.log` SHA-256
+  `b3c4bf31ab5da141a9a476c3eee2b8725f6d719ac39562b1cd027165253864e3`;
+  stage logs: terrain `2e0c2e27955e76fd5a2a922383d8afcedd360f4d6666cdb91c59e3c9dedabdc1`,
+  layout `a6ee4fdfe9f42d6af90f8f2da3bcf9d9006aba02abb26fc0dee2984ec960e19b`,
+  autosave `253da822c8befccf471a116f9f6af511165402c115be6c1a9a7d795d0642ef78`.
+- Final `workspace_dock.gd` log SHA-256
+  `650e576cd2772d7d25994b714add035138996bd1a160b39f0c9ae7bd0ecbfb33`;
+  `Test-AcceptanceVerdict.ps1` PASS (`687ac88f9c4f9f5f2f0af2489fa0569d9408a0755c9af71d7ebf2fc0301abef2`);
+  `Test-AcceptanceGraphics.ps1` PASS (`23c05bb68fd03f59bd56214732fd3c3d45262b4e5499d989b237010fb8b84221`);
+  `Test-ReleaseIdentity-Fixtures.ps1` PASS (`c99e94bf4e9140e0a8f00ef597ae5d0e71bbb9539effa5c6e1f75eeea448b9ab`).
+- Additional focused headless suites green (`FAILURES: 0`, logs under
+  `V:/_TEMP_/nh7/run/`): palette_manager, object_groups, t80_dock_persistence,
+  gui_journey, ns25_desktop_ux, t80_ui_and_ux, t82_dock_matrix,
+  object_authoring, env_and_mission, t80_wire_static_geometry,
+  t81_wire_progressive, layer_reversal, shape_layers, unified_layers,
+  mask_continuity, shape_solo_groups, shape_blend, ns24_shader_draft_safety,
+  ns25_architecture.
+- NOT VERIFIED: windowed visual re-check at 1120x690/font 24, physical
+  DPI/multimonitor scaling, and native Battlezone launch (operator desktop
+  focus request; deferred). No localization catalog exists in the repository
+  (UI is English-only), so missing translation keys were not exercised.
+- Night log kept at `NIGHT_HUNT.md` (uncommitted as required).
