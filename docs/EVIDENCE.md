@@ -8437,49 +8437,67 @@ recorded in the work register; local subagent reviews were used instead.
   for Object Browser/Textures, wrapping rows, ellipsis headers); Layers fits
   left dock (148 <= 160 px); collapsible headers keyboard-focusable; history
   classifier treats empty `materials: {}` as non-material so height transactions
-  index under `terrain_height`.
-- Canonical stage `stranger-eyes`: `app/tests/stranger_eyes.gd` (49 PASS) wired
-  into `tools/Test-Acceptance.ps1` as a headless GUI stage; verdict inventory
-  GUI 8, RELEASE synthetic required 49, known identities 52, 157 assertions.
-- Final `stranger_eyes.gd`: `V:/_TEMP_/nh7/final/stranger_eyes.log` SHA-256
-  `89e469f5064d52336c3194642385aaddcec6f1dedfabbb99443605b619012eaf`;
-  output `4d066ab6731fe7abeab7200f0331e5e23c430c3cb4d72108d016b5b391e6e832`.
-- Final `interaction_audit.gd` (19 headless scenarios): `V:/_TEMP_/nh7/final/interaction_audit.log`
-  SHA-256 `4ccac31d974d094dca10cbc5f00a784f5dbde2944d291633c947255177de7b40`;
+  index under `terrain_height`; Node Graph workspace (`v2` bars/hint) fits
+  1120x690 at font 24 under NODES (commit `eb14f45`).
+- Narrow reproduction (`docs/acceptance-evidence/nh7-quality/narrow_repro.gd`,
+  SHA-256 `a80265d213b3d0f590ab8c7fac222fa149d0b3659588d2daa800649b82be7ae9`):
+  base `18feead` exit 1 with 6 failures (`narrow-prefix.log` SHA-256
+  `a1b04d35762ecd09a50abae27cd248913a8085ea3b12fd74a4272883e1ad5841`); fixed
+  `eb14f45` exit 0 with 0 failures (`narrow-fixed.log` SHA-256
+  `4979f648c8848bef5b6bb39fdabf40018f47de878c6221f28686f1c44d9c51b2`).
+- Quality obligations evidence:
+  `docs/nh7_quality_evidence.json` and `docs/NH7_QUALITY_EVIDENCE.md`
+  (`root_cause_research`, `alternative_evaluation`, `implementation`,
+  `behavioral_verification`, `refinement`, `narrow_reproduction`); raw logs
+  committed under `docs/acceptance-evidence/nh7-quality/`.
+- Canonical stage `stranger-eyes`: `app/tests/stranger_eyes.gd` (50 PASS)
+  wired into `tools/Test-Acceptance.ps1` as a headless GUI stage; verdict
+  inventory GUI 8, RELEASE synthetic required 49, known identities 52, 157
+  assertions.
+- Final `stranger_eyes.gd`: `docs/acceptance-evidence/nh7-quality/stranger-eyes.log`
+  SHA-256 `2b263ebca14ab4db2bf6bffb867ff15eab9c4e0455114889bc7764a826c6d125`.
+- Final `interaction_audit.gd` (19 headless scenarios):
+  `docs/acceptance-evidence/nh7-quality/interaction-audit.log` SHA-256
+  `4ccac31d974d094dca10cbc5f00a784f5dbde2944d291633c947255177de7b40`;
   pre-fix overlap failure `V:/_TEMP_/nh7/run/interaction_audit.out` SHA-256
   `5ded56673d98efa924d34e22ad786b0ab55032bcfd13710906befb4e1c030a8a`.
-- Final `layer_history.gd`: `V:/_TEMP_/nh7/final/layer_history.log` SHA-256
-  `2531e1ec5a2c68cfba2ddcc48f8727db124d34b79a8feca88577359fcddee681`;
+- Final `layer_history.gd`: `docs/acceptance-evidence/nh7-quality/layer-history.log`
+  SHA-256 `2531e1ec5a2c68cfba2ddcc48f8727db124d34b79a8feca88577359fcddee681`;
   pre-fix failure `V:/_TEMP_/nh7/run/layer_history.out` SHA-256
   `9c2c4158a2d9e3ef37e7f95786771372c0292406697a5a411929bd50debea356`.
-- Disabled-control scan (11 surfaces): pre-fix `disabled_scan.log` SHA-256
+- Disabled-control scan (11 surfaces): pre-fix
+  `docs/acceptance-evidence/nh7-quality/disabled-controls-prefix.log` SHA-256
   `a2ed2542e05d3cdf27cef88737958e45d695e3a096767a5723dba61376e47339`
-  (Layers missing=14); final `disabled_scan3.log` SHA-256
+  (Layers missing=14); final `disabled-controls-final.log` SHA-256
   `f4feb1a4a34b471d8e347ac00247045b738e3d4babb1071c2d86e2b53a81f86c`
   (missing=0 everywhere).
-- Layers geometry probes: before `layers_probe.log` SHA-256
+- Layers geometry probes: before
+  `docs/acceptance-evidence/nh7-quality/layers-width-prefix.log` SHA-256
   `9c20011232c117220d0c140c9e9cd03d64d032bc3d362d2a4104b03d61107160`
-  (panel 346 px in 160 px dock); after `layers_probe3.log` SHA-256
+  (panel 346 px in 160 px dock); after `layers-width-final.log` SHA-256
   `cbb4a53a7f66f6e8f9a744acf0cece189654f134ffeac8a20b26497df94e5781`
   (panel 148 px).
 - Final canonical `Test-Terrain.ps1` exit 0, three chained `FAILURES: 0`:
-  `V:/_TEMP_/nh7/final/terrain.log` SHA-256
-  `b3c4bf31ab5da141a9a476c3eee2b8725f6d719ac39562b1cd027165253864e3`;
-  stage logs: terrain `2e0c2e27955e76fd5a2a922383d8afcedd360f4d6666cdb91c59e3c9dedabdc1`,
+  `docs/acceptance-evidence/nh7-quality/terrain.log` SHA-256
+  `02937e8a8c50cea8734ef2728ff05130a3876996ce304db66f3834135d5cc9d3`;
+  stage logs: terrain `51b3f79456e7f98de44c78bdb3e1a1c340ee52e265614066f88c0d07fbe35d22`,
   layout `a6ee4fdfe9f42d6af90f8f2da3bcf9d9006aba02abb26fc0dee2984ec960e19b`,
-  autosave `253da822c8befccf471a116f9f6af511165402c115be6c1a9a7d795d0642ef78`.
+  autosave `2394f0f080be29bc1305bcdbc5f9156ceb2e0d7ddbd76c44042dc6e189dc7593`.
 - Final `workspace_dock.gd` log SHA-256
   `650e576cd2772d7d25994b714add035138996bd1a160b39f0c9ae7bd0ecbfb33`;
+  `ns24_node_graph_v2` `b1f25544dd1ec661ee7c2c6a011ddb1aabe12b964843fa6676b7e26c0e689dbe`;
+  `node_studio_ux` `7e873fde22fa88df162631b620eed830dfdd3c149e38e82595713768aaa71bae`;
+  `node_onboarding` `b846e12650d5e2045637166247282c66e75c6682e288191d478634a4f05f0462`;
   `Test-AcceptanceVerdict.ps1` PASS (`687ac88f9c4f9f5f2f0af2489fa0569d9408a0755c9af71d7ebf2fc0301abef2`);
   `Test-AcceptanceGraphics.ps1` PASS (`23c05bb68fd03f59bd56214732fd3c3d45262b4e5499d989b237010fb8b84221`);
   `Test-ReleaseIdentity-Fixtures.ps1` PASS (`c99e94bf4e9140e0a8f00ef597ae5d0e71bbb9539effa5c6e1f75eeea448b9ab`).
 - Additional focused headless suites green (`FAILURES: 0`, logs under
-  `V:/_TEMP_/nh7/run/`): palette_manager, object_groups, t80_dock_persistence,
-  gui_journey, ns25_desktop_ux, t80_ui_and_ux, t82_dock_matrix,
-  object_authoring, env_and_mission, t80_wire_static_geometry,
+  `V:/_TEMP_/nh7/run/` and `final2/`): palette_manager, object_groups,
+  t80_dock_persistence, gui_journey, ns25_desktop_ux, t80_ui_and_ux,
+  t82_dock_matrix, object_authoring, env_and_mission, t80_wire_static_geometry,
   t81_wire_progressive, layer_reversal, shape_layers, unified_layers,
   mask_continuity, shape_solo_groups, shape_blend, ns24_shader_draft_safety,
-  ns25_architecture.
+  ns25_architecture, ns24_node_graph_v2, node_studio_ux, node_onboarding.
 - NOT VERIFIED: windowed visual re-check at 1120x690/font 24, physical
   DPI/multimonitor scaling, and native Battlezone launch (operator desktop
   focus request; deferred). No localization catalog exists in the repository

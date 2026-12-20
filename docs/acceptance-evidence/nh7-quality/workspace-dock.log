@@ -1,0 +1,6 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+T-257 matrix 1280x720 workflow=true scene=570x407 top=266x407 attr_end=1276 editor=1280
+T-257 matrix 1920x1080 workflow=true scene=1005x792 top=471x792 attr_end=1916 editor=1920
+Unified DCC Workspace & Docked Inspector Acceptance complete.
+FAILURES: 0

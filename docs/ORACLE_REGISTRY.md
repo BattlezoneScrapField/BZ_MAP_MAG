@@ -290,3 +290,8 @@ synthetic required stages + 2 reason-coded GAME skips = 46 known identities;
 - `tools/Test-Acceptance.ps1` runs `stranger-eyes` headless (even in GPU runs,
   preserving operator desktop focus); `Test-AcceptanceVerdict.ps1` remains 157
   assertions with updated inventory counts.
+- Quality evidence: `docs/nh7_quality_evidence.json` and
+  `docs/NH7_QUALITY_EVIDENCE.md`; raw narrow/test logs under
+  `docs/acceptance-evidence/nh7-quality/`. Narrow reproduction base `18feead`
+  exited 1 with 6 failures; fixed `eb14f45` exited 0 with 0 failures; Node
+  Studio NODES+Textures font-24 refinement included in `eb14f45`.

@@ -1,0 +1,24 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+AUDIT MODE=headless-state-only (captures skipped, T-207 degrade)
+SHOT=00-boot-empty SKIPPED_HEADLESS
+SHOT=01-open-map SKIPPED_HEADLESS
+SHOT=02-new-map-wizard SKIPPED_HEADLESS
+SHOT=03-terrain-brush SKIPPED_HEADLESS
+SHOT=04-texture-painting SKIPPED_HEADLESS
+SHOT=05-slope-studio SKIPPED_HEADLESS
+SHOT=06-layers-panel SKIPPED_HEADLESS
+SHOT=07-node-studio SKIPPED_HEADLESS
+SHOT=08-shader-studio SKIPPED_HEADLESS
+SHOT=09-terrain-tools SKIPPED_HEADLESS
+SHOT=09b-water-editor SKIPPED_HEADLESS
+SHOT=10-environment-studio SKIPPED_HEADLESS
+SHOT=11-mission-studio SKIPPED_HEADLESS
+SHOT=12-object-browser SKIPPED_HEADLESS
+SHOT=13-path-editing SKIPPED_HEADLESS
+SHOT=14-playtest-prep SKIPPED_HEADLESS
+SHOT=15-recovery-surface SKIPPED_HEADLESS
+SHOT=16-size-1120x690 SKIPPED_HEADLESS
+SHOT=16-size-1920x1080 SKIPPED_HEADLESS
+AUDIT COMPLETE shots=19 failures=0
+FAILURES: 0
