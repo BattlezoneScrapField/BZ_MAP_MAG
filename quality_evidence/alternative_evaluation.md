@@ -53,3 +53,23 @@ alternatives and measured trade-offs follow.
 Decision: choose the smallest mechanism that removes each root cause while
 preserving controls, existing layouts and operator desktop focus; all choices
 are backed by committed evidence logs under `docs/acceptance-evidence/nh7-quality/`.
+
+## Stage 8 prosecution decisions
+
+- **MoveObject null-safety gap:** considered removing the editor guard vs
+  keeping defense in depth; kept both and added a direct method test so a
+  future mutant cannot hide behind `_require_document()`.
+- **Disabled-reason gap across un-scanned surfaces:** considered widening only
+  the test scanner vs fixing each surface and scanning all three surface
+  groups (boot, studios, extra panels); chose fixing all 14 runtime-observed
+  missing tooltips and extending tests for Sound Editor, Merge dialog, Target
+  Profile/Mods, Node Studio and Shader Studio.
+- **Clipped header titles:** considered unclipping/expanding the dock vs a
+  hover tooltip; chose tooltip because it preserves narrow default layout
+  while keeping the full caption reachable.
+- **Shader Graph font-24 toolbar:** considered shortening button labels vs a
+  wrapping toolbar vs horizontal scroll; chose one-row horizontal scroll with
+  HBox, retaining all actions and dropping Shader Studio min height into the
+  1120x690 window.
+- **Older claims:** tested Stage 6 lock-shape and Stage 5 idle predicate
+  mutants before trusting the older green claims; both were killed.

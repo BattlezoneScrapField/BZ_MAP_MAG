@@ -27,3 +27,30 @@ Additional focused suites green: `palette_manager`, `object_groups`,
 `t80_wire_static_geometry`, `t81_wire_progressive`, `layer_reversal`,
 `shape_layers`, `unified_layers`, `mask_continuity`, `shape_solo_groups`,
 `shape_blend`, `ns24_shader_draft_safety`, `ns25_architecture`.
+
+## Stage 8 behavioral verification (headless source app)
+
+- 15 mutation runs in scratch copies `V:/_TEMP_/nh8/`: m1–m8 and m10–m15
+  killed by their owning tests; m9 `move_object_null` initially survived
+  (FAILURES: 0), direct test added, m9b killed (FAILURES: 1 + old Nil script
+  error).
+- Broader disabled scans: prefix `disabled_extra_brave.log` sound=2/merge=4,
+  `disabled_boot_extra.log` target-profile=2/mods=1, `disabled_centers.log`
+  node-studio=4/shader-studio=1; final scans
+  `disabled_extra_brave2.log`, `disabled_boot_extra2.log`,
+  `disabled_centers3.log` all missing=0.
+- Shader Graph font-24 red log `V:/_TEMP_/nh8/logs/current_stranger4.out`
+  (1120x792) -> green `V:/_TEMP_/nh8/final2/stranger_eyes.log`
+  (`6107f3ea...c5e762`, 60 PASS).
+- Final Test-Terrain exit 0 three FAILURES: 0
+  (`538873f7...ed0b3b`); merge_ui `06dc27d2...e995b`; workspace_dock
+  `650e576c...bcbfb33`; locks_and_doors `868b9ca9...5a945a`;
+  runtime_responsiveness `18f5b7e1...1db25`; ns24_node_graph_v2
+  `d891a5aa...bd4c5`; node_studio_ux/node_onboarding/ns24_shader_draft_safety/
+  shader_composition_audit all pass.
+- `Test-SourceDigest.ps1` fails 1 assertion: packaged manifest `sourceDigest`
+  8ff4c872... (buildRevision `d5d59e1-8ff4c872d436-clean-200a8fbce820`) vs
+  live v1=40954ae3... / v2=79d214c3...; packaged artifact does not contain
+  Stage 7/8 changes; clean rebuild/RELEASE deferred by operator desktop-focus
+  request. Standalone shader_graph.gd printed FAILURES: 0 but exceeded the
+  300 s process timeout on shutdown; not counted green.

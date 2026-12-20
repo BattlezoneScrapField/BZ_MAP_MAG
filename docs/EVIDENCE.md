@@ -8503,3 +8503,34 @@ recorded in the work register; local subagent reviews were used instead.
   focus request; deferred). No localization catalog exists in the repository
   (UI is English-only), so missing translation keys were not exercised.
 - Night log kept at `NIGHT_HUNT.md` (uncommitted as required).
+
+### Night Hunt 8/10 — Dead of night: the prosecution (2026-12-20, headless)
+
+- Mutation wave in scratch copies `V:/_TEMP_/nh8/`: 15 mutants; m1–m8 and
+  m10–m15 killed; m9 `move_object_null` initially survived (0 failures),
+  direct `object_tool.set_active(true)` check added, m9b killed (1 failure +
+  old Nil script error). Stage 6 lock-shape mutant killed by locks_and_doors
+  (2 failures); Stage 5 idle-predicate mutant killed by runtime_responsiveness
+  (4 failures).
+- Repairs (commit `a8a759d`, 7 files): collapsible header full-title tooltip;
+  Sound Editor, Merge dialog, Target Profile/Mods, Node Studio and Shader
+  Studio disabled-action reasons (14 missing tooltips reduced to 0 across
+  boot/extra/studio scans); Shader Graph toolbar contained at font 24
+  (1120x792 red log `current_stranger4.out` SHA-256
+  `157cb2a6bbcaeb37ae52db0346c527e1bfd33157d6295eb4dc2a665e3d1b15bd` -> final
+  `stranger_eyes.log` SHA-256
+  `6107f3ea1a28ef8a12bfd60c54cf2eeafc853b3c7611914f11a33fe595c5e762`, 60 PASS).
+- Final suite logs: `Test-Terrain` exit 0 with three `FAILURES: 0` blocks
+  (`V:/_TEMP_/nh8/final2/terrain.log` SHA-256
+  `538873f752bef5d652e39540eb72d5b35fd87951a33cc74dfe4bc3338eed0b3b`);
+  `merge_ui` `06dc27d2...e995b`; `workspace_dock` `650e576c...bcbfb33`;
+  `locks_and_doors` `868b9ca9...5a945a`; `runtime_responsiveness`
+  `18f5b7e1...1db25`; `ns24_node_graph_v2` `d891a5aa...bd4c5`; node/shaders
+  suites pass.
+- Build containment NOT VERIFIED: `Test-SourceDigest.ps1` fails 1 assertion
+  (manifest buildRevision `d5d59e1-8ff4c872d436-clean-200a8fbce820`,
+  sourceDigest 8ff4c872... vs live v1/v2); packaged artifact predates Stage
+  7/8; clean rebuild and RELEASE deferred by operator desktop-focus request.
+- Standalone `shader_graph.gd` printed FAILURES: 0 but exceeded the 300 s
+  process timeout on shutdown; not counted green. `NIGHT_HUNT.md` remains
+  uncommitted as required.

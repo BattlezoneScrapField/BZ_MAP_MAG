@@ -41,3 +41,24 @@ not a cosmetic rewrite.
    `docs/NH7_QUALITY_EVIDENCE.md` mirrors the report. No checks were skipped,
    deleted or loosened; deferred windowed/DPI/Battlezone verification is
    explicitly recorded as NOT VERIFIED/BLOCKED.
+
+## Stage 8 refinement (prosecution wave)
+
+The Stage 8 prosecution refined, revised, strengthened, tightened and
+simplified the implementation after deliberate mutation runs and broader UI
+scans in scratch copies. A surviving `MoveObject.set_active` mutant showed the
+Stage 7 test was too shallow; the check was refined to call the method directly
+and strengthened against the old Nil failure. Clipped collapsible headers were
+revised to carry full-title tooltips. Disabled-action reasons were tightened
+across Sound Editor, Merge dialog, Target Profile/Mods Manager, Node Studio
+and Shader Studio (all scans tightened from missing=2/4/1/4/1 to 0). The new
+Shader Graph font-24 layout witness exposed a 1120x792 overflow; the Shader
+toolbar was simplified to one-row horizontal scroll and HBox like Node Studio,
+then re-tested. A follow-up second pass reran `stranger_eyes` (60 PASS),
+`Test-Terrain` (exit 0, three FAILURES: 0), `merge_ui`, `workspace_dock`,
+`locks_and_doors`, `runtime_responsiveness`, `ns24_node_graph_v2`,
+`node_studio_ux`, `node_onboarding`, `ns24_shader_draft_safety` and
+`shader_composition_audit`, all green; commit `a8a759d`; no checks skipped,
+deleted or loosened. The packaged artifact remains stale (`Test-SourceDigest`
+fails) because clean rebuild/RELEASE is deferred under the operator desktop
+focus request.

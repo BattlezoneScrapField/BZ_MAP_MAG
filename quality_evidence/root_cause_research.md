@@ -122,3 +122,34 @@ fixed eb14f45: DOMAIN=terrain_height; PASS: empty materials height transaction i
 - Every evidence log and hash is indexed in `docs/nh7_quality_evidence.json`
   (24 entries, 0 mismatches) and committed under
   `docs/acceptance-evidence/nh7-quality/`.
+
+## Stage 8 prosecution (2026-12-20)
+
+A mutation wave in scratch copies (`V:/_TEMP_/nh8/`) turned against the
+Stage 7 claims and older lock/idle claims:
+
+- **Surviving mutant m9 (test gap).** Reverting the null guard in
+  `app/tools/move_object.gd` produced 0 failures in the Stage 7 test because
+  `editor._toggle_move_objects()` returned at `_require_document()` before
+  reaching `MoveObject.set_active()`. Root cause: the test exercised the
+  editor guard, not the method's own contract. Added a direct
+  `editor.object_tool.set_active(true)` assertion; the mutant now fails with
+  `Invalid assignment ... move_objects ... Nil` and the check remains green.
+- **Clipped headers without a full-title tooltip.** Stage 7 clipped
+  `CollapsibleSection` headers with ellipsis but did not keep the full caption
+  discoverable; `header_button.tooltip_text = caption` was added and pinned.
+- **14 disabled controls with empty tooltips across five surfaces.**
+  Scans found Sound Editor Apply/Duplicate (2), Merge dialog
+  Previous/Next/Local/External (4), Target Profile Analyze/Convert/Switch and
+  Mods Stock Toggle (3), Node Studio Bake/Discard/Undo V2/Redo V2 (4), and
+  Shader Studio Delete Node (1). Each received a base description and a
+  state-specific reason via `_set_tip_state`; final scans are `missing=0`.
+- **Shader Graph font-24 overflow.** The new Shader layout check failed with
+  `MarginContainer ... S: (1120.0, 792.0)` because the HFlow Shader toolbar
+  wrapped to 237 px. A one-row horizontal ScrollContainer + HBox reduced it
+  inside 1120x690 (same containment mechanism as Node Studio).
+- **Older done claims tested:** mutating `Snapshots._owned_target_lock_shape`
+  to return true kills `locks_and_doors.gd` (2 failures, deleted foreign lock
+  files); mutating `Editor._has_live_frame_work` to return true kills
+  `runtime_responsiveness.gd` (4 failures, idle policy). All 15 mutants were
+  killed after the repairs (m9 initially survived, then killed by m9b).

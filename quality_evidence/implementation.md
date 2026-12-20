@@ -22,3 +22,20 @@ Changed implementation:
 All files and evidence hashes are in `docs/nh7_quality_evidence.json`
 (`implementation_details`, `evidence_index` 24 entries / 0 mismatches);
 raw logs are committed under `docs/acceptance-evidence/nh7-quality/`.
+
+## Stage 8 implementation (commit a8a759d)
+
+- `app/tests/stranger_eyes.gd`: direct `MoveObject.set_active` no-document
+  check; full-title tooltip check for collapsible headers; disabled-reason
+  checks for Target Profile/Mods, Sound Editor, Merge dialog, Node Studio and
+  Shader Studio; Shader Graph font-24 layout check (60 PASS total).
+- `app/ui/collapsible_section.gd`: header tooltip = full caption.
+- `app/tools/sound_editor.gd`, `app/tools/target_profile_dialog.gd`,
+  `app/ui/merge_dialog.gd`, `app/nodes/node_studio.gd`,
+  `app/nodes/shader_graph_studio.gd`: base tooltips + `_set_tip_state` reasons
+  for every observed disabled control; Node Studio `_update_v2_undo_buttons`,
+  draft discard, preview/evaluate/invalidate/bake transitions restored.
+- `app/nodes/shader_graph_studio.gd`: one-row horizontal ScrollContainer + HBox
+  for the Shader Graph toolbar at font 24.
+- Commit `a8a759d` (7 files, 146 insertions / 32 deletions); mutation and test
+  logs under `V:/_TEMP_/nh8/`.
