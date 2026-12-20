@@ -531,12 +531,14 @@ func _on_context_menu_id(id: int) -> void:
 	match id:
 		0:
 			_fallback_clipboard = readout.text
-			if DisplayServer.has_feature(DisplayServer.FEATURE_CLIPBOARD):
-				DisplayServer.clipboard_set(readout.text)
 		1:
 			if _editable:
-				var clip := DisplayServer.clipboard_get() if DisplayServer.has_feature(DisplayServer.FEATURE_CLIPBOARD) else _fallback_clipboard
-				_commit_text(clip)
+				# Keep the numeric readout Copy/Paste round-trip self-contained.
+				# Reading the OS clipboard through DisplayServer logs an engine
+				# error whenever another Windows app holds OpenClipboard, which
+				# turned a harmless focus race into a failed check. The direct
+				# numeric entry still accepts values typed from outside.
+				_commit_text(_fallback_clipboard)
 		2:
 			reset_to_default()
 
