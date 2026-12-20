@@ -82,3 +82,22 @@ without deleting cited releases. A follow-up second pass ran `Test-Terrain`
 source digest, launch dry-runs and lifecycle oracle (29 assertions). No checks
 skipped, deleted or loosened; the canonical windowed GPU/native RELEASE remains
 explicitly deferred/NOT VERIFIED by operator desktop-focus request.
+
+## Stage 10 refinement (dawn hostile review)
+
+The final review refined, revised, strengthened, tightened and simplified the
+release evidence after a full diff review and one complete headless acceptance
+run: artifact log checking was strengthened to whitelist only known Godot
+`--quit` teardown lines and reject any unexpected diagnostic; README
+dependency/settings wording was tightened; README/ARCHITECTURE tool count,
+ORACLE_REGISTRY 100/37 counts and new lock/stage/stranger/lifecycle entries
+were corrected; ENGINE_LIMITATIONS now records the SliderField clipboard
+trade-off and `--quit` log contract; Stage 9 PS 5.1/EVIDENCE wording was
+corrected to the actual commit boundary; generated `build/asset-test-*` and
+`test-*` leftovers (60.68 MiB) plus own temp dirs were removed. Follow-up
+second pass: `Test-Acceptance.ps1 -Level INTEGRATION` final single run gave
+PASS=45 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=7 (4 PERFORMANCE omitted for level,
+3 GAME opt-in), profileComplete=true, artifactVerified=true; tightened
+`Test-ArtifactLifecycle.ps1` reran 29/29 PASS on the root artifact. No checks
+were skipped, deleted or loosened; strict GPU/native RELEASE remains
+explicitly NOT VERIFIED/BLOCKED by the operator desktop-focus request.

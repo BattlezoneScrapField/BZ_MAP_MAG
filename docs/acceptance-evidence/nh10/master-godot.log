@@ -1,0 +1,61 @@
+﻿BZ_MAP_MAG Acceptance Report (PASS_PARTIAL)
+Level=INTEGRATION GPU=False GPURequested=False Head=93ce565ddeaa85961400858b5f3a6528ba20c206 Dirty=True SourceDigest=660e36bfef40b52225138d0cd91f12bd06ef4d99693b526105132f98255ef95a
+Artifact=1a4006b-660e36bfef40-clean-aae71e60ee55 Pck=a9a32128a4d3b0b45e95b37c75b0d1c4f4cea758f078577696ad1c2eac6ae682 Exe=ae29b51b12e607fe011f73db5e0a1e0912f4f022ee977c9baf9c769db57b549b Verified=True
+Counts: PASS=45 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=7
+Policy: exit=0 record=PASS receipt=PASS_PARTIAL structuralDefects=0
+Policy: syntheticProfileComplete=True strictSyntheticReady=False native=NOT_REQUESTED
+Policy: missing=[] skippedRequired=[] duplicates=[] unknown=[] unexpectedStatuses=[] missingSkipReasons=[]
+Report: V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\acceptance-report.json
+PASS acceptance-verdict exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\acceptance-verdict\stage.log sha=c1094721b792bb635457beb2c7a98c877b1f5d88bf86e82494ee572ce4c20e72 PASS: acceptance verdict matrix (157 assertions: routine, native opt-in, required skip, missing stage, duplicate identity, dirty tree, GPU/artifact, fatal statuses, partial levels, incomplete non-RELEASE profiles, synthetic/native separation, strict inventory, runner outcome and receipt classification, runner tail wiring) | FAILURES: 0
+PASS acceptance-graphics exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\acceptance-graphics\stage.log sha=3a2c13d0a006ab6dfbea5dd7db5f260d2aa0410fcc3e3223f1eca8c728fdd099 PASS: acceptance graphics contract (25 assertions) | FAILURES: 0
+PASS bzn-layouts exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\bzn-layouts\stage.log sha=8a6afff7c9ff3bbb4700cdf384db77427b527ed60ffb2955919833714aa38c99 FAILURES: 0
+PASS autosave-store exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\autosave-store\stage.log sha=1089fd84d9a69f299f27202411679da2afe6d647806160df6202c5a1bb26e9ab FAILURES: 0 | PASS: portable autosave bundle slot-0000000025-20261220T224748Z-092751846e45be7d7debad1cd84a456d.bzmag
+PASS autosave-cadence exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\autosave-cadence\stage.log sha=692b220718d15f8b353ce9b97e2c7e7ab0e65f2c158860b7f2330256ff983f04 FAILURES: 0
+PASS autosave-cross-process exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\autosave-cross-process\stage.log sha=e40cb67db2f693c35c668768900325b76266d05acd75a83ba6ac8de4eea7eb4a PASS: a hard-killed owner process is reclaimed by the next publisher | FAILURES: 0
+PASS launch-route exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\launch-route\stage.log sha=07add0bf988856195158a46041d7236de364774c7da257d1b94142b5d22056ed FAILURES: 0
+PASS draft-safety exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\draft-safety\godot.log sha=73ef0ec0e136ced36446202a15f0de3aeea781183d2a833c36d5b99b111db796 FAILURES: 0
+PASS shader-draft-safety exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\shader-draft-safety\godot.log sha=8343ac6412878e86302dfad742aa57e005e46b5b49771c920e1730273d7297e9 FAILURES: 0
+PASS ns25-architecture exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\ns25-architecture\godot.log sha=1f243315c4d99ae64162a3c57f89488a4ae667c25e0a3c5b1c242714f7f50cf1 FAILURES: 0
+PASS mask-continuity exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\mask-continuity\godot.log sha=315227088459b52fd43602a9b5f610de74700f50fbba32fa7b4f7c804c2eaf76 FAILURES: 0
+PASS t80-texture-thumb-cache exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\t80-texture-thumb-cache\godot.log sha=270353083129a35a8f6b27f558819fbeb503eee35af8ad467382d521e022050c FAILURES: 0
+PASS t80-close-guard exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\t80-close-guard\godot.log sha=3c484a9129cee133e90e38e5b351a20095b61295fe4e63f4c2f54768e779bfb1 FAILURES: 0
+PASS t81-focus-loss exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\t81-focus-loss\godot.log sha=4d39d511c3c88bddfd1d0b96090886a8a812c2d5265e2e2394db767465133bfa FAILURES: 0
+PASS t81-open-cancel exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\t81-open-cancel\godot.log sha=c033169d74f78685df3194e8e216c201bc267c4262a40a5eed83990ceacb3c2b FAILURES: 0
+PASS t81-asset-truth exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\t81-asset-truth\godot.log sha=d3ed6fd404c1f4c00075a9f8a91a1ceed420c5d89479e9488686a82e2a0c9a4d FAILURES: 0
+PASS external-change exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\external-change\godot.log sha=91e309051e4cf1994b085caa4a84b125aae74577676d82c627fd6509ede5ee43 FAILURES: 0
+PASS conflict-recovery exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\conflict-recovery\godot.log sha=c899f3872a5f884a4dff4428a2f2361d2c253fd662984f58bfe5f58aa8b58b78 FAILURES: 0
+PASS semantic-merge exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\semantic-merge\godot.log sha=b8e5cd486fa8c10c5fcf44c5520444b8e5721bfde4c576591e2cafcfef7f69a2 FAILURES: 0
+PASS merge-ui exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\merge-ui\godot.log sha=0a3752b3fb5589aa33a4ed1b5d793370c0fa518a37c04f08ffe35d6abbe64666 FAILURES: 0
+PASS object-merge exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\object-merge\godot.log sha=4879c47fed3708abc30093b8d85bea029fcb11b4f958fc3fa1b87f198994faec FAILURES: 0
+PASS decoder-fuzz exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\decoder-fuzz\stage.log sha=cbabe3ab9c7099aca72f8bb225541338b7d927252e47c1140daf9da8c0a41001 FAILURES: 0
+PASS playtest-assets exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\playtest-assets\stage.log sha=c13e74d95f9f552825e1625dc8d9ddbac770b9bb255912529bbac2464cfc54d3 PASS: cache authority ordering and no cross-subject leakage | PASS: BZN admission, adapter requirements, linked DLL/Lua, constant BZMAG_Playtest profile, ownership-safe run cleanup, and prepared launch through the process boundary (V:\___VAC\__K\__CODE\_MISC\_BZ_MAP_MAG\build\asset-test-073cd6ea57904d4787efc5544df39f1d)
+PASS run-hygiene exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\run-hygiene\stage.log sha=f488ec878385e8c1b5446cd0764a0f8cdf07c81f8387b9268a2ef143db0f57bb PASS: build, profile, temp, concurrency lock, ownership-safe cleanup, 17 byte-bound handoff source(s), and no reserved root names (V:\___VAC\__K\__CODE\_MISC\_BZ_MAP_MAG\build\test-93318c81abe2421db86962f9cbcc1d5a)
+PASS terrain-workflow exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\terrain-workflow\godot.log sha=145f20a6d457b308d0091aad3c869d852cc824aa4819e202318fc62045701a0f FAILURES: 0
+PASS node-graph-v2 exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\node-graph-v2\godot.log sha=6a258cfd978ce833fa63e175594119a9913e65c2328748e9d787bf563f894b51 FAILURES: 0
+PASS ns25-export exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\ns25-export\godot.log sha=1f1162d3eb7e34b70823cb2373e9265e47eecf59b52f2477f60a88d8480c7257 FAILURES: 0
+PASS camera-views exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\camera-views\godot.log sha=92c1850e32daa2c6cb63c23535be39c18d6c7897e4964d777e539b38ed85c2e3 FAILURES: 0
+PASS compatibility-truth exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\compatibility-truth\godot.log sha=7d33e6b6667df40c9436a06c559f47d62bf18a14ad7bc644729d4fa486b5ec42 FAILURES: 0
+PASS object-authoring exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\object-authoring\godot.log sha=5b382f8e83ad25db05b8f14b1d40ab05808d3df5f59f593284affd8985a1a994 FAILURES: 0
+PASS env-and-mission exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\env-and-mission\godot.log sha=cf4072fb2a7496787600e2f2d54ad105b5a61f402166518e172fc6b203f8ba89 FAILURES: 0
+PASS t80-wire-static-geometry exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\t80-wire-static-geometry\godot.log sha=5e78a1a49880f5fc643e1bb350f87d6daf8d27fbac4ecfff929c310c4b324356 FAILURES: 0
+PASS t81-wire-progressive exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\t81-wire-progressive\godot.log sha=f81fde67a0cede7c7918c04e42487737aec5d7da242d5874706a71d685d93dec FAILURES: 0
+PASS t82-view-mode-rebuild exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\t82-view-mode-rebuild\godot.log sha=25562a4a81e0843f013ae7bbfff21194a7e387e9c1751dbb44a8bf5e056bb2cd FAILURES: 0
+PASS object-gestures exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\object-gestures\godot.log sha=49581a203de1b3b4c1edb4ae1c6f4aa971d4a7654c8bb531d13b2d1a8b666f30 FAILURES: 0
+PASS t80-dock-persistence exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\t80-dock-persistence\godot.log sha=ba8ec6cc8c7a6decf5ccde312fe859d2b2aa2b57cf1acb431c75d72807f38f69 FAILURES: 0
+SKIPPED_WITH_REASON perf-and-ui-battery exit=0 log= sha= Omitted for level 'INTEGRATION'; run with -Level GUI, PERFORMANCE or RELEASE.
+SKIPPED_WITH_REASON gpu-merge-metrics exit=0 log= sha= Omitted for level 'INTEGRATION'; run with -Level GUI, PERFORMANCE or RELEASE.
+SKIPPED_WITH_REASON stall-calibration exit=0 log= sha= Omitted for level 'INTEGRATION'; run with -Level PERFORMANCE or RELEASE.
+SKIPPED_WITH_REASON ns25-edit-cost exit=0 log= sha= Omitted for level 'INTEGRATION'; run with -Level GUI, PERFORMANCE or RELEASE.
+PASS workspace-dock exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\workspace-dock\godot.log sha=650e576cd2772d7d25994b714add035138996bd1a160b39f0c9ae7bd0ecbfb33 FAILURES: 0
+PASS beginner-journey exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\beginner-journey\godot.log sha=de30bd4b98730eb1e856557bb91de8d6816cf4c02dbfb8549257f3284b109e5b FAILURES: 0
+PASS gui-journey exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\gui-journey\godot.log sha=8a6d2686bfce82f3a273a4979cdc507b99630c5b0e4053ca3f3d71d1622df4bc FAILURES: 0
+PASS t80-ui-and-ux exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\t80-ui-and-ux\godot.log sha=9d5c13d51044d22e7a9b708876f7c629afe21be1b96aa83e83a74864f1ba2688 FAILURES: 0
+PASS t82-dock-matrix exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\t82-dock-matrix\godot.log sha=605312c4fbcf0a8047bc40db9d66ec1c9ad1cee3b8659a2a29d3bad7bb26339e FAILURES: 0
+PASS ns25-desktop-ux exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\ns25-desktop-ux\godot.log sha=fe85583bc7f0eaa6f64fa6542a25126e4d6dc7afe0f2207a91c2f687afe9aabb FAILURES: 0
+PASS interaction-audit exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\interaction-audit\godot.log sha=4ccac31d974d094dca10cbc5f00a784f5dbde2944d291633c947255177de7b40 FAILURES: 0
+PASS stranger-eyes exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\stranger-eyes\godot.log sha=0bf007ec1dd4fcd689a8f68f7282ad9dcf2910ad861a23b732fbb87bf06ebac4 FAILURES: 0
+PASS build-integrity exit=0 log=V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\build-integrity.log sha=e0329214fe26394ab05229356cf6c267a3861fa6af32d260bbaa4ee93091d141 Packaged Start-Playtest.ps1 -ValidateOnly (no -Godot) admitted Stock 1192 native (V:\_TEMP_\bzmag-accept-5c79359c0d6342e5a379b7ae57703f24\env-and-mission-scratch/w567-exported-stock/plgr.bzn)
+SKIPPED_WITH_REASON game-playtest exit=0 log= sha= Real BZCC Playtest omitted; pass -IncludeGame, -RequireGame or -Level GAME.
+SKIPPED_WITH_REASON tile-texture-playtest exit=0 log= sha= Real BZCC Playtest omitted; pass -IncludeGame, -RequireGame or -Level GAME.
+SKIPPED_WITH_REASON ns25-native-game exit=0 log= sha= Real BZCC Playtest omitted; pass -IncludeGame, -RequireGame or -Level GAME.
+FAILURES: 0

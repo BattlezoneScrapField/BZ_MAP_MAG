@@ -60,3 +60,21 @@ raw logs are committed under `docs/acceptance-evidence/nh7-quality/`.
 - Clean artifact `1a4006b-660e36bfef40-clean-aae71e60ee55` deployed to root
   `BZ_MAP_MAG.exe/.pck/.manifest.json/.release.json` and immutable
   `build/releases/1a4006b-...`.
+
+## Stage 10 implementation (review corrections, no app code)
+
+- `tools/Test-ArtifactLifecycle.ps1`: strict artifact log allow-list (only
+  engine header and known `--quit` RID/ObjectDB/resource teardown lines;
+  unexpected lines fail) and clearer assertion labels.
+- `README.md`: Python 3 required for optional 1196 `bzn_compat.py` conversion;
+  explicit settings/camera actions persist settings; 13 editing tools.
+- `docs/ARCHITECTURE.md`: 13 editing tools; portable layout wording.
+- `docs/ENGINE_LIMITATIONS.md`: SliderField in-editor clipboard trade-off;
+  tightened `--quit` log policy.
+- `docs/ORACLE_REGISTRY.md`: 100 app test scripts / 37 PowerShell runners,
+  added locks_and_doors / Test-LocksAndDoors / stage_hold_child /
+  Test-ArtifactLifecycle / Test-ReleaseStore host entry.
+- `docs/EVIDENCE.md`: Stage 9 PowerShell-version correction and Stage 10
+  review/full-suite/artifact-road evidence; `docs/acceptance-evidence/nh10/`
+  contains integration log, acceptance report, master godot.log and final
+  artifact lifecycle log.

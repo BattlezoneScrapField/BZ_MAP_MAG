@@ -57,11 +57,14 @@ Additional focused suites green: `palette_manager`, `object_groups`,
 
 ## Stage 9 behavioral verification (artifact road, headless)
 
-- Clean build from detached worktree of `1a4006b` with `-RequireClean -ToRoot`:
-  artifact `1a4006b-660e36bfef40-clean-aae71e60ee55`, sourceDigest `660e36bf...`,
+- Clean build passed under Windows PowerShell 5.1 at `e1d3beb` (same app
+  sourceDigest `660e36bfef40b52225138d0cd91f12bd06ef4d99693b526105132f98255ef95a`)
+  and under PowerShell 7.7.1 for detached worktree of `1a4006b` with
+  `-RequireClean -ToRoot`: artifact
+  `1a4006b-660e36bfef40-clean-aae71e60ee55`, sourceDigest `660e36bf...`,
   pck `a9a32128...`, exe `ae29b51b...`, helpers `87c200b7...`, artifactDigest
-  `aae71e60...`; build passed under PowerShell 5.1 and 7.7.1; live operator
-  `editor.cfg` hash/mtime unchanged across build smoke.
+  `aae71e60...`; live operator `editor.cfg` hash/mtime unchanged across build
+  smoke.
 - `tools/Test-ArtifactLifecycle.ps1` 29/29 PASS: older certified `9bf6794`
   installed with seeded camera/playtest/autosave/ui + `[upgrade_probe]` and
   autosave sentinel in private APPDATA → start exit 0 → values preserved →
@@ -91,3 +94,35 @@ Additional focused suites green: `palette_manager`, `object_groups`,
   run; no localization catalog; headless `--quit` RID/ObjectDB teardown lines
   match source Godot and exit 0 with no SCRIPT ERROR/Parse Error; remote
   publication pending.
+
+## Stage 10 final review verification (headless, one full run)
+
+- `tools/Test-Acceptance.ps1 -Level INTEGRATION` with private APPDATA, run
+  `bzmag-accept-5c79359c0d6342e5a379b7ae57703f24`: `VERDICT=PASS_PARTIAL
+  EXIT=0 PASS=45 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=7` (4 PERFORMANCE stages
+  omitted for INTEGRATION level; 3 GAME stages opt-in skipped);
+  profileComplete=true, strictReleaseReady=false, nativeVerification
+  NOT_REQUESTED, artifactVerified=true, artifact
+  `1a4006b-660e36bfef40-clean-aae71e60ee55`, sourceDigest `660e36bf...`,
+  sourceRevision 93ce565 (docs/NIGHT_HUNT uncommitted during run);
+  master `godot.log` SHA-256
+  `605788abebc2e4090ff8c84cd9240106e82fa19bd6caa947353586e18fed4cc7`.
+  Logs: `docs/acceptance-evidence/nh10/acceptance-integration.log`
+  SHA-256 `25c5afb7...`; `acceptance-report.json` `3604efc4...`.
+- Tightened `tools/Test-ArtifactLifecycle.ps1`: 29/29 PASS on final root
+  artifact, log SHA-256 `5bfb9df3063522c5a16e21beddf6620c47bcc082014393bd96604c78c1540720`:
+  older certified `9bf6794` installed with real seeded settings + unknown
+  section in private APPDATA → upgrade to `1a4006b` → EXE/PCK/helpers hashes
+  match → startup leaves editor.cfg bytes/mtime unchanged and log contains
+  only expected output → packaged validator Stock 1192 PLGR READY → uninstall
+  keeps settings/autosaves → operator profile untouched.
+- Cleanup after run: `Clean-Build -Apply` removed `build/asset-test-*` and
+  `build/test-*` (60.68 MiB); own acceptance temp dir and `V:/_TEMP_/nh10`
+  removed; build contains only object-preview, releases, terrain_oracle;
+  no Godot processes remain; external battlezone2 untouched.
+- NOT VERIFIED/BLOCKED: canonical windowed GPU/PERFORMANCE/RELEASE and native
+  GAME/Battlezone stages (operator desktop-focus request), strictReleaseReady
+  false, Test-ReleaseIdentity CURRENT_IMPLEMENTATION_UNCERTIFIED until
+  summary/checkpoint recertified, physical DPI/windowed visual, localization
+  catalog (none), SliderField OS clipboard (in-editor buffer trade-off),
+  remote publication pending.

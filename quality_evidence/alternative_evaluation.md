@@ -95,3 +95,21 @@ are backed by committed evidence logs under `docs/acceptance-evidence/nh7-qualit
   with real seeded settings and older certified `9bf6794` bundle; it verifies
   semantics after old version normalization and byte/mtime immutability after
   the new version rather than assuming the old artifact is format-neutral.
+
+## Stage 10 release-review decisions
+
+- Kept the Stage 1 SliderField in-editor Copy/Paste buffer rather than
+  restoring `DisplayServer.clipboard_get/set`: restoring OS clipboard calls
+  reproduced Windows `OpenClipboard` engine errors during focus races and
+  would make the terrain-workflow predicate red; documented the exact trade-off
+  in ENGINE_LIMITATIONS for the operator instead of a new clipboard feature.
+- Corrected the Stage 9 PS 5.1 build claim in docs rather than rebuilding a
+  new artifact under PS 5.1: the PS 5.1 build at `e1d3beb` had the same app
+  sourceDigest `660e36...` and the final `1a4006b` artifact is identity-verified
+  under PS 7.7.1; rebuilding would churn artifact identity without adding
+  evidence for any product change.
+- Kept the full headless INTEGRATION run as the single final suite run
+  (one run on unchanged product inputs) and left windowed GPU/PERFORMANCE/
+  RELEASE/GAME unrun under the operator desktop-focus request; strictReleaseReady
+  is explicitly false and the candidate remains uncertified rather than claiming
+  a release certificate.

@@ -178,3 +178,22 @@ Stage 7 claims and older lock/idle claims:
   loading `Microsoft.PowerShell.Security` (`Get-Acl`) and exited with
   `SHARED_LOCK_UNAVAILABLE` before the barrier. It now runs the current host
   executable and passes under both hosts (`ec6168a`).
+
+## Stage 10 hostile release review (2026-12-21)
+
+Strict review of the complete Night Hunt diff (`53c0d49..93ce565`) found and
+repaired documentation/test-contract gaps, with no product `app/` code change:
+README now states that optional 1196 conversion via `tools/bzn_compat.py`
+requires Python 3 and that persisted settings are written by explicit
+settings/camera actions; README/ARCHITECTURE corrected "11 editing tools" to
+the actual 13 listed tools; ORACLE_REGISTRY corrected from stale 91/34 counts
+to 100 app test scripts and 37 PowerShell runners (night start 97/35), adding
+the new lock/stage/stranger/lifecycle oracles; ENGINE_LIMITATIONS documents
+the SliderField in-editor Copy/Paste buffer trade-off (OS DisplayServer
+clipboard produced Windows `OpenClipboard` engine errors under focus races)
+and the known `--quit` teardown log policy; docs/EVIDENCE and quality_evidence
+correct the Stage 9 build claim (Windows PowerShell 5.1 clean build was at
+`e1d3beb`, same app sourceDigest `660e36...`; final `1a4006b` built under
+PowerShell 7.7.1). `Test-ArtifactLifecycle.ps1` log checker was tightened from
+only SCRIPT ERROR/Parse Error matching to rejecting any line outside the known
+Godot `--quit` teardown set, and rerun 29/29.
