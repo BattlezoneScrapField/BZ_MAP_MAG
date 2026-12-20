@@ -59,8 +59,15 @@ const DOMAIN_BY_KEY_ORDER := [
 
 static func domain(change: Dictionary) -> String:
 	for key: String in DOMAIN_BY_KEY_ORDER:
-		if change.has(key):
-			return String(DOMAIN_BY_KEY[key])
+		if not change.has(key):
+			continue
+		if key == "materials":
+			var materials: Variant = change.get("materials")
+			# MapDocument height/edit transactions always carry an empty
+			# materials dict; only a populated dict is a material change.
+			if materials is Dictionary and (materials as Dictionary).is_empty():
+				continue
+		return String(DOMAIN_BY_KEY[key])
 	if is_terrain_height(change):
 		return "terrain_height"
 	return "unknown"

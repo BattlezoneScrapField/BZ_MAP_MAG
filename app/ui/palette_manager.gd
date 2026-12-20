@@ -430,7 +430,8 @@ static func build_palette_strip(reg: CommandRegistry, palette: Dictionary, paren
 		else:
 			btn.text = String(cmd["label"])
 			var sc := String(cmd.get("shortcut", ""))
-			btn.tooltip_text = "%s%s" % [String(cmd["tooltip"]), (" (%s)" % sc) if not sc.is_empty() else ""]
+			var base_tip := String(cmd["tooltip"])
+			btn.tooltip_text = base_tip + ((" (%s)" % sc) if not sc.is_empty() and not base_tip.contains(sc) else "")
 			btn.toggle_mode = (cmd.get("active_check", Callable()) as Callable).is_valid()
 			btn.disabled = not reg.is_command_enabled(cid)
 			if btn.toggle_mode:

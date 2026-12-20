@@ -743,6 +743,15 @@ if ($runIntegration -or $runPerf) {
         if ($VrvSource -and (Test-Path -LiteralPath $VrvSource -PathType Container)) { $iaArgs += $VrvSource }
         Invoke-GodotScriptStage 'interaction-audit' 'GUI' 'res://tests/interaction_audit.gd' $iaArgs $useGpuEffective 600000
     }
+    # Stage 7 (stranger's eyes): first-run clarity, disabled-control reasons,
+    # menu truth, stale tooltip recovery and 1120x690 layout at font 24.
+    # Headless by design so it never steals desktop focus in a GPU run.
+    if (-not (Test-Path -LiteralPath $braveBzn -PathType Leaf) -or -not (Test-Path -LiteralPath $Game -PathType Container)) {
+        Add-StageResult 'stranger-eyes' 'GUI' 'BLOCKED' -1 'res://tests/stranger_eyes.gd' 0 '' 'Missing Brave fixture or game dir.'
+    } else {
+        $seScratch = (New-Item -ItemType Directory -Path (Join-Path $runRoot 'stranger-eyes-scratch') -Force).FullName
+        Invoke-GodotScriptStage 'stranger-eyes' 'GUI' 'res://tests/stranger_eyes.gd' @($braveBzn, $Game, $seScratch) $false 240000
+    }
 } else {
     Add-StageResult 'workspace-dock' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     Add-StageResult 'beginner-journey' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
@@ -751,6 +760,7 @@ if ($runIntegration -or $runPerf) {
     Add-StageResult 't82-dock-matrix' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     Add-StageResult 'ns25-desktop-ux' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
     Add-StageResult 'interaction-audit' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
+    Add-StageResult 'stranger-eyes' 'GUI' 'SKIPPED_WITH_REASON' 0 '' 0 '' "Not in selected level '$Level'."
 }
 
 # 4. BUILD INTEGRITY

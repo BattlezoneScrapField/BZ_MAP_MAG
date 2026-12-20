@@ -331,6 +331,8 @@ var first_run_recover_btn: Button = null
 var workflow_panel: PanelContainer = null
 var workflow_buttons: Dictionary = {}
 var toolbar_buttons: Array[Button] = []
+var _menu_entries: Array[Dictionary] = []
+var _action_base_tooltips: Dictionary = {}
 var confirmation := ConfirmationDialog.new()
 var merge_dialog := MergeDialog.new()
 var merge_button: Button
@@ -680,7 +682,7 @@ func _ready() -> void:
 	scene_view.wire_build_finished.connect(func(): report("Wireframe ready."))
 
 	var saved_grid_step := ConfigValues.cfg_int(settings, "view", "wire_grid_step", 4)
-	set_wire_grid_step(saved_grid_step, false)
+	set_wire_grid_step(saved_grid_step, false, false)
 	camera_profile = ConfigValues.cfg_string(settings, "camera", "profile", "orbit")
 	if not (camera_profile in ["orbit", "rts", "fly"]):
 		camera_profile = "orbit"
@@ -696,21 +698,22 @@ func _ready() -> void:
 
 
 func _build_top_bar(parent: Control) -> void:
-	var bar := HBoxContainer.new()
+	var bar := HFlowContainer.new()
 	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bar.add_theme_constant_override("separation", 4)
+	bar.add_theme_constant_override("h_separation", 4)
+	bar.add_theme_constant_override("v_separation", 2)
 	parent.add_child(bar)
 
 	# Menus (Cinema 4D / Photoshop style compact horizontal bar)
 	_add_menu(bar, "File", [
 		["Open Map / Project… (Ctrl+O)", func(): _show_open_dialog()],
 		["New Map…", open_new_map_wizard],
-		["Save Project… (Ctrl+S)", request_save],
-		["Merge External Changes…", open_merge_dialog],
-		["Reload From Disk (external changes)", reload_from_disk],
-		["Discard Unsaved and Reload…", request_discard_reload],
+		["Save Project… (Ctrl+S)", request_save, true],
+		["Merge External Changes…", open_merge_dialog, true],
+		["Reload From Disk (external changes)", reload_from_disk, true],
+		["Discard Unsaved and Reload…", request_discard_reload, true],
 		["Recover Autosave…", recover_autosaves],
-		["Export Native…", request_export],
+		["Export Native…", request_export, true],
 		["---", Callable()],
 		["Target Profile & Mods", func(): open_target_profile(0)],
 		["Settings & Theme", show_playtest_setup],
@@ -718,9 +721,9 @@ func _build_top_bar(parent: Control) -> void:
 		["Exit (Ctrl+Q)", request_quit],
 	])
 	_add_menu(bar, "Edit", [
-		["Undo (Ctrl+Z)", Callable(self, "_ui_undo")],
-		["Redo (Ctrl+Y)", Callable(self, "_ui_redo")],
-		["Cancel Active Preview", func(): clear_active_preview("Preview cancelled.")],
+		["Undo (Ctrl+Z)", Callable(self, "_ui_undo"), true],
+		["Redo (Ctrl+Y)", Callable(self, "_ui_redo"), true],
+		["Cancel Active Preview", func(): clear_active_preview("Preview cancelled."), true],
 	])
 	_add_menu(bar, "View", [
 		["Split 3D + 2D", func(): set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)],
@@ -738,8 +741,8 @@ func _build_top_bar(parent: Control) -> void:
 		["---", Callable()],
 		["3D Viewport Only", func(): set_center_mode(WorkspaceState.CenterMode.VIEW_3D)],
 		["2D Top View Only", func(): set_center_mode(WorkspaceState.CenterMode.VIEW_2D)],
-		["Node Graph Workspace", open_studio],
-		["Terrain Shader Graph", func(): open_shader_studio(-1)],
+		["Node Graph Workspace", open_studio, true],
+		["Terrain Shader Graph", func(): open_shader_studio(-1), true],
 		["---", Callable()],
 		["Toggle Left Dock (Scene/Layers)", toggle_left_dock],
 		["Toggle Right Inspector (Attributes)", toggle_right_dock],
@@ -748,29 +751,29 @@ func _build_top_bar(parent: Control) -> void:
 		["Reset All Docks / Workspace Layout", reset_workspace_layout],
 	])
 	_add_menu(bar, "Terrain", [
-		["Terrain Brush (Alt+H)", activate_terrain_brush],
-		["Terrain Textures (0–15)", open_textures_panel],
-		["Slope Studio", open_slope_studio],
-		["Shape Terrain", open_terrain_tools],
-		["Procedural Layers / Nodes", open_studio],
-		["Terrain Shader Graph", func(): open_shader_studio(-1)],
-		["Water Editor", toggle_water_edit],
+		["Terrain Brush (Alt+H)", activate_terrain_brush, true],
+		["Terrain Textures (0–15)", open_textures_panel, true],
+		["Slope Studio", open_slope_studio, true],
+		["Shape Terrain", open_terrain_tools, true],
+		["Procedural Layers / Nodes", open_studio, true],
+		["Terrain Shader Graph", func(): open_shader_studio(-1), true],
+		["Water Editor", toggle_water_edit, true],
 	])
 	_add_menu(bar, "Objects", [
-		["Object Browser (Assets Dock)", open_object_browser],
-		["Move / Edit Object", func(): _toggle_move_objects(true)],
-		["Object Attributes / Label", open_object_label_editor],
-		["Sound Point Editor", open_sound_editor],
+		["Object Browser (Assets Dock)", open_object_browser, true],
+		["Move / Edit Object", func(): _toggle_move_objects(true), true],
+		["Object Attributes / Label", open_object_label_editor, true],
+		["Sound Point Editor", open_sound_editor, true],
 	])
 	_add_menu(bar, "Paths", [
-		["Mission Studio", open_mission_studio],
-		["New AI Path", start_new_path],
-		["Edit Selected Path", inspect_path],
-		["Move Path Points", func(): _toggle_move_paths(true)],
+		["Mission Studio", open_mission_studio, true],
+		["New AI Path", start_new_path, true],
+		["Edit Selected Path", inspect_path, true],
+		["Move Path Points", func(): _toggle_move_paths(true), true],
 	])
 	_add_menu(bar, "Env", [
-		["Sky, Fog & Environment", open_environment_studio],
-		["Water Editor", toggle_water_edit],
+		["Sky, Fog & Environment", open_environment_studio, true],
+		["Water Editor", toggle_water_edit, true],
 	])
 	_add_menu(bar, "Tools", [
 		["Toggle Edit Palettes Mode", func(): set_palette_edit_mode(not palette_edit_mode)],
@@ -841,9 +844,10 @@ func _build_top_bar(parent: Control) -> void:
 ## Primary tool shelf + instant reference-like Surface/Sculpt draggable palettes side-by-side
 ## evenly filling the top workspace band. Every button drives the exact same WorkspaceState.Tool.
 func _build_tool_shelf(parent: Control) -> void:
-	var tool_band := HBoxContainer.new()
+	var tool_band := HFlowContainer.new()
 	tool_band.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tool_band.add_theme_constant_override("separation", 6)
+	tool_band.add_theme_constant_override("h_separation", 6)
+	tool_band.add_theme_constant_override("v_separation", 2)
 	parent.add_child(tool_band)
 
 	tool_shelf = HFlowContainer.new()
@@ -894,6 +898,7 @@ func _add_shelf_tool(id: String, label: String, tooltip: String, action: Callabl
 	var button := Button.new()
 	button.text = label
 	button.tooltip_text = tooltip
+	button.set_meta("base_tooltip", tooltip)
 	button.toggle_mode = true
 	button.pressed.connect(action)
 	tool_shelf.add_child(button)
@@ -926,13 +931,19 @@ func sync_tool_shelf() -> void:
 	var has_water := has_doc and document.package.water != null
 	for id: String in tool_shelf_buttons:
 		var button: Button = tool_shelf_buttons[id]
-		match id:
-			"select":
-				button.disabled = not has_objects
-			"water":
-				button.disabled = not has_water
-			_:
-				button.disabled = not has_doc
+		var base_tip := String(button.get_meta("base_tooltip", button.tooltip_text))
+		if not has_doc:
+			button.disabled = true
+			button.tooltip_text = "Open a map first (Open or New Map) to use this tool."
+		elif id == "select" and not has_objects:
+			button.disabled = true
+			button.tooltip_text = "This map has no objects to select; place one with the Object Browser first."
+		elif id == "water" and not has_water:
+			button.disabled = true
+			button.tooltip_text = "This map has no native .WAT water layer to edit."
+		else:
+			button.disabled = false
+			button.tooltip_text = base_tip
 
 
 ## App-owned favorite folders. Remove edits only this list: there is no filesystem
@@ -1206,7 +1217,11 @@ func _add_menu(parent: Control, caption: String, items: Array) -> MenuButton:
 		else:
 			var id := actions.size()
 			actions.append(cb)
+			var item_index := pop.item_count
 			pop.add_item(lbl, id)
+			var requires_doc: bool = entry.size() >= 3 and bool(entry[2])
+			if requires_doc:
+				_menu_entries.append({"popup": pop, "index": item_index})
 	pop.id_pressed.connect(func(id: int):
 		if id >= 0 and id < actions.size() and actions[id].is_valid():
 			actions[id].call())
@@ -1236,7 +1251,7 @@ func _build_left_dock() -> void:
 	scene_tree.name = "Scene"
 	left_tabs.add_child(scene_tree)
 	layers_scroll.name = "Layers"
-	layers_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	layers_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	layers_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	layers_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	layers_scroll.add_child(layers_panel)
@@ -1565,7 +1580,7 @@ func _build_center_workspace(center: VBoxContainer, colors: Dictionary) -> void:
 func _build_settings_workspace_page() -> void:
 	playtest_dialog.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	playtest_dialog.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	playtest_dialog.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	playtest_dialog.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 
 	var pad := MarginContainer.new()
 	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2452,6 +2467,8 @@ func _on_state_left_tab_changed(tab_idx: int) -> void:
 
 
 func open_textures_panel() -> void:
+	if not _require_document("open the Terrain Textures panel"):
+		return
 	if not dock_layout.is_panel_floating("textures"):
 		var t_idx := left_tabs.get_tab_idx_from_control(textures_panel)
 		if t_idx >= 0:
@@ -3142,7 +3159,7 @@ func _save_workspace_layout() -> void:
 
 
 func clear_active_preview(announce_msg: String = "") -> void:
-	if document == null:
+	if not _require_document("cancel a preview"):
 		return
 	# Cancel restores the 2D surface this same frame (stage 5 wakeup, same
 	# class as the Gray toggle): the gray-exit repaint lives in the idle
@@ -3308,7 +3325,7 @@ func show_wire(enabled: bool) -> void:
 	wire_button.set_pressed_no_signal(enabled)
 
 
-func set_wire_grid_step(step: int, persist: bool = true) -> void:
+func set_wire_grid_step(step: int, persist: bool = true, announce: bool = true) -> void:
 	var valid := step if step in [0, 1, 2, 4, 8, 16, 32] else 4
 	scene_view.set_wire_grid_step(valid)
 	for i in wire_grid_option.item_count:
@@ -3320,6 +3337,8 @@ func set_wire_grid_step(step: int, persist: bool = true) -> void:
 		store.load(settings_path)
 		store.set_value("view", "wire_grid_step", valid)
 		ConfigValues.save_atomic(store, settings_path)
+	if not announce:
+		return
 	if valid == 0:
 		report("Wireframe grid density: Auto (camera-distance LOD).")
 	else:
@@ -3347,6 +3366,8 @@ func setup_dialog(dialog: FileDialog, mode: FileDialog.FileMode, filters: Packed
 
 
 func activate_terrain_brush() -> void:
+	if not _require_document("use the Terrain Brush"):
+		return
 	if mask_select_tool:
 		set_mask_select_tool(false)
 	cancel_all_slider_gestures()
@@ -3585,16 +3606,33 @@ func _shortcut_input(event: InputEvent) -> void:
 
 ## Why a primary action is unavailable, in the button's own tooltip, so a
 ## greyed control never leaves the user guessing (stage 7 stranger's eyes).
-## Empty string = available (tooltip keeps its action description).
+## The action's original tooltip is restored as soon as the button is usable.
 func _disabled_reason(button: Button, locked: bool, extra: String = "") -> void:
+	if button == null:
+		return
+	if not _action_base_tooltips.has(button):
+		_action_base_tooltips[button] = button.tooltip_text
+	var base := String(_action_base_tooltips[button])
 	if not button.disabled:
+		button.tooltip_text = base
 		return
 	if document == null:
 		button.tooltip_text = "Open a map first (Open or New Map), then this becomes available."
-	elif document.has_active_edit_gesture() or path_drag_view != null or object_tool.drag_view != null:
+	elif locked:
 		button.tooltip_text = "Finish the current edit gesture first."
 	elif not extra.is_empty():
 		button.tooltip_text = extra
+	else:
+		button.tooltip_text = base
+
+
+## Shared actionable refusal for document-only actions that can also be reached
+## from menus, shortcuts or tests before any map is loaded.
+func _require_document(action: String) -> bool:
+	if document != null:
+		return true
+	report("Open a map first (File > Open Map or New Map) before you %s." % action)
+	return false
 
 
 func sync_actions() -> void:
@@ -3609,6 +3647,21 @@ func sync_actions() -> void:
 	_disabled_reason(save_button, locked)
 	_disabled_reason(merge_button, locked)
 	_disabled_reason(export_button, locked)
+	var undo_reason := "Nothing to undo yet."
+	var redo_reason := "Nothing to redo yet."
+	_disabled_reason(undo_button, locked, undo_reason)
+	_disabled_reason(redo_button, locked, redo_reason)
+	var doc_available := document != null
+	for entry in _menu_entries:
+		var pop_v: Variant = entry.get("popup", null)
+		if not pop_v is PopupMenu:
+			continue
+		var pop := pop_v as PopupMenu
+		var menu_index := int(entry.get("index", -1))
+		if menu_index < 0 or menu_index >= pop.item_count:
+			continue
+		pop.set_item_disabled(menu_index, not doc_available)
+		pop.set_item_tooltip(menu_index, "" if doc_available else "Open a map first (File > Open Map or New Map) to use this item.")
 	var playtest_reason := ""
 	if launcher_pid > 0 or game_pid > 0:
 		playtest_reason = "Playtest is already running; close Battlezone first."
@@ -3624,7 +3677,7 @@ func sync_actions() -> void:
 	var has_objs := has_doc and document.object_count() > 0
 	var has_wat := has_doc and document.package.water != null
 	var can_resize_paths := has_doc and document.package.path_codec.can_resize
-	tools_panel.set_map_loaded(not locked, has_wat, has_objs, can_resize_paths)
+	tools_panel.set_map_loaded(has_doc, has_wat, has_objs, can_resize_paths, locked)
 	if slope_studio_button != null:
 		slope_studio_button.disabled = locked
 	if edit_path_button != null:
@@ -3754,7 +3807,7 @@ func _update_autosave_finishing_status() -> void:
 
 
 func _ui_undo() -> void:
-	if document == null:
+	if not _require_document("undo edits"):
 		return
 	if document.has_active_edit_gesture():
 		report("Undo unavailable: finish or cancel the active edit gesture first.")
@@ -3767,7 +3820,7 @@ func _ui_undo() -> void:
 
 
 func _ui_redo() -> void:
-	if document == null:
+	if not _require_document("redo edits"):
 		return
 	if document.has_active_edit_gesture():
 		report("Redo unavailable: finish or cancel the active edit gesture first.")
@@ -4500,7 +4553,7 @@ func on_document_environment_changed() -> void:
 
 
 func open_environment_studio() -> void:
-	if document == null:
+	if not _require_document("open Environment Studio"):
 		return
 	environment_studio.begin(document, scene_view.env_preview_enabled)
 	workspace_state.set_inspector_context(WorkspaceState.InspectorContext.ENVIRONMENT, true)
@@ -4545,7 +4598,7 @@ func _open_save_dialog() -> void:
 
 
 func request_save() -> void:
-	if document == null:
+	if not _require_document("save the project"):
 		return
 	var entries := _enumerate_document_drafts()
 	if not entries.is_empty():
@@ -4617,7 +4670,7 @@ func set_extra_path_selection(indices: Array[int]) -> void:
 
 
 func open_mission_studio() -> void:
-	if document == null:
+	if not _require_document("open Mission Studio"):
 		return
 	mission_studio.begin(document, _world_anchor())
 	workspace_state.set_inspector_context(WorkspaceState.InspectorContext.MISSION, true)
@@ -4652,7 +4705,7 @@ func path_index_for_item(item: int) -> int:
 
 
 func start_new_path() -> void:
-	if document == null:
+	if not _require_document("create an AI path"):
 		return
 	path_inspector.show_new_path(document, _world_anchor())
 	workspace_state.set_inspector_context(WorkspaceState.InspectorContext.PATH, true)
@@ -4667,7 +4720,7 @@ func select_created_path(index: int) -> void:
 
 
 func inspect_path() -> void:
-	if document == null:
+	if not _require_document("edit AI paths"):
 		return
 	if path_list.selected > 0:
 		path_inspector.show_path(document, path_index_for_item(path_list.selected))
@@ -4694,11 +4747,20 @@ func focus_path_index(index: int) -> void:
 
 
 func _toggle_move_paths(enable: bool) -> void:
+	if enable and not _require_document("move path points"):
+		move_path_button.set_pressed_no_signal(false)
+		return
 	move_path_button.set_pressed_no_signal(enable)
 	path_tool_changed(true)
 
 
 func path_tool_changed(announce := true) -> void:
+	if document == null:
+		if move_path_button.button_pressed:
+			move_path_button.set_pressed_no_signal(false)
+			if announce:
+				_require_document("move path points")
+		return
 	if move_path_button.button_pressed:
 		leave_object_tool()
 		leave_water_paint()
@@ -4774,7 +4836,7 @@ func submit_path_points(path: Dictionary, points: PackedVector2Array) -> void:
 
 
 func request_export() -> void:
-	if document == null:
+	if not _require_document("export a native map"):
 		return
 	export_dialog.title = "Choose parent folder for a new native snapshot"
 	_ensure_dialog_dir(export_dialog)
@@ -5260,7 +5322,7 @@ func reload_from_disk() -> void:
 
 
 func request_discard_reload() -> void:
-	if document == null:
+	if not _require_document("reload from disk"):
 		return
 	if not has_unsaved_changes():
 		_reload_from_disk(true)
@@ -5283,7 +5345,7 @@ func request_discard_reload() -> void:
 
 
 func _reload_from_disk(force_discard: bool) -> void:
-	if document == null:
+	if not _require_document("reload from disk"):
 		return
 	if document.has_active_edit_gesture() or paint_view != null or object_tool.drag_view != null or path_drag_view != null:
 		report("Reload from disk refused: finish the active edit or preview first.")
@@ -5641,7 +5703,10 @@ func focus_object_view(view: int) -> void:
 
 
 func open_object_label_editor() -> void:
-	if document == null or document.object_count() == 0:
+	if not _require_document("edit object labels"):
+		return
+	if document.object_count() == 0:
+		report("This map has no objects to label. Place one with the Object Browser first.")
 		return
 	object_attributes.refresh(document, object_tool.selected)
 	workspace_state.set_inspector_context(WorkspaceState.InspectorContext.OBJECT, true)
@@ -5650,7 +5715,10 @@ func open_object_label_editor() -> void:
 
 
 func open_sound_editor() -> void:
-	if document == null or document.object_count() == 0:
+	if not _require_document("edit sound points"):
+		return
+	if document.object_count() == 0:
+		report("This map has no objects. Add a %s sound point first." % Document.SOUND_POINT_ODF)
 		return
 	var env := mod_registry.resolve_content_environment(document, game_path.text.strip_edges(), vrv_path.text.strip_edges())
 	sound_editor.begin(document, object_tool.selected, game_path.text.strip_edges(), vrv_path.text.strip_edges(), env["linkedFolders"] + env["modAssetRoots"])
@@ -5658,7 +5726,7 @@ func open_sound_editor() -> void:
 
 
 func open_object_browser() -> void:
-	if document == null:
+	if not _require_document("browse and place objects"):
 		return
 	_ensure_game_dir_discovered()
 	var game := game_path.text.strip_edges()
@@ -7190,11 +7258,13 @@ func _refresh_recovery_affordance() -> void:
 		return
 	var count := _autosave_slot_count()
 	if count > 0:
+		first_run_recover_btn.disabled = false
 		first_run_recover_btn.text = "Recover Autosave (%d)…" % count
 		first_run_recover_btn.tooltip_text = "%d recoverable autosave snapshot(s) found. Open the newest or choose one." % count
 	else:
-		first_run_recover_btn.text = "Recover Autosave…"
-		first_run_recover_btn.tooltip_text = "Recover an interrupted autosave snapshot"
+		first_run_recover_btn.disabled = true
+		first_run_recover_btn.text = "No Autosaves Yet"
+		first_run_recover_btn.tooltip_text = "No recoverable autosaves yet. Autosave runs automatically while you edit a map; damaged slots are reported by File > Recover Autosave."
 
 
 func recover_autosaves() -> void:
@@ -7231,7 +7301,7 @@ func recover_autosaves() -> void:
 		var extra := "..." if damaged_labels.size() > 4 else ""
 		damaged_note = " [WARN] %d damaged autosave slot(s) were skipped and cannot be recovered: %s%s." % [damaged_labels.size(), ", ".join(PackedStringArray(shown)), extra]
 	if found == 0:
-		report("No recoverable autosaves found under %s.%s" % [root, damaged_note])
+		report("No recoverable autosaves found under %s.%s Autosaves are created automatically while editing a map." % [root, damaged_note])
 		return
 	recover_dialog.dialog_text = "Choose a recoverable autosave. Times are UTC; newest is selected. A matching Node Graph or Shader Graph draft is recovered separately. Unsaved changes are confirmed first." + damaged_note
 	recover_list.select(found - 1)
@@ -7257,7 +7327,7 @@ func open_autosave_folder() -> void:
 
 
 func open_studio() -> void:
-	if document == null:
+	if not _require_document("open the Node Graph workspace"):
 		return
 	_prepare_node_studio(layers_panel.selected_index)
 	set_center_mode(WorkspaceState.CenterMode.NODES)
@@ -7274,7 +7344,7 @@ func _on_document_structure_changed() -> void:
 
 
 func open_shader_studio(layer_uid: int = -1) -> void:
-	if document == null:
+	if not _require_document("open the Shader Graph workspace"):
 		return
 	cancel_all_slider_gestures()
 	clear_incompatible_preview("shader")
@@ -7289,7 +7359,7 @@ func open_shader_studio(layer_uid: int = -1) -> void:
 
 
 func open_terrain_tools() -> void:
-	if document == null:
+	if not _require_document("open Shape Terrain"):
 		return
 	cancel_all_slider_gestures()
 	clear_incompatible_preview("shape")
@@ -7309,7 +7379,7 @@ func open_terrain_tools() -> void:
 
 
 func open_slope_studio() -> void:
-	if document == null:
+	if not _require_document("open Slope Studio"):
 		return
 	cancel_all_slider_gestures()
 	clear_incompatible_preview("slope")
@@ -7664,11 +7734,23 @@ func paint(point: Vector2) -> void:
 
 
 func _toggle_move_objects(enable: bool) -> void:
+	if enable and not _require_document("move objects"):
+		move_objects_button.set_pressed_no_signal(false)
+		return
+	if enable and document.object_count() == 0:
+		report("This map has no objects to move. Place one with the Object Browser first.")
+		move_objects_button.set_pressed_no_signal(false)
+		return
 	move_objects_button.set_pressed_no_signal(enable)
 	object_tool_changed()
 
 
 func object_tool_changed() -> void:
+	if document == null:
+		if move_objects_button.button_pressed:
+			move_objects_button.set_pressed_no_signal(false)
+			_require_document("move objects")
+		return
 	cancel_all_slider_gestures()
 	if paint_view != null and (document == null or not document.water_stroke_active):
 		finish_stroke()
@@ -7953,7 +8035,10 @@ func _water_begin() -> void:
 
 
 func toggle_water_edit() -> void:
-	if document == null or document.package == null or document.package.water == null:
+	if not _require_document("edit water"):
+		return
+	if document.package == null or document.package.water == null:
+		report("This map has no native .WAT water layer to edit.")
 		return
 	clear_incompatible_preview("water")
 	_water_begin()

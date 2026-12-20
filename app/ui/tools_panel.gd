@@ -23,7 +23,7 @@ func ensure_built() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	add_child(scroll)
 
 	var body := VBoxContainer.new()
@@ -73,6 +73,7 @@ func _add_group(parent: Control, heading: String, items: Array) -> void:
 		var btn := Button.new()
 		btn.text = entry[1]
 		btn.tooltip_text = entry[2]
+		btn.set_meta("base_tooltip", String(entry[2]))
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.toggle_mode = true
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -86,17 +87,26 @@ func set_active_action(action_id: String) -> void:
 		(buttons[aid] as Button).set_pressed_no_signal(aid == action_id)
 
 
-func set_map_loaded(loaded: bool, has_water: bool = false, has_objects: bool = false, can_resize_paths: bool = false) -> void:
+func set_map_loaded(loaded: bool, has_water: bool = false, has_objects: bool = false, can_resize_paths: bool = false, locked: bool = false) -> void:
 	var always_on := ["new_map", "settings", "target_profile"]
+	var open_reason := "Open a map first (Open or New Map) to use this tool."
 	for aid: String in buttons:
 		var btn: Button = buttons[aid]
+		var base_tip := String(btn.get_meta("base_tooltip", btn.tooltip_text))
+		var reason := ""
 		if aid in always_on:
-			btn.disabled = false
-		elif aid == "water_editor":
-			btn.disabled = not loaded or not has_water
-		elif aid in ["move_object", "sound_editor"]:
-			btn.disabled = not loaded or not has_objects
-		elif aid == "new_path":
-			btn.disabled = not loaded or not can_resize_paths
-		else:
-			btn.disabled = not loaded
+			reason = ""
+		elif not loaded:
+			reason = open_reason
+		elif locked:
+			reason = "Finish the current edit gesture first."
+		elif aid == "water_editor" and not has_water:
+			reason = "This map has no native .WAT water layer to edit."
+		elif aid == "move_object" and not has_objects:
+			reason = "This map has no objects to select; place one with the Object Browser first."
+		elif aid == "sound_editor" and not has_objects:
+			reason = "This map has no objects; place a sound point with the Object Browser first."
+		elif aid == "new_path" and not can_resize_paths:
+			reason = "This map's path layout is read-only and cannot be resized."
+		btn.disabled = not reason.is_empty()
+		btn.tooltip_text = base_tip if reason.is_empty() else reason

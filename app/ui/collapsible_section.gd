@@ -25,7 +25,9 @@ func _init(caption: String = "", id: String = "", start_collapsed: bool = false)
 
 	header_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	header_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header_button.focus_mode = Control.FOCUS_NONE
+	header_button.focus_mode = Control.FOCUS_ALL
+	header_button.clip_text = true
+	header_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	header_button.pressed.connect(_on_toggle)
 	add_child(header_button)
 

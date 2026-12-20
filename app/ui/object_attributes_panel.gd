@@ -164,6 +164,7 @@ func _ready() -> void:
 	remove_btn.pressed.connect(remove_selected)
 	act_row.add_child(remove_btn)
 	sound_btn.text = "Sound Point…"
+	sound_btn.tooltip_text = "Open the sound point editor for this sound object"
 	sound_btn.pressed.connect(func():
 		if selected_view >= 0:
 			sound_edit_requested.emit(selected_view))
@@ -214,6 +215,7 @@ func _ready() -> void:
 	group_add_btn.pressed.connect(add_selection_to_group)
 	group_actions.add_child(group_add_btn)
 	group_remove_btn.text = "Remove Selected"
+	group_remove_btn.tooltip_text = "Remove every selected object from the picked group (native objects are unchanged)"
 	group_remove_btn.pressed.connect(remove_selection_from_group)
 	group_actions.add_child(group_remove_btn)
 	group_select_btn.text = "Select Members"
@@ -241,6 +243,21 @@ func _ready() -> void:
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(status_label)
 	refresh(null, -1)
+
+
+func _set_action_enabled(button: Button, enabled: bool, base_tip: String, reason: String) -> void:
+	button.disabled = not enabled
+	button.tooltip_text = base_tip if enabled else reason
+
+
+## Keeps the control's original tooltip and swaps in the reason only while it is
+## disabled (or not editable), then restores the description when usable again.
+func _set_tip_state(button: BaseButton, enabled: bool, reason: String) -> void:
+	if not button.has_meta("base_tooltip"):
+		button.set_meta("base_tooltip", button.tooltip_text)
+	var base_tip := String(button.get_meta("base_tooltip"))
+	button.disabled = not enabled
+	button.tooltip_text = base_tip if enabled else reason
 
 
 func _add_coord_row(parent: Control, caption: String, field: SliderField, lo: float, hi: float, step_val: float, unit: String) -> void:
@@ -284,29 +301,49 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 	if valid and not is_multi:
 		orientation_problem = document.object_orientation_problem(selected_view)
 	var orientation_ok := orientation_problem.is_empty()
+	var orientation_reason := "Select an object first."
+	if valid and not orientation_ok:
+		orientation_reason = "Orientation editing unavailable: " + orientation_problem
+	var tilt_reason := orientation_reason
+	if valid and is_multi:
+		tilt_reason = "Select a single object for Pitch/Roll; Quick Rotate still works on a group."
 	for ctrl in [pos_x, pos_y, pos_z]:
 		(ctrl as SliderField).editable = valid
 	yaw_deg.editable = valid and not is_multi and orientation_ok
 	pitch_deg.editable = valid and not is_multi and orientation_ok
 	roll_deg.editable = valid and not is_multi and orientation_ok
 	for rbtn in [rot_m90_btn, rot_m15_btn, rot_p15_btn, rot_p90_btn]:
-		(rbtn as Button).disabled = not valid or not orientation_ok
+		_set_tip_state(rbtn, valid and orientation_ok, orientation_reason)
 	for tbtn in [pitch_m15_btn, pitch_p15_btn, roll_m15_btn, roll_p15_btn]:
-		(tbtn as Button).disabled = not valid or is_multi or not orientation_ok
-	grid_snap_check.disabled = not valid
-	apply_xform_btn.disabled = not valid
+		_set_tip_state(tbtn, valid and not is_multi and orientation_ok, tilt_reason)
+	_set_tip_state(grid_snap_check, valid, "Select an object first.")
+	_set_action_enabled(apply_xform_btn, valid,
+		"Apply the edited X/Y/Z and rotation values as one undo step.",
+		"Select an object first.")
 	apply_xform_btn.text = "Apply Group Move" if is_multi else "Apply Transform"
-	focus_btn.disabled = not valid
-	floor_btn.disabled = not valid
+	_set_action_enabled(focus_btn, valid,
+		"Focus the 3D camera on the selected object.",
+		"Select an object first.")
+	_set_tip_state(floor_btn, valid, "Select an object first.")
 	floor_offset.editable = valid
-	free_y.disabled = not valid
-	apply_label_btn.disabled = not valid or is_multi
-	dup_btn.disabled = not valid
-	remove_btn.disabled = not valid
-	select_team_btn.disabled = not valid
-	select_class_btn.disabled = not valid
+	_set_tip_state(free_y, valid, "Select an object first.")
+	_set_action_enabled(apply_label_btn, valid and not is_multi,
+		"Apply the label text to the selected object.",
+		"Select a single object first.")
+	_set_action_enabled(dup_btn, valid,
+		"Duplicate the selected object(s) as one undo step.",
+		"Select an object first.")
+	_set_action_enabled(remove_btn, valid,
+		"Remove the selected object(s); Undo restores them.",
+		"Select an object first.")
+	_set_action_enabled(select_team_btn, valid,
+		"Select all objects on the same team.",
+		"Select an object first.")
+	_set_action_enabled(select_class_btn, valid,
+		"Select all objects of the same ODF class.",
+		"Select an object first.")
 	label_field.editable = valid and not is_multi
-	group_new_btn.disabled = document == null
+	_set_tip_state(group_new_btn, document != null, "Open a map first.")
 	if not valid:
 		header_label.text = "No object selected. Pick an object in Scene Tree or viewport (Move Object)."
 		orientation_readonly_label.text = "Pitch / Yaw / Roll: no object selected"
@@ -319,11 +356,15 @@ func refresh_selection(doc: Document, views: Array[int]) -> void:
 		group_pick.clear()
 		group_pick.add_item("No group")
 		group_pick.set_item_metadata(0, 0)
-		group_pick.disabled = true
+		var no_doc_or_sel := "Open a map first." if document == null else "Select an object first to inspect its logical group."
+		_set_tip_state(group_pick, false, no_doc_or_sel)
 		group_name.text = ""
-		for btn in [group_rename_btn, group_add_btn, group_remove_btn, group_select_btn]:
-			(btn as Button).disabled = true
-		group_visible.disabled = true
+		var group_reason := "Open a map first." if document == null else "Pick or create a logical group first."
+		_set_tip_state(group_rename_btn, false, group_reason)
+		_set_tip_state(group_add_btn, false, group_reason)
+		_set_tip_state(group_remove_btn, false, group_reason)
+		_set_tip_state(group_select_btn, false, group_reason)
+		_set_tip_state(group_visible, false, group_reason)
 		group_visible.set_pressed_no_signal(true)
 		_rebuilding = false
 		return
@@ -491,8 +532,8 @@ func _refresh_group_choices() -> void:
 		if int(group_pick.get_item_metadata(i)) == pick:
 			row = i
 	group_pick.select(row)
-	group_pick.disabled = document == null
-	group_new_btn.disabled = document == null
+	_set_tip_state(group_pick, document != null, "Open a map first.")
+	_set_tip_state(group_new_btn, document != null, "Open a map first.")
 	_on_group_picked()
 
 
@@ -502,11 +543,13 @@ func _on_group_picked() -> void:
 	var has_group := not record.is_empty()
 	group_name.text = String(record.get("name", ""))
 	group_visible.set_pressed_no_signal(bool(record.get("editor_visible", true)))
-	group_rename_btn.disabled = not has_group
-	group_add_btn.disabled = not has_group or selected_views.is_empty()
-	group_remove_btn.disabled = not has_group or selected_views.is_empty()
-	group_select_btn.disabled = not has_group
-	group_visible.disabled = not has_group
+	var no_group := "Pick or create a logical group first."
+	_set_tip_state(group_rename_btn, has_group, no_group)
+	var selection_reason := no_group if not has_group else "Select one or more objects first."
+	_set_tip_state(group_add_btn, has_group and not selected_views.is_empty(), selection_reason)
+	_set_tip_state(group_remove_btn, has_group and not selected_views.is_empty(), selection_reason)
+	_set_tip_state(group_select_btn, has_group, no_group)
+	_set_tip_state(group_visible, has_group, no_group)
 
 
 func create_group() -> void:

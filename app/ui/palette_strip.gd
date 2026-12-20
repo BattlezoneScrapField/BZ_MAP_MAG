@@ -96,9 +96,10 @@ func build(reg: CommandRegistry, pal: Dictionary, in_edit_mode: bool, builtin: b
 		grid.add_theme_constant_override("v_separation", 3)
 		_content_host = grid
 	else:
-		var row := HBoxContainer.new()
-		row.size_flags_horizontal = Control.SIZE_FILL
-		row.add_theme_constant_override("separation", sep)
+		var row := HFlowContainer.new()
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_theme_constant_override("h_separation", sep)
+		row.add_theme_constant_override("v_separation", sep)
 		_content_host = row
 	root_box.add_child(_content_host)
 
@@ -148,9 +149,11 @@ func _make_cmd_button(cid: String, cmd: Dictionary, slot_idx: int, min_h: int) -
 	else:
 		btn.text = String(cmd["label"])
 		var sc := String(cmd.get("shortcut", ""))
+		var base_tip := String(cmd["tooltip"])
+		var suffix := (" (%s)" % sc) if not sc.is_empty() and not base_tip.contains(sc) else ""
 		btn.tooltip_text = "%s%s%s" % [
-			String(cmd["tooltip"]),
-			(" (%s)" % sc) if not sc.is_empty() else "",
+			base_tip,
+			suffix,
 			"\n[Edit Mode: drag to reorder, x to remove]" if edit_mode else "\nRight-click to edit palette"]
 		btn.toggle_mode = (cmd.get("active_check", Callable()) as Callable).is_valid()
 		btn.disabled = (not edit_mode) and (not registry.is_command_enabled(cid))

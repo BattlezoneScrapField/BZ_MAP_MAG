@@ -63,8 +63,11 @@ func _ready() -> void:
 	top.add_theme_constant_override("v_separation", 3)
 	mode_sec.add_content(top)
 	generate_profile_button = add_btn(top, "Generate Required", generate_missing_required)
+	generate_profile_button.tooltip_text = "Create every missing required path for the selected mission profile (1 undo step)."
 	propose_edge_button = add_btn(top, "Propose edge_path", create_proposed_edge_path)
+	propose_edge_button.tooltip_text = "Create or replace the edge_path boundary loop around this map."
 	snap_check.text = "Snap drag 2 m"
+	snap_check.tooltip_text = "Snap path drags and batch transforms to the 2 m terrain grid."
 	snap_check.toggled.connect(func(on: bool): snap_toggled.emit(on))
 	top.add_child(snap_check)
 
@@ -99,11 +102,17 @@ func _ready() -> void:
 	op_row.add_theme_constant_override("v_separation", 3)
 	paths_sec.add_content(op_row)
 	translate_rotate_button = add_btn(op_row, "Transform", apply_transform)
+	translate_rotate_button.tooltip_text = "Apply dX/dZ/rotation to the selected paths around their centroid (1 undo step)."
 	mirror_x_button = add_btn(op_row, "Mirror X", func(): apply_mirror(true, false))
+	mirror_x_button.tooltip_text = "Mirror the selected paths across the map center X axis (1 undo step)."
 	mirror_z_button = add_btn(op_row, "Mirror Z", func(): apply_mirror(false, true))
+	mirror_z_button.tooltip_text = "Mirror the selected paths across the map center Z axis (1 undo step)."
 	clone_button = add_btn(op_row, "Clone", clone_selected_path)
+	clone_button.tooltip_text = "Clone the first selected path (1 undo step)."
 	resample_button = add_btn(op_row, "Resample", apply_resample)
+	resample_button.tooltip_text = "Resample the selected paths at the Spacing value (1 undo step)."
 	snap_now_button = add_btn(op_row, "Snap 2 m", apply_snap_grid)
+	snap_now_button.tooltip_text = "Snap every point of the selected paths to the 2 m grid (1 undo step)."
 
 	var presets_sec := CollapsibleSection.new("Path Presets", "mission_presets", false)
 	add_child(presets_sec)
@@ -113,6 +122,7 @@ func _ready() -> void:
 	preset_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	presets_sec.add_content(preset_detail)
 	create_preset_button = add_btn(presets_sec.body, "Create Selected Preset", create_selected_preset)
+	create_preset_button.tooltip_text = "Create the selected native path preset at the terrain cursor (1 undo step)."
 
 
 func add_btn(parent: Control, text: String, action: Callable) -> Button:
@@ -178,6 +188,13 @@ func begin(doc: Document, world_anchor: Vector2) -> void:
 	refresh_all()
 
 
+func _set_tip_state(button: Button, enabled: bool, reason: String) -> void:
+	if not button.has_meta("base_tooltip"):
+		button.set_meta("base_tooltip", button.tooltip_text)
+	button.disabled = not enabled
+	button.tooltip_text = String(button.get_meta("base_tooltip")) if enabled else reason
+
+
 func refresh_all() -> void:
 	if document == null or _rebuilding:
 		return
@@ -232,10 +249,11 @@ func refresh_all() -> void:
 			path_list.select(row, false)
 
 	var can_resize := document.package.path_codec.can_resize
-	create_preset_button.disabled = not can_resize
-	generate_profile_button.disabled = not can_resize
-	propose_edge_button.disabled = not can_resize
-	clone_button.disabled = not can_resize
+	var resize_reason := "This map's path layout is read-only and cannot be resized."
+	_set_tip_state(create_preset_button, can_resize, resize_reason)
+	_set_tip_state(generate_profile_button, can_resize, resize_reason)
+	_set_tip_state(propose_edge_button, can_resize, resize_reason)
+	_set_tip_state(clone_button, can_resize, resize_reason)
 
 	var lines: Array[String] = []
 	if validation["ok"]:

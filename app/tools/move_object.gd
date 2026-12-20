@@ -72,7 +72,15 @@ func set_selection(views: Array[int] = [], primary: int = -1) -> void:
 
 func set_active(value: bool) -> void:
 	if not value:
-		cancel_gesture()
+		if top != null and scene != null:
+			cancel_gesture()
+		else:
+			drag_view = null
+			draft = Vector3.INF
+	if document == null or top == null or scene == null:
+		active = false
+		drag_view = null
+		return
 	active = value
 	top.move_objects = value
 	refresh_marker()

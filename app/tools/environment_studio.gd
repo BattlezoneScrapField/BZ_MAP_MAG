@@ -32,6 +32,7 @@ var swap_button := Button.new()
 var status_label := Label.new()
 var preview_timer := Timer.new()
 var _base_status := ""
+var _editable_reason := ""
 var _rebuilding := false
 
 
@@ -51,9 +52,13 @@ func _ready() -> void:
 	var fog_sec := CollapsibleSection.new("Fog & Visibility (1YKS)", "env_fog", false)
 	add_child(fog_sec)
 	_add_color_row(fog_sec.body, "Fog Color", fog_color_picker)
+	fog_color_picker.tooltip_text = "Fog colour written into the native 1YKS chunk on Apply."
 	_add_slider_row(fog_sec.body, "Fog Start", fog_start_field, 0.0, 4000.0, 5.0, 300.0, "m", 0.0, 2000.0)
+	fog_start_field.tooltip_text = "Distance in metres where fog begins; must stay below Fog End."
 	_add_slider_row(fog_sec.body, "Fog End", fog_end_field, 0.0, 4000.0, 5.0, 500.0, "m", 0.0, 2000.0)
+	fog_end_field.tooltip_text = "Distance in metres where fog ends; must stay above Fog Start."
 	_add_slider_row(fog_sec.body, "Visibility", vis_range_field, 50.0, 6000.0, 10.0, 600.0, "m", 100.0, 2500.0)
+	vis_range_field.tooltip_text = "Terrain visibility range in metres."
 
 	var sun_sec := CollapsibleSection.new("Sun & Ambient Lighting (1YKS)", "env_sun", false)
 	add_child(sun_sec)
@@ -62,12 +67,15 @@ func _ready() -> void:
 	_add_slider_row(sun_sec.body, "Sun Angle", sun_angle_field, 0.0, 24.0, 0.1, 9.0, "h", 0.0, 24.0)
 	sun_angle_field.tooltip_text = "Starting time of day in Sun Period hours (0.25*period=sunrise, 0.5*period=noon, 0.75*period=sunset)."
 	_add_color_row(sun_sec.body, "Sun Color", sun_color_picker)
+	sun_color_picker.tooltip_text = "Sun light colour written into the native 1YKS chunk on Apply."
 	_add_color_row(sun_sec.body, "Ambient", ambient_color_picker)
+	ambient_color_picker.tooltip_text = "Ambient light colour written into the native 1YKS chunk on Apply."
 
 	var btn_row := HFlowContainer.new()
 	btn_row.add_theme_constant_override("h_separation", 4)
 	add_child(btn_row)
 	apply_button.text = "Apply to .SKY (Undoable)"
+	apply_button.tooltip_text = "Write the edited fog, sun and ambient values into the native .SKY chunk (Undoable)."
 	apply_button.pressed.connect(apply_edits)
 	btn_row.add_child(apply_button)
 	swap_button.text = "Swap Start/End"
@@ -76,6 +84,7 @@ func _ready() -> void:
 	swap_button.pressed.connect(swap_fog_range)
 	btn_row.add_child(swap_button)
 	reset_button.text = "Reset"
+	reset_button.tooltip_text = "Restore the map's authored .SKY values and discard pending environment edits."
 	reset_button.pressed.connect(reset_edits)
 	btn_row.add_child(reset_button)
 
@@ -139,6 +148,27 @@ func begin(doc: Document, preview_enabled: bool = false) -> void:
 	refresh_all()
 
 
+func _set_tip_state(button: BaseButton, enabled: bool, reason: String) -> void:
+	if not button.has_meta("base_tooltip"):
+		button.set_meta("base_tooltip", button.tooltip_text)
+	var base_tip := String(button.get_meta("base_tooltip"))
+	button.disabled = not enabled
+	button.tooltip_text = base_tip if enabled else reason
+
+
+func _set_input_enabled(control: Control, enabled: bool, reason: String) -> void:
+	if not control.has_meta("base_tooltip"):
+		control.set_meta("base_tooltip", control.tooltip_text)
+	var base_tip := String(control.get_meta("base_tooltip"))
+	if control is SliderField:
+		(control as SliderField).editable = enabled
+		control.tooltip_text = base_tip if enabled else reason
+	elif control is BaseButton:
+		_set_tip_state(control as BaseButton, enabled, reason)
+	else:
+		control.tooltip_text = base_tip if enabled else reason
+
+
 func refresh_all() -> void:
 	if document == null:
 		return
@@ -195,14 +225,21 @@ func refresh_all() -> void:
 
 	var eff := document.effective_environment()
 	var editable := writable_sky and not eff.is_empty()
-	preview_check.disabled = not readable_sky or eff.is_empty()
+	var editable_reason := ""
+	if not readable_sky:
+		editable_reason = "No readable .SKY file beside this map; only read-only .TRN data is available."
+	elif not writable_sky:
+		editable_reason = "Read-only .SKY layout: " + String(sky_info.get("writeRefusalReason", "unverified SKY layout."))
+	elif eff.is_empty():
+		editable_reason = "No environment values could be read from this .SKY file."
+	_editable_reason = editable_reason
+	_set_tip_state(preview_check, readable_sky and not eff.is_empty(),
+		"Preview needs a readable .SKY file beside this map.")
 	for ctrl: Control in [fog_color_picker, fog_start_field, fog_end_field, vis_range_field, sun_period_field, sun_angle_field, sun_color_picker, ambient_color_picker]:
-		if ctrl is SliderField:
-			(ctrl as SliderField).editable = editable
-		elif ctrl is BaseButton:
-			(ctrl as BaseButton).disabled = not editable
-	apply_button.disabled = not editable
-	reset_button.disabled = not editable or not document.has_environment_edits()
+		_set_input_enabled(ctrl, editable, editable_reason)
+	_set_tip_state(apply_button, editable, editable_reason)
+	_set_tip_state(reset_button, editable and document.has_environment_edits(),
+		editable_reason if not editable else "No pending environment edits to reset.")
 
 	if readable_sky and not eff.is_empty():
 		var fc: Array = eff["fogColor"]
@@ -240,7 +277,10 @@ func fog_range_error() -> String:
 
 func _update_fog_feedback() -> void:
 	var err := fog_range_error()
-	swap_button.disabled = err.is_empty() or apply_button.disabled
+	if not apply_button.disabled:
+		_set_tip_state(swap_button, not err.is_empty(), "Fog Start is already below Fog End; nothing to swap.")
+	else:
+		_set_tip_state(swap_button, false, _editable_reason)
 	status_label.text = ("[ERR] " + err + "\n" + _base_status) if not err.is_empty() else _base_status
 
 

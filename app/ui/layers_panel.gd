@@ -100,7 +100,7 @@ var mask_clipboard: Dictionary = {}
 var mask_presets := MaskPresets.new()
 var _mask_preset_names := {"sculpt": [], "color": []}
 var mask_preset_input: Callable = Callable()
-var preset_row: HBoxContainer
+var preset_row: HFlowContainer
 var preset_prompt_label: Label
 var preset_name_edit: LineEdit
 var preset_pick: OptionButton
@@ -171,6 +171,7 @@ func _ready() -> void:
 
 	var sculpt_header := Label.new()
 	sculpt_header.text = "Sculpt Layers (non-destructive)"
+	sculpt_header.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(sculpt_header)
 	sculpt_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sculpt_list.custom_minimum_size.y = 64
@@ -191,8 +192,9 @@ func _ready() -> void:
 	sculpt_down_btn.pressed.connect(func(): _on_sculpt_move(1))
 	sculpt_move_row.add_child(sculpt_down_btn)
 	add_child(sculpt_move_row)
-	var sculpt_op_row := HBoxContainer.new()
-	sculpt_op_row.add_theme_constant_override("separation", 4)
+	var sculpt_op_row := HFlowContainer.new()
+	sculpt_op_row.add_theme_constant_override("h_separation", 4)
+	sculpt_op_row.add_theme_constant_override("v_separation", 3)
 	add_child(sculpt_op_row)
 	sculpt_visible.text = "Visible"
 	sculpt_visible.toggled.connect(_on_sculpt_visible_toggled)
@@ -214,8 +216,9 @@ func _ready() -> void:
 	)
 	sculpt_opacity.gesture_ended.connect(_on_sculpt_opacity_gesture_ended)
 	sculpt_op_row.add_child(sculpt_opacity)
-	var sculpt_mask_row := HBoxContainer.new()
-	sculpt_mask_row.add_theme_constant_override("separation", 4)
+	var sculpt_mask_row := HFlowContainer.new()
+	sculpt_mask_row.add_theme_constant_override("h_separation", 4)
+	sculpt_mask_row.add_theme_constant_override("v_separation", 3)
 	_setup_mask_thumbnail(sculpt_mask_thumb, "sculpt")
 	sculpt_mask_thumb.visible = false
 	sculpt_mask_row.add_child(sculpt_mask_thumb)
@@ -265,8 +268,9 @@ func _ready() -> void:
 	color_solo_btn.toggled.connect(_on_color_solo_toggled)
 	color_actions.add_child(color_solo_btn)
 	color_section.add_content(color_actions)
-	var color_op_row := HBoxContainer.new()
-	color_op_row.add_theme_constant_override("separation", 4)
+	var color_op_row := HFlowContainer.new()
+	color_op_row.add_theme_constant_override("h_separation", 4)
+	color_op_row.add_theme_constant_override("v_separation", 3)
 	color_visible.text = "Visible"
 	color_visible.toggled.connect(_on_color_visible_toggled)
 	color_op_row.add_child(color_visible)
@@ -288,8 +292,9 @@ func _ready() -> void:
 	color_opacity.gesture_ended.connect(_on_color_opacity_gesture_ended)
 	color_op_row.add_child(color_opacity)
 	color_section.add_content(color_op_row)
-	var color_mask_row := HBoxContainer.new()
-	color_mask_row.add_theme_constant_override("separation", 4)
+	var color_mask_row := HFlowContainer.new()
+	color_mask_row.add_theme_constant_override("h_separation", 4)
+	color_mask_row.add_theme_constant_override("v_separation", 3)
 	_setup_mask_thumbnail(color_mask_thumb, "color")
 	color_mask_thumb.visible = false
 	color_mask_row.add_child(color_mask_thumb)
@@ -313,12 +318,14 @@ func _ready() -> void:
 	color_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	color_section.add_content(color_status)
 
-	enabled_check.text = "Layer Enabled (Included in Stack Evaluation)"
+	enabled_check.text = "Layer Enabled"
+	enabled_check.tooltip_text = "Include this procedural layer in stack evaluation and Bake."
 	enabled_check.toggled.connect(_on_enabled_toggled)
 	add_child(enabled_check)
 
-	var op_val_row := HBoxContainer.new()
-	op_val_row.add_theme_constant_override("separation", 4)
+	var op_val_row := HFlowContainer.new()
+	op_val_row.add_theme_constant_override("h_separation", 4)
+	op_val_row.add_theme_constant_override("v_separation", 3)
 	add_child(op_val_row)
 	var op_lbl := Label.new()
 	op_lbl.text = "Opacity"
@@ -386,19 +393,21 @@ func _ready() -> void:
 	sculpt_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(sculpt_status)
 
-	preset_row = HBoxContainer.new()
+	preset_row = HFlowContainer.new()
+	preset_row.add_theme_constant_override("h_separation", 4)
+	preset_row.add_theme_constant_override("v_separation", 3)
 	preset_row.custom_minimum_size.y = 24
 	preset_prompt_label = Label.new()
-	preset_prompt_label.custom_minimum_size.x = 130
+	preset_prompt_label.custom_minimum_size.x = 80
 	preset_prompt_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	preset_row.add_child(preset_prompt_label)
 	preset_name_edit = LineEdit.new()
 	preset_name_edit.placeholder_text = "Preset name"
-	preset_name_edit.custom_minimum_size.x = 120
+	preset_name_edit.custom_minimum_size.x = 80
 	preset_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	preset_row.add_child(preset_name_edit)
 	preset_pick = OptionButton.new()
-	preset_pick.custom_minimum_size.x = 120
+	preset_pick.custom_minimum_size.x = 80
 	preset_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	preset_row.add_child(preset_pick)
 	preset_confirm_btn = Button.new()
@@ -455,8 +464,9 @@ func _ready() -> void:
 	shader_opacity.value_changed.connect(_on_shader_opacity_changed)
 	shader_ops.add_child(shader_opacity)
 	shader_section.add_content(shader_ops)
-	var shader_name_row := HBoxContainer.new()
-	shader_name_row.add_theme_constant_override("separation", 4)
+	var shader_name_row := HFlowContainer.new()
+	shader_name_row.add_theme_constant_override("h_separation", 4)
+	shader_name_row.add_theme_constant_override("v_separation", 3)
 	shader_name_edit.placeholder_text = "Shader layer name"
 	shader_name_edit.tooltip_text = "Type a name and press Enter or click Rename"
 	shader_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -476,6 +486,65 @@ func _ready() -> void:
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status_label.text = "Open a map to manage procedural layers."
 	add_child(status_label)
+	_install_base_tooltips()
+	refresh()
+
+
+func _install_base_tooltips() -> void:
+	var defaults := {
+		add_btn: "Add a new procedural layer (1 undo step).",
+		remove_btn: "Remove the selected procedural layer (1 undo step).",
+		up_btn: "Move the selected layer earlier in stack order.",
+		down_btn: "Move the selected layer later in stack order.",
+		opacity_field: "Opacity of the selected procedural layer.",
+		edit_graph_btn: "Open the selected layer in the Node Graph workspace.",
+		preview_btn: "Preview the procedural stack without baking.",
+		bake_btn: "Bake the procedural stack into native terrain (1 undo step).",
+		sculpt_add_btn: "Add a non-destructive sculpt layer.",
+		sculpt_del_btn: "Remove the active sculpt layer (1 undo step).",
+		sculpt_preview_btn: "Preview the active sculpt layer.",
+		sculpt_bake_btn: "Bake the Sculpt preview into native terrain (1 undo step).",
+		sculpt_up_btn: "Move the active sculpt layer earlier.",
+		sculpt_down_btn: "Move the active sculpt layer later.",
+		sculpt_visible: "Show or hide the active sculpt layer in preview and Bake.",
+		sculpt_opacity: "Opacity of the active sculpt layer.",
+		sculpt_mask_btn: "Add or remove a mask on the active sculpt layer.",
+		sculpt_mask_enabled: "Use the active sculpt layer's mask.",
+		sculpt_rename: "Name of the active sculpt layer.",
+		color_add_btn: "Add a non-destructive color layer.",
+		color_del_btn: "Remove the active color layer (1 undo step).",
+		color_dup_btn: "Duplicate the active color layer (1 undo step).",
+		color_up_btn: "Move the active color layer earlier.",
+		color_down_btn: "Move the active color layer later.",
+		color_visible: "Show or hide the active color layer in preview and export.",
+		color_opacity: "Opacity of the active color layer.",
+		color_mask_btn: "Add or remove a mask on the active color layer.",
+		color_mask_enabled: "Use the active color layer's mask.",
+		color_rename: "Name of the active color layer.",
+		shader_add_btn: "Add a procedural Shader Layer.",
+		shader_edit_btn: "Open the selected Shader Layer in the Shader Graph workspace.",
+		shader_toggle_btn: "Enable or disable the selected Shader Layer.",
+		shader_del_btn: "Remove the selected Shader Layer (1 undo step).",
+		shader_rename_btn: "Rename the selected Shader Layer.",
+	}
+	for ctrl: Control in defaults:
+		if String(ctrl.tooltip_text).strip_edges().is_empty():
+			ctrl.tooltip_text = String(defaults[ctrl])
+
+
+func _set_tip_state(control: Control, enabled: bool, reason: String) -> void:
+	if not control.has_meta("base_tooltip"):
+		control.set_meta("base_tooltip", control.tooltip_text)
+	var base_tip := String(control.get_meta("base_tooltip"))
+	if control is BaseButton:
+		(control as BaseButton).disabled = not enabled
+	elif control is SliderField:
+		(control as SliderField).editable = enabled
+	elif control is SpinBox:
+		(control as SpinBox).editable = enabled
+	elif control is LineEdit:
+		(control as LineEdit).editable = enabled
+	control.tooltip_text = base_tip if enabled else reason
 
 
 func bind_document(doc: Document, active_index: int = 0) -> void:
@@ -534,7 +603,7 @@ func _make_mask_actions(menu: MenuButton, domain: String) -> void:
 ## Actions stays usable on an unmasked layer instead of blocking the workflow.
 func _sync_mask_action_items(menu: MenuButton, domain: String, has_mask: bool, has_layer: bool) -> void:
 	var popup := menu.get_popup()
-	menu.disabled = document == null or not has_layer
+	_set_tip_state(menu, document != null and has_layer, "Select a layer to use Mask Actions.")
 	var compatible := false
 	if document != null and has_layer and not mask_clipboard.is_empty():
 		compatible = MaskClipboard.validate(mask_clipboard, domain,
@@ -1117,28 +1186,17 @@ func refresh(select_idx: int = -1) -> void:
 	_rebuilding = true
 	layer_list.clear()
 	if document == null:
-		add_btn.disabled = true
-		remove_btn.disabled = true
-		up_btn.disabled = true
-		down_btn.disabled = true
-		enabled_check.disabled = true
-		opacity_field.editable = false
-		edit_graph_btn.disabled = true
-		preview_btn.disabled = true
-		bake_btn.disabled = true
-		sculpt_dup_btn.disabled = true
-		sculpt_solo_btn.disabled = true
+		var open_reason := "Open a map first (Open or New Map) to manage procedural layers."
+		for ctrl: Control in [add_btn, remove_btn, up_btn, down_btn, enabled_check, opacity_field,
+				edit_graph_btn, preview_btn, bake_btn, sculpt_add_btn, sculpt_del_btn, sculpt_dup_btn,
+				sculpt_solo_btn, sculpt_preview_btn, sculpt_bake_btn, color_add_btn, color_del_btn,
+				color_dup_btn, color_solo_btn, color_up_btn, color_down_btn, color_visible, color_opacity]:
+			_set_tip_state(ctrl, false, open_reason)
 		sculpt_solo_btn.set_pressed_no_signal(false)
-		color_add_btn.disabled = true
-		color_del_btn.disabled = true
-		color_dup_btn.disabled = true
-		color_solo_btn.disabled = true
 		color_solo_btn.set_pressed_no_signal(false)
-		color_up_btn.disabled = true
-		color_down_btn.disabled = true
-		color_visible.disabled = true
-		color_opacity.editable = false
 		color_status.text = ""
+		_refresh_sculpt_list()
+		_refresh_color_list()
 		_refresh_shader_and_export_report()
 		status_label.text = "Open a map to manage procedural layers."
 		_rebuilding = false
@@ -1162,25 +1220,27 @@ func refresh(select_idx: int = -1) -> void:
 	layer_list.select(selected_index)
 
 	var cur: Dictionary = document.layers[selected_index]
-	enabled_check.disabled = false
+	_set_tip_state(enabled_check, true, "")
 	enabled_check.set_pressed_no_signal(bool(cur.get("enabled", true)))
-	opacity_field.editable = true
+	_set_tip_state(opacity_field, true, "")
 	if not _opacity_gesture_active:
 		opacity_field.set_value_no_signal(float(cur.get("opacity", 1.0)))
 
-	add_btn.disabled = document.layers.size() >= Graph.MAX_LAYERS
-	remove_btn.disabled = document.layers.size() <= 1
-	up_btn.disabled = selected_index <= 0
-	down_btn.disabled = selected_index >= document.layers.size() - 1
-	edit_graph_btn.disabled = false
-	preview_btn.disabled = false
-	bake_btn.disabled = not document.has_preview()
+	_set_tip_state(add_btn, document.layers.size() < Graph.MAX_LAYERS, "Layer stack limit reached (%d)." % Graph.MAX_LAYERS)
+	_set_tip_state(remove_btn, document.layers.size() > 1, "The stack always keeps at least one layer.")
+	_set_tip_state(up_btn, selected_index > 0, "This layer is already first in the stack.")
+	_set_tip_state(down_btn, selected_index < document.layers.size() - 1, "This layer is already last in the stack.")
+	_set_tip_state(edit_graph_btn, true, "")
+	_set_tip_state(preview_btn, true, "")
+	_set_tip_state(bake_btn, document.has_preview(), "Nothing to bake; click Preview first.")
 	status_label.text = "%d procedural layer(s) (rev %d). Undoable stack; bakes to native TER on Bake." % [document.layers.size(), document.layer_stack_revision]
 	var sculpt_count := document.sculpt_layers.size()
-	sculpt_add_btn.disabled = sculpt_count >= 8
-	sculpt_del_btn.disabled = sculpt_count == 0
-	sculpt_preview_btn.disabled = sculpt_count == 0
-	sculpt_bake_btn.disabled = not document.has_preview() or document.preview_owner != "sculpt"
+	_set_tip_state(sculpt_add_btn, sculpt_count < 8, "Sculpt layer limit reached (8).")
+	_set_tip_state(sculpt_del_btn, sculpt_count > 0, "No sculpt layer to delete.")
+	_set_tip_state(sculpt_preview_btn, sculpt_count > 0, "Add a sculpt layer first.")
+	var sculpt_bake_ok := document.has_preview() and document.preview_owner == "sculpt"
+	_set_tip_state(sculpt_bake_btn, sculpt_bake_ok,
+		"Run Sculpt Preview first." if not document.has_preview() else "The active preview is not a Sculpt preview.")
 	var active_sculpt := document.sculpt_index_by_uid(document.active_sculpt_uid)
 	if active_sculpt >= 0:
 		var sc: Dictionary = document.sculpt_layers[active_sculpt]
@@ -1367,10 +1427,11 @@ func _commit_opacity(idx: int, val: float) -> void:
 func _refresh_sculpt_list() -> void:
 	sculpt_list.clear()
 	if document == null:
-		sculpt_visible.disabled = true
-		sculpt_opacity.editable = false
-		sculpt_dup_btn.disabled = true
-		sculpt_solo_btn.disabled = true
+		var open_reason := "Open a map first (Open or New Map) to manage procedural layers."
+		for ctrl: Control in [sculpt_visible, sculpt_opacity, sculpt_dup_btn, sculpt_solo_btn,
+				sculpt_up_btn, sculpt_down_btn, sculpt_mask_btn, sculpt_mask_enabled,
+				sculpt_mask_actions, sculpt_mask_gray, sculpt_rename]:
+			_set_tip_state(ctrl, false, open_reason)
 		sculpt_solo_btn.set_pressed_no_signal(false)
 		sculpt_mask_thumb.texture = null
 		sculpt_mask_thumb.visible = false
@@ -1386,19 +1447,22 @@ func _refresh_sculpt_list() -> void:
 		if int(sc["uid"]) == document.active_sculpt_uid:
 			sculpt_list.select(i)
 	var active := document.sculpt_index_by_uid(document.active_sculpt_uid)
-	sculpt_rename.editable = active >= 0
+	var select_reason := "Select a sculpt layer first."
+	_set_tip_state(sculpt_rename, active >= 0, select_reason)
 	if active >= 0 and not sculpt_rename.has_focus():
 		sculpt_rename.text = String((document.sculpt_layers[active] as Dictionary).get("name", ""))
-	sculpt_up_btn.disabled = active <= 0
-	sculpt_down_btn.disabled = active < 0 or active >= document.sculpt_layers.size() - 1
-	sculpt_visible.disabled = active < 0
-	sculpt_opacity.editable = active >= 0
-	sculpt_dup_btn.disabled = active < 0 or document.sculpt_layers.size() >= 8
-	sculpt_solo_btn.disabled = active < 0
+	_set_tip_state(sculpt_up_btn, active > 0, select_reason if active < 0 else "This sculpt layer is already first.")
+	_set_tip_state(sculpt_down_btn, active >= 0 and active < document.sculpt_layers.size() - 1,
+		select_reason if active < 0 else "This sculpt layer is already last.")
+	_set_tip_state(sculpt_visible, active >= 0, select_reason)
+	_set_tip_state(sculpt_opacity, active >= 0, select_reason)
+	_set_tip_state(sculpt_dup_btn, active >= 0 and document.sculpt_layers.size() < 8,
+		select_reason if active < 0 else "Sculpt layer limit reached (8).")
+	_set_tip_state(sculpt_solo_btn, active >= 0, select_reason)
 	sculpt_solo_btn.set_pressed_no_signal(active >= 0
 		and document.sculpt_solo_uid == int((document.sculpt_layers[active] as Dictionary)["uid"]))
-	sculpt_mask_btn.disabled = active < 0
-	sculpt_mask_enabled.disabled = active < 0
+	_set_tip_state(sculpt_mask_btn, active >= 0, select_reason)
+	_set_tip_state(sculpt_mask_enabled, false, select_reason)
 	if active >= 0:
 		var cur: Dictionary = document.sculpt_layers[active]
 		sculpt_visible.set_pressed_no_signal(bool(cur["enabled"]))
@@ -1407,9 +1471,10 @@ func _refresh_sculpt_list() -> void:
 	var mask_data: Variant = null if active < 0 else (document.sculpt_layers[active] as Dictionary).get("mask", null)
 	_update_mask_thumbnail("sculpt", active, sculpt_mask_thumb)
 	sculpt_mask_btn.text = "− Mask" if mask_data != null else "+ Mask"
-	sculpt_mask_enabled.disabled = mask_data == null
+	var mask_reason := select_reason if active < 0 else "Add a mask to the active sculpt layer first."
+	_set_tip_state(sculpt_mask_enabled, active >= 0 and mask_data != null, mask_reason)
 	_sync_mask_action_items(sculpt_mask_actions, "sculpt", mask_data != null, active >= 0)
-	sculpt_mask_gray.disabled = mask_data == null and not sculpt_mask_gray.button_pressed
+	_set_tip_state(sculpt_mask_gray, mask_data != null or sculpt_mask_gray.button_pressed, mask_reason)
 	sculpt_mask_enabled.set_pressed_no_signal(mask_data != null and bool((mask_data as Dictionary)["enabled"]))
 
 
@@ -1610,10 +1675,11 @@ func _on_sculpt_solo_toggled(on: bool) -> void:
 func _refresh_color_list() -> void:
 	color_list.clear()
 	if document == null:
-		color_visible.disabled = true
-		color_opacity.editable = false
-		color_dup_btn.disabled = true
-		color_solo_btn.disabled = true
+		var open_reason := "Open a map first (Open or New Map) to manage procedural layers."
+		for ctrl: Control in [color_visible, color_opacity, color_dup_btn, color_solo_btn,
+				color_mask_btn, color_mask_enabled, color_mask_actions, color_mask_gray,
+				color_rename, color_add_btn, color_del_btn, color_up_btn, color_down_btn]:
+			_set_tip_state(ctrl, false, open_reason)
 		color_solo_btn.set_pressed_no_signal(false)
 		color_mask_thumb.texture = null
 		color_mask_thumb.visible = false
@@ -1632,31 +1698,36 @@ func _refresh_color_list() -> void:
 		if int(layer["uid"]) == document.active_color_uid:
 			color_list.select(i)
 	var active := document.color_index_by_uid(document.active_color_uid)
-	color_rename.editable = active >= 0
+	var select_reason := "Select a color layer first."
+	_set_tip_state(color_rename, active >= 0, select_reason)
 	if active >= 0 and not color_rename.has_focus():
 		color_rename.text = String((document.color_layers[active] as Dictionary).get("name", ""))
-	color_add_btn.disabled = document.color_layers.size() >= 8
-	color_del_btn.disabled = active < 0
-	color_dup_btn.disabled = active < 0 or document.color_layers.size() >= 8
-	color_solo_btn.disabled = active < 0
+	var color_limit_reason := "Color layer limit reached (8)."
+	_set_tip_state(color_add_btn, document.color_layers.size() < 8, color_limit_reason)
+	_set_tip_state(color_del_btn, active >= 0, select_reason)
+	_set_tip_state(color_dup_btn, active >= 0 and document.color_layers.size() < 8,
+		select_reason if active < 0 else color_limit_reason)
+	_set_tip_state(color_solo_btn, active >= 0, select_reason)
 	color_solo_btn.set_pressed_no_signal(active >= 0
 		and document.color_solo_uid == int((document.color_layers[active] as Dictionary)["uid"]))
-	color_up_btn.disabled = active <= 0
-	color_down_btn.disabled = active < 0 or active >= document.color_layers.size() - 1
-	color_visible.disabled = active < 0
-	color_opacity.editable = active >= 0
-	color_mask_btn.disabled = active < 0
-	color_mask_enabled.disabled = active < 0
-	color_mask_actions.disabled = active < 0
-	color_mask_gray.disabled = active < 0 and not color_mask_gray.button_pressed
+	_set_tip_state(color_up_btn, active > 0, select_reason if active < 0 else "This color layer is already first.")
+	_set_tip_state(color_down_btn, active >= 0 and active < document.color_layers.size() - 1,
+		select_reason if active < 0 else "This color layer is already last.")
+	_set_tip_state(color_visible, active >= 0, select_reason)
+	_set_tip_state(color_opacity, active >= 0, select_reason)
+	_set_tip_state(color_mask_btn, active >= 0, select_reason)
+	_set_tip_state(color_mask_enabled, false, select_reason)
+	_set_tip_state(color_mask_actions, active >= 0, select_reason)
+	_set_tip_state(color_mask_gray, active >= 0 or color_mask_gray.button_pressed, select_reason)
 	if active >= 0:
 		var cur: Dictionary = document.color_layers[active]
 		var mask_data: Variant = cur.get("mask", null)
 		_update_mask_thumbnail("color", active, color_mask_thumb)
 		color_mask_btn.text = "− Mask" if mask_data != null else "+ Mask"
-		color_mask_enabled.disabled = mask_data == null
-		_sync_mask_action_items(color_mask_actions, "color", mask_data != null, active >= 0)
-		color_mask_gray.disabled = mask_data == null and not color_mask_gray.button_pressed
+		var mask_reason := "Add a mask to the active color layer first."
+		_set_tip_state(color_mask_enabled, mask_data != null, mask_reason)
+		_sync_mask_action_items(color_mask_actions, "color", mask_data != null, true)
+		_set_tip_state(color_mask_gray, mask_data != null or color_mask_gray.button_pressed, mask_reason)
 		color_mask_enabled.set_pressed_no_signal(mask_data != null and bool((mask_data as Dictionary)["enabled"]))
 		color_visible.set_pressed_no_signal(bool(cur["enabled"]))
 		if not _color_opacity_gesture_active:
@@ -1856,15 +1927,10 @@ func _refresh_shader_and_export_report() -> void:
 				prior_uid = int((document.shader_layers[prior_index] as Dictionary).get("uid", -1))
 	shader_list.clear()
 	if document == null:
-		shader_add_btn.disabled = true
-		shader_edit_btn.disabled = true
-		shader_toggle_btn.disabled = true
-		shader_del_btn.disabled = true
-		shader_dup_btn.disabled = true
-		shader_up_btn.disabled = true
-		shader_down_btn.disabled = true
-		shader_rename_btn.disabled = true
-		shader_opacity.editable = false
+		var open_reason := "Open a map first (Open or New Map) to manage procedural layers."
+		for ctrl: Control in [shader_add_btn, shader_edit_btn, shader_toggle_btn, shader_del_btn,
+				shader_dup_btn, shader_up_btn, shader_down_btn, shader_rename_btn, shader_opacity]:
+			_set_tip_state(ctrl, false, open_reason)
 		shader_name_edit.text = ""
 		export_effects_label.text = "Open a map to inspect native vs editor-only layer export effects."
 		return
@@ -1882,15 +1948,18 @@ func _refresh_shader_and_export_report() -> void:
 	if shader_list.item_count > 0:
 		shader_list.select(select_index)
 	var has_sl := not document.shader_layers.is_empty()
-	shader_add_btn.disabled = document.shader_layers.size() >= document.MAX_SHADER_LAYERS
-	shader_edit_btn.disabled = not has_sl
-	shader_toggle_btn.disabled = not has_sl
-	shader_del_btn.disabled = not has_sl
-	shader_up_btn.disabled = not has_sl
-	shader_down_btn.disabled = not has_sl
-	shader_rename_btn.disabled = not has_sl
-	shader_dup_btn.disabled = not has_sl or document.shader_layers.size() >= document.MAX_SHADER_LAYERS
-	shader_opacity.editable = has_sl
+	var shader_select_reason := "Add or select a Shader Layer first."
+	var shader_limit_reason := "Shader Layer limit reached (%d)." % document.MAX_SHADER_LAYERS
+	_set_tip_state(shader_add_btn, document.shader_layers.size() < document.MAX_SHADER_LAYERS, shader_limit_reason)
+	_set_tip_state(shader_edit_btn, has_sl, shader_select_reason)
+	_set_tip_state(shader_toggle_btn, has_sl, shader_select_reason)
+	_set_tip_state(shader_del_btn, has_sl, shader_select_reason)
+	_set_tip_state(shader_up_btn, has_sl, shader_select_reason)
+	_set_tip_state(shader_down_btn, has_sl, shader_select_reason)
+	_set_tip_state(shader_rename_btn, has_sl, shader_select_reason)
+	_set_tip_state(shader_dup_btn, has_sl and document.shader_layers.size() < document.MAX_SHADER_LAYERS,
+		shader_select_reason if not has_sl else shader_limit_reason)
+	_set_tip_state(shader_opacity, has_sl, shader_select_reason)
 	var sel_uid := _selected_shader_uid()
 	if sel_uid > 0:
 		var sel_rec := document.shader_layer_by_uid(sel_uid)

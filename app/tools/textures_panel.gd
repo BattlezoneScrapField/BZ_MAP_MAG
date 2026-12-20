@@ -48,7 +48,7 @@ var thumb_cache_hits := 0
 var header_bar := HBoxContainer.new()
 var load_btn := Button.new()
 var summary_label := Label.new()
-var lane_row := HBoxContainer.new()
+var lane_row := HFlowContainer.new()
 var grid := GridContainer.new()
 var scroll := ScrollContainer.new()
 var editor_box := VBoxContainer.new()
@@ -68,8 +68,22 @@ func _ready() -> void:
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_theme_constant_override("separation", 4)
 
+	# Keep the docked tab narrow/max-height independent of font size: the panel
+	# scrolls inside the left dock instead of stretching the whole editor.
+	var panel_scroll := ScrollContainer.new()
+	panel_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	panel_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	panel_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	add_child(panel_scroll)
+	var body := VBoxContainer.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 4)
+	panel_scroll.add_child(body)
+
 	header_bar.add_theme_constant_override("separation", 4)
-	add_child(header_bar)
+	body.add_child(header_bar)
 	summary_label.text = "Terrain Tiles (0–15)"
 	summary_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	summary_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -79,8 +93,9 @@ func _ready() -> void:
 	load_btn.pressed.connect(func(): load_textures_requested.emit())
 	header_bar.add_child(load_btn)
 
-	lane_row.add_theme_constant_override("separation", 3)
-	add_child(lane_row)
+	lane_row.add_theme_constant_override("h_separation", 3)
+	lane_row.add_theme_constant_override("v_separation", 2)
+	body.add_child(lane_row)
 	var lane_lbl := Label.new()
 	lane_lbl.text = "Lane:"
 	lane_row.add_child(lane_lbl)
@@ -97,13 +112,13 @@ func _ready() -> void:
 	var hint := Label.new()
 	hint.text = "LMB = Paint FG slot · RMB = Set BG slot"
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	add_child(hint)
+	body.add_child(hint)
 
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size.y = 180
-	add_child(scroll)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.custom_minimum_size.y = 120
+	body.add_child(scroll)
 
 	grid.columns = 2
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -166,14 +181,16 @@ func _ready() -> void:
 		_slot_badges.append(badge)
 
 	editor_box.add_theme_constant_override("separation", 3)
-	add_child(editor_box)
+	body.add_child(editor_box)
 	slot_edit_label.text = "Slot #00 TRN Texture (TileTexture0)"
+	slot_edit_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	editor_box.add_child(slot_edit_label)
 
 	var edit_row := HBoxContainer.new()
 	edit_row.add_theme_constant_override("separation", 3)
 	editor_box.add_child(edit_row)
 	slot_name_edit.placeholder_text = "e.g. dune01.dds"
+	slot_name_edit.tooltip_text = "Texture filename assigned to the selected native TRN slot."
 	slot_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slot_name_edit.text_submitted.connect(func(_t: String): apply_slot_edit())
 	edit_row.add_child(slot_name_edit)
@@ -186,7 +203,8 @@ func _ready() -> void:
 	clear_slot_btn.pressed.connect(clear_slot_edit)
 	edit_row.add_child(clear_slot_btn)
 
-	picker_toggle_btn.text = "Browse Game/Mod Textures…"
+	picker_toggle_btn.text = "Browse Textures…"
+	picker_toggle_btn.tooltip_text = "Browse indexed .dds and .tga game or mod textures and assign one to the selected slot"
 	picker_toggle_btn.toggle_mode = true
 	picker_toggle_btn.toggled.connect(func(on: bool):
 		picker_box.visible = on
@@ -206,7 +224,7 @@ func _ready() -> void:
 	picker_box.add_child(picker_list)
 
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	add_child(status_label)
+	body.add_child(status_label)
 	resized.connect(_update_grid_columns)
 	_sync_lane_buttons()
 	refresh()
@@ -247,13 +265,27 @@ func sync_brush_state(fg: int, bg: int, lane: int) -> void:
 	_refresh_badges()
 
 
+func _set_tip_state(button: BaseButton, enabled: bool, reason: String) -> void:
+	if not button.has_meta("base_tooltip"):
+		button.set_meta("base_tooltip", button.tooltip_text)
+	button.disabled = not enabled
+	button.tooltip_text = String(button.get_meta("base_tooltip")) if enabled else reason
+
+
 func refresh() -> void:
 	_rebuilding = true
 	var has_doc := document != null and document.package != null
-	load_btn.disabled = not has_doc
-	apply_slot_btn.disabled = not has_doc
-	clear_slot_btn.disabled = not has_doc
+	var open_reason := "Open a map first (Open or New Map) to edit terrain textures."
+	_set_tip_state(load_btn, has_doc, open_reason)
+	_set_tip_state(apply_slot_btn, has_doc, open_reason)
+	_set_tip_state(clear_slot_btn, has_doc, open_reason)
+	_set_tip_state(picker_toggle_btn, has_doc, open_reason)
+	for lane_btn in _lane_buttons:
+		_set_tip_state(lane_btn, has_doc, open_reason)
+	if not slot_name_edit.has_meta("base_tooltip"):
+		slot_name_edit.set_meta("base_tooltip", slot_name_edit.tooltip_text)
 	slot_name_edit.editable = has_doc
+	slot_name_edit.tooltip_text = String(slot_name_edit.get_meta("base_tooltip")) if has_doc else open_reason
 	var assigned_count := 0
 	for slot in 16:
 		var fname := document.effective_tile_texture(slot) if has_doc else ""
@@ -264,7 +296,9 @@ func refresh() -> void:
 		var has_image := _has_slot_image(slot)
 		var tip := "Slot %d (%s)\nLMB: Paint Foreground Tile\nRMB: Set Background Tile" % [
 			slot, fname if not fname.is_empty() else "unassigned"]
-		if has_doc and not fname.is_empty() and not has_image:
+		if not has_doc:
+			tip = open_reason
+		elif not fname.is_empty() and not has_image:
 			tip += "\nNo preview image yet: set the Game folder or click Load 3D Tex."
 		_slot_buttons[slot].tooltip_text = tip
 		_slot_thumbs[slot].texture = _cached_thumb_for_slot(slot, fname)

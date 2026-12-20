@@ -93,7 +93,7 @@ var faction_group := ChoiceGroup.new(0)
 var availability_group := ChoiceGroup.new(0)
 var count_label := Label.new()
 var item_list := ItemList.new()
-var pager_row := HBoxContainer.new()
+var pager_row := HFlowContainer.new()
 var first_button := Button.new()
 var prev_button := Button.new()
 var next_button := Button.new()
@@ -119,13 +119,28 @@ func _ready() -> void:
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_theme_constant_override("separation", 3)
 
+	# Large UI fonts make every row taller and wider. Let the left dock shrink
+	# to its tab width and scroll this panel instead of forcing the whole
+	# editor wider and taller than the window.
+	var panel_scroll := ScrollContainer.new()
+	panel_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	panel_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	panel_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	add_child(panel_scroll)
+	var body := VBoxContainer.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 3)
+	panel_scroll.add_child(body)
+
 	env_badge.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	env_badge.text = "Open a map to browse mod assets."
-	add_child(env_badge)
+	body.add_child(env_badge)
 
 	var filter_row := HBoxContainer.new()
 	filter_row.add_theme_constant_override("separation", 4)
-	add_child(filter_row)
+	body.add_child(filter_row)
 	search_box.placeholder_text = "Filter ODF, class, faction…"
 	search_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	search_box.text_changed.connect(func(_t: String): _reset_paging_and_rebuild())
@@ -135,12 +150,12 @@ func _ready() -> void:
 	refresh_button.pressed.connect(func(): refresh_catalog(true))
 	filter_row.add_child(refresh_button)
 
-	add_child(thumb_cache)
+	body.add_child(thumb_cache)
 	thumb_cache.thumbnail_ready.connect(_on_thumbnail_ready)
 
 	var mode_row := HBoxContainer.new()
 	mode_row.add_theme_constant_override("separation", 4)
-	add_child(mode_row)
+	body.add_child(mode_row)
 	var mode_lbl := Label.new()
 	mode_lbl.text = "View:"
 	mode_row.add_child(mode_lbl)
@@ -152,7 +167,7 @@ func _ready() -> void:
 	mode_row.add_child(view_mode_group)
 
 	var filters_sec := CollapsibleSection.new("Filters", "obj_browser_filters", true)
-	add_child(filters_sec)
+	body.add_child(filters_sec)
 	for cat: String in CATEGORIES:
 		category_group.add_item(cat)
 	category_group.item_selected.connect(func(_i: int): _reset_paging_and_rebuild())
@@ -167,7 +182,8 @@ func _ready() -> void:
 	filters_sec.add_content(availability_group)
 
 	count_label.text = "0 objects"
-	add_child(count_label)
+	count_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_child(count_label)
 
 	# NS14 C3 (B1 finding F5): the capability tags in every row are the honest
 	# authoring signal, but they were explained only in the selected asset's
@@ -178,7 +194,7 @@ func _ready() -> void:
 	legend.text = "[NEW] engine-verified writer · [BIN] byte-verified, engine load NOT_RUN · [CLONE] clone from existing · [VIEW] read-only inspection · [MISS] assets missing"
 	legend.tooltip_text = "NEW: byte-verified native authoring witnessed loading in BZCC 2.0.185. BIN: byte-identical reconstruction proven, but no BZCC engine-load witness yet (engineLoad=NOT_RUN; placement still writes native records). CLONE: placeable only as a clone of an existing record. VIEW: inspect only, placement of a new record is refused. MISS: required assets are not present."
 	legend.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	add_child(legend)
+	body.add_child(legend)
 
 	item_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	item_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -186,12 +202,13 @@ func _ready() -> void:
 	item_list.item_selected.connect(_on_item_selected)
 	item_list.item_activated.connect(func(_i: int): request_place_mode())
 	item_list.gui_input.connect(_on_list_gui_input)
-	add_child(item_list)
+	body.add_child(item_list)
 
 	# Bounded pager: first/previous, page indicator, next/last and a fixed page size.
 	# There is no progressively appended mega-list.
-	pager_row.add_theme_constant_override("separation", 3)
-	add_child(pager_row)
+	pager_row.add_theme_constant_override("h_separation", 3)
+	pager_row.add_theme_constant_override("v_separation", 2)
+	body.add_child(pager_row)
 	first_button.text = "|◀"
 	first_button.tooltip_text = "First page (Home)"
 	prev_button.text = "◀"
@@ -225,7 +242,7 @@ func _ready() -> void:
 	var quick_place := HFlowContainer.new()
 	quick_place.add_theme_constant_override("h_separation", 4)
 	quick_place.add_theme_constant_override("v_separation", 3)
-	add_child(quick_place)
+	body.add_child(quick_place)
 	var team_grp := HBoxContainer.new()
 	team_grp.add_theme_constant_override("separation", 3)
 	var team_lbl := Label.new()
@@ -237,6 +254,7 @@ func _ready() -> void:
 	team_field.value = 0
 	team_field.set_readout_width(28.0)
 	team_field.custom_minimum_size.x = 76
+	team_field.tooltip_text = "Team number written to newly placed objects (0–15)."
 	team_grp.add_child(team_field)
 	quick_place.add_child(team_grp)
 
@@ -271,6 +289,13 @@ func _ready() -> void:
 	detail_panel.add_child(dep_sec)
 	detail_deps.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	dep_sec.add_content(detail_deps)
+
+
+func _set_tip_state(button: BaseButton, enabled: bool, reason: String) -> void:
+	if not button.has_meta("base_tooltip"):
+		button.set_meta("base_tooltip", button.tooltip_text)
+	button.disabled = not enabled
+	button.tooltip_text = String(button.get_meta("base_tooltip")) if enabled else reason
 
 
 func begin(doc: Document, reg: ModRegistry, game: String, vrv: String, adapter: String = "") -> void:
@@ -716,10 +741,10 @@ func rebuild_list() -> void:
 	count_label.text = "Page %d / %d · %d per page · %d filtered / %d total" % [
 		page_index + 1, pages, page_size, filtered_entries.size(), catalog_entries.size()]
 	page_label.text = "Page %d / %d" % [page_index + 1, pages]
-	prev_button.disabled = page_index <= 0
-	first_button.disabled = page_index <= 0
-	next_button.disabled = page_index >= pages - 1
-	last_button.disabled = page_index >= pages - 1
+	_set_tip_state(prev_button, page_index > 0, "Already on the first page.")
+	_set_tip_state(first_button, page_index > 0, "Already on the first page.")
+	_set_tip_state(next_button, page_index < pages - 1, "Already on the last page.")
+	_set_tip_state(last_button, page_index < pages - 1, "Already on the last page.")
 	# Restore the exact asset by key; never silently select a different first row on a
 	# page change. A fresh catalog with no selection still gets a usable default.
 	if selected_row >= 0:
@@ -832,8 +857,8 @@ func update_selection_detail() -> void:
 		capability_label.text = ""
 		detail_meta.text = ""
 		detail_deps.text = ""
-		place_mode_button.disabled = true
-		place_cursor_button.disabled = true
+		_set_tip_state(place_mode_button, false, "Select a catalog entry to place.")
+		_set_tip_state(place_cursor_button, false, "Select a catalog entry to place.")
 		return
 
 	var caps := inspect_entry_capabilities(entry)
@@ -920,8 +945,20 @@ func update_selection_detail() -> void:
 
 	team_field.value = float(entry.get("defaultTeam", 0))
 	var can_place := String(caps["placement"]) == PLACE_ENABLED
-	place_mode_button.disabled = not can_place
-	place_cursor_button.disabled = not can_place
+	var place_reason := ""
+	if not can_place:
+		if String(caps["assetAvailability"]) == ASSET_MISSING:
+			place_reason = "Cannot place: required ODF is missing in the active mod environment."
+		elif String(caps["assetAvailability"]) == ASSET_CORRUPT:
+			place_reason = "Cannot place: the packed ODF entry is corrupt."
+		elif String(caps["runtime"]) == RUNTIME_UNRESOLVED_DEPS:
+			place_reason = "Cannot place: the active mod profile has unresolved dependencies or is not installed."
+		elif String(caps["serialization"]) == SER_UNSUPPORTED:
+			place_reason = "This entry is view-only; placing new records is not supported."
+		else:
+			place_reason = "Cannot place this entry in the active content environment."
+	_set_tip_state(place_mode_button, can_place, place_reason)
+	_set_tip_state(place_cursor_button, can_place, place_reason)
 	entry_selected.emit(entry)
 
 

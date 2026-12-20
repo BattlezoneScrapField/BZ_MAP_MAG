@@ -53,7 +53,7 @@ func _ready() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	add_child(scroll)
 
 	var pad := MarginContainer.new()
@@ -142,6 +142,7 @@ func _ready() -> void:
 	footer.add_theme_constant_override("h_separation", 6)
 	layout.add_child(footer)
 	create_button.text = "Create Map & Open in Editor"
+	create_button.tooltip_text = "Create the map package and open it in the editor."
 	create_button.pressed.connect(create_selected_map)
 	footer.add_child(create_button)
 	cancel_button.text = "Back to Viewport"
@@ -219,6 +220,7 @@ func _set_status(msg: String) -> void:
 func set_creation_blocked(reason: String) -> void:
 	_creation_block_reason = reason
 	create_button.disabled = not reason.is_empty()
+	create_button.tooltip_text = "Create the map package and open it in the editor." if reason.is_empty() else reason
 	if not reason.is_empty():
 		_set_status("[ERR] " + reason)
 	elif status_label.text.begins_with("[ERR] "):
@@ -235,6 +237,7 @@ func begin(mod_reg: ModRegistry, game_path: String, preferred_mod: String = "sto
 	_creation_block_reason = ""
 	_ter_probe_cache.clear()
 	create_button.disabled = false
+	create_button.tooltip_text = "Create the map package and open it in the editor."
 	_set_status("")
 
 	mod_select.clear()
