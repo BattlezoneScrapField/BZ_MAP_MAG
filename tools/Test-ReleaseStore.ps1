@@ -180,7 +180,11 @@ Check ((Get-Sha (Join-Path $relC 'BZ_MAP_MAG.exe')) -eq $exeSha) 'the completed 
 # must leave either the original bytes or the completed link, never an absence.
 function Start-DedupeBarrierChild([string] $Barrier, [string] $ReadyPath, [string] $WaitPath, [string] $Target) {
     $psi = New-Object Diagnostics.ProcessStartInfo
-    $psi.FileName = (Get-Command powershell.exe).Source
+    # Use the current host executable: a Windows PowerShell 5.1 child launched
+    # from pwsh 7 inherits PS7's PSModulePath, fails to load
+    # Microsoft.PowerShell.Security (Get-Acl) and cannot acquire the cleanup
+    # lock, so the barrier would never be reached.
+    $psi.FileName = (Get-Process -Id $PID).Path
     $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot 'Optimize-ReleaseStore.ps1')`" -RepoRoot `"$repo`" -Apply"
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
