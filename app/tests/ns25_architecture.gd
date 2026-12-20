@@ -121,6 +121,13 @@ func run() -> void:
 	check(doc.edits.is_empty(), "reopen clears stale height edits from the previous package")
 	check(doc.path_edits.is_empty(), "reopen clears stale path edits from the previous package")
 
+	# 4c. A failed open records its error, and the next successful open clears it.
+	var retry_doc := Document.new()
+	check(not retry_doc.open(brave_bzn + ".missing"), "missing map fixture is refused")
+	check(not retry_doc.error.is_empty(), "failed open records an error")
+	check(retry_doc.open(brave_bzn), "successful open after a failed attempt succeeds")
+	check(retry_doc.error.is_empty(), "successful open clears the previous error message")
+
 	# 5. WAT invalid height dictionary is refused instead of dropping valid edits.
 	check(Water.height_layers({2: 10.0, 3: 20.0}) == [2, 3], "valid WAT height layers sort normally")
 	check(Water.height_layers({2: 10.0, 99: 20.0}).is_empty(), "invalid WAT height key makes the whole request invalid")

@@ -55,6 +55,36 @@ func _visible_window_names(root_node: Node) -> String:
 	return ", ".join(names) if not names.is_empty() else "<none>"
 
 
+func _workflow_strip_problems(editor: Control) -> Array[String]:
+	var problems: Array[String] = []
+	if editor.workflow_panel == null or not editor.workflow_panel.visible:
+		return ["workflow panel missing or hidden"]
+	var view: Rect2 = editor.scene_view.get_global_rect()
+	var panel_rect: Rect2 = editor.workflow_panel.get_global_rect()
+	if panel_rect.position.x < view.position.x - 1.0 or panel_rect.position.y < view.position.y - 1.0 \
+			or panel_rect.end.x > view.end.x + 1.0 or panel_rect.end.y > view.end.y + 1.0:
+		problems.append("workflow panel %s escapes 3D view %s" % [str(panel_rect), str(view)])
+	if panel_rect.size.x > view.size.x + 1.0:
+		problems.append("workflow panel is wider than the 3D view (%.1f > %.1f)" % [panel_rect.size.x, view.size.x])
+	if panel_rect.end.y < view.end.y - 36.0:
+		problems.append("workflow panel is not docked near the 3D view bottom (panel end %.1f, view end %.1f)" % [panel_rect.end.y, view.end.y])
+	for key: String in ["sculpt", "paint", "place", "paths", "environment", "water", "layers", "playtest"]:
+		var btn: Control = editor.workflow_buttons.get(key, null)
+		if btn == null or not btn.is_visible_in_tree():
+			problems.append("workflow step missing: " + key)
+			continue
+		var rect: Rect2 = btn.get_global_rect()
+		if rect.size.x <= 0.0 or rect.size.y <= 0.0:
+			problems.append("workflow step zero-sized: " + key)
+		if rect.position.x < view.position.x - 1.0 or rect.position.y < view.position.y - 1.0 \
+				or rect.end.x > view.end.x + 1.0 or rect.end.y > view.end.y + 1.0:
+			problems.append("workflow step '%s' %s escapes 3D view %s" % [key, str(rect), str(view)])
+		if rect.position.x < panel_rect.position.x - 1.0 or rect.position.y < panel_rect.position.y - 1.0 \
+				or rect.end.x > panel_rect.end.x + 1.0 or rect.end.y > panel_rect.end.y + 1.0:
+			problems.append("workflow step '%s' %s escapes workflow panel %s" % [key, str(rect), str(panel_rect)])
+	return problems
+
+
 func _stage_stock_plgr(raw_plgr_bzn: String, scratch_dir: String) -> String:
 	var stage := scratch_dir.path_join("stock-plgr-staged")
 	DirAccess.make_dir_recursive_absolute(stage)
@@ -159,6 +189,9 @@ func run() -> void:
 		and editor.workflow_buttons.has("environment") and editor.workflow_buttons.has("water")
 		and editor.workflow_buttons.has("layers") and editor.workflow_buttons.has("playtest"),
 		"NS17 F: workflow strip offers all eight beginner steps")
+	var strip_problems := _workflow_strip_problems(editor)
+	check(strip_problems.is_empty(),
+		"NS17 F: workflow strip is docked in the 3D view and all steps are visible at 1120x690: " + "; ".join(strip_problems))
 	# NS18 (T-257): a GPU-only transient visible Window was observed at this
 	# exact checkpoint (intermittent across reruns; the minimal open_map
 	# probe shows none). Capture the name in the failure label AND after a
@@ -1248,6 +1281,9 @@ func run() -> void:
 			"T-257: workflow strip visible at " + mtag)
 		check(editor.workflow_buttons.size() == 8,
 			"T-257: workflow strip keeps all eight steps at " + mtag)
+		var matrix_strip_problems := _workflow_strip_problems(editor)
+		check(matrix_strip_problems.is_empty(),
+			"T-257: workflow strip fits and stays docked at " + mtag + ": " + "; ".join(matrix_strip_problems))
 		check(editor.scene_view.is_visible_in_tree() and editor.top.is_visible_in_tree(),
 			"T-257: both viewports visible at " + mtag)
 		check(editor.scene_view.size.x >= 200.0 and editor.top.size.x >= 120.0,

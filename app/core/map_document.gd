@@ -375,6 +375,7 @@ func _reset_session_state() -> void:
 
 
 func open(path: String) -> bool:
+	error = ""
 	var source := path
 	var saved: Dictionary = {}
 	var artifact_dir := ""

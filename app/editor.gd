@@ -1317,7 +1317,7 @@ func _build_first_run_panel(colors: Dictionary) -> void:
 	tools_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(tools_hint)
 	center.add_child(first_run_panel)
-	_build_workflow_panel(center)
+	_build_workflow_panel(scene_view)
 
 
 ## NS17 Wave F (T-245): the opened-document beginner workflow strip. The
@@ -1328,22 +1328,27 @@ func _build_first_run_panel(colors: Dictionary) -> void:
 ## of step buttons, tooltips carry the detail, no modal wizard, no second
 ## command registry. Undo/redo and recovery stay on their existing
 ## controls (toolbar + Recover Autosave on the first-run panel).
-func _build_workflow_panel(center: Container) -> void:
+func _build_workflow_panel(host: Control) -> void:
 	workflow_panel = PanelContainer.new()
 	workflow_panel.name = "WorkflowPanel"
 	workflow_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var margin := MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for side in ["left", "right", "top", "bottom"]:
 		margin.add_theme_constant_override("margin_" + side, 6)
 	workflow_panel.add_child(margin)
 	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_theme_constant_override("separation", 3)
 	margin.add_child(col)
 	var caption := Label.new()
-	caption.text = "Workflow: sculpt → paint → place → edit → paths → environment → layers → playtest"
+	caption.text = "Workflow"
+	caption.tooltip_text = "Sculpt → Paint → Place → Paths → Environment → Water → Layers → Playtest"
 	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(caption)
 	var row := HFlowContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_theme_constant_override("h_separation", 4)
 	row.add_theme_constant_override("v_separation", 3)
 	col.add_child(row)
@@ -1367,9 +1372,10 @@ func _build_workflow_panel(center: Container) -> void:
 		btn.pressed.connect(spec[3])
 		row.add_child(btn)
 		workflow_buttons[key] = btn
-	workflow_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	host.add_child(workflow_panel)
+	workflow_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE, Control.PRESET_MODE_MINSIZE, 8)
+	workflow_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	workflow_panel.visible = false
-	center.add_child(workflow_panel)
 
 
 func _sync_workflow_panel() -> void:
