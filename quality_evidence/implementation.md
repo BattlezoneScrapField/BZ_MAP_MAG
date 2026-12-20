@@ -39,3 +39,24 @@ raw logs are committed under `docs/acceptance-evidence/nh7-quality/`.
   for the Shader Graph toolbar at font 24.
 - Commit `a8a759d` (7 files, 146 insertions / 32 deletions); mutation and test
   logs under `V:/_TEMP_/nh8/`.
+
+## Stage 9 implementation (commits 984bce6..be28cfd)
+
+- `984bce6`: tracked generated `.uid` sidecars for `locks_and_doors.gd` and
+  `stranger_eyes.gd`.
+- `90076fc`: startup `apply_camera_profile(..., persist=false)` in
+  `app/editor.gd`; `camera_views.gd` startup-settings regressions;
+  `Build-Desktop.ps1` safe Python probe; `Test-Acceptance.ps1` smoke profile.
+- `7f2cbfb`: bounded 30 s smoke waits with PID-scoped kill in
+  `Build-Desktop.ps1` and `Test-Acceptance.ps1`.
+- `e1d3beb`/`4539404`: `tools/Test-ArtifactLifecycle.ps1` portable install →
+  real-settings upgrade → start → packaged PLGR validator → uninstall oracle.
+- `ec6168a`: `Test-ReleaseStore.ps1` launches barrier child with current host.
+- `1a4006b`: README dependencies/install/upgrade/uninstall/user-data,
+  CHANGELOG Night Hunt 7–9, ARCHITECTURE portable layout, ENGINE_LIMITATIONS
+  `--quit` teardown note, ORACLE_REGISTRY 34-runner inventory.
+- `18b7c7c`/`be28cfd`: docs/EVIDENCE Stage 9 block and 17 evidence logs under
+  `docs/acceptance-evidence/nh9/` (artifact lifecycle, builds, tests, cleanup).
+- Clean artifact `1a4006b-660e36bfef40-clean-aae71e60ee55` deployed to root
+  `BZ_MAP_MAG.exe/.pck/.manifest.json/.release.json` and immutable
+  `build/releases/1a4006b-...`.

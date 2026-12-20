@@ -153,3 +153,28 @@ Stage 7 claims and older lock/idle claims:
   files); mutating `Editor._has_live_frame_work` to return true kills
   `runtime_responsiveness.gd` (4 failures, idle policy). All 15 mutants were
   killed after the repairs (m9 initially survived, then killed by m9b).
+
+## Stage 9 artifact road (2026-12-20/21)
+
+- Clean checkout `-RequireClean` failed because Godot import generated
+  untracked `app/tests/locks_and_doors.gd.uid` and `stranger_eyes.gd.uid`;
+  they were missing from git (`984bce6` tracks both). A dead `py -3.11`
+  launcher produced terminating PS 5.1 NativeCommandError during Python
+  candidate probing in `Build-Desktop.ps1`; `Get-BzmagWorkingPython` now
+  probes candidates under `Continue` (`90076fc`).
+- Startup settings churn: `editor.gd` called `apply_camera_profile(..., false)`
+  which unconditionally called `save_camera_settings()`, rewriting
+  `editor.cfg` on every start with identical bytes/new mtime. `persist=false`
+  is passed on the read-only startup load; explicit camera changes still save.
+  `camera_views.gd` regression asserts a missing settings file is not created
+  and existing bytes/unknown sections are preserved; RED on old code
+  `FAILURES: 1`, GREEN after `FAILURES: 0`.
+- Build/acceptance headless smoke starts previously ran the packaged artifact
+  against the operator's live `APPDATA` (build smoke moved live `editor.cfg`
+  mtime); both now set a private `APPDATA` and use a bounded 30 s timeout with
+  PID-scoped cleanup.
+- `Test-ReleaseStore.ps1` barrier child used `powershell.exe` (5.1) even when
+  the oracle ran under pwsh 7; the child inherited PS7 `PSModulePath`, failed
+  loading `Microsoft.PowerShell.Security` (`Get-Acl`) and exited with
+  `SHARED_LOCK_UNAVAILABLE` before the barrier. It now runs the current host
+  executable and passes under both hosts (`ec6168a`).

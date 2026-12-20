@@ -54,3 +54,40 @@ Additional focused suites green: `palette_manager`, `object_groups`,
   Stage 7/8 changes; clean rebuild/RELEASE deferred by operator desktop-focus
   request. Standalone shader_graph.gd printed FAILURES: 0 but exceeded the
   300 s process timeout on shutdown; not counted green.
+
+## Stage 9 behavioral verification (artifact road, headless)
+
+- Clean build from detached worktree of `1a4006b` with `-RequireClean -ToRoot`:
+  artifact `1a4006b-660e36bfef40-clean-aae71e60ee55`, sourceDigest `660e36bf...`,
+  pck `a9a32128...`, exe `ae29b51b...`, helpers `87c200b7...`, artifactDigest
+  `aae71e60...`; build passed under PowerShell 5.1 and 7.7.1; live operator
+  `editor.cfg` hash/mtime unchanged across build smoke.
+- `tools/Test-ArtifactLifecycle.ps1` 29/29 PASS: older certified `9bf6794`
+  installed with seeded camera/playtest/autosave/ui + `[upgrade_probe]` and
+  autosave sentinel in private APPDATA → start exit 0 → values preserved →
+  upgrade to `1a4006b` → EXE/PCK/helper hashes match manifest → start exit 0 →
+  settings bytes AND mtime unchanged → packaged validator Stock 1192 PLGR
+  `playtestStatus=READY` → uninstall removes app folder, settings/autosave
+  remain → operator profile untouched. Log SHA-256
+  `5b6d74ceaabe81ecb22748776551d151c11d36b0fe860d0a385b0359ccb0a6ae`.
+- `camera_views.gd` red on pre-fix code (`FAILURES: 1`, `camera-views-red.out`
+  SHA-256 `0a21e516...`), green after (`FAILURES: 0`, `camera-views-green.out`
+  SHA-256 `952a2029...`); `Test-BuildProvenance.ps1` 10 assertions PASS;
+  `Test-ReleaseStore.ps1` PASS under pwsh 7 and PS 5.1; `Test-SourceDigest.ps1`
+  15 assertions PASS; `Test-BuildPublication.ps1` PASS; `Test-LaunchRoute.ps1`
+  58 assertions; `Test-AcceptanceVerdict.ps1` 157; identity fixtures 54;
+  `Test-Terrain.ps1` exit 0 with three `FAILURES: 0`; `stranger_eyes.gd`
+  60 PASS; `BZ_MAP_MAG.cmd --dry-run` reports uncertified candidate `1a4006b`
+  and certified route `9bf6794`.
+- Cleanup: `Clean-Build -Apply` removed 312.52 MiB; legacy `build/ns17-ct` and
+  `build/ns17-wm` 321 MiB removed; `Optimize-ReleaseStore -Apply` reclaimed
+  534.41 MiB logical (store 443 MiB, 118 releases preserved as EVIDENCE-cited);
+  `Clean-Releases -Keep 3` planned 0 deletions; own temp dirs/worktree removed;
+  no Godot processes remain (external battlezone2 not ours, untouched).
+- NOT VERIFIED/BLOCKED: canonical GPU/native RELEASE recertification not run
+  under operator desktop-focus request; `Test-ReleaseIdentity.ps1` still reports
+  `CURRENT_IMPLEMENTATION_UNCERTIFIED` until summary/checkpoint regenerated for
+  this candidate; windowed visual/DPI/multi-monitor and Battlezone launch not
+  run; no localization catalog; headless `--quit` RID/ObjectDB teardown lines
+  match source Godot and exit 0 with no SCRIPT ERROR/Parse Error; remote
+  publication pending.

@@ -62,3 +62,23 @@ then re-tested. A follow-up second pass reran `stranger_eyes` (60 PASS),
 deleted or loosened. The packaged artifact remains stale (`Test-SourceDigest`
 fails) because clean rebuild/RELEASE is deferred under the operator desktop
 focus request.
+
+## Stage 9 refinement (before dawn: ready to ship)
+
+Stage 9 refined, revised, strengthened, tightened and simplified the artifact
+road after several red attempts: the first clean-build attempt exposed missing
+UID sidecars; PowerShell 5.1 exposed the broken Python probe
+(`Test-BuildProvenance` red then 10/10 green); the artifact lifecycle oracle
+was revised after its first run showed older `9bf6794` normalizes ConfigFile
+escapes (seed paths use forward slashes and old-version semantics are checked
+separately from new-version byte/mtime immutability); smoke checks were
+tightened to private `APPDATA` and bounded PID cleanup; `Test-ReleaseStore` was
+fixed for pwsh 7 host inheritance and rerun green under both PowerShell hosts;
+`Clean-Build` removed 312.52 MiB staging, `ns17-*` legacy scratch (321 MiB)
+removed, and `Optimize-ReleaseStore -Apply` reclaimed 534.41 MiB logical
+without deleting cited releases. A follow-up second pass ran `Test-Terrain`
+(three FAILURES: 0), `stranger_eyes` (60 PASS), `camera_views`, `Test-LaunchRoute`
+(58 assertions), verdict matrix (157), identity fixtures (54), publication graph,
+source digest, launch dry-runs and lifecycle oracle (29 assertions). No checks
+skipped, deleted or loosened; the canonical windowed GPU/native RELEASE remains
+explicitly deferred/NOT VERIFIED by operator desktop-focus request.

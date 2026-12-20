@@ -73,3 +73,25 @@ are backed by committed evidence logs under `docs/acceptance-evidence/nh7-qualit
   1120x690 window.
 - **Older claims:** tested Stage 6 lock-shape and Stage 5 idle predicate
   mutants before trusting the older green claims; both were killed.
+
+## Stage 9 artifact-road decisions
+
+- **Tracked UID sidecars vs build exclusion:** tracked the two generated
+  `.gd.uid` sidecars rather than exempting them from `-RequireClean`, keeping
+  clean-checkout reproducibility and the dirty-tree guard intact.
+- **Startup settings fix:** made startup camera load explicitly read-only
+  (`persist=false`) rather than comparing/diffing settings bytes; explicit
+  camera changes remain persisted and the behavior is testable without
+  filesystem timing.
+- **Smoke isolation:** gave build and acceptance smoke starts their own
+  temporary `APPDATA` instead of relying on test scripts; rejected touching
+  the real user profile or deleting settings for cleanup. Added timeout and
+  PID-scoped stop instead of unbounded `-Wait`.
+- **Release store cleanup:** kept all evidence-cited release folders
+  (`Clean-Releases -Keep 3` planned 0 deletions) and used content-addressed
+  hardlink dedupe (`Optimize-ReleaseStore -Apply`, 534.41 MiB logical
+  reclaimed) rather than deleting cited builds.
+- **Lifecycle oracle:** tests the actual built artifact in a private folder
+  with real seeded settings and older certified `9bf6794` bundle; it verifies
+  semantics after old version normalization and byte/mtime immutability after
+  the new version rather than assuming the old artifact is format-neutral.
