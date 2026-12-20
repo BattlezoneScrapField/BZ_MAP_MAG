@@ -124,5 +124,7 @@ Additional focused suites green: `palette_manager`, `object_groups`,
   GAME/Battlezone stages (operator desktop-focus request), strictReleaseReady
   false, Test-ReleaseIdentity CURRENT_IMPLEMENTATION_UNCERTIFIED until
   summary/checkpoint recertified, physical DPI/windowed visual, localization
-  catalog (none), SliderField OS clipboard (in-editor buffer trade-off),
-  remote publication pending.
+  catalog (none), SliderField OS clipboard (in-editor buffer trade-off), remote
+  publication pending; standalone `shader_graph.gd` recheck did not complete
+  (174.4 CPU-seconds, 5.4 GB working set, no completed log/exit; stopped by
+  PID 32736) and remains NOT VERIFIED outside the mandatory inventory.
