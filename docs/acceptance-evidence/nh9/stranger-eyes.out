@@ -1,0 +1,80 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+PASS first-run Recover button is disabled with an explanation when no autosaves exist
+PASS boot status is not overwritten by saved wire grid density: Ready
+PASS File > Save Project is disabled before a map opens
+PASS Terrain > Terrain Brush is disabled before a map opens
+PASS Objects > Move / Edit Object is disabled before a map opens
+PASS Paths > Move Path Points is disabled before a map opens
+PASS Env > Water Editor is disabled before a map opens
+PASS Save before map gives a next-step message
+PASS Export before map gives a next-step message
+PASS Move Object before map reports the reason without crashing
+PASS Move Path before map reports the reason without crashing
+PASS MoveObject.set_active refuses safely without a document
+PASS disabled primary toolbar actions explain why before a map opens
+PASS disabled shelf tool explains why before a map opens
+PASS tools palette locks map tools with a reason while keeping project tools available
+PASS textures panel explains that a map must be opened first
+PASS layers panel explains that a map must be opened first
+PASS object attribute actions explain why they are disabled when nothing is available
+PASS target profile actions explain that a map must be opened first
+PASS mods manager explains why Stock cannot be toggled
+PASS fixture map opens
+PASS Save tooltip returns to its action description after opening a map
+PASS Export tooltip returns to its action description after opening a map
+PASS Playtest tooltip returns to its action description after opening a map
+PASS Merge tooltip returns to its action description after opening a map
+PASS disabled Undo/Redo explain that there is nothing to undo/redo yet
+PASS shelf tool tooltip returns to its action description after opening a map
+PASS tools palette restores descriptions (or map-specific reasons) after a map opens
+PASS document-only menu items enable after a map opens
+PASS object attribute actions restore their action tooltips when an object is selected
+PASS rotation and tilt buttons restore their descriptions for a rotatable object
+PASS logical group actions explain that a group must be picked or created first
+PASS layers panel restores descriptions and explains why actions are disabled
+PASS Layers panel fits inside the left dock without covering the viewport ((148.0, 1112.0) <= (160.0, 420.0))
+PASS mission studio buttons restore descriptions on a resizable map
+PASS environment studio restores descriptions for a writable .SKY
+PASS sound editor explains disabled Apply/Duplicate when no sound point is selected
+WARNING: This control can't grab focus. Use set_focus_mode() and set_focus_behavior_recursive() to allow a control to get focus.
+   at: grab_focus (scene/gui/control.cpp:3011)
+   GDScript backtrace (most recent call first):
+       [0] popup_centered (res://ui/merge_dialog.gd:389)
+       [1] begin (res://ui/merge_dialog.gd:397)
+       [2] open_merge_dialog (res://editor.gd:5127)
+       [3] run (res://tests/stranger_eyes.gd:313)
+       [4] _settle (res://tests/stranger_eyes.gd:32)
+PASS merge dialog disabled conflict navigation explains why
+PASS merge dialog disabled local/external actions explain why
+PASS Object Browser first-page button explains why it is disabled on page 1
+PASS enabled Object Browser placement keeps its action description
+PASS blocked New Map creation puts the reason on the disabled button
+PASS New Map creation restores its description when unblocked
+PASS all collapsible section headers are keyboard-focusable
+PASS clipped collapsible section headers keep their full title in a tooltip
+PASS palette tooltips do not duplicate shortcut labels
+PASS default 1120x690 layout keeps top-level controls inside the window: 
+PASS font 24 layout keeps top-level controls inside 1120x690: 
+PASS Textures tab at font 24 scrolls inside the dock instead of expanding the window: 
+PASS Object Browser at font 24 scrolls inside the dock instead of expanding the window: 
+PASS Mission Studio at font 24 stays inside 1120x690: 
+PASS Environment Studio at font 24 stays inside 1120x690: 
+PASS Settings page at font 24 stays inside 1120x690: 
+PASS New Map page at font 24 stays inside 1120x690: 
+PASS Node Studio disabled actions explain why
+PASS Node Graph workspace at font 24 stays inside 1120x690: 
+PASS Shader Studio disabled Delete Node explains why
+PASS Shader Graph workspace at font 24 stays inside 1120x690: 
+PASS wide docked content becomes horizontally scrollable instead of pushing docks off-screen
+PASS right Attributes dock stays visible and usable at font 24 ([P: (888.0, 326.0), S: (228.0, 319.0)])
+Stranger eyes UX checks complete.
+FAILURES: 0
+ERROR: 2 RID allocations of type 'PN18TextServerAdvanced22ShapedTextDataAdvancedE' were leaked at exit.
+ERROR: 1 RID allocations of type 'PN18TextServerAdvanced12FontAdvancedE' were leaked at exit.
+WARNING: 7 RIDs of type "CanvasItem" were leaked.
+   at: _free_rids (servers/rendering/renderer_canvas_cull.cpp:2735)
+WARNING: 28 ObjectDB instances were leaked at exit (run with `--verbose` for details).
+   at: cleanup (core/object/object.cpp:2536)
+ERROR: 1 resources still in use at exit (run with --verbose for details).
+   at: clear (core/io/resource.cpp:822)

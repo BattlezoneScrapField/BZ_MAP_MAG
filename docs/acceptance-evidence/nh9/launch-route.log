@@ -1,0 +1,4 @@
+launch resolver single-call Plan median ms: 1499 (samples 1560,1499,1509,1492,1464)
+legacy two-call Field median ms: 2929 (samples 3209,2929,2861,2858,3823)
+launch-route assertions: 58
+FAILURES: 0

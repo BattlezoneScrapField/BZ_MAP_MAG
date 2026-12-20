@@ -1,0 +1,58 @@
+Release store dedupe: 118 folder(s), 1225 file(s), 44 duplicate group(s)
+  logical duplicate bytes: 12ÿ439,54 MiB
+  ae29b51b12e607fe  104,10 MiB x87  026d929-1de6f3a27143-clean-6a01cf7d1ea2
+Restored read-only immutability on existing blob ae29b51b12e607fe
+  d34d36f3be1a6c49  104,21 MiB x31  06d765c-a0478ad98756-clean
+  0f353a1283e51f7d  2,59 MiB x118  026d929-1de6f3a27143-clean-6a01cf7d1ea2
+Restored read-only immutability on existing blob 0f353a1283e51f7d
+  c2aa6dfe6cd29b4a  2,46 MiB x5  49d21dc-03c91b6c0e94-clean-fd9616eb2fe0
+  396de23004198681  2,51 MiB x3  0e70837-3164b5810d82-clean-8762a21ba6e7
+  536754d733baf57c  0,04 MiB x78  026d929-1de6f3a27143-clean-6a01cf7d1ea2
+Restored read-only immutability on existing blob 536754d733baf57c
+  4ca7590291b959af  0,04 MiB x74  026d929-1de6f3a27143-clean-6a01cf7d1ea2
+Restored read-only immutability on existing blob 4ca7590291b959af
+  e04f44fd53e67b1a  2,50 MiB x2  0b03850-ba1ded43c2c6-clean-a92ad6d0bb1b
+  8d95ef340e7fa7d1  2,50 MiB x2  6ed3fb5-6595bc3b8b64-clean-6663c6cef597
+  a13846419b60a159  2,49 MiB x2  1febb25-f308033af859-clean-f0938d71180a
+  87d1d7ac0aff3c2c  2,49 MiB x2  4ceedfa-3ef7b815c6ee-clean-ca61acbc4305
+  da5537364d1ee7bb  2,48 MiB x2  beaf929-ab5c750ddc3b-clean-e30a8686d8fb
+  96c8bff219490856  0,06 MiB x44  026d929-1de6f3a27143-clean-6a01cf7d1ea2
+  ea1f95ef89618f2a  2,45 MiB x2  194b613-a9d3bbed685d-clean-57d05cca9d02
+  241cbf1a2e302282  2,32 MiB x2  b54be0d-bb47a87e694f-clean-c28f00044299
+  b356b1f74809f4d7  2,28 MiB x2  0d4275a-3b388f6f38ac-clean
+  93d85fc98bd20c0d  2,28 MiB x2  758a197-2b981653757d-clean
+  c78ac2a484cec660  1,80 MiB x2  6a66ed6-b5e8fdde7827-clean
+  07c5713bc9b53880  1,79 MiB x2  14af705-4372a7e3fbed-dirty-04ccd991
+  4fd25eafb194b23e  0,05 MiB x33  026d929-1de6f3a27143-clean-6a01cf7d1ea2
+  06bdc814d975c2ff  0,04 MiB x36  06d765c-a0478ad98756-clean
+  bcbd46d4006950d7  0,02 MiB x80  026d929-1de6f3a27143-clean-6a01cf7d1ea2
+Restored read-only immutability on existing blob bcbd46d4006950d7
+  70a6dc6ec9cde02f  0,05 MiB x16  0fb7b20-4cf90cf48430-clean-d052753ad15e
+  83bc656be1010706  0,06 MiB x10  0e70837-3164b5810d82-clean-8762a21ba6e7
+Restored read-only immutability on existing blob 83bc656be1010706
+  cbf99dbad9c2c397  0,05 MiB x11  0e70837-3164b5810d82-clean-8762a21ba6e7
+Restored read-only immutability on existing blob cbf99dbad9c2c397
+  f7e8db79c8e875ad  0,00 MiB x117  026d929-1de6f3a27143-clean-6a01cf7d1ea2
+Restored read-only immutability on existing blob f7e8db79c8e875ad
+  45841b57f34dd29d  0,02 MiB x29  06d765c-a0478ad98756-clean
+  d60d4fce2538ef31  0,00 MiB x118  026d929-1de6f3a27143-clean-6a01cf7d1ea2
+Restored read-only immutability on existing blob d60d4fce2538ef31
+  eb320d152e684e9d  0,05 MiB x6  0b03850-ba1ded43c2c6-clean-a92ad6d0bb1b
+  a2ef728d24a3bd02  0,03 MiB x9  0fb7b20-4cf90cf48430-clean-d052753ad15e
+  57a54ec396073a34  0,04 MiB x6  1a4006b-660e36bfef40-clean-aae71e60ee55
+  1f820b84d9de5c19  0,05 MiB x4  182bc53-e6a7e2ccc909-clean-d70982f20213
+  46931b98d68c7a08  0,05 MiB x4  1febb25-f308033af859-clean-f0938d71180a
+  782eba2696eaa1e3  0,04 MiB x4  182bc53-e6a7e2ccc909-clean-d70982f20213
+  24d909505a537ca4  0,05 MiB x3  71d7194-057c821bffa1-clean-c76f215240f5
+  8dfc10a52071348d  0,02 MiB x6  0a25386-c2eac23573c3-clean
+  19b8a113010fae7f  0,00 MiB x30  06d765c-a0478ad98756-clean
+  c0fa1f9c7e00e440  0,01 MiB x8  0a25386-c2eac23573c3-clean
+  d0a6ba02c9efc66e  0,04 MiB x3  1a4006b-660e36bfef40-clean-aae71e60ee55
+  3442e86305f35244  0,05 MiB x2  6a499d8-3daa3e42fe35-clean-0179446d5560
+  c69a537c2132fb82  0,05 MiB x2  71d7194-057c821bffa1-clean-c76f215240f5
+  d090e3bcc805ab86  0,04 MiB x2  6a499d8-3daa3e42fe35-clean-0179446d5560
+  0ea53a0fc4d67787  0,03 MiB x2  3ef1929-46c7e016bbcc-clean-c3c2224ae0f9
+  679b7f04fbb39c41  0,03 MiB x2  2aa0d7a-a204d1e31e9c-clean-73378dfff2ff
+Reclaimed: 534,41 MiB across 42 file(s); skipped=0
+Accounting: 534,41 MiB of replaced directory entries; physical reclamation depends on remaining hardlinks (the du measurement is hardlink-coalesced, not NTFS allocation).
+Blob store: 244,94 MiB (blobs are hardlinked, so they add no payload bytes beyond the first copy).

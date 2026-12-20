@@ -1,0 +1,3 @@
+[33;1mWARNING: Could not dedupe V:\_TEMP_\bzmag-store-test-f62a2817f129440e9efa536508b1f7fa\repo\build\releases\rel-c\BZ_MAP_MAG.exe: atomic replacement failed (Win32 error 5)[0m
+FAILURES: 0
+PASS: artifact inventory, hardlink dedupe, blob integrity, and release cleanup

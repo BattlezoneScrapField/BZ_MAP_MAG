@@ -1,0 +1,2 @@
+PASS: acceptance verdict matrix (157 assertions: routine, native opt-in, required skip, missing stage, duplicate identity, dirty tree, GPU/artifact, fatal statuses, partial levels, incomplete non-RELEASE profiles, synthetic/native separation, strict inventory, runner outcome and receipt classification, runner tail wiring)
+FAILURES: 0
