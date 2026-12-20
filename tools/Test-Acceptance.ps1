@@ -800,6 +800,8 @@ if ($runBuild) {
         $smokeProfile = Join-Path $runRoot 'build-smoke-profile'
         [IO.Directory]::CreateDirectory($smokeProfile) | Out-Null
         $previousAppData = $env:APPDATA
+        $smoke = $null
+        $smokeFinished = $false
         try {
             $env:APPDATA = $smokeProfile
             $smoke = Start-Process -FilePath $rootExe -ArgumentList "--headless --log-file `"$smokeLog`" --quit" -WorkingDirectory $repo -WindowStyle Hidden -PassThru
@@ -807,7 +809,11 @@ if ($runBuild) {
         } finally {
             if ($null -eq $previousAppData) { Remove-Item Env:APPDATA -ErrorAction SilentlyContinue } else { $env:APPDATA = $previousAppData }
         }
-        if (-not $smokeFinished -or $smoke.ExitCode -ne 0) {
+        if (-not $smokeFinished) {
+            if ($null -ne $smoke) { try { Stop-Process -Id $smoke.Id -Force -ErrorAction SilentlyContinue } catch {} }
+            throw "BZ_MAP_MAG.exe --headless --quit timed out after 30000 ms"
+        }
+        if ($smoke.ExitCode -ne 0) {
             throw "BZ_MAP_MAG.exe --headless --quit failed (exit $($smoke.ExitCode))"
         }
         $bNotes.Add("Packaged BZ_MAP_MAG.exe --headless --quit exited 0 (private APPDATA profile)")

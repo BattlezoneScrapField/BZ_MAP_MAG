@@ -250,11 +250,18 @@ $smokeLog = Join-Path $stage 'smoke.log'
 $smokeProfile = Join-Path $stage 'smoke-profile'
 [IO.Directory]::CreateDirectory($smokeProfile) | Out-Null
 $previousAppData = $env:APPDATA
+$smokeProc = $null
+$smokeFinished = $false
 try {
     $env:APPDATA = $smokeProfile
-    $smokeProc = Start-Process -FilePath $stageExe -ArgumentList "--headless --log-file `"$smokeLog`" --quit" -WorkingDirectory $stage -WindowStyle Hidden -PassThru -Wait
+    $smokeProc = Start-Process -FilePath $stageExe -ArgumentList "--headless --log-file `"$smokeLog`" --quit" -WorkingDirectory $stage -WindowStyle Hidden -PassThru
+    $smokeFinished = $smokeProc.WaitForExit(30000)
 } finally {
     if ($null -eq $previousAppData) { Remove-Item Env:APPDATA -ErrorAction SilentlyContinue } else { $env:APPDATA = $previousAppData }
+}
+if (-not $smokeFinished) {
+    if ($null -ne $smokeProc) { try { Stop-Process -Id $smokeProc.Id -Force -ErrorAction SilentlyContinue } catch {} }
+    throw "Staged desktop build failed headless startup verification (timed out after 30000 ms). See $smokeLog"
 }
 if ($smokeProc.ExitCode -ne 0) {
     throw "Staged desktop build failed headless startup verification (exit $($smokeProc.ExitCode)). See $smokeLog"
