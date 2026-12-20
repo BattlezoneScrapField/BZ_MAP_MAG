@@ -110,7 +110,7 @@ var _preview_stale_rejected := 0
 ## NS24 Wave D: Graph v2 multi-instance editor surface. It shares the same
 ## working layer stack as v1 (no second document authority); v1 layers keep
 ## their original canvas while v2 layers show the dynamic GraphEdit below.
-var v2_bar := HFlowContainer.new()
+var v2_bar := HBoxContainer.new()
 var v2_type_select := OptionButton.new()
 var v2_add_button: Button
 var v2_remove_button: Button
@@ -137,12 +137,17 @@ func _ready() -> void:
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_theme_constant_override("separation", 4)
 
-	# Compact wrapping top action strip for the central Node Graph canvas
-	var actions := HFlowContainer.new()
+	# Compact wrapping top action strip for the central Node Graph canvas.
+	# A horizontal scroll keeps the strip one row tall at large UI font sizes.
+	var actions_scroll := ScrollContainer.new()
+	actions_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	actions_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(actions_scroll)
+	var actions := HBoxContainer.new()
 	actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_theme_constant_override("h_separation", 4)
-	actions.add_theme_constant_override("v_separation", 3)
-	add_child(actions)
+	actions.add_theme_constant_override("separation", 4)
+	actions_scroll.add_child(actions)
 	preview_button = button(actions, "Preview", preview)
 	live_check.text = "Live"
 	live_check.tooltip_text = "Automatically re-evaluate preview after edits (debounced 0.25 s)"
@@ -194,15 +199,21 @@ func _ready() -> void:
 
 	# NS24 Wave D: Graph v2 toolbar (multi-instance schema 2).
 	v2_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	v2_bar.add_theme_constant_override("h_separation", 4)
-	v2_bar.add_theme_constant_override("v_separation", 3)
-	add_child(v2_bar)
+	v2_bar.add_theme_constant_override("separation", 4)
+	var v2_bar_scroll := ScrollContainer.new()
+	v2_bar_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v2_bar_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	v2_bar_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(v2_bar_scroll)
+	v2_bar_scroll.add_child(v2_bar)
 	v2_convert_button = button(v2_bar, "Convert to Graph v2", enable_v2_for_selected)
 	v2_convert_button.tooltip_text = "Migrate this legacy v1 layer into schema 2 without changing other layers; cancels if unsupported"
 	v2_example_button = button(v2_bar, "Two-Noise v2 Example", load_v2_example)
 	v2_example_button.tooltip_text = "Load the first practical v2 graph: Input Height → Noise A + Noise B → Blend → Mask → Output Height"
 	v2_type_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	v2_type_select.custom_minimum_size.x = 170
+	v2_type_select.fit_to_longest_item = false
+	v2_type_select.clip_text = true
 	var v2_keys := NodeGraphV2.NODE_DEFS.keys()
 	v2_keys.sort()
 	for tk in v2_keys:
@@ -224,8 +235,9 @@ func _ready() -> void:
 	v2_hint.text = "Graph v2: exactly one active output per channel (height/color/tile)."
 	v2_bar.add_child(v2_hint)
 
-	var view_row := HBoxContainer.new()
-	view_row.add_theme_constant_override("separation", 6)
+	var view_row := HFlowContainer.new()
+	view_row.add_theme_constant_override("h_separation", 6)
+	view_row.add_theme_constant_override("v_separation", 3)
 	add_child(view_row)
 	label(view_row, "Preview channel:")
 	for name in ["Auto", "Height", "Color", "Base tile"]:
@@ -236,8 +248,9 @@ func _ready() -> void:
 	view_row.add_child(preview_channel)
 
 	var output_hint := Label.new()
-	output_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	output_hint.text = "Outputs: Height (green) · RGB · Base Tile. Ports show typed sockets; select a node to edit it in Attributes."
+	output_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	output_hint.tooltip_text = "Outputs: Height (green) · RGB · Base Tile. Ports show typed sockets; select a node to edit it in Attributes."
+	output_hint.text = "Outputs: Height · RGB · Base Tile. Select a node to edit in Attributes."
 	add_child(output_hint)
 
 	# Searchable docked Add / Jump-to-Node drawer (toggled via "+ Nodes", Space, Tab or RMB on canvas)
@@ -290,6 +303,7 @@ func _ready() -> void:
 	v2_nodes.gui_input.connect(_on_v2_graph_gui_input)
 
 	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	message.text = "Connect Height, Color or Base Tile output. Preview around the terrain cursor."
 	add_child(message)
 	problems_box.visible = false

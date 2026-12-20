@@ -53,7 +53,7 @@ func _menu_item_index(mb: MenuButton, needle: String) -> int:
 func _inside_scroll(c: Control) -> bool:
 	var p := c.get_parent()
 	while p != null:
-		if p is ScrollContainer:
+		if p is ScrollContainer or p is GraphEdit:
 			return true
 		p = p.get_parent()
 	return false
@@ -372,6 +372,12 @@ func run() -> void:
 	await _settle(4)
 	var out_wizard := _top_level_outside(win_rect)
 	check(out_wizard.is_empty(), "New Map page at font 24 stays inside 1120x690: " + "; ".join(out_wizard.slice(0, 4)))
+	editor.set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
+	await _settle(3)
+	editor.open_studio()
+	await _settle(4)
+	var out_nodes := _top_level_outside(win_rect)
+	check(out_nodes.is_empty(), "Node Graph workspace at font 24 stays inside 1120x690: " + "; ".join(out_nodes.slice(0, 4)))
 	editor.set_center_mode(WorkspaceState.CenterMode.SPLIT_3D_2D)
 	await _settle(3)
 	check(editor.attributes_inspector.scroll.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_AUTO
