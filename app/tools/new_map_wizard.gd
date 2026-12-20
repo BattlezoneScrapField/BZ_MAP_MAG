@@ -180,7 +180,13 @@ func _add_browse_row(parent: Control, caption: String, field: LineEdit, picker: 
 		picker.file_selected.connect(func(f: String): field.text = f; refresh_summary())
 	var btn := Button.new()
 	btn.text = "Browse…"
-	btn.pressed.connect(func(): picker.popup_centered_ratio(0.72))
+	btn.pressed.connect(func():
+		var current := field.text.strip_edges()
+		if not current.is_empty():
+			var candidate := current if mode == FileDialog.FILE_MODE_OPEN_DIR else current.get_base_dir()
+			if DirAccess.dir_exists_absolute(candidate):
+				picker.current_dir = candidate
+		picker.popup_centered_ratio(0.72))
 	row.add_child(btn)
 
 

@@ -43,6 +43,15 @@ func check(condition: bool, label: String) -> void:
 		printerr("FAIL ", label)
 
 
+func _dialog_dir_ok(editor: Object, dir_path: String) -> bool:
+	var d := dir_path.strip_edges().replace("\\", "/").simplify_path().trim_suffix("/")
+	if d.is_empty() or not DirAccess.dir_exists_absolute(d):
+		return false
+	var root := String(editor.tool_root()).replace("\\", "/").simplify_path().trim_suffix("/").to_lower()
+	var low := d.to_lower()
+	return low != root and not low.begins_with(root + "/")
+
+
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() < 2:
@@ -60,6 +69,16 @@ func run() -> void:
 	await process_frame
 	await process_frame
 
+	check(not bool(ProjectSettings.get_setting("application/boot_splash/show_image", true)),
+		"gui: first start does not display the default engine logo splash")
+	# Cold start: the Open picker must not open inside the app/install folder.
+	editor.first_run_open_btn.pressed.emit()
+	await process_frame
+	check(editor.open_dialog.visible, "gui: first-run Open Map opens the FileDialog")
+	check(_dialog_dir_ok(editor, editor.open_dialog.current_dir),
+		"gui: Open dialog starts in an existing user folder: " + editor.open_dialog.current_dir)
+	editor.open_dialog.hide()
+
 	# 1. Open the New Map wizard through the production editor action.
 	editor.open_new_map_wizard()
 	await process_frame
@@ -69,6 +88,12 @@ func run() -> void:
 	var wizard: Object = editor.new_map_wizard
 	check(wizard != null and wizard.create_button != null and wizard.create_button.text.contains("Create"),
 		"gui: wizard exposes a visible Create activation")
+	var default_parent := String(wizard.output_parent_field.text).strip_edges().replace("\\", "/").simplify_path()
+	var app_root := String(editor.tool_root()).replace("\\", "/").simplify_path().trim_suffix("/")
+	check(not default_parent.is_empty() and DirAccess.dir_exists_absolute(default_parent),
+		"gui: New Map default output folder exists: " + default_parent)
+	check(not default_parent.begins_with(app_root + "/") and default_parent != app_root,
+		"gui: New Map default output folder is outside the app/install tree: " + default_parent)
 
 	# 2. Configure through the wizard's own controls: source, parent,
 	# Stock profile selection via mod_select metadata.
@@ -122,6 +147,22 @@ func run() -> void:
 	var doc: Document = editor.document
 	check(doc != null and doc.package != null and doc.package.terrain != null,
 		"gui: opened document carries created terrain")
+	check(editor.save_button != null and not editor.save_button.disabled, "gui: Save is enabled for the new map")
+	editor.save_button.pressed.emit()
+	await process_frame
+	check(editor.save_dialog.visible, "gui: Save toolbar button opens the Save dialog")
+	check(_dialog_dir_ok(editor, editor.save_dialog.current_dir),
+		"gui: Save dialog starts in an existing user folder: " + editor.save_dialog.current_dir)
+	check(editor.save_dialog.current_file == created_path.get_file().get_basename() + ".bzmag",
+		"gui: Save dialog proposes <map>.bzmag: " + editor.save_dialog.current_file)
+	editor.save_dialog.hide()
+	check(editor.export_button != null and not editor.export_button.disabled, "gui: Export is enabled for the new map")
+	editor.export_button.pressed.emit()
+	await process_frame
+	check(editor.export_dialog.visible, "gui: Export toolbar button opens the Export folder dialog")
+	check(_dialog_dir_ok(editor, editor.export_dialog.current_dir),
+		"gui: Export dialog starts in an existing user folder: " + editor.export_dialog.current_dir)
+	editor.export_dialog.hide()
 
 	# 5. Shell usability at 1280x720: workflow strip, dock collapse,
 	# viewport maximize/restore, narrow Top View MEASURED and reported.

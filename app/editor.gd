@@ -694,7 +694,7 @@ func _build_top_bar(parent: Control) -> void:
 
 	# Menus (Cinema 4D / Photoshop style compact horizontal bar)
 	_add_menu(bar, "File", [
-		["Open Map / Project… (Ctrl+O)", func(): open_dialog.popup_centered_ratio(0.72)],
+		["Open Map / Project… (Ctrl+O)", func(): _show_open_dialog()],
 		["New Map…", open_new_map_wizard],
 		["Save Project… (Ctrl+S)", request_save],
 		["Merge External Changes…", open_merge_dialog],
@@ -780,7 +780,7 @@ func _build_top_bar(parent: Control) -> void:
 	bar.add_child(sep1)
 
 	# Frequent actions (evenly centered between Menus and Right Controls)
-	toolbar_buttons.append(add_button(bar, "Open", open_dialog.popup_centered_ratio.bind(0.72), "Open a BZN map or BZMAG project", KEY_O))
+	toolbar_buttons.append(add_button(bar, "Open", _show_open_dialog, "Open a BZN map or BZMAG project", KEY_O))
 	save_button = add_button(bar, "Save", request_save, "Create a .bzmag project snapshot", KEY_S)
 	merge_button = add_button(bar, "Merge", open_merge_dialog, "Preview and apply external terrain height and colour changes (three-way merge)")
 	toolbar_buttons.append(save_button)
@@ -1297,7 +1297,7 @@ func _build_first_run_panel(colors: Dictionary) -> void:
 	first_run_open_btn.name = "FirstRunOpen"
 	first_run_open_btn.text = "Open Map…"
 	first_run_open_btn.tooltip_text = "Open a BZN map or BZMAG project (Ctrl+O)"
-	first_run_open_btn.pressed.connect(func(): open_dialog.popup_centered_ratio(0.72))
+	first_run_open_btn.pressed.connect(func(): _show_open_dialog())
 	row.add_child(first_run_open_btn)
 	first_run_new_btn = Button.new()
 	first_run_new_btn.name = "FirstRunNew"
@@ -2649,7 +2649,7 @@ func _register_editor_commands() -> void:
 	var has_doc := func() -> bool: return document != null
 	var has_obj := func() -> bool: return document != null and document.object_count() > 0
 	var has_wat := func() -> bool: return document != null and document.package != null and document.package.water != null
-	command_registry.register_command("file.open", "Open", "File", "Open a BZN map or BZMAG project", func(): open_dialog.popup_centered_ratio(0.72), "Ctrl+O")
+	command_registry.register_command("file.open", "Open", "File", "Open a BZN map or BZMAG project", func(): _show_open_dialog(), "Ctrl+O")
 	command_registry.register_command("file.new", "New Map", "File", "Create a new native map", open_new_map_wizard)
 	command_registry.register_command("file.save", "Save", "File", "Save .bzmag project snapshot", request_save, "Ctrl+S", has_doc)
 	command_registry.register_command("file.export", "Export", "File", "Export and verify native map folder", request_export, "", has_doc)
@@ -4343,9 +4343,16 @@ func open_new_map_wizard() -> void:
 	if mod_registry.last_game_dir != game:
 		mod_registry.discover_installed(game, vrv)
 	var fallback := tool_root().path_join("map_references/blank_map1/duel_map_27_autosave_01.bzn")
-	var parent_dir := document.package.source_path.get_base_dir().get_base_dir() if document != null else tool_root().path_join("build")
+	var parent_dir := _default_new_map_parent_dir()
 	new_map_wizard.begin(mod_registry, game, default_new_mod_profile, parent_dir, fallback)
 	set_center_mode(WorkspaceState.CenterMode.NEW_MAP)
+
+
+## Default destination for a brand-new map: the user's Documents folder (or
+## user:// fallback), never the app install or a game-install map folder whose
+## release tree is read-only or outside the author's control.
+func _default_new_map_parent_dir() -> String:
+	return _default_user_directory()
 
 
 func _on_wizard_map_created(bzn_path: String, engine_id: String, mod_id: String, mission_id: String) -> void:
@@ -4485,9 +4492,40 @@ func open_environment_studio() -> void:
 	workspace_state.set_inspector_context(WorkspaceState.InspectorContext.ENVIRONMENT, true)
 
 
+func _default_user_directory() -> String:
+	var docs := OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS)
+	if not docs.is_empty() and DirAccess.dir_exists_absolute(docs):
+		return docs
+	var user_root := OS.get_user_data_dir()
+	if not user_root.is_empty():
+		DirAccess.make_dir_recursive_absolute(user_root)
+	return user_root
+
+
+func _dialog_dir_needs_default(current: String) -> bool:
+	var c := current.strip_edges().replace("\\", "/").simplify_path().trim_suffix("/")
+	if c.is_empty() or c.begins_with("res://"):
+		return true
+	var low := c.to_lower()
+	var res_dir := ProjectSettings.globalize_path("res://").replace("\\", "/").simplify_path().trim_suffix("/").to_lower()
+	var app_root := tool_root().replace("\\", "/").simplify_path().trim_suffix("/").to_lower()
+	return low == res_dir or low == app_root
+
+
+func _ensure_dialog_dir(dialog: FileDialog) -> void:
+	if dialog != null and _dialog_dir_needs_default(dialog.current_dir):
+		dialog.current_dir = _default_user_directory()
+
+
+func _show_open_dialog() -> void:
+	_ensure_dialog_dir(open_dialog)
+	open_dialog.popup_centered_ratio(0.72)
+
+
 func _open_save_dialog() -> void:
 	if document == null:
 		return
+	_ensure_dialog_dir(save_dialog)
 	save_dialog.current_file = document.package.source_path.get_file().get_basename() + ".bzmag"
 	save_dialog.popup_centered_ratio(0.72)
 
@@ -4725,6 +4763,7 @@ func request_export() -> void:
 	if document == null:
 		return
 	export_dialog.title = "Choose parent folder for a new native snapshot"
+	_ensure_dialog_dir(export_dialog)
 	export_dialog.popup_centered_ratio(0.72)
 
 

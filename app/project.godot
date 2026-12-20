@@ -6,6 +6,8 @@ run/main_scene="res://startup.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
 config/icon="res://assets/icon.png"
 config/windows_native_icon="res://assets/icon.ico"
+boot_splash/show_image=false
+boot_splash/bg_color=Color(0.101961, 0.0941176, 0.0627451, 1)
 
 [display]
 window/size/viewport_width=1120
