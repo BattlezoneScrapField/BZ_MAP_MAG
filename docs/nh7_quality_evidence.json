@@ -223,6 +223,23 @@
         "PASS: Layers panel fits inside the left dock ((148.0, 1112.0) <= (160.0, 420.0))",
         "PASS: font 24 Textures stays inside 1120x690 editor ([P: (0.0, 0.0), S: (1120.0, 690.0)] vs [P: (0.0, 0.0), S: (1120.0, 690.0)])"
       ]
+    },
+    "single_defect_reproduction": {
+      "script": "docs/acceptance-evidence/nh7-quality/narrow_single.gd",
+      "script_sha256": "a3dbe489c74961e408d0287e60255729d5b24ca733b2a9a57641f7b2cac4838a",
+      "command_template": "Godot_v4.7.2-stable_win64.exe --headless --path <tree>/app --log-file <log> --script res://tests/nh7_narrow_single.gd",
+      "prefix_run": {
+        "exit_code": 1,
+        "log": "docs/acceptance-evidence/nh7-quality/narrow-single-prefix.log",
+        "log_sha256": "e65b49ca58510567356792c234641f9c720b985aaac48f317f538f2079b16b0e",
+        "output": "DOMAIN=terrain_material; FAIL: empty materials height transaction got terrain_material"
+      },
+      "fixed_run": {
+        "exit_code": 0,
+        "log": "docs/acceptance-evidence/nh7-quality/narrow-single-fixed.log",
+        "log_sha256": "270af745bc73ee416375fb1c338c1f02d42ce5218bf9d470403f2c84f93a52b2",
+        "output": "DOMAIN=terrain_height; PASS: empty materials height transaction is terrain_height"
+      }
     }
   },
   "quality_obligations": {
@@ -236,6 +253,9 @@
     {"path": "docs/acceptance-evidence/nh7-quality/narrow_repro.gd", "sha256": "a80265d213b3d0f590ab8c7fac222fa149d0b3659588d2daa800649b82be7ae9"},
     {"path": "docs/acceptance-evidence/nh7-quality/narrow-prefix.log", "sha256": "a1b04d35762ecd09a50abae27cd248913a8085ea3b12fd74a4272883e1ad5841"},
     {"path": "docs/acceptance-evidence/nh7-quality/narrow-fixed.log", "sha256": "4979f648c8848bef5b6bb39fdabf40018f47de878c6221f28686f1c44d9c51b2"},
+    {"path": "docs/acceptance-evidence/nh7-quality/narrow_single.gd", "sha256": "a3dbe489c74961e408d0287e60255729d5b24ca733b2a9a57641f7b2cac4838a"},
+    {"path": "docs/acceptance-evidence/nh7-quality/narrow-single-prefix.log", "sha256": "e65b49ca58510567356792c234641f9c720b985aaac48f317f538f2079b16b0e"},
+    {"path": "docs/acceptance-evidence/nh7-quality/narrow-single-fixed.log", "sha256": "270af745bc73ee416375fb1c338c1f02d42ce5218bf9d470403f2c84f93a52b2"},
     {"path": "docs/acceptance-evidence/nh7-quality/stranger-eyes.log", "sha256": "2b263ebca14ab4db2bf6bffb867ff15eab9c4e0455114889bc7764a826c6d125"},
     {"path": "docs/acceptance-evidence/nh7-quality/interaction-audit.log", "sha256": "4ccac31d974d094dca10cbc5f00a784f5dbde2944d291633c947255177de7b40"},
     {"path": "docs/acceptance-evidence/nh7-quality/workspace-dock.log", "sha256": "650e576cd2772d7d25994b714add035138996bd1a160b39f0c9ae7bd0ecbfb33"},

@@ -51,6 +51,16 @@ Godot_v4.7.2-stable_win64.exe --headless --path <tree>/app \
 | base `18feead` | 1 | 6 | history domain FAIL; boot wire-grid status FAIL; boot Layers Add reason FAIL; boot Attributes rotation reason FAIL; blocked Create Map tooltip FAIL; font-24 Textures margin 1859x751 FAIL | `narrow-prefix.log` / `a1b04d35762ecd09a50abae27cd248913a8085ea3b12fd74a4272883e1ad5841` |
 | fixed `eb14f45` | 0 | 0 | all 10 checks PASS; Layers 148<=160; font-24 Textures margin 1120x690 | `narrow-fixed.log` / `4979f648c8848bef5b6bb39fdabf40018f47de878c6221f28686f1c44d9c51b2` |
 
+Single-defect escalation: `narrow_single.gd` (SHA-256
+`a3dbe489c74961e408d0287e60255729d5b24ca733b2a9a57641f7b2cac4838a`) boots
+no editor and only exercises `HistoryClassifier.domain` on
+`{before:{0:100.0}, after:{0:101.0}, materials:{}}`:
+
+| Tree | Exit | Output | Log / SHA-256 |
+|---|---:|---|---|
+| base `18feead` | 1 | `DOMAIN=terrain_material; FAIL: empty materials height transaction got terrain_material` | `narrow-single-prefix.log` / `e65b49ca58510567356792c234641f9c720b985aaac48f317f538f2079b16b0e` |
+| fixed `eb14f45` | 0 | `DOMAIN=terrain_height; PASS: empty materials height transaction is terrain_height` | `narrow-single-fixed.log` / `270af745bc73ee416375fb1c338c1f02d42ce5218bf9d470403f2c84f93a52b2` |
+
 ## Alternative evaluation
 
 | Decision | Options compared | Chosen | Evidence / trade-off |
