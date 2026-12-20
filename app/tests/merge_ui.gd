@@ -15,6 +15,7 @@ const Package := preload("res://formats/map_package.gd")
 const BznObjects := preload("res://formats/bzn_objects.gd")
 const BznPaths := preload("res://formats/bzn_paths.gd")
 const WorkspaceState := preload("res://ui/workspace_state.gd")
+const DockLayout := preload("res://ui/dock_layout.gd")
 
 var failures := 0
 var editor = null
@@ -288,12 +289,39 @@ func run() -> void:
 	var local_a := f32(original[a] + 5.0)
 	doc.set_height(a, original[a] + 5.0)
 	check(patch_ter(map1, {b: original[b] + 3.0}), "setup: the external native TER changed")
+	editor.set_2d_dock_placement(DockLayout.PLACEMENT_2D_UNDER_ATTRIBUTES)
+	await _settle(2)
+	check(editor.top_dock_box.get_parent() == editor.right_bottom_host and not editor.merge_dialog.visible,
+		"preview: closed Merge leaves 2D directly docked without a phantom tab")
 	editor.open_merge_dialog()
 	await _settle(2)
 	var dialog = editor.merge_dialog
 	check(dialog.visible, "preview: File > Merge External Changes opens the merge dialog")
 	check(editor.dock_layout.panel_zone("merge") == "right_bottom", "preview: the merge surface is docked in the right-bottom workspace zone")
-	check(dialog.get_parent() == editor.right_bottom_host or dialog.get_parent() is TabContainer, "preview: the merge controls live in the dock host, not a separate window")
+	var merge_tabs := dialog.get_parent() as TabContainer
+	check(merge_tabs != null and merge_tabs.get_tab_count() == 2,
+		"preview: Merge joins the right-bottom tab stack with 2D")
+	if merge_tabs != null:
+		check(merge_tabs.current_tab == merge_tabs.get_tab_idx_from_control(dialog),
+			"preview: the newly opened Merge tab is active")
+		var human_titles := true
+		var tab_titles: Array[String] = []
+		for tab_i in merge_tabs.get_tab_count():
+			var tab_title := merge_tabs.get_tab_title(tab_i)
+			tab_titles.append(tab_title)
+			if tab_title.begins_with("@"):
+				human_titles = false
+		check(human_titles and ("Merge" in tab_titles) and ("2D Top View" in tab_titles),
+			"preview: dock tabs use human panel titles: " + str(tab_titles))
+		var top_tab := merge_tabs.get_tab_idx_from_control(editor.top_dock_box)
+		merge_tabs.current_tab = top_tab
+		await _settle(2)
+		check(String(dialog.plan.get("state", "")) == SemanticMerge.STATE_READY,
+			"preview: switching to the 2D tab preserves the merge preview")
+		merge_tabs.current_tab = merge_tabs.get_tab_idx_from_control(dialog)
+		await _settle(2)
+		check(dialog.visible and String(dialog.plan.get("state", "")) == SemanticMerge.STATE_READY,
+			"preview: returning to the Merge tab restores the active preview")
 	check(String(dialog.plan.get("state", "")) == SemanticMerge.STATE_READY, "preview: the disjoint plan is READY")
 	check(String(dialog.counts.text).contains("1 local-only") and String(dialog.counts.text).contains("1 external-only"), "preview: the dialog reports local and external independent counts")
 	check(not dialog.get_ok_button().disabled, "preview: Apply is enabled with no conflicts")
@@ -301,6 +329,12 @@ func run() -> void:
 	await _settle(2)
 	check(not dialog.visible, "apply: a successful merge closes the dialog")
 	check(dialog.plan.is_empty() and dialog.document == null, "apply: the plan and its document reference are released")
+	check(editor.top_dock_box.get_parent() == editor.right_bottom_host and editor.top.is_visible_in_tree(),
+		"apply: closing Merge returns the 2D view as the sole right-bottom panel")
+	check(editor.right_bottom_host.get_node_or_null("DockTabStack_right_bottom") == null,
+		"apply: closing Merge dissolves the empty tab stack")
+	editor.set_2d_dock_placement(DockLayout.PLACEMENT_2D_CENTER_RIGHT)
+	await _settle(2)
 	check(doc.package.terrain.heights[a] == local_a, "apply: the local-only sample survives")
 	check(doc.package.terrain.heights[b] == f32(original[b] + 3.0), "apply: the external-only sample is taken")
 	check(editor.conflict_badge.text == "", "apply: the conflict badge clears after the accepted merge")

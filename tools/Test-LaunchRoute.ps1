@@ -318,6 +318,8 @@ Assert-Route ($route.candidate.status -eq 'AVAILABLE_UNCERTIFIED' -and $route.ca
 Assert-Route ($route.certifiedLaunch -like '*build*releases*' -and $route.defaultLaunch -like '*BZ_MAP_MAG.exe') 'case 2: two unambiguous launch routes'
 $cmdDefault = Invoke-Cmd $two '--dry-run'
 Assert-Route ($cmdDefault.ExitCode -eq 0 -and $cmdDefault.Text.Contains((Join-Path $two 'BZ_MAP_MAG.exe')) -and $cmdDefault.Text.Contains('UNCERTIFIED')) 'case 2: CMD default dry-run launches the candidate with an explicit uncertified notice'
+$cmdMapDry = Invoke-Cmd $two '--dry-run "safe map.bzn"'
+Assert-Route ($cmdMapDry.ExitCode -eq 0 -and $cmdMapDry.Text.Contains('-- "safe map.bzn"')) 'case 2: CMD dry-run forwards the -- separator before the map argument'
 $cmdCert = Invoke-Cmd $two '--certified --dry-run'
 Assert-Route ($cmdCert.ExitCode -eq 0 -and $cmdCert.Text.Contains($artA2.dir)) 'case 2: CMD --certified dry-run selects certified A'
 # Safe isolated launch fixtures: the stub records cwd + args, nothing else runs.
@@ -328,7 +330,7 @@ Assert-Route ($cmdLaunch.ExitCode -eq 0 -and (Wait-Marker $marker)) 'case 2: CMD
 if (Test-Path -LiteralPath $marker) {
     $record = [IO.File]::ReadAllText($marker) -split "`n"
     Assert-Route ([IO.Path]::GetFullPath($record[0]).TrimEnd('\') -ieq [IO.Path]::GetFullPath($two).TrimEnd('\')) 'case 2: candidate launch uses the repository working directory'
-    Assert-Route ($record[1] -eq 'safe map.bzn') 'case 2: candidate launch passes the map argument'
+    Assert-Route ($record[1] -eq '--|safe map.bzn') 'case 2: candidate launch passes the -- separator and map argument'
 }
 $markerCert = Join-Path $two 'launch-certified.marker'
 Remove-Path $markerCert

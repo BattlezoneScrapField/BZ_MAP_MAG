@@ -49,7 +49,7 @@ if defined MAP_ARG goto :start_map
 start "" /D "!PLAN_workdir!" "!PLAN_exe!"
 exit /b 0
 :start_map
-start "" /D "!PLAN_workdir!" "!PLAN_exe!" "%MAP_ARG%"
+start "" /D "!PLAN_workdir!" "!PLAN_exe!" -- "%MAP_ARG%"
 exit /b 0
 
 :dry_run
@@ -58,7 +58,7 @@ if defined MAP_ARG goto :dry_map
 echo "!PLAN_exe!"
 exit /b 0
 :dry_map
-echo "!PLAN_exe!" "%MAP_ARG%"
+echo "!PLAN_exe!" -- "%MAP_ARG%"
 exit /b 0
 
 :conflict

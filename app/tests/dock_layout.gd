@@ -111,6 +111,10 @@ func run() -> void:
 	check(editor2.dock_layout.placement_2d == DockLayout.PLACEMENT_2D_UNDER_ATTRIBUTES
 		and editor2.right_bottom_host.is_ancestor_of(editor2.top_dock_box),
 		"R13: 2D-under-Attributes dock layout persists across editor restart")
+	check(editor2.top_dock_box.get_parent() == editor2.right_bottom_host,
+		"R13: a closed Merge panel leaves 2D directly docked without a phantom tab stack")
+	check(not editor2.merge_dialog.visible,
+		"R13: the Merge panel stays hidden after restart")
 	check(editor2.dock_layout.workspace_names().has("My Map Layout"),
 		"R13: Named workspace list survives restart")
 

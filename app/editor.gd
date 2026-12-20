@@ -618,7 +618,7 @@ func _ready() -> void:
 	dock_layout.register_panel("diagnostics", "Diagnostics", diagnostics_drawer, DockLayout.ZONE_BOTTOM)
 	right_bottom_host.add_child(merge_dialog)
 	merge_dialog.visible = false
-	dock_layout.register_panel("merge", "Merge", merge_dialog, DockLayout.ZONE_RIGHT_BOTTOM)
+	dock_layout.register_panel("merge", "Merge", merge_dialog, DockLayout.ZONE_RIGHT_BOTTOM, false)
 
 	# Live magnetic drop overlay (topmost non-blocking CanvasItem)
 	dock_drop_overlay.palette = colors
@@ -1751,6 +1751,7 @@ func _build_allowed_dialogs() -> void:
 	merge_dialog.overlay_selection.connect(_on_merge_overlay_selection)
 	merge_dialog.overlay_settings.connect(_on_merge_overlay_settings)
 	merge_dialog.composed_preview.connect(_on_merge_composed_preview)
+	merge_dialog.dismissed.connect(_on_merge_dismissed)
 	merge_dialog.visibility_changed.connect(func() -> void: dock_layout.refresh_zone_visibility())
 
 	confirmation.title = "Open another map"
@@ -4995,12 +4996,23 @@ func open_merge_dialog() -> void:
 	if document == null:
 		report("Open a map before merging external changes.")
 		return
-	# One dock-hosted surface: activate the existing Merge panel in the
-	# right-bottom tab zone. The model, decisions and signals stay the same
+	# One dock-hosted surface: activate the existing Merge panel as a tab in
+	# the right-bottom zone. The model, decisions and signals stay the same
 	# object, so no duplicate merge implementation exists.
 	right_bottom_host.visible = true
 	dock_layout.move_panel_to_zone("merge", DockLayout.ZONE_RIGHT_BOTTOM)
 	merge_dialog.begin(document)
+	dock_layout.set_panel_available("merge", true)
+	dock_layout.reconcile_zone_tabs(DockLayout.ZONE_RIGHT_BOTTOM)
+	if merge_dialog.get_parent() is TabContainer:
+		var tab_stack := merge_dialog.get_parent() as TabContainer
+		var merge_tab := tab_stack.get_tab_idx_from_control(merge_dialog)
+		if merge_tab >= 0:
+			tab_stack.current_tab = merge_tab
+
+
+func _on_merge_dismissed() -> void:
+	dock_layout.set_panel_available("merge", false)
 
 
 ## Publishes the dialog's non-destructive merge plan to the Top View, which

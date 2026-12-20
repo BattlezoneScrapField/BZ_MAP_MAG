@@ -21,6 +21,7 @@ const Terrain := preload("res://formats/terrain_v5.gd")
 
 signal confirmed
 signal canceled
+signal dismissed
 signal applied(result: Dictionary)
 signal focus_sample(index: int)
 signal plan_changed(plan: Dictionary)
@@ -551,17 +552,29 @@ func _on_confirmed() -> void:
 	applied.emit(result)
 	_release_plan()
 	hide()
+	dismissed.emit()
 
 
 func _on_canceled() -> void:
 	# Cancel is the absence of a commit: nothing to roll back, nothing to save.
 	_release_plan()
 	hide()
+	dismissed.emit()
 
 
 func _on_visibility_changed() -> void:
-	if not visible:
-		_release_plan()
+	if visible:
+		return
+	# A TabContainer hides inactive tabs by toggling child visibility. Keep the
+	# preview alive when the user merely switches to the 2D tab; explicit hide()
+	# while this panel is the active tab (or closing outside a tab stack) still
+	# releases the plan and overlay immediately.
+	if get_parent() is TabContainer:
+		var tabs := get_parent() as TabContainer
+		var own_tab := tabs.get_tab_idx_from_control(self)
+		if own_tab >= 0 and tabs.current_tab != own_tab:
+			return
+	_release_plan()
 
 
 ## Drops the preview and its document reference. Called after Apply, Cancel, the
@@ -637,6 +650,7 @@ func _release_plan() -> void:
 func reset() -> void:
 	_release_plan()
 	hide()
+	dismissed.emit()
 
 
 func _step(delta: int) -> void:

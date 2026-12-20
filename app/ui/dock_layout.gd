@@ -63,7 +63,7 @@ var _zone_tab_hosts: Dictionary = {} # zone_id -> TabContainer (created dynamica
 var _pending_floats: Array[String] = []
 
 
-func register_panel(panel_id: String, title: String, control: Control, default_zone: String) -> void:
+func register_panel(panel_id: String, title: String, control: Control, default_zone: String, available: bool = true) -> void:
 	if panel_id.is_empty() or control == null:
 		return
 	var zone := default_zone if default_zone in VALID_ZONES else ZONE_CENTER_PRIMARY
@@ -80,6 +80,7 @@ func register_panel(panel_id: String, title: String, control: Control, default_z
 		"home_name": control.name,
 		"default_zone": zone,
 		"zone": zone,
+		"available": available,
 	}
 
 
@@ -268,8 +269,13 @@ func move_panel_to_zone(panel_id: String, target_zone: String) -> bool:
 	if target_zone in [ZONE_LEFT_BOTTOM, ZONE_RIGHT_BOTTOM, ZONE_BOTTOM]:
 		ctrl.name = String(rec.get("home_name", rec["title"]))
 		host.add_child(ctrl)
-		ctrl.visible = true
+		ctrl.visible = bool(rec.get("available", true))
 		_reconcile_dynamic_zone_tabs(target_zone)
+		if ctrl.get_parent() is TabContainer:
+			var tc := ctrl.get_parent() as TabContainer
+			var idx := tc.get_tab_idx_from_control(ctrl)
+			if idx >= 0:
+				tc.current_tab = idx
 	else:
 		if host is TabContainer:
 			ctrl.name = String(rec.get("home_name", rec["title"]))
@@ -286,51 +292,101 @@ func move_panel_to_zone(panel_id: String, target_zone: String) -> bool:
 	return true
 
 
+func reconcile_zone_tabs(zone_id: String) -> void:
+	_reconcile_dynamic_zone_tabs(zone_id)
+
+
+func set_panel_available(panel_id: String, available: bool) -> void:
+	if not panels.has(panel_id):
+		return
+	var rec: Dictionary = panels[panel_id]
+	if bool(rec.get("available", true)) == available:
+		return
+	rec["available"] = available
+	panels[panel_id] = rec
+	var z := String(rec.get("zone", ""))
+	if z in [ZONE_LEFT_BOTTOM, ZONE_RIGHT_BOTTOM, ZONE_BOTTOM]:
+		_reconcile_dynamic_zone_tabs(z)
+
+
 ## When 2+ panels share a dynamic zone host (e.g. Right Bottom or Left Bottom),
 ## combine them cleanly inside a TabContainer; when <= 1 panel remains, keep it
-## directly mounted so existing direct-parent invariants hold.
+## directly mounted so existing direct-parent invariants hold. Panels marked
+## unavailable (a closed on-demand Merge panel, or a 2D view whose center mode
+## is not showing it) never occupy a tab; hiding the last member dissolves the
+## stack without deleting any child control.
 func _reconcile_dynamic_zone_tabs(zone_id: String) -> void:
 	if not (zone_id in [ZONE_LEFT_BOTTOM, ZONE_RIGHT_BOTTOM, ZONE_BOTTOM]):
 		return
 	var host: Control = zone_host(zone_id)
 	if host == null:
 		return
-	var members: Array[Control] = []
-	for pid: String in panels_in_zone(zone_id):
-		var c: Control = (panels[pid] as Dictionary)["control"]
-		if is_instance_valid(c):
-			members.append(c)
 	var existing_tc: TabContainer = _zone_tab_hosts.get(zone_id, null) as TabContainer
+	if existing_tc != null and not is_instance_valid(existing_tc):
+		existing_tc = null
+		_zone_tab_hosts.erase(zone_id)
+	var members: Array[Control] = []
+	var member_titles: Array[String] = []
+	for pid: String in panels_in_zone(zone_id):
+		if not panels.has(pid):
+			continue
+		var rec: Dictionary = panels[pid]
+		var c: Control = rec["control"]
+		if not is_instance_valid(c):
+			continue
+		if not bool(rec.get("available", true)):
+			if existing_tc != null and c.get_parent() == existing_tc:
+				existing_tc.remove_child(c)
+				host.add_child(c)
+			c.visible = false
+			continue
+		members.append(c)
+		member_titles.append(String(rec.get("title", c.name)))
 	if members.size() >= 2:
-		if existing_tc == null or not is_instance_valid(existing_tc):
+		if existing_tc == null:
 			existing_tc = TabContainer.new()
 			existing_tc.name = "DockTabStack_" + zone_id
 			existing_tc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			existing_tc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			host.add_child(existing_tc)
 			_zone_tab_hosts[zone_id] = existing_tc
+		var keep: Array[Node] = []
 		for c: Control in members:
+			keep.append(c)
+		for child in existing_tc.get_children():
+			if child is Control and not (child in keep):
+				existing_tc.remove_child(child)
+				host.add_child(child)
+		for i in members.size():
+			var c: Control = members[i]
 			if c.get_parent() != existing_tc:
 				if c.get_parent() != null:
 					c.get_parent().remove_child(c)
 				existing_tc.add_child(c)
 			c.visible = true
+			var tab_index := existing_tc.get_tab_idx_from_control(c)
+			if tab_index >= 0:
+				existing_tc.set_tab_title(tab_index, member_titles[i])
 		existing_tc.visible = true
+		if existing_tc.current_tab < 0 or existing_tc.current_tab >= existing_tc.get_tab_count():
+			existing_tc.current_tab = 0
 	else:
-		if existing_tc != null and is_instance_valid(existing_tc):
-			for c: Control in members:
-				if c.get_parent() != host:
-					if c.get_parent() != null:
-						c.get_parent().remove_child(c)
-					host.add_child(c)
+		if existing_tc != null:
+			for child in existing_tc.get_children().duplicate():
+				if child is Control:
+					existing_tc.remove_child(child)
+					host.add_child(child)
 			if existing_tc.get_parent() != null:
 				existing_tc.get_parent().remove_child(existing_tc)
 			existing_tc.queue_free()
 			_zone_tab_hosts.erase(zone_id)
-		elif members.size() == 1 and members[0].get_parent() != host:
-			if members[0].get_parent() != null:
-				members[0].get_parent().remove_child(members[0])
-			host.add_child(members[0])
+		for c: Control in members:
+			if c.get_parent() != host:
+				if c.get_parent() != null:
+					c.get_parent().remove_child(c)
+				host.add_child(c)
+			c.visible = true
+	_refresh_zone_host_visibility()
 
 
 func refresh_zone_visibility() -> void:
@@ -387,6 +443,10 @@ func apply_2d_host(top_box: Control, views_split: SplitContainer, right_bottom_h
 		top_box.visible = true
 		_refresh_zone_host_visibility()
 		return
+	if panels.has("viewport2d"):
+		var rec: Dictionary = panels["viewport2d"]
+		rec["available"] = show_2d
+		panels["viewport2d"] = rec
 	var target_parent: Control = views_split
 	var target_zone := ZONE_CENTER_SECONDARY
 	if placement_2d == PLACEMENT_2D_UNDER_ATTRIBUTES and is_instance_valid(right_bottom_host):
