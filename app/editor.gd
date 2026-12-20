@@ -1,6 +1,7 @@
 extends Control
 
 const ConfigValues := preload("res://core/config_values.gd")
+const AssetIndex := preload("res://core/asset_index.gd")
 const Document := preload("res://core/map_document.gd")
 const DocumentCheckpoint := preload("res://core/document_checkpoint.gd")
 const ProjectPaths := preload("res://core/project_paths.gd")
@@ -460,6 +461,11 @@ var _top_grayscale_state := false
 
 
 func _ready() -> void:
+	# Editor UI asset lookups reuse validated root indexes instead of re-statting
+	# thousands of Stock/Workshop files on every map open, refresh or placement
+	# click. Explicit Object Browser Refresh and settings changes force exact
+	# content-aware rescan.
+	mod_registry.use_fast_asset_cache = true
 	_ensure_idle_timer()
 	# A fresh editor is clean: start the cadence one interval from startup, the
 	# same lazy schedule the old accumulator gave (no immediate autosave of a
@@ -3794,7 +3800,6 @@ func _ensure_game_dir_discovered() -> void:
 		return
 	if _steam_autodetect_tried:
 		return
-	_steam_autodetect_tried = true
 	if find_steam_game():
 		mod_registry.discover_installed(game_path.text.strip_edges(), vrv_path.text.strip_edges())
 
@@ -5432,9 +5437,14 @@ func valid_vrv(folder: String) -> bool:
 func find_steam_game(force := false) -> bool:
 	if not force and valid_game(game_path.text.strip_edges()):
 		return true
+	if not force and _steam_autodetect_tried:
+		# One failed/lookup-settled Steam autodetect per session: map opens,
+		# thumbnail starts and asset buttons must not launch PowerShell again.
+		return false
 	var script := tool_root().path_join("tools/Find-Bzcc.ps1")
 	if OS.get_name() != "Windows" or not FileAccess.file_exists(script):
 		return false
+	_steam_autodetect_tried = true
 	var answer := ProjectSettings.globalize_path("user://").path_join("steam-" + Snapshots.new().nonce() + ".txt")
 	var arguments := PackedStringArray(["-NoProfile", "-NonInteractive", "-File", script, "-ResultFile", answer])
 	OS.execute("powershell.exe", arguments)
@@ -5516,6 +5526,7 @@ func store_playtest_settings() -> void:
 	settings.set_value("new_map", "default_mod", default_new_mod_profile)
 	workspace_state.save_to_config(settings)
 	ConfigValues.save_atomic(settings, settings_path)
+	AssetIndex.clear_cache()
 	mod_registry.discover_installed(game_path.text.strip_edges(), vrv_path.text.strip_edges())
 	vrv_configured = true
 

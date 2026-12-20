@@ -55,6 +55,9 @@ var custom_mods: Dictionary = {}
 var last_game_dir := ""
 var last_vrv_dir := ""
 var last_workshop_root := ""
+## Editor UI instances enable the fast root-index validation path; headless
+## compatibility/validation callers keep exact fresh root stamps.
+var use_fast_asset_cache := false
 
 
 func _init() -> void:
@@ -1166,19 +1169,19 @@ func get_stock_odf_index(game_dir: String = "") -> Dictionary:
 	var combined := {}
 	var res_dir := eff_game.path_join("bz2r_res")
 	if DirAccess.dir_exists_absolute(res_dir):
-		var idx := AssetIndex.get_root_index(res_dir, true, false)
+		var idx := AssetIndex.get_root_index_fast(res_dir, true, false) if use_fast_asset_cache else AssetIndex.get_root_index(res_dir, true, false)
 		var odfs: Dictionary = idx.get("odfs", {})
 		for k: String in odfs:
 			combined[k] = odfs[k]
 	var loc_dir := eff_game.path_join("bz2r_loc")
 	if DirAccess.dir_exists_absolute(loc_dir):
-		var lidx := AssetIndex.get_root_index(loc_dir, true, false)
+		var lidx := AssetIndex.get_root_index_fast(loc_dir, true, false) if use_fast_asset_cache else AssetIndex.get_root_index(loc_dir, true, false)
 		var lodfs: Dictionary = lidx.get("odfs", {})
 		for k: String in lodfs:
 			if not combined.has(k):
 				combined[k] = lodfs[k]
 	if DirAccess.dir_exists_absolute(eff_game):
-		var gidx := AssetIndex.get_root_index(eff_game, false, false)
+		var gidx := AssetIndex.get_root_index_fast(eff_game, false, false) if use_fast_asset_cache else AssetIndex.get_root_index(eff_game, false, false)
 		var godfs: Dictionary = gidx.get("odfs", {})
 		for k: String in godfs:
 			if not combined.has(k):

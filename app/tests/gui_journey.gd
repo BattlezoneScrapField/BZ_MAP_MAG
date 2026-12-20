@@ -371,5 +371,21 @@ func run() -> void:
 		and conflict_probe.edits.size() == recovery_doc.edits.size(),
 		"gui: conflict fallback slot reopens with the edited state: " + conflict_probe.error)
 
+	# 11. After one Steam autodetect attempt (found or not), automatic callers
+	# must not spawn PowerShell again just because a map opened or a scan ran.
+	var discovery_editor := EditorScene.instantiate()
+	discovery_editor.settings_path = scratch.path_join("discovery-settled.cfg")
+	root.add_child(discovery_editor)
+	await process_frame
+	discovery_editor.game_path.text = ""
+	discovery_editor._steam_autodetect_tried = true
+	discovery_editor.setup_status.text = "settled"
+	var discovery_found: bool = discovery_editor.find_steam_game()
+	check(not discovery_found and String(discovery_editor.game_path.text).strip_edges().is_empty()
+		and String(discovery_editor.setup_status.text) == "settled",
+		"gui: settled negative Steam autodetect returns without spawning PowerShell")
+	discovery_editor.queue_free()
+	await process_frame
+
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

@@ -108,7 +108,7 @@ static func _evaluate_scoped(subject: Object, registry: ModRegistry, target_mod:
 	var layered_roots: Array[Dictionary] = []
 	for lr_v in env.get("layeredRoots", []):
 		layered_roots.append(lr_v as Dictionary)
-	var layered_index := AssetIndex.index_layered_roots(layered_roots)
+	var layered_index := AssetIndex.index_layered_roots(layered_roots, bool(reg.get("use_fast_asset_cache")))
 
 	# 1. Source map identity & format capabilities
 	var bzn_version := int(pkg.bzn_version) if pkg != null and "bzn_version" in pkg else 0

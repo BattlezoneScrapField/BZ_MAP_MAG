@@ -7,6 +7,7 @@ extends SceneTree
 ## Usage: godot --path app --headless --script res://tests/t82_tile_thumbnails.gd -- <brave.bzn> <game_dir> <scratch_dir>
 
 const EditorScene := preload("res://editor.tscn")
+const TerrainTextures := preload("res://render/terrain_textures.gd")
 
 var failures := 0
 
@@ -90,6 +91,38 @@ func run() -> void:
 			if tex != null and tex.get_width() == 128:
 				served += 1
 	check(served == decoded, "the panel thumbnails use the decoded 128px images (%d of %d)" % [served, decoded])
+
+	# Stage 5: reopening or editing one slot must reuse the cached decoded 128px
+	# slot images instead of re-decoding/resizing every texture from disk.
+	var tt := TerrainTextures.new()
+	var thumb_settings: Dictionary = editor.document.effective_tile_textures_dict()
+	var thumb_folder: String = editor.document.package.source_path.get_base_dir()
+	var adapter := String(editor.asset_adapter())
+	var modal_profile := String(editor.document.mod_profile)
+	TerrainTextures.clear_slot_image_cache()
+	var first_start := Time.get_ticks_msec()
+	var first_imgs := tt.load_slot_images(game, thumb_folder, adapter, thumb_settings, [], modal_profile)
+	var first_ms := Time.get_ticks_msec() - first_start
+	var first_stats := TerrainTextures.slot_image_cache_stats()
+	var second_start := Time.get_ticks_msec()
+	var second_imgs := tt.load_slot_images(game, thumb_folder, adapter, thumb_settings, [], modal_profile)
+	var second_ms := Time.get_ticks_msec() - second_start
+	var second_stats := TerrainTextures.slot_image_cache_stats()
+	check(first_imgs.size() == 16 and second_imgs.size() == 16,
+		"thumbnail cache round-trips all 16 slot images")
+	check(int(first_stats.get("misses", 0)) == 16 and int(second_stats.get("hits", 0)) >= 16,
+		"second slot-image load reuses 16 cached decodes (hits=%d misses=%d)" % [int(second_stats.get("hits", 0)), int(second_stats.get("misses", 0))])
+	check(second_ms <= first_ms and int(second_stats.get("size", 999)) <= TerrainTextures.IMAGE_CACHE_MAX,
+		"cached thumbnail load is not slower and the cache stays bounded (first=%d ms second=%d ms size=%d)" % [first_ms, second_ms, int(second_stats.get("size", 0))])
+	var pixels_match := true
+	for slot in 16:
+		if first_imgs[slot].get_size() != second_imgs[slot].get_size():
+			pixels_match = false
+			break
+		if first_imgs[slot].get_pixel(8, 8) != second_imgs[slot].get_pixel(8, 8):
+			pixels_match = false
+			break
+	check(pixels_match, "cached thumbnail images reproduce the decoded pixels")
 	editor.free()
 	await process_frame
 	print("T-82 tile thumbnail truth complete.")

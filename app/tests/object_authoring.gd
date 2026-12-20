@@ -694,6 +694,45 @@ func run() -> void:
 	check(emit_count[0] == 0 and synth_browser.place_cursor_button.disabled,
 		"W3 deleting uepool01.odf while Object Browser is open immediately blocks placement")
 
+	# 10e) Fast UI asset cache: validated directory-tree changes refresh the
+	# catalog, explicit Refresh bypasses the cache, placement sync is cheap.
+	var fast_reg := ModRegistry.new()
+	fast_reg.use_fast_asset_cache = true
+	fast_reg.discover_installed(synth_g, "", synth_ws)
+	AssetIndex.clear_cache()
+	var fast_browser := ObjectBrowser.new()
+	root.add_child(fast_browser)
+	editor.document.set_target_profile("stock", "strategy")
+	fast_browser.begin(editor.document, fast_reg, synth_g, "")
+	var starts := {}
+	for e: Dictionary in fast_browser.catalog_entries:
+		starts[String(e["stem"])] = e
+	var fast_probe_path := synth_g.path_join("bz2r_res/objects/uepool01.odf")
+	var probe_file := FileAccess.open(fast_probe_path, FileAccess.WRITE)
+	probe_file.store_string("[GameObjectClass]\nclassLabel = \"deposit\"\ngeometryName = \"missing_pool_mesh.fbx\"\nunitName = \"Biometal Pool\"\n")
+	probe_file.close()
+	var changed: bool = fast_browser._sync_if_assets_changed()
+	var refreshed := {}
+	for e: Dictionary in fast_browser.catalog_entries:
+		refreshed[String(e["stem"])] = e
+	check(starts.has("uepool01")
+		and String(starts["uepool01"]["assetAvailability"]) == ObjectBrowser.ASSET_MISSING
+		and changed
+		and String(refreshed["uepool01"]["assetAvailability"]) == ObjectBrowser.ASSET_AVAILABLE,
+		"W3 fast asset cache detects an added ODF and refreshes the catalog")
+	var revision_before: int = fast_browser.catalog_revision
+	fast_browser.request_place_at_cursor()
+	check(fast_browser.catalog_revision == revision_before,
+		"W3 fast placement sync does not rescan unchanged asset roots")
+	DirAccess.remove_absolute(fast_probe_path)
+	fast_browser.refresh_catalog(true)
+	var after_remove := {}
+	for e: Dictionary in fast_browser.catalog_entries:
+		after_remove[String(e["stem"])] = e
+	check(String(after_remove["uepool01"]["assetAvailability"]) == ObjectBrowser.ASSET_MISSING,
+		"W3 explicit fast Refresh sees a removed ODF")
+	fast_browser.queue_free()
+
 	empty_browser.queue_free()
 	synth_browser.queue_free()
 

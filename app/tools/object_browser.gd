@@ -132,7 +132,7 @@ func _ready() -> void:
 	filter_row.add_child(search_box)
 	refresh_button.text = "↻"
 	refresh_button.tooltip_text = "Re-scan active mod asset roots and update availability"
-	refresh_button.pressed.connect(func(): refresh_catalog())
+	refresh_button.pressed.connect(func(): refresh_catalog(true))
 	filter_row.add_child(refresh_button)
 
 	add_child(thumb_cache)
@@ -345,8 +345,18 @@ func _compute_live_env_stamp() -> String:
 	return ctx.finish().hex_encode()
 
 
-func _sync_if_assets_changed() -> bool:
+func _sync_if_assets_changed(deep_check := true) -> bool:
 	if document == null or registry == null or active_env.is_empty():
+		return false
+	if registry.get("use_fast_asset_cache") == true:
+		# Editor UI path: placement clicks trust the validated catalog (the
+		# explicit Refresh button runs the exact bypass pass); a browser reopen
+		# or map switch compares the cheap directory-tree signature.
+		if not deep_check:
+			return false
+		if AssetIndex.roots_tree_changed(active_env.get("layeredRoots", [])):
+			refresh_catalog(true)
+			return true
 		return false
 	var live_stamp := _compute_live_env_stamp()
 	if not live_stamp.is_empty() and live_stamp != catalog_stamp:
@@ -355,7 +365,7 @@ func _sync_if_assets_changed() -> bool:
 	return false
 
 
-func refresh_catalog() -> void:
+func refresh_catalog(force_assets := false) -> void:
 	if document == null or registry == null:
 		return
 	_rebuilding = true
@@ -380,7 +390,8 @@ func refresh_catalog() -> void:
 	var layered_roots: Array[Dictionary] = []
 	for lr_v in active_env.get("layeredRoots", []):
 		layered_roots.append(lr_v as Dictionary)
-	layered_index = AssetIndex.index_layered_roots(layered_roots)
+	layered_index = AssetIndex.index_layered_roots(layered_roots,
+		registry.get("use_fast_asset_cache") == true, force_assets)
 	catalog_stamp = String(layered_index.get("compositeStamp", ""))
 
 	var odf_sources: Dictionary = layered_index.get("odfSources", {})
@@ -915,7 +926,7 @@ func update_selection_detail() -> void:
 
 
 func request_place_mode() -> void:
-	_sync_if_assets_changed()
+	_sync_if_assets_changed(false)
 	var entry := selected_entry()
 	if entry.is_empty():
 		return
@@ -931,7 +942,7 @@ func request_place_mode() -> void:
 
 
 func request_place_at_cursor() -> void:
-	_sync_if_assets_changed()
+	_sync_if_assets_changed(false)
 	var entry := selected_entry()
 	if entry.is_empty():
 		return

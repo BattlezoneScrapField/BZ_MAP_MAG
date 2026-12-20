@@ -343,6 +343,49 @@ static func _compute_root_stamp_uncached(norm: String, recurse: bool) -> String:
 	return ctx.finish().hex_encode()
 
 
+## Cheap tree-shape signature for the UI fast-cache validation: directory
+## structure, directory mtimes and tracked member names, with no per-file stat
+## or content pass. The name list catches same-second additions/deletions that
+## directory mtime granularity can hide; explicit Refresh still bypasses the
+## fast path for exact content-aware stamps.
+static func compute_root_tree_signature(root: String, recurse: bool = true) -> String:
+	if root.is_empty() or not DirAccess.dir_exists_absolute(root):
+		return "missing"
+	var norm := root.simplify_path()
+	var parts := PackedStringArray()
+	var pending: Array[String] = [norm]
+	var dirs_seen := 0
+	while not pending.is_empty() and dirs_seen < 4096:
+		var current: String = pending.pop_back()
+		dirs_seen += 1
+		var handle := DirAccess.open(current)
+		if handle == null:
+			continue
+		var rel_dir := current.substr(norm.length()).replace("\\", "/").to_lower()
+		var files := Array(handle.get_files())
+		files.sort()
+		var file_names := PackedStringArray()
+		for fname_v in files:
+			var fname := String(fname_v)
+			var ext := fname.get_extension().to_lower()
+			if ext in ASSET_EXTENSIONS or ext == "pak":
+				file_names.append(fname.to_lower())
+		parts.append("d:%s:%d:%s" % [rel_dir, FileAccess.get_modified_time(current), ",".join(file_names)])
+		if recurse:
+			var dirs := Array(handle.get_directories())
+			dirs.sort()
+			dirs.reverse()
+			for sub_v in dirs:
+				var sub := String(sub_v)
+				if sub.begins_with(".") or handle.is_link(sub):
+					continue
+				pending.append(current.path_join(sub))
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	ctx.update("\n".join(parts).to_utf8_buffer())
+	return ctx.finish().hex_encode()
+
+
 static func _valid_pak_entry_name(name: String) -> bool:
 	if name.is_empty() or name.length() > 255:
 		return false
@@ -770,11 +813,74 @@ static func get_root_index(root: String, recurse: bool = true, bypass_cache: boo
 	return built
 
 
+## UI fast path: validates a cached root index with the cheap directory-tree
+## signature first, only recomputing the exact content-aware stamp when the tree
+## shape changed. bypass_cache (explicit Refresh) always forces the exact path.
+static func get_root_index_fast(root: String, recurse: bool = true, bypass_cache: bool = false) -> Dictionary:
+	if root.is_empty() or not DirAccess.dir_exists_absolute(root):
+		return {"root": root, "exists": false, "files": {}, "odfs": {}, "pakCount": 0, "fileCount": 0, "pakDiagnostics": [], "stamp": "missing", "treeSignature": "missing"}
+	var norm := root.simplify_path()
+	var cache_key := "%s|%s" % [norm.to_lower(), "1" if recurse else "0"]
+	if not bypass_cache and _root_cache.has(cache_key):
+		var cached: Dictionary = _root_cache[cache_key]
+		var quick := compute_root_tree_signature(norm, recurse)
+		if String(cached.get("treeSignature", "")) == quick:
+			_cache_hits += 1
+			return cached
+		var cached_stamp := compute_root_stamp(norm, recurse)
+		if String(cached.get("stamp", "")) == cached_stamp:
+			cached["treeSignature"] = quick
+			_cache_hits += 1
+			return cached
+		var rebuilt := build_root_index(norm, recurse)
+		rebuilt["stamp"] = cached_stamp
+		rebuilt["treeSignature"] = quick
+		_cache_misses += 1
+		_root_cache[cache_key] = rebuilt
+		return rebuilt
+	var stamp := compute_root_stamp(norm, recurse)
+	var built := build_root_index(norm, recurse)
+	built["stamp"] = stamp
+	built["treeSignature"] = compute_root_tree_signature(norm, recurse)
+	_cache_misses += 1
+	_root_cache[cache_key] = built
+	return built
+
+
+## Cheap check for the UI cache: true when any root's directory-tree signature
+## differs from the cached root index (add/delete/rename) or a new root needs an
+## index. Never stats individual files.
+static func roots_tree_changed(layered_roots: Array[Dictionary]) -> bool:
+	for desc in layered_roots:
+		if not desc is Dictionary:
+			continue
+		if bool((desc as Dictionary).get("volatile", false)):
+			# The map folder is intentionally uncached (volatile); map package
+			# changes are handled by the external-change watcher.
+			continue
+		var raw_path := String((desc as Dictionary).get("path", "")).strip_edges()
+		if raw_path.is_empty():
+			continue
+		var norm := raw_path.simplify_path()
+		var rec := bool((desc as Dictionary).get("recurse", true))
+		var cache_key := "%s|%s" % [norm.to_lower(), "1" if rec else "0"]
+		if not DirAccess.dir_exists_absolute(norm):
+			if _root_cache.has(cache_key):
+				return true
+			continue
+		if not _root_cache.has(cache_key):
+			return true
+		var cached: Dictionary = _root_cache[cache_key]
+		if String(cached.get("treeSignature", "")) != compute_root_tree_signature(norm, rec):
+			return true
+	return false
+
+
 ## Builds a layered lookup table across ordered root descriptors:
 ## each item in `layered_roots` is {"path": String, "source": String, "recurse": bool, "volatile": bool}.
 ## Precedence is first-root-wins (and loose-before-packed inside each root),
 ## while recording intra-root duplicates, cross-root overrides, and PAK diagnostics.
-static func index_layered_roots(layered_roots: Array[Dictionary]) -> Dictionary:
+static func index_layered_roots(layered_roots: Array[Dictionary], fast_cache: bool = false, bypass_cache: bool = false) -> Dictionary:
 	var ordered: Array[Dictionary] = []
 	var first_hit := {}
 	var first_source := {}
@@ -804,7 +910,7 @@ static func index_layered_roots(layered_roots: Array[Dictionary]) -> Dictionary:
 			continue
 		var source_id := String(desc.get("source", "unknown"))
 		var volatile := bool(desc.get("volatile", false))
-		var idx := get_root_index(norm, rec, volatile)
+		var idx := get_root_index_fast(norm, rec, volatile or bypass_cache) if fast_cache else get_root_index(norm, rec, volatile or bypass_cache)
 		root_stamps.append("%s=%s" % [rkey, String(idx.get("stamp", ""))])
 		ordered.append({"path": norm, "source": source_id, "index": idx, "stamp": String(idx.get("stamp", ""))})
 		for pd_v in idx.get("pakDiagnostics", []):

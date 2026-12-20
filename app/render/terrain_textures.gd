@@ -4,6 +4,39 @@ const Assets := preload("res://formats/native_assets.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
 const TILE_PIXELS := 128
 const SHADER := preload("res://render/terrain_surface.gdshader")
+## Bounded decoded-thumbnail cache: reopening maps or editing one tile slot
+## must not re-decode/resize the other 15 identical 128px slot images (TGA
+## decode + Lanczos resize measured ~1 s per map open; DDS also spawns the
+## preview adapter once per slot). Key = path + mtime + size + adapter.
+const IMAGE_CACHE_MAX := 64
+static var _slot_image_cache: Dictionary = {}
+static var _slot_image_cache_order: Array[String] = []
+static var slot_image_cache_hits := 0
+static var slot_image_cache_misses := 0
+
+
+static func clear_slot_image_cache() -> void:
+	_slot_image_cache.clear()
+	_slot_image_cache_order.clear()
+	slot_image_cache_hits = 0
+	slot_image_cache_misses = 0
+
+
+static func slot_image_cache_stats() -> Dictionary:
+	return {"size": _slot_image_cache.size(), "hits": slot_image_cache_hits, "misses": slot_image_cache_misses}
+
+
+static func _slot_image_cache_key(path: String, adapter: String) -> String:
+	if path.is_empty():
+		return ""
+	var modified := FileAccess.get_modified_time(path)
+	var length := -1
+	if FileAccess.file_exists(path):
+		var handle := FileAccess.open(path, FileAccess.READ)
+		if handle != null:
+			length = handle.get_length()
+			handle.close()
+	return "%s|%d|%d|%s" % [path.to_lower(), modified, length, adapter.to_lower()]
 
 
 func load_native(game: String, map_folder: String, adapter: String, terrain: Terrain, settings: Dictionary, extra_roots: Array = [], mod_profile: String = "stock") -> Dictionary:
@@ -26,6 +59,14 @@ func slot_images(settings: Dictionary, index: Dictionary, adapter: String) -> Ar
 	for slot in 16:
 		var name: String = settings.get("tiletexture%d" % slot, "").strip_edges().trim_prefix('"').trim_suffix('"').get_file().to_lower()
 		var path: String = index.get(name.get_basename() + ".dds", index.get(name, ""))
+		var cache_key := _slot_image_cache_key(path, adapter)
+		if not cache_key.is_empty() and _slot_image_cache.has(cache_key):
+			slot_image_cache_hits += 1
+			var cached: Image = _slot_image_cache[cache_key]
+			var copy := Image.new()
+			copy.copy_from(cached)
+			textures.append(copy)
+			continue
 		var image := Assets.read_image(adapter, path) if path != "" else null
 		if image:
 			image.convert(Image.FORMAT_RGBA8)
@@ -33,6 +74,18 @@ func slot_images(settings: Dictionary, index: Dictionary, adapter: String) -> Ar
 		else:
 			image = Image.create_empty(TILE_PIXELS, TILE_PIXELS, false, Image.FORMAT_RGBA8)
 			image.fill(Color(1, 1, 1, 0))
+		if not cache_key.is_empty():
+			slot_image_cache_misses += 1
+			if _slot_image_cache_order.size() >= IMAGE_CACHE_MAX:
+				var evict := String(_slot_image_cache_order.pop_front())
+				_slot_image_cache.erase(evict)
+			_slot_image_cache[cache_key] = image
+			_slot_image_cache_order.append(cache_key)
+			# Return an independent copy so callers (mipmap generation, panel
+			# borders) can never mutate the cached master.
+			var stored_copy := Image.new()
+			stored_copy.copy_from(image)
+			image = stored_copy
 		textures.append(image)
 	return textures
 

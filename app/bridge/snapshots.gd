@@ -57,8 +57,9 @@ static func parse_json_text(text: String) -> Variant:
 	return parser.data
 
 
-func _begin_owned_stage(stage: String) -> bool:
-	if DirAccess.make_dir_absolute(stage) != OK:
+func _begin_owned_stage(stage: String, recursive: bool = false) -> bool:
+	var made := DirAccess.make_dir_recursive_absolute(stage) if recursive else DirAccess.make_dir_absolute(stage)
+	if made != OK:
 		return false
 	var marker := stage + STAGE_OWNER_SUFFIX
 	var owner := FileAccess.open(marker, FileAccess.WRITE)
@@ -143,6 +144,24 @@ func sweep_abandoned_stages(parent: String) -> void:
 		var marker_path := parent.path_join(name)
 		if DirAccess.remove_absolute(marker_path) != OK and FileAccess.file_exists(marker_path):
 			continue
+	# Save-version workflows create a new target per save, so a released
+	# .<target>.bzmag.lock folder would otherwise accumulate with every save.
+	# Reclaim only released/dead locks here: the live owner of the current
+	# writer keeps its owner file open, so the delete probe skips it.
+	for raw in handle.get_directories():
+		var lock_name := String(raw)
+		if not lock_name.begins_with(".") or not lock_name.to_lower().ends_with(".bzmag.lock"):
+			continue
+		var lock_path := parent.path_join(lock_name)
+		var owner_path := lock_path.path_join("owner")
+		if FileAccess.file_exists(owner_path):
+			if DirAccess.remove_absolute(owner_path) != OK and FileAccess.file_exists(owner_path):
+				continue
+			remove_tree(lock_path, parent)
+		else:
+			var lock_age := Time.get_unix_time_from_system() - float(FileAccess.get_modified_time(lock_path))
+			if lock_age >= LOCK_OWNERLESS_GRACE_SECONDS:
+				remove_tree(lock_path, parent)
 
 
 func create_flat_map(mission: String, template: String, target: String, helper: String) -> bool:
@@ -249,7 +268,7 @@ func create_native_flat_map(source_bzn: String, target: String, size_m: int = 20
 			return fail("Could not generate native flat TER v5 data.")
 	var stage := target.get_base_dir().path_join(".bzmag-new-" + nonce())
 	sweep_abandoned_stages(target.get_base_dir())
-	if not _begin_owned_stage(stage):
+	if not _begin_owned_stage(stage, true):
 		return fail("Could not reserve staging folder for the new map.")
 	var written: PackedStringArray = []
 	for fname in extra_files:

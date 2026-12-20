@@ -719,6 +719,33 @@ func run() -> void:
 	check(not DirAccess.dir_exists_absolute(ownerless),
 		"power-cut: an old marker-less stage is swept after the grace window")
 
+	# 16d. Released target-lock folders are reclaimed by the next operation;
+	# a live owner lock and foreign .lock names are never removed.
+	var stale_lock := power_dir.path_join(".old-target.bzmag.lock")
+	DirAccess.make_dir_recursive_absolute(stale_lock)
+	var stale_lock_owner := FileAccess.open(stale_lock.path_join("owner"), FileAccess.WRITE)
+	stale_lock_owner.store_string("{\"schema\":1,\"pid\":999999,\"token\":\"old\"}")
+	stale_lock_owner.close()
+	var live_lock := power_dir.path_join(".live-target.bzmag.lock")
+	DirAccess.make_dir_recursive_absolute(live_lock)
+	var live_owner := FileAccess.open(live_lock.path_join("owner"), FileAccess.WRITE)
+	live_owner.store_string("{\"schema\":1,\"pid\":0,\"token\":\"live\"}")
+	live_owner.flush()
+	var foreign_lock := power_dir.path_join(".user-notes.lock")
+	DirAccess.make_dir_recursive_absolute(foreign_lock)
+	Snapshots.new().sweep_abandoned_stages(power_dir)
+	check(not DirAccess.dir_exists_absolute(stale_lock),
+		"a released target-lock folder is reclaimed by the next sweep")
+	check(DirAccess.dir_exists_absolute(live_lock) and FileAccess.file_exists(live_lock.path_join("owner")),
+		"a live owner lock is skipped by the sweep")
+	check(DirAccess.dir_exists_absolute(foreign_lock),
+		"a foreign .lock directory is never owned by lock cleanup")
+	live_owner.close()
+	Snapshots.new().sweep_abandoned_stages(power_dir)
+	check(not DirAccess.dir_exists_absolute(live_lock),
+		"a released live lock is reclaimed on the following sweep")
+	DirAccess.remove_absolute(foreign_lock)
+
 	# 13. The published slot is a complete recovery artifact: it restores after
 	# the original source package is gone, not merely from the same live folder.
 	var orphan_slot := restart.latest(project)
