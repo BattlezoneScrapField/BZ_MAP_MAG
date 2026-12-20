@@ -797,11 +797,20 @@ if ($runBuild) {
         $bNotes.Add("Publication graph verified: buildRevision=$($man.buildRevision) releaseDir=$($rel.releaseDir) artifactDigest=$($man.artifactDigest)")
 
         $smokeLog = Join-Path $runRoot 'build-smoke.log'
-        $smoke = Start-Process -FilePath $rootExe -ArgumentList "--headless --log-file `"$smokeLog`" --quit" -WorkingDirectory $repo -WindowStyle Hidden -PassThru
-        if (-not $smoke.WaitForExit(30000) -or $smoke.ExitCode -ne 0) {
+        $smokeProfile = Join-Path $runRoot 'build-smoke-profile'
+        [IO.Directory]::CreateDirectory($smokeProfile) | Out-Null
+        $previousAppData = $env:APPDATA
+        try {
+            $env:APPDATA = $smokeProfile
+            $smoke = Start-Process -FilePath $rootExe -ArgumentList "--headless --log-file `"$smokeLog`" --quit" -WorkingDirectory $repo -WindowStyle Hidden -PassThru
+            $smokeFinished = $smoke.WaitForExit(30000)
+        } finally {
+            if ($null -eq $previousAppData) { Remove-Item Env:APPDATA -ErrorAction SilentlyContinue } else { $env:APPDATA = $previousAppData }
+        }
+        if (-not $smokeFinished -or $smoke.ExitCode -ne 0) {
             throw "BZ_MAP_MAG.exe --headless --quit failed (exit $($smoke.ExitCode))"
         }
-        $bNotes.Add("Packaged BZ_MAP_MAG.exe --headless --quit exited 0")
+        $bNotes.Add("Packaged BZ_MAP_MAG.exe --headless --quit exited 0 (private APPDATA profile)")
 
         $validateMission = ''
         $emLogForBuild = Join-Path $runRoot 'env-and-mission\godot.log'

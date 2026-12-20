@@ -14,22 +14,35 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Publication.ps1')
 $repo = Split-Path -Parent $PSScriptRoot
 $app = Join-Path $repo 'app'
+function Test-BzmagPythonExecutable([string] $Executable, [string[]] $PrefixArgs = @()) {
+    # A broken py launcher or WindowsApps alias can fail on stderr; under
+    # ErrorActionPreference=Stop PowerShell 5.1 turns that into a terminating
+    # NativeCommandError before the next working candidate is tried.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $probeArgs = @($PrefixArgs) + @('--version')
+        $null = & $Executable @probeArgs 2>&1 | Out-String
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
 function Get-BzmagWorkingPython {
     $pyLauncher = Get-Command 'py' -ErrorAction SilentlyContinue
     $pythonCmd = Get-Command 'python' -ErrorAction SilentlyContinue
     if ($pyLauncher) {
         foreach ($ver in '-3.11', '-3') {
-            & $pyLauncher.Source $ver --version *> $null
-            if ($LASTEXITCODE -eq 0) { return @($pyLauncher.Source, $ver) }
+            if (Test-BzmagPythonExecutable $pyLauncher.Source @($ver)) { return @($pyLauncher.Source, $ver) }
         }
     }
     if ($pythonCmd -and $pythonCmd.Source -notlike '*\WindowsApps\*') {
-        & $pythonCmd.Source --version *> $null
-        if ($LASTEXITCODE -eq 0) { return @($pythonCmd.Source) }
+        if (Test-BzmagPythonExecutable $pythonCmd.Source) { return @($pythonCmd.Source) }
     }
     if ($pythonCmd) {
-        & $pythonCmd.Source --version *> $null
-        if ($LASTEXITCODE -eq 0) { return @($pythonCmd.Source) }
+        if (Test-BzmagPythonExecutable $pythonCmd.Source) { return @($pythonCmd.Source) }
     }
     return @()
 }
@@ -230,9 +243,19 @@ $manifest = [ordered]@{
 }
 [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 5), [Text.Encoding]::UTF8)
 
-# Validate staged binary + pack before publishing
+# Validate staged binary + pack before publishing. The smoke start gets a
+# private APPDATA so building never reads or rewrites the operator's live
+# editor.cfg or autosaves.
 $smokeLog = Join-Path $stage 'smoke.log'
-$smokeProc = Start-Process -FilePath $stageExe -ArgumentList "--headless --log-file `"$smokeLog`" --quit" -WorkingDirectory $stage -WindowStyle Hidden -PassThru -Wait
+$smokeProfile = Join-Path $stage 'smoke-profile'
+[IO.Directory]::CreateDirectory($smokeProfile) | Out-Null
+$previousAppData = $env:APPDATA
+try {
+    $env:APPDATA = $smokeProfile
+    $smokeProc = Start-Process -FilePath $stageExe -ArgumentList "--headless --log-file `"$smokeLog`" --quit" -WorkingDirectory $stage -WindowStyle Hidden -PassThru -Wait
+} finally {
+    if ($null -eq $previousAppData) { Remove-Item Env:APPDATA -ErrorAction SilentlyContinue } else { $env:APPDATA = $previousAppData }
+}
 if ($smokeProc.ExitCode -ne 0) {
     throw "Staged desktop build failed headless startup verification (exit $($smokeProc.ExitCode)). See $smokeLog"
 }

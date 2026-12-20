@@ -687,7 +687,9 @@ func _ready() -> void:
 	if not (camera_profile in ["orbit", "rts", "fly"]):
 		camera_profile = "orbit"
 	camera_speed = clampf(ConfigValues.cfg_float(settings, "camera", "speed", 1.0), 0.25, 4.0)
-	apply_camera_profile(camera_profile, false)
+	# Loading the saved profile at startup is read-only; only explicit profile
+	# changes persist camera settings.
+	apply_camera_profile(camera_profile, false, false)
 	slope_studio.set_live_state(ConfigValues.cfg_bool(settings, "ui", "slope_live", true))
 	terrain_tools.set_live_state(ConfigValues.cfg_bool(settings, "ui", "terrain_shape_live", true))
 	brush_panel.set_rmb_background_paint(ConfigValues.cfg_bool(settings, "ui", "rmb_background_paint", false), false)
@@ -6660,7 +6662,7 @@ func update_focus_label() -> void:
 
 ## Camera profiles live in user settings, never in map data. Orbit and RTS keep a
 ## ground-plane pan; Fly keeps the free-flight contract it already had.
-func apply_camera_profile(profile: String, announce := true) -> void:
+func apply_camera_profile(profile: String, announce := true, persist := true) -> void:
 	if not (profile in ["orbit", "rts", "fly"]):
 		return
 	if announce:
@@ -6694,7 +6696,8 @@ func apply_camera_profile(profile: String, announce := true) -> void:
 				report("RTS camera. WASD pans the ground plane, wheel zooms, RMB orbit keeps the height.")
 			"fly":
 				report("Fly camera on. W/S forward/back, A/D strafe, Q/E down/up, right drag look, F toggles.")
-	save_camera_settings()
+	if persist:
+		save_camera_settings()
 	sync_actions()
 
 

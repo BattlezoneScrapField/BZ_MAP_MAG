@@ -61,6 +61,44 @@ func run() -> void:
 	if FileAccess.file_exists(cfg_path):
 		DirAccess.remove_absolute(cfg_path)
 
+	# Startup settings are read-only: a missing settings file is not created and
+	# an existing one (including unknown future sections) is not rewritten until
+	# the user changes a persisted setting.
+	var startup_cfg := scratch.path_join("startup-missing.cfg")
+	if FileAccess.file_exists(startup_cfg):
+		DirAccess.remove_absolute(startup_cfg)
+	var startup_editor := EditorScene.instantiate()
+	startup_editor.settings_path = startup_cfg
+	root.add_child(startup_editor)
+	for _i in 2:
+		await process_frame
+	check(not FileAccess.file_exists(startup_cfg),
+		"editor startup does not create user settings when nothing changed")
+	startup_editor.queue_free()
+	await process_frame
+	var seeded_cfg_path := scratch.path_join("startup-existing.cfg")
+	if FileAccess.file_exists(seeded_cfg_path):
+		DirAccess.remove_absolute(seeded_cfg_path)
+	var seeded := ConfigFile.new()
+	seeded.set_value("camera", "profile", "rts")
+	seeded.set_value("camera", "speed", 1.75)
+	seeded.set_value("upgrade_probe", "marker", "keep-me")
+	seeded.save(seeded_cfg_path)
+	var seeded_bytes := FileAccess.get_file_as_bytes(seeded_cfg_path)
+	var load_editor := EditorScene.instantiate()
+	load_editor.settings_path = seeded_cfg_path
+	root.add_child(load_editor)
+	for _i in 2:
+		await process_frame
+	check(load_editor.camera_profile == "rts" and is_equal_approx(load_editor.camera_speed, 1.75),
+		"editor startup loads persisted camera profile and speed")
+	var reloaded := ConfigFile.new()
+	check(reloaded.load(seeded_cfg_path) == OK and String(reloaded.get_value("upgrade_probe", "marker", "")) == "keep-me"
+		and FileAccess.get_file_as_bytes(seeded_cfg_path) == seeded_bytes,
+		"editor startup preserves existing settings bytes including unknown sections")
+	load_editor.queue_free()
+	await process_frame
+
 	root.size = Vector2i(1120, 690)
 	var editor := EditorScene.instantiate()
 	editor.settings_path = cfg_path
