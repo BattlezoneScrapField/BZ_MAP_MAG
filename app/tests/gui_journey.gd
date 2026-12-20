@@ -26,6 +26,8 @@ const EditorScene := preload("res://editor.tscn")
 const Document := preload("res://core/map_document.gd")
 const ModRegistry := preload("res://core/mod_registry.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
+const Snapshots := preload("res://bridge/snapshots.gd")
+const AutoSaveStore := preload("res://core/autosave_store.gd")
 
 var failures := 0
 
@@ -284,6 +286,90 @@ func run() -> void:
 	await process_frame
 	var created_dirs := DirAccess.get_directories_at(create_out).size()
 	check(created_dirs == 1, "gui: second Create activation does not mint a duplicate map (%d dirs)" % created_dirs)
+
+	# 10. Recovery dialog: slots from all projects are ordered oldest first, the
+	# globally newest valid slot is pre-selected, corrupt slots are excluded from
+	# the first-run count and the warning names them instead of hiding them.
+	var recovery_doc: Document = editor.document
+	var autosave_root_dir := scratch.path_join("recovery-ui-root")
+	var alpha_dir := autosave_root_dir.path_join("alpha-project")
+	var zeta_dir := autosave_root_dir.path_join("zeta-project")
+	DirAccess.make_dir_recursive_absolute(alpha_dir)
+	DirAccess.make_dir_recursive_absolute(zeta_dir)
+	var alpha_slot := alpha_dir.path_join("slot-0000000005-20261220T120000Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bzmag")
+	var zeta_slot := zeta_dir.path_join("slot-0000000001-20261220T010000Z-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bzmag")
+	var slot_writer := Snapshots.new()
+	check(slot_writer.save_recovery_snapshot(recovery_doc, alpha_slot, recovery_doc.package.files, {}, true),
+		"gui: recovery fixture slot A saves: " + slot_writer.error)
+	var slot_writer_b := Snapshots.new()
+	check(slot_writer_b.save_recovery_snapshot(recovery_doc, zeta_slot, recovery_doc.package.files, {}, true),
+		"gui: recovery fixture slot B saves: " + slot_writer_b.error)
+	var damaged_slot := alpha_dir.path_join("slot-0000000006-20261220T130000Z-cccccccccccccccccccccccccccccccc.bzmag")
+	var damaged_file := FileAccess.open(damaged_slot, FileAccess.WRITE)
+	damaged_file.store_string("{\"schema\": 2, \"source\": \"")
+	damaged_file.close()
+	var recovery_cfg := scratch.path_join("recovery-ui.cfg")
+	var recovery_cfg_data := ConfigFile.new()
+	recovery_cfg_data.set_value("autosave", "root", autosave_root_dir)
+	recovery_cfg_data.save(recovery_cfg)
+	var recovery_editor := EditorScene.instantiate()
+	recovery_editor.settings_path = recovery_cfg
+	root.add_child(recovery_editor)
+	await process_frame
+	await process_frame
+	recovery_editor._sync_first_run_panel()
+	check(String(recovery_editor.first_run_recover_btn.text).contains("(2)"),
+		"gui: first-run count excludes the corrupt slot: " + String(recovery_editor.first_run_recover_btn.text))
+	recovery_editor.recover_autosaves()
+	await process_frame
+	check(recovery_editor.recover_list.item_count == 2,
+		"gui: recovery dialog lists the two valid slots (%d)" % recovery_editor.recover_list.item_count)
+	if recovery_editor.recover_list.item_count == 2:
+		var first_meta := String(recovery_editor.recover_list.get_item_metadata(0))
+		var second_meta := String(recovery_editor.recover_list.get_item_metadata(1))
+		check(first_meta == zeta_slot and second_meta == alpha_slot,
+			"gui: recovery list is ordered oldest first across projects")
+		var selected: PackedInt32Array = recovery_editor.recover_list.get_selected_items()
+		check(selected.size() == 1 and String(recovery_editor.recover_list.get_item_metadata(selected[0])) == alpha_slot,
+			"gui: the globally newest valid slot is pre-selected")
+	var recovery_text := String(recovery_editor.recover_dialog.dialog_text)
+	check(recovery_text.contains("damaged") and recovery_text.contains("1 damaged"),
+		"gui: recovery dialog says how many damaged slots were skipped: " + recovery_text)
+	recovery_editor.queue_free()
+	await process_frame
+
+	# 10b. Conflict-save fallback: when the chosen save folder is not writable,
+	# the recovery snapshot lands in the configured autosave store as a real
+	# slot that the recovery dialog can discover after a restart.
+	var conflict_root := scratch.path_join("conflict-autosave-root")
+	editor.autosave_custom_root = conflict_root
+	recovery_doc.begin_stroke()
+	recovery_doc.dab(Vector2(600, 600), 24.0, 5.0)
+	recovery_doc.end_stroke()
+	editor.sync_actions()
+	var source_bzn := recovery_doc.package.source_path
+	var source_bytes := FileAccess.get_file_as_bytes(source_bzn)
+	var external_touch := FileAccess.open(source_bzn, FileAccess.WRITE)
+	external_touch.store_buffer(source_bytes)
+	external_touch.store_8(0)
+	external_touch.close()
+	editor.map_watch.verify_now()
+	var bad_save_target := scratch.path_join("missing-save-parent/conflict-target.bzmag")
+	editor.save_project(bad_save_target)
+	var fallback_path := String(editor.recovery_guard.get("path", ""))
+	check(not fallback_path.is_empty() and fallback_path.begins_with(conflict_root),
+		"gui: conflict save fallback uses the configured autosave root: " + String(editor.status.text))
+	check(not fallback_path.is_empty() and FileAccess.file_exists(fallback_path),
+		"gui: conflict fallback recovery file exists")
+	var conflict_project := AutoSaveStore.project_dir(conflict_root, source_bzn)
+	var conflict_slots := AutoSaveStore.discover(conflict_project)
+	check(not fallback_path.is_empty() and conflict_slots.has(fallback_path)
+		and AutoSaveStore.quick_recoverable(fallback_path),
+		"gui: conflict fallback slot is discoverable by Recover Autosave after restart")
+	var conflict_probe := Document.new()
+	check(not fallback_path.is_empty() and conflict_probe.open(fallback_path)
+		and conflict_probe.edits.size() == recovery_doc.edits.size(),
+		"gui: conflict fallback slot reopens with the edited state: " + conflict_probe.error)
 
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

@@ -30,6 +30,10 @@ const DRAFT_SCHEMA := 1
 const SLOT_PATTERN := "^slot-([0-9]{10})-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\\.bzmag$"
 
 var error := ""
+## Last conflict-snapshot recovery metadata (publish_conflict_snapshot).
+var snapshot_classification := ""
+var snapshot_reason := ""
+var snapshot_dependencies: Array = []
 var _publish_lock_handle: FileAccess = null
 var _publish_lock_token := ""
 ## Failure injection for tests only. One of "", "write", "corrupt", "verify",
@@ -145,13 +149,136 @@ static func latest(directory: String) -> String:
 ## Slots that actually re-open as a project. Discovery must never offer a
 ## corrupt or truncated slot as a recovery candidate; a full re-open is the same
 ## authority publication already applies to its verified stage.
-static func discover(directory: String) -> PackedStringArray:
+static func survey(directory: String) -> Dictionary:
 	var valid: PackedStringArray = []
+	var damaged: PackedStringArray = []
 	for slot in slots(directory):
 		var probe := Document.new()
 		if probe.open(slot):
 			valid.push_back(slot)
-	return valid
+		else:
+			damaged.push_back(slot)
+	return {"valid": valid, "damaged": damaged}
+
+
+static func discover(directory: String) -> PackedStringArray:
+	var report := survey(directory)
+	var found: PackedStringArray = report.get("valid", PackedStringArray())
+	return found
+
+
+static func _slot_source_exists(slot: String, source: String) -> bool:
+	var source_path := source
+	if not source_path.is_absolute_path():
+		source_path = slot.get_base_dir().path_join(source_path)
+	return DirAccess.dir_exists_absolute(source_path.get_base_dir()) and FileAccess.file_exists(source_path)
+
+
+## Fast structural admission for the first-run recovery counter. It rejects
+## truncated JSON, malformed recovery records, incomplete baselines, missing
+## sidecar blobs and slots whose live source vanished, without decoding terrain
+## or hashing every embedded member. The dialog's survey() stays the full
+## Document.open authority before any slot can be opened.
+static func quick_recoverable(slot: String) -> bool:
+	var text := _bounded_slot_text(slot)
+	if text.is_empty():
+		return false
+	var parsed: Variant = parse_json_text(text)
+	if not parsed is Dictionary:
+		return false
+	var record: Dictionary = parsed
+	var schema_value: Variant = record.get("schema", 0)
+	var schema := RecoveryState._as_int(schema_value)
+	if schema not in [1, 2]:
+		return false
+	if not record.get("source") is String or not record.get("files") is Dictionary or not record.get("edits") is Dictionary:
+		return false
+	if record.has("recovery") and not record["recovery"] is bool:
+		return false
+	var source := String(record.get("source", "")).strip_edges()
+	if source.is_empty() or source.get_extension().to_lower() != "bzn":
+		return false
+	if not RecoveryState._as_bool(record.get("recovery", false)):
+		return _slot_source_exists(slot, source)
+	if schema != 2:
+		return false
+	var baseline: Variant = record.get("baseline", null)
+	if baseline != null and not baseline is Dictionary:
+		return false
+	if baseline is Dictionary and not (baseline as Dictionary).get("complete") is bool:
+		return false
+	var complete := baseline is Dictionary and RecoveryState._as_bool((baseline as Dictionary).get("complete", false))
+	if not complete:
+		return _slot_source_exists(slot, source)
+	var original: Variant = record.get("originalFiles", null)
+	if not original is Dictionary or (original as Dictionary).is_empty():
+		return false
+	if not RecoveryState.valid_identity_digest(RecoveryState._as_string(record.get("baselineIdentity", ""))):
+		return false
+	var baseline_dict: Dictionary = baseline
+	var baseline_schema := RecoveryState._as_string(baseline_dict.get("schema", ""))
+	var sidecar := baseline_schema == RecoveryState.BASELINE_SCHEMA_SIDECAR
+	if not sidecar and baseline_schema != RecoveryState.BASELINE_SCHEMA_EMBEDDED:
+		return false
+	var total := RecoveryState._as_int(baseline_dict.get("totalBytes", -1))
+	if total <= 0:
+		return false
+	var missing_value: Variant = baseline_dict.get("missing", [])
+	if not missing_value is Array or not (missing_value as Array).is_empty():
+		return false
+	if not baseline_dict.get("excluded", null) is Array:
+		return false
+	var members: Variant = baseline_dict.get("members", null)
+	if not members is Dictionary or (members as Dictionary).is_empty():
+		return false
+	var blob_dir := ""
+	if sidecar:
+		blob_dir = RecoveryState._as_string(baseline_dict.get("blobDir", ""))
+		if not RecoveryState.valid_blob_dir_name(blob_dir):
+			return false
+		if not DirAccess.dir_exists_absolute(slot.get_base_dir().path_join(blob_dir)):
+			return false
+	var member_sum := 0
+	var max_encoded := ((RecoveryState.MAX_BASELINE_BYTES + 2) / 3) * 4 + 4
+	for name_value in (members as Dictionary):
+		if not name_value is String:
+			return false
+		var member_name := String(name_value)
+		if not RecoveryState._valid_member_name(member_name):
+			return false
+		var entry_value: Variant = (members as Dictionary)[name_value]
+		if not entry_value is Dictionary:
+			return false
+		var entry: Dictionary = entry_value
+		var size := RecoveryState._as_int(entry.get("size", -1))
+		if size <= 0:
+			return false
+		member_sum += size
+		var digest := RecoveryState._as_string(entry.get("sha256", ""))
+		if not RecoveryState.is_sha256(digest):
+			return false
+		if sidecar:
+			if not FileAccess.file_exists(slot.get_base_dir().path_join(blob_dir).path_join(digest)):
+				return false
+		else:
+			var encoded := RecoveryState._as_string(entry.get("base64", ""))
+			if encoded.is_empty() or encoded.length() % 4 != 0 or encoded.length() > max_encoded:
+				return false
+	return member_sum == total
+
+
+## Stable oldest-to-newest ordering key for recovery lists across projects:
+## UTC timestamp from the verified slot name, then sequence, then leaf.
+static func slot_sort_key(slot: String) -> String:
+	var parts := slot.get_file().split("-")
+	var stamp := ""
+	var sequence := 0
+	if parts.size() >= 4:
+		if parts[1].length() == 10 and parts[1].is_valid_int():
+			sequence = parts[1].to_int()
+		if parts[2].length() >= 16:
+			stamp = parts[2]
+	return "%s-%010d-%s" % [stamp, sequence, slot.get_file()]
 
 
 static func manifest_path(directory: String) -> String:
@@ -536,6 +663,81 @@ func _publish_locked(document: Document, directory: String, keep: int, draft: Di
 	return target
 
 
+## Publishes a recovery snapshot for the conflict-save fallback when the user's
+## chosen folder is not writable. It uses the same project identity, lock, slot
+## naming, verification and retention as autosaves, so the snapshot is visible
+## to the Recover Autosave dialog after a restart instead of sitting outside
+## discovery in the autosave root. Source identity is intentionally not checked:
+## the conflict path exists precisely because the live source changed.
+func publish_conflict_snapshot(document: Document, base_root: String, observed_files: Dictionary, studio_draft: Dictionary = {}, keep: int = 3) -> String:
+	error = ""
+	snapshot_classification = ""
+	snapshot_reason = ""
+	snapshot_dependencies = []
+	if document == null:
+		error = "No open document."
+		return ""
+	if document.has_active_edit_gesture():
+		error = "Finish the active edit gesture before saving."
+		return ""
+	if document.package.source_path.strip_edges().is_empty():
+		error = "The document has no source path; recovery needs a project identity."
+		return ""
+	if keep < 1:
+		error = "The recovery slot count must be at least one."
+		return ""
+	var directory := project_dir(base_root, document.package.source_path)
+	if DirAccess.make_dir_recursive_absolute(directory) != OK:
+		error = "Could not create the autosave folder " + directory
+		return ""
+	if not _acquire_publish_lock(directory, PUBLISH_LOCK_WAIT_ATTEMPTS):
+		error = "Another autosave publisher owns this project folder; the recovery snapshot was not published."
+		return ""
+	var sequence := next_sequence(directory)
+	if not sequence_fits(sequence):
+		error = "The autosave sequence is exhausted; the recovery snapshot was not published."
+		_release_publish_lock()
+		return ""
+	sweep_abandoned_stages(directory)
+	var writer := Snapshots.new()
+	var target_leaf := "%s%010d-%s-%s.bzmag" % [SLOT_PREFIX, sequence, timestamp_name(), writer.nonce()]
+	var target := directory.path_join(target_leaf)
+	var stage_dir := directory.path_join(SAVE_STAGE_DIR + writer.nonce())
+	if DirAccess.make_dir_recursive_absolute(stage_dir) != OK:
+		error = "Could not create the autosave staging folder."
+		_release_publish_lock()
+		return ""
+	var stage := stage_dir.path_join(target_leaf)
+	var snapshot_ok := writer.save_recovery_snapshot(document, stage, observed_files, studio_draft, true)
+	snapshot_classification = writer.recovery_classification
+	snapshot_reason = writer.recovery_reason
+	snapshot_dependencies = writer.recovery_dependencies.duplicate()
+	if not snapshot_ok:
+		error = "The recovery snapshot could not be written. " + writer.error
+		_remove_tree(stage_dir)
+		_release_publish_lock()
+		return ""
+	var stage_blob := stage + ".blobs"
+	var target_blob := target + ".blobs"
+	if DirAccess.dir_exists_absolute(stage_blob):
+		if DirAccess.rename_absolute(stage_blob, target_blob) != OK:
+			error = "The recovery sidecar could not be published to " + target_blob
+			_remove_tree(stage_dir)
+			_release_publish_lock()
+			return ""
+	if DirAccess.rename_absolute(stage, target) != OK:
+		_remove_tree(target_blob)
+		_remove_tree(stage_dir)
+		error = "The recovery snapshot could not be published to " + target
+		_release_publish_lock()
+		return ""
+	_remove_tree(stage_dir)
+	write_manifest(document, directory, keep)
+	prune(directory, keep)
+	_release_publish_lock()
+	return target
+
+
 ## Advisory recovery manifest. A manifest failure is recorded but never
 ## invalidates the published slot.
 ## Draft payload is written beside its committed slot and cross-links the base
@@ -584,7 +786,7 @@ func _stage_publish_draft_payload(payload: Dictionary, target: String) -> bool:
 	var bytes := JSON.stringify(payload, "", true, true).to_utf8_buffer()
 	handle.store_buffer(bytes)
 	handle.close()
-	var probe: Variant = JSON.parse_string(FileAccess.get_file_as_string(stage))
+	var probe: Variant = parse_json_text(FileAccess.get_file_as_string(stage))
 	if not probe is Dictionary or (probe as Dictionary).get("schema") != DRAFT_SCHEMA:
 		DirAccess.remove_absolute(stage)
 		error = "The recovery draft failed verification."
@@ -621,9 +823,13 @@ static func read_draft(slot: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		return {}
 	var handle := FileAccess.open(path, FileAccess.READ)
-	if handle == null or handle.get_length() > 64 * 1024 * 1024:
+	if handle == null:
 		return {}
-	var parsed: Variant = JSON.parse_string(handle.get_as_text())
+	if handle.get_length() > 64 * 1024 * 1024:
+		handle.close()
+		return {}
+	var parsed: Variant = parse_json_text(handle.get_as_text())
+	handle.close()
 	if not parsed is Dictionary:
 		return {}
 	var payload := parsed as Dictionary
@@ -637,11 +843,22 @@ static func read_draft(slot: String) -> Dictionary:
 	return payload
 
 
+## JSON.parse_string logs an engine ERROR on malformed input; recovery scans and
+## slot reads must treat damaged data as data, not noise in the engine log.
+static func parse_json_text(text: String) -> Variant:
+	if text.is_empty():
+		return null
+	var parser := JSON.new()
+	if parser.parse(text) != OK:
+		return null
+	return parser.data
+
+
 ## JSON.parse_string returns null on failure, and a typed `as Dictionary` cast
 ## of null raises a script error -- which would abort the advisory manifest
 ## path instead of recording its failure. Parse into a Variant, check the type.
 static func _parse_manifest_text(text: String) -> Dictionary:
-	var parsed: Variant = JSON.parse_string(text)
+	var parsed: Variant = parse_json_text(text)
 	return parsed as Dictionary if parsed is Dictionary else {}
 
 
@@ -770,7 +987,7 @@ static func _slot_blob_dir(slot: String) -> String:
 	var text := _bounded_slot_text(slot)
 	if text.is_empty():
 		return ""
-	var parsed: Variant = JSON.parse_string(text)
+	var parsed: Variant = parse_json_text(text)
 	if not parsed is Dictionary:
 		return ""
 	var baseline: Variant = (parsed as Dictionary).get("baseline", null)
@@ -787,7 +1004,7 @@ static func _all_slots_readable(directory: String) -> bool:
 		var text := _bounded_slot_text(slot)
 		if text.is_empty():
 			return false
-		var parsed: Variant = JSON.parse_string(text)
+		var parsed: Variant = parse_json_text(text)
 		if not parsed is Dictionary:
 			return false
 	return true
@@ -801,6 +1018,17 @@ static func _is_hex32(value: String) -> bool:
 		if not ((character >= "0" and character <= "9") or (character >= "a" and character <= "f")):
 			return false
 	return true
+
+
+## Only the exact legacy stage filename this store itself created is owned:
+## stage-<32 lowercase hex>.bzmag. A user file that merely starts with stage-
+## is never deleted by cleanup.
+static func _is_legacy_stage_file(name: String) -> bool:
+	if not name.begins_with(STAGE_PREFIX) or not name.ends_with(".bzmag"):
+		return false
+	if name.length() != STAGE_PREFIX.length() + 32 + ".bzmag".length():
+		return false
+	return _is_hex32(name.substr(STAGE_PREFIX.length(), 32))
 
 
 ## Only the exact staging name this writer creates is owned by cleanup. A user
@@ -837,7 +1065,7 @@ func sweep_abandoned_stages(directory: String) -> void:
 	if handle == null:
 		return
 	for name in handle.get_files():
-		if name.begins_with(STAGE_PREFIX) or name == MANIFEST_STAGE or name.ends_with(DRAFT_SUFFIX + ".stage"):
+		if _is_legacy_stage_file(name) or name == MANIFEST_STAGE or name.ends_with(DRAFT_SUFFIX + ".stage"):
 			handle.remove(name)
 			continue
 		if name.ends_with(DRAFT_SUFFIX):

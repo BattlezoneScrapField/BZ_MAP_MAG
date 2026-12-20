@@ -29,6 +29,8 @@ var recovery_dependencies: Array = []
 const LOCK_RECORD_SCHEMA := 1
 const LOCK_ACQUIRE_ATTEMPTS := 8
 const LOCK_OWNERLESS_GRACE_SECONDS := 5
+const STAGE_OWNER_SUFFIX := ".owner"
+const STAGE_OWNERLESS_GRACE_SECONDS := 5.0
 ## Filesystem entry identity: a reparse point is a substituted object, a plain
 ## entry is safe to touch, and an unreadable parent is UNKNOWN. Callers must
 ## fail closed on UNKNOWN instead of treating it as a plain entry.
@@ -36,6 +38,111 @@ enum EntryState { ENTRY_UNCERTAIN, ENTRY_PLAIN, ENTRY_LINK }
 var _lock_dir := ""
 var _lock_token := ""
 var _lock_owner_handle: FileAccess = null
+## One private staging folder per operation. The sibling owner marker stays
+## open for the whole write: a live stage cannot be swept by another process,
+## while a crashed writer's handle closes with its process and the next
+## operation reclaims both stage and marker.
+var _stage_owner_handle: FileAccess = null
+var _stage_owner_path := ""
+
+
+## JSON.parse_string logs an engine ERROR on malformed input; untrusted lock and
+## artifact records must fail as data, not as engine log noise.
+static func parse_json_text(text: String) -> Variant:
+	if text.is_empty():
+		return null
+	var parser := JSON.new()
+	if parser.parse(text) != OK:
+		return null
+	return parser.data
+
+
+func _begin_owned_stage(stage: String) -> bool:
+	if DirAccess.make_dir_absolute(stage) != OK:
+		return false
+	var marker := stage + STAGE_OWNER_SUFFIX
+	var owner := FileAccess.open(marker, FileAccess.WRITE)
+	if owner == null:
+		DirAccess.remove_absolute(stage)
+		return false
+	owner.store_string(JSON.stringify({"schema": 1, "pid": OS.get_process_id(), "token": nonce()}))
+	owner.flush()
+	_stage_owner_handle = owner
+	_stage_owner_path = marker
+	_test_barrier("STAGE")
+	return true
+
+
+func _release_stage_owner() -> void:
+	if _stage_owner_handle != null:
+		_stage_owner_handle.close()
+		_stage_owner_handle = null
+	if not _stage_owner_path.is_empty():
+		DirAccess.remove_absolute(_stage_owner_path)
+		_stage_owner_path = ""
+
+
+func _cleanup_owned_stage(stage: String) -> void:
+	remove_tree(stage, stage)
+	_release_stage_owner()
+
+
+static func _is_lower_hex32(value: String) -> bool:
+	if value.length() != 32:
+		return false
+	for index in 32:
+		var character := value[index]
+		if not ((character >= "0" and character <= "9") or (character >= "a" and character <= "f")):
+			return false
+	return true
+
+
+static func _is_snapshots_stage_name(name: String) -> bool:
+	for prefix in [".bzmag-", ".bzmag-new-", ".bzmag-flat-"]:
+		if not name.begins_with(prefix):
+			continue
+		if _is_lower_hex32(name.substr(prefix.length())):
+			return true
+	return false
+
+
+## Sweeps crash-left staging folders in a user folder. A live writer keeps its
+## owner marker open; deleting that marker is the liveness probe (Windows
+## refuses while the handle is open), so a concurrent operation is never
+## disturbed. Marker-less stages (a crash before the marker opened, or older
+## builds) wait out a grace window for the same protection.
+func sweep_abandoned_stages(parent: String) -> void:
+	if parent.is_empty() or not DirAccess.dir_exists_absolute(parent):
+		return
+	var handle := DirAccess.open(parent)
+	if handle == null:
+		return
+	var stage_names := {}
+	for raw in handle.get_directories():
+		var name := String(raw)
+		if not _is_snapshots_stage_name(name):
+			continue
+		stage_names[name] = true
+		var stage_path := parent.path_join(name)
+		var marker_path := parent.path_join(name + STAGE_OWNER_SUFFIX)
+		if FileAccess.file_exists(marker_path):
+			if DirAccess.remove_absolute(marker_path) != OK and FileAccess.file_exists(marker_path):
+				continue
+			remove_tree(stage_path, parent)
+		else:
+			var age := Time.get_unix_time_from_system() - float(FileAccess.get_modified_time(stage_path))
+			if age >= STAGE_OWNERLESS_GRACE_SECONDS:
+				remove_tree(stage_path, parent)
+	for raw in handle.get_files():
+		var name := String(raw)
+		if not name.ends_with(STAGE_OWNER_SUFFIX):
+			continue
+		var base := name.substr(0, name.length() - STAGE_OWNER_SUFFIX.length())
+		if not _is_snapshots_stage_name(base) or stage_names.has(base):
+			continue
+		var marker_path := parent.path_join(name)
+		if DirAccess.remove_absolute(marker_path) != OK and FileAccess.file_exists(marker_path):
+			continue
 
 
 func create_flat_map(mission: String, template: String, target: String, helper: String) -> bool:
@@ -43,6 +150,7 @@ func create_flat_map(mission: String, template: String, target: String, helper: 
 		return fail("The Windows flat-map helper is unavailable.")
 	if not mission.is_absolute_path() or not template.is_absolute_path() or not target.is_absolute_path() or exists(target):
 		return fail("Choose a blank BZN, a TER template and a new map folder.")
+	sweep_abandoned_stages(target.get_base_dir())
 	var stage := target.get_base_dir().path_join(".bzmag-new-" + nonce())
 	var arguments := PackedStringArray(["-NoProfile", "-NonInteractive", "-File", helper, "-Mission", mission,
 		"-VrvTemplate", template, "-Destination", stage])
@@ -140,7 +248,8 @@ func create_native_flat_map(source_bzn: String, target: String, size_m: int = 20
 		if ter_bytes.is_empty():
 			return fail("Could not generate native flat TER v5 data.")
 	var stage := target.get_base_dir().path_join(".bzmag-new-" + nonce())
-	if DirAccess.make_dir_recursive_absolute(stage) != OK:
+	sweep_abandoned_stages(target.get_base_dir())
+	if not _begin_owned_stage(stage):
 		return fail("Could not reserve staging folder for the new map.")
 	var written: PackedStringArray = []
 	for fname in extra_files:
@@ -196,6 +305,7 @@ func create_native_flat_map(source_bzn: String, target: String, size_m: int = 20
 		return rollback(stage, written, "New map failed native package verification: " + verify.error)
 	if exists(target) or DirAccess.rename_absolute(stage, target) != OK:
 		return rollback(stage, written, "Could not publish new map folder.")
+	_release_stage_owner()
 	return true
 
 
@@ -448,7 +558,7 @@ static func _read_lock_record(lock_path: String) -> Dictionary:
 		return {}
 	var text := handle.get_as_text()
 	handle.close()
-	var parsed: Variant = JSON.parse_string(text)
+	var parsed: Variant = parse_json_text(text)
 	if parsed is Dictionary:
 		var record: Dictionary = parsed
 		var schema_value: Variant = record.get("schema", 0)
@@ -757,8 +867,9 @@ func _save_project_record_body(document: Document, target: String, recovery: boo
 					return fail("An existing recovery blob folder does not match this baseline.")
 				blob_reuse = true
 	var stage := target.get_base_dir().path_join(".bzmag-" + nonce())
+	sweep_abandoned_stages(target.get_base_dir())
 	t_prof = Time.get_ticks_usec() if profile != null else 0
-	if DirAccess.make_dir_absolute(stage) != OK:
+	if not _begin_owned_stage(stage):
 		return fail("Could not reserve staging folder.")
 	if profile != null:
 		_profile_add(profile, "stage_dir_create", t_prof)
@@ -791,14 +902,14 @@ func _save_project_record_body(document: Document, target: String, recovery: boo
 			if profile != null:
 				_profile_add(profile, "blob_publish_rename", t_prof)
 			if not blob_ok:
-				remove_tree(stage, stage)
+				_cleanup_owned_stage(stage)
 				return fail("Could not publish the recovery blob folder.")
 			_test_barrier("BLOBS")
 		# The staged bytes are published only while this writer still holds the
 		# exact ownership generation it acquired. A displaced lock must never
 		# authorize a commit: another writer may already be publishing here.
 		if ok and not _lock_owned():
-			remove_tree(stage, stage)
+			_cleanup_owned_stage(stage)
 			return fail("Target ownership changed while the artifact was staged; nothing was published.")
 		t_prof = Time.get_ticks_usec() if profile != null else 0
 		ok = not exists(target) and DirAccess.rename_absolute(temporary, target) == OK
@@ -811,7 +922,7 @@ func _save_project_record_body(document: Document, target: String, recovery: boo
 		# these exact bytes, so removing them could destroy the only copy another
 		# recovery references. Orphan folders are content-addressed and reusable.
 	t_prof = Time.get_ticks_usec() if profile != null else 0
-	remove_tree(stage, stage)
+	_cleanup_owned_stage(stage)
 	if profile != null:
 		_profile_add(profile, "stage_cleanup", t_prof)
 	if ok and recovery:
@@ -841,7 +952,7 @@ func _save_project_record_body(document: Document, target: String, recovery: boo
 			recovery_classification = RecoveryState.CLASSIFICATION_FAILED
 			recovery_reason = "The written artifact does not reproduce the edited state."
 			return fail("Recovery snapshot was written to " + target + " but does not reproduce the edited state.")
-		var artifact_record: Variant = JSON.parse_string(FileAccess.get_file_as_string(target))
+		var artifact_record: Variant = parse_json_text(FileAccess.get_file_as_string(target))
 		if profile != null:
 			_profile_add(profile, "verify_parse_json", t_prof)
 			t_prof = Time.get_ticks_usec()
@@ -990,7 +1101,8 @@ func export_native(document: Document, target: String, options: Dictionary = {})
 			bzn = package.path_codec.patch(bzn, document.path_edits)
 		package.path_codec.shift(-object_shift)
 	var stage := target.get_base_dir().path_join(".bzmag-" + nonce())
-	if DirAccess.make_dir_absolute(stage) != OK:
+	sweep_abandoned_stages(target.get_base_dir())
+	if not _begin_owned_stage(stage):
 		return fail("Could not reserve export staging folder.")
 	# Compose enabled sculpt, shape, color and shader layers into export staging only.
 	# The editable document, its BZMAG layers and its Undo history stay untouched.
@@ -1130,6 +1242,7 @@ func export_native(document: Document, target: String, options: Dictionary = {})
 		return rollback(stage, names, package.error)
 	if exists(target) or DirAccess.rename_absolute(stage, target) != OK:
 		return rollback(stage, names, "Could not publish export to the new folder.")
+	_release_stage_owner()
 	return true
 
 
@@ -1253,6 +1366,7 @@ func discard(stage: String, names: PackedStringArray) -> void:
 		for fname in handle.get_files():
 			DirAccess.remove_absolute(stage.path_join(fname))
 	DirAccess.remove_absolute(stage)
+	_release_stage_owner()
 
 
 ## Windows resolves these names to devices even with a directory prefix, and a

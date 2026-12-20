@@ -62,6 +62,8 @@ var original_members_reason := ""
 static func package_members_for(path: String) -> Dictionary:
 	var members := {}
 	var folder := path.get_base_dir()
+	if not DirAccess.dir_exists_absolute(folder):
+		return members
 	var stem := path.get_file().get_basename().to_lower()
 	var roles := {}
 	for name in DirAccess.get_files_at(folder):
@@ -119,6 +121,8 @@ func open(path: String) -> bool:
 	_observed_members = {}
 	files = {}
 	var folder := path.get_base_dir()
+	if not DirAccess.dir_exists_absolute(folder):
+		return fail("Source map folder does not exist: " + folder)
 	var stem := path.get_file().get_basename().to_lower()
 	var roles := {}
 	for name in DirAccess.get_files_at(folder):
@@ -326,13 +330,14 @@ func _open_parsed(path: String, roles: Dictionary, disk_mode: bool) -> bool:
 	for role in ["trn", "inf"]:
 		metadata[role] = read_settings(_member_text(roles[role]))
 	var info: Dictionary = metadata["inf"].get("description", {})
+	var folder_files := DirAccess.get_files_at(folder) if disk_mode and DirAccess.dir_exists_absolute(folder) else PackedStringArray()
 	if disk_mode:
 		for key in ["maptga", "mapdesc", "maploadtga"]:
 			var asset: String = info.get(key, "").strip_edges().trim_prefix('"').trim_suffix('"')
 			if asset == "" or asset.get_file() != asset or ":" in asset or asset in [".", ".."]:
 				continue
 			# These three INF fields may name local companions with a different stem.
-			for name in DirAccess.get_files_at(folder):
+			for name in folder_files:
 				if name.nocasecmp_to(asset) == 0 and not files.has(name):
 					var local := folder.path_join(name)
 					var input := FileAccess.open(local, FileAccess.READ)

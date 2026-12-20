@@ -187,6 +187,18 @@ func run() -> void:
 			"a kill after the artifact publication leaves the blobs present")
 		var reopened2 := Document.new()
 		check(reopened2.open(target_artifact), "the killed writer's artifact still reopens: " + reopened2.error)
+		var cleanup_target := scratch.path_join("recovery-after-artifact.bzmag")
+		var cleanup_writer := Snapshots.new()
+		check(cleanup_writer.save_recovery_snapshot(document, cleanup_target, observed),
+			"a later write succeeds and sweeps the artifact-killed stage: " + cleanup_writer.error)
+		var leftover: Array[String] = []
+		for entry in DirAccess.get_directories_at(scratch):
+			if String(entry).begins_with(".bzmag-"):
+				leftover.append(String(entry))
+		for entry in DirAccess.get_files_at(scratch):
+			if String(entry).begins_with(".bzmag-") and String(entry).ends_with(".owner"):
+				leftover.append(String(entry))
+		check(leftover.is_empty(), "the artifact-killed stage and owner marker are swept: " + str(leftover))
 
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

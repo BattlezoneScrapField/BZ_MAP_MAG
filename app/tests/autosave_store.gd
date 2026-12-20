@@ -9,6 +9,7 @@ const Document := preload("res://core/map_document.gd")
 const Store := preload("res://core/autosave_store.gd")
 const RecoveryState := preload("res://formats/recovery_state.gd")
 const Snapshots := preload("res://bridge/snapshots.gd")
+const Package := preload("res://formats/map_package.gd")
 
 var failures := 0
 var brave_path := ""
@@ -109,6 +110,20 @@ func run() -> void:
 		"a foreign .bzmag-* directory is not deleted by staging cleanup")
 	check(FileAccess.file_exists(foreign_blobs.path_join("keep.txt")),
 		"a foreign .blobs directory is not deleted by orphan cleanup")
+	var foreign_stage_file_path := project.path_join("stage-user-notes.bzmag")
+	var foreign_stage_file := FileAccess.open(foreign_stage_file_path, FileAccess.WRITE)
+	foreign_stage_file.store_string("user data")
+	foreign_stage_file.close()
+	var legacy_stage_file_path := project.path_join("stage-%s.bzmag" % "a".repeat(32))
+	var legacy_stage_file := FileAccess.open(legacy_stage_file_path, FileAccess.WRITE)
+	legacy_stage_file.store_string("partial legacy stage")
+	legacy_stage_file.close()
+	store.sweep_abandoned_stages(project)
+	check(FileAccess.file_exists(foreign_stage_file_path),
+		"a foreign file merely starting with stage- is not deleted by staging cleanup")
+	check(not FileAccess.file_exists(legacy_stage_file_path),
+		"an exact legacy 32-hex stage file is swept")
+	DirAccess.remove_absolute(foreign_stage_file_path)
 
 	# 4aa. The manifest probe parses into a Variant: JSON.parse_string returns
 	# null on failure and a typed `as Dictionary` cast of null raises a script
@@ -236,6 +251,26 @@ func run() -> void:
 	var discovered := Store.discover(project)
 	check(discovered.has(Store.latest(project)), "discovery lists the verified newest slot")
 	check(not discovered.has(corrupt_path), "discovery excludes a corrupt slot with a valid-looking name")
+	var survey := Store.survey(project)
+	var survey_valid: PackedStringArray = survey.get("valid", PackedStringArray())
+	var survey_damaged: PackedStringArray = survey.get("damaged", PackedStringArray())
+	check(survey_valid.has(Store.latest(project)) and not survey_valid.has(corrupt_path),
+		"survey lists only reopenable slots as valid")
+	check(survey_damaged.has(corrupt_path),
+		"survey reports a corrupt slot as damaged so the UI can say so")
+	check(Store.quick_recoverable(Store.latest(project)),
+		"quick recoverability accepts a verified slot")
+	check(not Store.quick_recoverable(corrupt_path),
+		"quick recoverability rejects a corrupt JSON slot without a full open")
+	check(Store.slot_sort_key(Store.latest(project)) < Store.slot_sort_key(corrupt_path),
+		"slot sort key orders an older timestamp/sequence before a newer one")
+	var corrupt_draft_path := corrupt_path + Store.DRAFT_SUFFIX
+	var corrupt_draft_handle := FileAccess.open(corrupt_draft_path, FileAccess.WRITE)
+	corrupt_draft_handle.store_string("{not valid json")
+	corrupt_draft_handle.close()
+	check(Store.read_draft(corrupt_path).is_empty(), "a corrupt draft sidecar is refused without claiming a draft")
+	DirAccess.remove_absolute(corrupt_draft_path)
+	check(Store._slot_blob_dir(corrupt_path) == "", "a corrupt slot names no sidecar")
 	DirAccess.remove_absolute(corrupt_path)
 
 	# 10b. Files that merely look like autosaves are never managed.
@@ -590,6 +625,100 @@ func run() -> void:
 		"a recovered document refuses the same Lua-referenced rename as the live one")
 	DirAccess.remove_absolute(lua_path)
 
+	# 12c. The conflict-save fallback publishes a real slot with the embedded
+	# draft, so Recover Autosave finds it after a restart.
+	var conflict_draft := {"schema": "bzmag.node-draft/1", "nodes": [{"id": 1, "type": "height"}], "links": [], "revision": 7}
+	var conflict_draft_roundtrip: Variant = JSON.parse_string(JSON.stringify(conflict_draft, "", true, true))
+	var conflict_slot: String = store.publish_conflict_snapshot(document, root, document.package.files, conflict_draft_roundtrip, 3)
+	check(not conflict_slot.is_empty() and conflict_slot.begins_with(project),
+		"conflict fallback publishes a slot into the project's autosave identity: " + store.error)
+	check(Store.discover(project).has(conflict_slot) and Store.quick_recoverable(conflict_slot),
+		"conflict recovery slot is discovered as a recoverable slot")
+	var conflict_probe := Document.new()
+	check(conflict_probe.open(conflict_slot) and conflict_probe.recovered_studio_draft == conflict_draft_roundtrip,
+		"conflict recovery slot reopens with the embedded graph draft")
+	check(not store.snapshot_classification.is_empty(),
+		"conflict fallback exposes its recovery classification: " + store.snapshot_classification)
+
+	# 16. Power-cut staging cleanup: kill a real child writer after its private
+	# staging folder opened, verify the next operation reclaims the dead stage
+	# and owner marker, and never removes a live concurrent writer's stage.
+	var power_dir := scratch.path_join("power-cut")
+	DirAccess.make_dir_recursive_absolute(power_dir)
+	var power_fixture := family.path_join(brave_path.get_file())
+	for mode in ["project", "recovery", "export", "newmap"]:
+		var hold_target := power_dir.path_join(_power_target_name(mode, "held"))
+		var ready := scratch.path_join("stage-%s.ready" % mode)
+		var wait_file := scratch.path_join("stage-%s.wait" % mode)
+		var pid := _spawn_stage_child(mode, power_fixture, hold_target, ready, wait_file)
+		check(_wait_file_exists(ready, pid, 30000), "power-cut[%s]: child reached the staging barrier" % mode)
+		check(not _power_stage_dirs(power_dir).is_empty(), "power-cut[%s]: child created a private staging folder" % mode)
+		check(not _power_stage_markers(power_dir).is_empty(), "power-cut[%s]: child holds an owner marker" % mode)
+		_kill_child(pid)
+		check(not _power_stage_dirs(power_dir).is_empty(), "power-cut[%s]: killed writer leaves a dead stage for reclamation" % mode)
+		var after_target := power_dir.path_join(_power_target_name(mode, "after"))
+		var after_writer := Snapshots.new()
+		var after_ok := false
+		if mode == "project":
+			after_ok = after_writer.save_project(document, after_target)
+		elif mode == "recovery":
+			after_ok = after_writer.save_recovery_snapshot(document, after_target, document.package.files)
+		elif mode == "export":
+			after_ok = after_writer.export_native(document, after_target)
+		else:
+			after_ok = after_writer.create_native_flat_map(power_fixture, after_target, 512, 100.0, "", {})
+		check(after_ok, "power-cut[%s]: next operation succeeds after the killed writer: %s" % [mode, after_writer.error])
+		check(_power_stage_dirs(power_dir).is_empty() and _power_stage_markers(power_dir).is_empty(),
+			"power-cut[%s]: next operation sweeps the dead stage and marker (left: %s %s)" % [mode, str(_power_stage_dirs(power_dir)), str(_power_stage_markers(power_dir))])
+
+	# 16b. A live concurrent writer's stage is protected by its open owner marker.
+	var live_ready := scratch.path_join("stage-live.ready")
+	var live_wait := scratch.path_join("stage-live.wait")
+	var live_pid := _spawn_stage_child("export", power_fixture, power_dir.path_join("power-live-export"), live_ready, live_wait)
+	if _wait_file_exists(live_ready, live_pid, 30000):
+		var live_dirs := _power_stage_dirs(power_dir)
+		var live_markers := _power_stage_markers(power_dir)
+		check(live_dirs.size() == 1 and live_markers.size() == 1, "power-cut live: one live stage and marker exist")
+		var beside_writer := Snapshots.new()
+		check(beside_writer.export_native(document, power_dir.path_join("power-beside-export")),
+			"power-cut live: sibling export succeeds beside the live stage: " + beside_writer.error)
+		check(_power_stage_dirs(power_dir) == live_dirs and _power_stage_markers(power_dir) == live_markers,
+			"power-cut live: sweep leaves the live stage and marker untouched")
+		_kill_child(live_pid)
+		var reclaim_writer := Snapshots.new()
+		check(reclaim_writer.export_native(document, power_dir.path_join("power-reclaim-export")),
+			"power-cut live: export after child death succeeds: " + reclaim_writer.error)
+		check(_power_stage_dirs(power_dir).is_empty() and _power_stage_markers(power_dir).is_empty(),
+			"power-cut live: dead stage and marker are reclaimed afterwards")
+
+	# 16c. Marker-less stages respect the grace window; foreign names are never
+	# owned; a stale marker whose stage vanished is reclaimed.
+	var ownerless := power_dir.path_join(".bzmag-0123456789abcdef0123456789abcdef")
+	DirAccess.make_dir_recursive_absolute(ownerless)
+	var ownerless_file := FileAccess.open(ownerless.path_join("project.bzmag"), FileAccess.WRITE)
+	ownerless_file.store_string("partial")
+	ownerless_file.close()
+	var foreign := power_dir.path_join(".bzmag-user-notes")
+	DirAccess.make_dir_recursive_absolute(foreign)
+	var foreign_file := FileAccess.open(foreign.path_join("keep.txt"), FileAccess.WRITE)
+	foreign_file.store_string("user data")
+	foreign_file.close()
+	var stale_marker := power_dir.path_join(".bzmag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.owner")
+	var stale_marker_file := FileAccess.open(stale_marker, FileAccess.WRITE)
+	stale_marker_file.store_string("stale")
+	stale_marker_file.close()
+	Snapshots.new().sweep_abandoned_stages(power_dir)
+	check(FileAccess.file_exists(ownerless.path_join("project.bzmag")),
+		"power-cut: a fresh marker-less stage waits out the grace window")
+	check(FileAccess.file_exists(foreign.path_join("keep.txt")),
+		"power-cut: a foreign .bzmag-* folder is never swept")
+	check(not FileAccess.file_exists(stale_marker),
+		"power-cut: a marker without a stage is reclaimed")
+	OS.delay_msec(5200)
+	Snapshots.new().sweep_abandoned_stages(power_dir)
+	check(not DirAccess.dir_exists_absolute(ownerless),
+		"power-cut: an old marker-less stage is swept after the grace window")
+
 	# 13. The published slot is a complete recovery artifact: it restores after
 	# the original source package is gone, not merely from the same live folder.
 	var orphan_slot := restart.latest(project)
@@ -656,6 +785,11 @@ func run() -> void:
 	owner_file.close()
 	check(Snapshots._read_lock_record(lock_dir).is_empty(),
 		"a lock record with a null token is refused")
+	var corrupt_owner := FileAccess.open(lock_dir.path_join("owner"), FileAccess.WRITE)
+	corrupt_owner.store_string("{not json")
+	corrupt_owner.close()
+	check(Snapshots._read_lock_record(lock_dir).is_empty(),
+		"a malformed lock record JSON is refused")
 	var valid_owner := FileAccess.open(lock_dir.path_join("owner"), FileAccess.WRITE)
 	valid_owner.store_string("{\"schema\": 1, \"pid\": 0, \"token\": \"abc\"}")
 	valid_owner.close()
@@ -668,6 +802,15 @@ func run() -> void:
 	check(Snapshots._read_lock_record(lock_dir).is_empty(),
 		"an oversized lock record is refused before being read")
 	remove_tree(lock_dir)
+
+	# 15b. A vanished source folder is a named refusal, never an engine error.
+	var vanished_folder := scratch.path_join("vanished-folder")
+	var vanished_map := Document.new()
+	check(not vanished_map.open(vanished_folder.path_join("map.bzn"))
+		and vanished_map.error.contains("does not exist"),
+		"a missing source folder refuses with a named reason: " + vanished_map.error)
+	check(Package.package_members_for(vanished_folder.path_join("map.bzn")).is_empty(),
+		"package member discovery for a missing folder answers empty")
 	finish()
 
 
@@ -744,6 +887,62 @@ func _interleave_publish_worker(store: Store, source_path: String, root: String,
 				OS.delay_msec(5)
 	out["slot"] = store.publish(doc, root, 3, {}, wait_attempts)
 	out["error"] = store.error
+
+
+func _power_target_name(mode: String, phase: String) -> String:
+	if mode == "project":
+		return "power-%s.bzmag" % phase
+	if mode == "recovery":
+		return "recovery-%s.bzmag" % phase
+	return "power-%s-%s" % [mode, phase]
+
+
+func _spawn_stage_child(mode: String, fixture: String, target: String, ready: String, wait_path: String) -> int:
+	OS.set_environment("BZMAG_RECOVERY_TEST_STAGE_READY", ready)
+	OS.set_environment("BZMAG_RECOVERY_TEST_STAGE_WAIT", wait_path)
+	var args := [
+		"--headless", "--path", ProjectSettings.globalize_path("res://"),
+		"--script", "res://tests/stage_hold_child.gd", "--", mode, fixture, target,
+	]
+	var pid := OS.create_process(OS.get_executable_path(), args)
+	OS.set_environment("BZMAG_RECOVERY_TEST_STAGE_READY", "")
+	OS.set_environment("BZMAG_RECOVERY_TEST_STAGE_WAIT", "")
+	return pid
+
+
+func _wait_file_exists(path: String, pid: int, timeout_ms: int) -> bool:
+	var deadline := Time.get_ticks_msec() + timeout_ms
+	while not FileAccess.file_exists(path) and Time.get_ticks_msec() < deadline and (pid <= 0 or OS.is_process_running(pid)):
+		OS.delay_msec(25)
+	return FileAccess.file_exists(path)
+
+
+func _kill_child(pid: int) -> void:
+	OS.kill(pid)
+	var deadline := Time.get_ticks_msec() + 15000
+	while OS.is_process_running(pid) and Time.get_ticks_msec() < deadline:
+		OS.delay_msec(50)
+	# Let the OS finish releasing the dead process's open owner marker handle.
+	OS.delay_msec(400)
+
+
+func _power_stage_dirs(directory: String) -> Array[String]:
+	var found: Array[String] = []
+	for name in DirAccess.get_directories_at(directory):
+		if String(name).begins_with(".bzmag-"):
+			found.append(String(name))
+	found.sort()
+	return found
+
+
+func _power_stage_markers(directory: String) -> Array[String]:
+	var found: Array[String] = []
+	for name in DirAccess.get_files_at(directory):
+		var text := String(name)
+		if text.begins_with(".bzmag-") and text.ends_with(".owner"):
+			found.append(text)
+	found.sort()
+	return found
 
 
 func _wait_flag(flags: Dictionary, key: String, timeout_ms: int = 15000) -> bool:

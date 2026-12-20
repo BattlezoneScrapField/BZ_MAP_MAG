@@ -24,11 +24,15 @@ if (-not $process.WaitForExit(240000)) {
 Write-Output $scratch
 $lines = @(Get-Content -LiteralPath $log)
 $lines | Select-Object -First 60 | Write-Output
-# The failure injection intentionally makes the engine print two expected
-# error lines while catching them: the corrupt staged record (Parse JSON
-# failed) and the unusable autosave root (Could not create directory).
+# The blocked-root injection intentionally prints one expected engine ERROR
+# (Could not create directory). Malformed JSON and missing source folders are
+# handled as data by the store/package readers and must not print engine errors.
 # SCRIPT ERROR would mean a code defect, and FAILURES: 0 is the acceptance.
-$passed = $process.ExitCode -eq 0 -and ($lines -match 'SCRIPT ERROR').Count -eq 0 -and $lines -contains 'FAILURES: 0'
+$passed = $process.ExitCode -eq 0 `
+    -and ($lines -match 'SCRIPT ERROR').Count -eq 0 `
+    -and ($lines -match 'Parse JSON failed').Count -eq 0 `
+    -and ($lines -match "Couldn't open directory").Count -eq 0 `
+    -and ($lines -contains 'FAILURES: 0')
 Complete-BzmagRunRecord $record $log $passed
 if (-not $passed) {
     throw "Autosave store failure-injection test failed. See $log"

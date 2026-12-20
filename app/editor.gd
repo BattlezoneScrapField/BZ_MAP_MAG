@@ -232,6 +232,9 @@ var _autosave_clock := AutosaveClock.new()
 var _autosave_now_ms_source: Callable = Callable()
 var autosave_custom_root := ""
 var last_autosave := ""
+## Slot path -> {version, ok}: first-run recovery counts avoid re-reading
+## unchanged large slots on every workspace sync.
+var _recovery_quick_cache: Dictionary = {}
 ## NS22 F87-06: the periodic autosave runs from an immutable snapshot on a
 ## background worker; the UI thread never serializes, writes or verifies the
 ## recovery artifact. `_autosave_job` carries the worker's result back.
@@ -985,7 +988,7 @@ func save_favorites(list: Array[String]) -> void:
 	var store := ConfigFile.new()
 	store.load(settings_path)
 	store.set_value("favorites", "paths", list)
-	store.save(settings_path)
+	ConfigValues.save_atomic(store, settings_path)
 	refresh_favorites_ui()
 	sync_dialog_favorites(open_dialog)
 	sync_dialog_favorites(save_dialog)
@@ -1410,7 +1413,8 @@ func _focus_layers_panel() -> void:
 func _sync_first_run_panel() -> void:
 	if first_run_panel != null:
 		first_run_panel.visible = (document == null)
-		_refresh_recovery_affordance()
+		if document == null:
+			_refresh_recovery_affordance()
 
 
 func _build_center_workspace(center: VBoxContainer, colors: Dictionary) -> void:
@@ -2022,7 +2026,7 @@ func _wire_workspace_signals() -> void:
 		var store := ConfigFile.new()
 		store.load(settings_path)
 		store.set_value("ui", "rmb_background_paint", on)
-		store.save(settings_path)
+		ConfigValues.save_atomic(store, settings_path)
 		set_cursor(cursor)
 		report("BZCC RMB Background paint ON (Alt+RMB orbits)." if on else "RMB orbits 3D camera."))
 	new_map_wizard.map_created.connect(_on_wizard_map_created)
@@ -2056,7 +2060,7 @@ func _wire_workspace_signals() -> void:
 		var store := ConfigFile.new()
 		store.load(settings_path)
 		store.set_value("ui", "terrain_shape_live", on)
-		store.save(settings_path))
+		ConfigValues.save_atomic(store, settings_path))
 	terrain_tools.preview_state_changed.connect(func(on: bool):
 		if on:
 			workspace_state.set_preview_owner("shape")
@@ -2079,7 +2083,7 @@ func _wire_workspace_signals() -> void:
 		var store := ConfigFile.new()
 		store.load(settings_path)
 		store.set_value("ui", "slope_live", on)
-		store.save(settings_path))
+		ConfigValues.save_atomic(store, settings_path))
 	environment_studio.updated.connect(func(value: String):
 		sync_actions()
 		scene_tree.request_rebuild()
@@ -2107,12 +2111,12 @@ func _wire_workspace_signals() -> void:
 		var store := ConfigFile.new()
 		store.load(settings_path)
 		store.set_value("ui", "place_on_select", on)
-		store.save(settings_path))
+		ConfigValues.save_atomic(store, settings_path))
 	object_browser.view_mode_changed.connect(func(mode: String):
 		var store := ConfigFile.new()
 		store.load(settings_path)
 		store.set_value("ui", "browser_view_mode", mode)
-		store.save(settings_path))
+		ConfigValues.save_atomic(store, settings_path))
 	object_attributes.name_resolver = object_browser.human_name_for_odf
 	object_attributes.odf_inspector = object_browser.inspect_odf_properties
 	object_attributes.updated.connect(func(msg: String):
@@ -3126,7 +3130,7 @@ func _save_workspace_layout() -> void:
 	settings.load(settings_path)
 	workspace_state.save_to_config(settings)
 	dock_layout.save_to_config(settings)
-	settings.save(settings_path)
+	ConfigValues.save_atomic(settings, settings_path)
 	_floating_layout_last = _floating_layout_snapshot()
 	_floating_layout_dirty_since_ms = 0
 
@@ -3309,7 +3313,7 @@ func set_wire_grid_step(step: int, persist: bool = true) -> void:
 		var store := ConfigFile.new()
 		store.load(settings_path)
 		store.set_value("view", "wire_grid_step", valid)
-		store.save(settings_path)
+		ConfigValues.save_atomic(store, settings_path)
 	if valid == 0:
 		report("Wireframe grid density: Auto (camera-distance LOD).")
 	else:
@@ -4399,7 +4403,7 @@ func _save_new_map_default() -> void:
 	var settings := ConfigFile.new()
 	settings.load(settings_path)
 	settings.set_value("new_map", "default_mod", default_new_mod_profile)
-	settings.save(settings_path)
+	ConfigValues.save_atomic(settings, settings_path)
 
 
 func on_document_profile_changed() -> void:
@@ -4806,12 +4810,18 @@ func save_project(path: String) -> void:
 		if not saved_recovery:
 			# The selected folder may be read-only (a game install or a locked
 			# Workshop map). Keep the local edits in the writable per-user
-			# recovery store instead of losing them with the refused save.
-			var fallback := ProjectSettings.globalize_path("user://autosaves").path_join(recovery_name)
-			DirAccess.make_dir_recursive_absolute(fallback.get_base_dir())
-			if writer_recovery.save_recovery_snapshot(document, fallback, observed, draft):
-				recovery_path = fallback
+			# autosave store as a real project slot so Recover Autosave finds it
+			# after a restart, including a custom autosave root.
+			var fallback_writer := AutoSaveStore.new()
+			var fallback_slot := fallback_writer.publish_conflict_snapshot(document, autosave_root(), observed, draft, AUTOSAVE_KEEP)
+			if not fallback_slot.is_empty():
+				recovery_path = fallback_slot
 				saved_recovery = true
+				writer_recovery.recovery_classification = fallback_writer.snapshot_classification
+				writer_recovery.recovery_reason = fallback_writer.snapshot_reason
+				writer_recovery.recovery_dependencies = fallback_writer.snapshot_dependencies.duplicate()
+			elif not fallback_writer.error.is_empty():
+				writer_recovery.error = fallback_writer.error
 		if saved_recovery:
 			var recovery_classification := String(writer_recovery.recovery_classification)
 			var complete := RecoveryState.guard_authorizes_discard(recovery_classification)
@@ -5329,7 +5339,7 @@ func _verify_recovery_guard(guard_path: String, expected_sha: String, expected_f
 	context.update(bytes)
 	if context.finish().hex_encode() != expected_sha:
 		return {"ok": false, "reason": "The recovery artifact changed after it was captured."}
-	var parsed: Variant = JSON.parse_string(bytes.get_string_from_utf8())
+	var parsed: Variant = _parse_json_text(bytes.get_string_from_utf8())
 	if not parsed is Dictionary:
 		return {"ok": false, "reason": "The recovery artifact is not valid JSON."}
 	var record: Dictionary = parsed
@@ -5505,7 +5515,7 @@ func store_playtest_settings() -> void:
 	settings.set_value("ui", "font_size", ui_font_size)
 	settings.set_value("new_map", "default_mod", default_new_mod_profile)
 	workspace_state.save_to_config(settings)
-	settings.save(settings_path)
+	ConfigValues.save_atomic(settings, settings_path)
 	mod_registry.discover_installed(game_path.text.strip_edges(), vrv_path.text.strip_edges())
 	vrv_configured = true
 
@@ -5556,7 +5566,7 @@ func set_wintage_theme(slug: String, compact: bool, persist: bool = true) -> voi
 		settings.set_value("ui", "theme", theme_slug)
 		settings.set_value("ui", "compact", ui_compact)
 		settings.set_value("ui", "font_size", ui_font_size)
-		settings.save(settings_path)
+		ConfigValues.save_atomic(settings, settings_path)
 
 
 func filter_toolbar(query: String) -> void:
@@ -5873,6 +5883,17 @@ func playtest() -> void:
 	report("Starting Battlezone with the current edits…" + warn_note)
 
 
+## JSON.parse_string logs an engine ERROR on malformed input; untrusted run
+## files and recovery guards must fail as data instead of polluting the log.
+static func _parse_json_text(text: String) -> Variant:
+	if text.is_empty():
+		return null
+	var parser := JSON.new()
+	if parser.parse(text) != OK:
+		return null
+	return parser.data
+
+
 ## The result file is written by the prepared-run helper into a temporary run
 ## folder, but a stale or replaced file is untrusted data: it is read only after
 ## its FILE length passes the same 64 KiB bound the cleanup path uses, so polling
@@ -5887,7 +5908,7 @@ func _read_playtest_result() -> Variant:
 		return null
 	var text := handle.get_as_text()
 	handle.close()
-	return JSON.parse_string(text.trim_prefix("\uFEFF"))
+	return _parse_json_text(text.trim_prefix("\uFEFF"))
 
 
 func poll_playtest() -> void:
@@ -6028,7 +6049,7 @@ func _cleanup_playtest_run_dir(dir_path: String) -> void:
 	var pj_path := dir_path.path_join("playtest.json")
 	var pj_handle := FileAccess.open(pj_path, FileAccess.READ)
 	if pj_handle != null and pj_handle.get_length() <= 64 * 1024:
-		var pj: Variant = JSON.parse_string(pj_handle.get_as_text().trim_prefix("\uFEFF"))
+		var pj: Variant = _parse_json_text(pj_handle.get_as_text().trim_prefix("\uFEFF"))
 		pj_handle.close()
 		if pj is Dictionary:
 			var pid_value: Variant = (pj as Dictionary).get("ProcessId", 0)
@@ -6601,7 +6622,7 @@ func save_camera_settings() -> void:
 	store.load(settings_path)
 	store.set_value("camera", "profile", camera_profile)
 	store.set_value("camera", "speed", camera_speed)
-	store.save(settings_path)
+	ConfigValues.save_atomic(store, settings_path)
 
 
 ## Back history: exact camera state, bounded, deduplicated, cleared on a document
@@ -7099,8 +7120,33 @@ func _autosave_projects() -> PackedStringArray:
 
 func _autosave_slot_count() -> int:
 	var total := 0
+	var seen := {}
 	for project in _autosave_projects():
-		total += AutoSaveStore.slots(project).size()
+		# Fast structural admission matching the recovery dialog's survey:
+		# corrupt/truncated slots and slots whose live source vanished must not
+		# advertise an unrecoverable count, but startup must not decode every
+		# large recovery map on the UI thread.
+		for slot in AutoSaveStore.slots(project):
+			seen[slot] = true
+			var modified: int = FileAccess.get_modified_time(slot)
+			var size: int = -1
+			var handle := FileAccess.open(slot, FileAccess.READ)
+			if handle != null:
+				size = handle.get_length()
+				handle.close()
+			var version := "%d|%d" % [modified, size]
+			var cached: Variant = _recovery_quick_cache.get(slot, null)
+			if cached is Dictionary and String((cached as Dictionary).get("version", "")) == version:
+				if bool((cached as Dictionary).get("ok", false)):
+					total += 1
+				continue
+			var recoverable := AutoSaveStore.quick_recoverable(slot)
+			_recovery_quick_cache[slot] = {"version": version, "ok": recoverable}
+			if recoverable:
+				total += 1
+	for slot in _recovery_quick_cache.keys():
+		if not seen.has(slot):
+			_recovery_quick_cache.erase(slot)
 	return total
 
 
@@ -7135,17 +7181,39 @@ func recover_autosaves() -> void:
 	recover_list.clear()
 	var root := autosave_root()
 	var projects := _autosave_projects()
-	var found := 0
+	var entries: Array[Dictionary] = []
+	var damaged_labels: Array[String] = []
 	for project in projects:
-		for slot in AutoSaveStore.discover(project):
-			var item := recover_list.add_item(_autosave_human_label(project, slot))
-			recover_list.set_item_metadata(item, slot)
-			recover_list.set_item_tooltip(item, slot)
-			found += 1
+		var survey_info: Dictionary = AutoSaveStore.survey(project)
+		var valid_slots: PackedStringArray = survey_info.get("valid", PackedStringArray())
+		for slot in valid_slots:
+			entries.append({
+				"project": project,
+				"slot": slot,
+				"key": AutoSaveStore.slot_sort_key(slot),
+			})
+		var damaged_slots: PackedStringArray = survey_info.get("damaged", PackedStringArray())
+		for slot in damaged_slots:
+			damaged_labels.append(_autosave_human_label(project, slot))
+	# Sort every project's recoverable slots together, oldest first, so the
+	# pre-selected last item is the globally newest valid slot the dialog promises.
+	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return String(a.get("key", "")) < String(b.get("key", "")))
+	for entry in entries:
+		var slot_path := String(entry.get("slot", ""))
+		var item := recover_list.add_item(_autosave_human_label(String(entry.get("project", "")), slot_path))
+		recover_list.set_item_metadata(item, slot_path)
+		recover_list.set_item_tooltip(item, slot_path)
+	var found := entries.size()
+	var damaged_note := ""
+	if not damaged_labels.is_empty():
+		var shown := damaged_labels.slice(0, 4)
+		var extra := "..." if damaged_labels.size() > 4 else ""
+		damaged_note = " [WARN] %d damaged autosave slot(s) were skipped and cannot be recovered: %s%s." % [damaged_labels.size(), ", ".join(PackedStringArray(shown)), extra]
 	if found == 0:
-		report("No recoverable autosaves found under " + root + ".")
+		report("No recoverable autosaves found under %s.%s" % [root, damaged_note])
 		return
-	recover_dialog.dialog_text = "Choose a recoverable autosave. Times are UTC; newest is selected. A matching Node Graph or Shader Graph draft is recovered separately. Unsaved changes are confirmed first."
+	recover_dialog.dialog_text = "Choose a recoverable autosave. Times are UTC; newest is selected. A matching Node Graph or Shader Graph draft is recovered separately. Unsaved changes are confirmed first." + damaged_note
 	recover_list.select(found - 1)
 	Wintage.popup_fit(recover_dialog, 560, 280)
 

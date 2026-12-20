@@ -2558,6 +2558,46 @@ func test_vrv_parity_wave7(editor: Control, source: String, scratch: String) -> 
 	editor.set_wintage_theme(Wintage.DEFAULT_THEME, false, false)
 	editor.settings_path = saved_cfg_path
 
+	# 3b. Settings saves are atomic: a failed temp write leaves the previous
+	# ConfigFile intact, and a later save sweeps an interrupted temp file.
+	var atomic_cfg_path := scratch.path_join("atomic-settings.cfg")
+	var atomic_seed := ConfigFile.new()
+	atomic_seed.set_value("ui", "theme", "nord")
+	atomic_seed.set_value("favorites", "paths", ["keep-old"])
+	check(atomic_seed.save(atomic_cfg_path) == OK, "atomic settings fixture saves")
+	editor.settings_path = atomic_cfg_path
+	var collision_tmp := atomic_cfg_path.get_base_dir().path_join(".atomic-settings.cfg.tmp-%d" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(collision_tmp)
+	var atomic_favorites: Array[String] = ["new-path"]
+	editor.save_favorites(atomic_favorites)
+	var after_failed := ConfigFile.new()
+	var after_failed_paths: Array = after_failed.get_value("favorites", "paths", []) if after_failed.load(atomic_cfg_path) == OK else []
+	check(after_failed.load(atomic_cfg_path) == OK
+		and String(after_failed.get_value("ui", "theme", "")) == "nord"
+		and after_failed_paths.size() == 1 and String(after_failed_paths[0]) == "keep-old",
+		"a failed atomic settings save leaves the previous file intact")
+	check(not DirAccess.dir_exists_absolute(collision_tmp),
+		"a failed atomic save cleans its own empty temp collision")
+	var stale_tmp := atomic_cfg_path.get_base_dir().path_join(".atomic-settings.cfg.tmp-999999")
+	var stale_tmp_file := FileAccess.open(stale_tmp, FileAccess.WRITE)
+	stale_tmp_file.store_string("stale")
+	stale_tmp_file.close()
+	editor.save_favorites(atomic_favorites)
+	var after_good := ConfigFile.new()
+	var after_good_paths: Array = []
+	if after_good.load(atomic_cfg_path) == OK:
+		after_good_paths = after_good.get_value("favorites", "paths", [])
+	check(after_good_paths.size() == 1 and String(after_good_paths[0]) == "new-path",
+		"atomic settings save publishes the new settings file")
+	check(not FileAccess.file_exists(stale_tmp),
+		"an abandoned temp from an interrupted settings save is swept")
+	var atomic_leftovers := 0
+	for fname in DirAccess.get_files_at(atomic_cfg_path.get_base_dir()):
+		if String(fname).begins_with(".atomic-settings.cfg.tmp-"):
+			atomic_leftovers += 1
+	check(atomic_leftovers == 0, "a successful atomic settings save leaves no temp files")
+	editor.settings_path = saved_cfg_path
+
 	# Corrupted settings values (arrays/dictionaries where scalars are expected)
 	# must fall back to defaults instead of aborting _ready with a cast error.
 	var corrupt_cfg_path := scratch.path_join("corrupt-settings.cfg")
