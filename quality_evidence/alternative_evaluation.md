@@ -1,0 +1,55 @@
+# Alternative evaluation — Night Hunt 7/10 (The stranger's eyes)
+
+Concrete options were compared before implementation choices; rejected
+alternatives and measured trade-offs follow.
+
+## Font-24 1120x690 layout
+
+| Option | Trade-off / reason rejected or chosen |
+|---|---|
+| Keep fixed HBox/disabled-scroll layout and raise window minimum | Rejected: root margin reached 1859x751 in narrow base and 1353x1049 in Object Browser; window would exceed 1120x690. |
+| Shrink or hide controls at large fonts | Rejected: loses discoverability/features; Stage 7 requires keeping the product's own look. |
+| Flow outer bars + auto-scroll panels/toolbars (chosen) | Chosen: preserves all controls; measured margin 1859x751 -> 1120x690 and NodeStudio min 558 -> 220. |
+
+## Disabled tooltip storage
+
+| Option | Trade-off / reason |
+|---|---|
+| Mutate `tooltip_text` in place (old) | Rejected: stale refusal text stayed after enabling. |
+| Global theme/tooltip patch | Rejected: broad side effects and custom tooltips lost. |
+| Per-control `base_tooltip` metadata restored by helper (chosen) | Chosen: preserves each action description; disabled scan Layers missing 14 -> 0 across 11 surfaces. |
+
+## Layers dock width
+
+| Option | Trade-off / reason |
+|---|---|
+| Widen default left dock to fit 346 px content | Rejected: consumes 3D viewport space and changes default workspace geometry. |
+| Hide labels/controls | Rejected: loses clarity. |
+| Shrink content via HFlow rows, shorter label and ellipsis headers (chosen) | Chosen: panel measured 148 px <= 160 px dock; interaction_audit overlap passes. |
+
+## History classification of empty materials
+
+| Option | Trade-off / reason |
+|---|---|
+| Strip empty `"materials": {}` from every `MapDocument` height payload | Rejected: touches every undo/history producer and serialization path. |
+| Split classifier table into duplicate checks | Rejected: more duplicate state/drift. |
+| Teach `HistoryClassifier.domain()` that an empty `materials` dictionary is not a material change (chosen) | Chosen: one authority; populated materials remain `terrain_material`, height transactions index under `terrain_height`. |
+
+## Node Studio toolbar at large font
+
+| Option | Trade-off / reason |
+|---|---|
+| Keep vertically wrapping HFlow action/v2 bars | Rejected: bars measured 151+179 px tall, studio min 558, root 962. |
+| Remove toolbar controls | Rejected: removes features. |
+| One-row horizontal scroll wrappers + compact hint with full tooltip (chosen) | Chosen: all buttons retained; studio min 558 -> 220, root min 692 -> 624 <= 682. |
+
+## Canonical verification placement
+
+| Option | Trade-off / reason |
+|---|---|
+| Fold all checks into existing `interaction_audit.gd` | Rejected: already 19 scenarios and GPU runs should not inherit a new windowed dependency/focus steal. |
+| Dedicated `stranger-eyes` GUI stage run headless (chosen) | Chosen: 50 focused checks in canonical RELEASE without GPU focus; GUI inventory 8, required 49, known 52, verdict 157 assertions. |
+
+Decision: choose the smallest mechanism that removes each root cause while
+preserving controls, existing layouts and operator desktop focus; all choices
+are backed by committed evidence logs under `docs/acceptance-evidence/nh7-quality/`.
