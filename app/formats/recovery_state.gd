@@ -47,6 +47,10 @@ const IDENTITY_KEYS := ["schema", "source", "files", "originalFiles", "observedF
 
 
 static func sha256_bytes(bytes: PackedByteArray) -> String:
+	if bytes.is_empty():
+		# HashingContext.update(empty) raises an engine ERROR on Godot 4.7;
+		# the empty-input SHA-256 is a fixed constant.
+		return "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 	var context := HashingContext.new()
 	context.start(HashingContext.HASH_SHA256)
 	context.update(bytes)

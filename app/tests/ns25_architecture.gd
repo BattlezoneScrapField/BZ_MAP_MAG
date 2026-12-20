@@ -128,6 +128,74 @@ func run() -> void:
 	check(retry_doc.open(brave_bzn), "successful open after a failed attempt succeeds")
 	check(retry_doc.error.is_empty(), "successful open clears the previous error message")
 
+	# 4d. Malformed project tile-texture overrides are refused, never silently dropped.
+	var tt_base := scratch.path_join("tile-tex-valid.bzmag")
+	var tt_writer := Snapshots.new()
+	check(tt_writer.save_project(doc, tt_base), "project fixture saves for tile override validation: " + tt_writer.error)
+	var tt_data: Variant = JSON.parse_string(FileAccess.get_file_as_string(tt_base))
+	check(tt_data is Dictionary, "saved project parses for tile override validation")
+	var tt_variants := [
+		{"tileTextureEdits": {"16": "slot16.dds"}},
+		{"tileTextureEdits": {"-1": "negative.dds"}},
+		{"tileTextureEdits": {"x": "non-numeric.dds"}},
+		{"tileTextureEdits": []},
+	]
+	for tt_i in tt_variants.size():
+		var tt_copy: Dictionary = (tt_data as Dictionary).duplicate(true)
+		var tt_mutation: Dictionary = tt_variants[tt_i]
+		for tt_key: String in tt_mutation:
+			tt_copy[tt_key] = tt_mutation[tt_key]
+		var tt_bad_path := scratch.path_join("tile-tex-bad-%d.bzmag" % tt_i)
+		var tt_out := FileAccess.open(tt_bad_path, FileAccess.WRITE)
+		tt_out.store_string(JSON.stringify(tt_copy))
+		tt_out.close()
+		var tt_probe := Document.new()
+		var tt_opened := tt_probe.open(tt_bad_path)
+		check(not tt_opened and not tt_probe.error.is_empty(),
+			"malformed tile texture overrides refused (%s): %s" % [tt_mutation.keys(), tt_probe.error])
+	var tt_dep_copy: Dictionary = (tt_data as Dictionary).duplicate(true)
+	tt_dep_copy["dependencies"] = "malformed"
+	var tt_dep_path := scratch.path_join("dependencies-bad.bzmag")
+	var tt_dep_out := FileAccess.open(tt_dep_path, FileAccess.WRITE)
+	tt_dep_out.store_string(JSON.stringify(tt_dep_copy))
+	tt_dep_out.close()
+	var tt_dep_probe := Document.new()
+	check(not tt_dep_probe.open(tt_dep_path) and not tt_dep_probe.error.is_empty(),
+		"malformed project dependencies metadata refused: " + tt_dep_probe.error)
+	# An empty package member must be refused without an engine HashingContext error.
+	var empty_bzn := scratch.path_join("empty-member.bzn")
+	var empty_touch := FileAccess.open(empty_bzn, FileAccess.WRITE)
+	empty_touch.close()
+	var empty_probe := Document.new()
+	check(not empty_probe.open(empty_bzn) and not empty_probe.error.is_empty(),
+		"empty BZN fixture refused cleanly: " + empty_probe.error)
+
+	# 4e. Active layer-selection fields stay validated even without their stack key.
+	var active_bad_specs := [
+		{"erase": "sculptLayers", "key": "activeSculptUid"},
+		{"erase": "colorLayers", "key": "activeColorUid"},
+	]
+	for spec_i in active_bad_specs.size():
+		var spec: Dictionary = active_bad_specs[spec_i]
+		var active_copy: Dictionary = (tt_data as Dictionary).duplicate(true)
+		active_copy.erase(String(spec["erase"]))
+		active_copy[String(spec["key"])] = "bad"
+		var active_bad_path := scratch.path_join("active-bad-%d.bzmag" % spec_i)
+		var active_out := FileAccess.open(active_bad_path, FileAccess.WRITE)
+		active_out.store_string(JSON.stringify(active_copy))
+		active_out.close()
+		var active_probe := Document.new()
+		check(not active_probe.open(active_bad_path) and active_probe.error.contains("active"),
+			"malformed %s without stack key refused: %s" % [String(spec["key"]), active_probe.error])
+	var sentinel_copy: Dictionary = (tt_data as Dictionary).duplicate(true)
+	sentinel_copy["activeSculptUid"] = -1
+	sentinel_copy["activeColorUid"] = -1
+	var sentinel_path := scratch.path_join("active-sentinel.bzmag")
+	var sentinel_out := FileAccess.open(sentinel_path, FileAccess.WRITE)
+	sentinel_out.store_string(JSON.stringify(sentinel_copy))
+	sentinel_out.close()
+	check(Document.new().open(sentinel_path), "explicit -1 active-layer sentinels still open")
+
 	# 5. WAT invalid height dictionary is refused instead of dropping valid edits.
 	check(Water.height_layers({2: 10.0, 3: 20.0}) == [2, 3], "valid WAT height layers sort normally")
 	check(Water.height_layers({2: 10.0, 99: 20.0}).is_empty(), "invalid WAT height key makes the whole request invalid")

@@ -384,7 +384,10 @@ func open(path: String) -> bool:
 		var input := FileAccess.open(path, FileAccess.READ)
 		if input == null or input.get_length() > 64 * 1024 * 1024:
 			return fail("Could not read bounded project file.")
-		var data: Variant = JSON.parse_string(input.get_as_text())
+		var project_text := input.get_as_text()
+		input.close()
+		var project_parser := JSON.new()
+		var data: Variant = project_parser.data if project_parser.parse(project_text) == OK else null
 		if not data is Dictionary or RecoveryState._as_int(data.get("schema", 0)) not in [1, 2] or not data.get("source") is String or not data.get("files") is Dictionary or not data.get("edits") is Dictionary:
 			return fail("Invalid BZMAG project schema.")
 		if data.has("recovery") and not data["recovery"] is bool:
@@ -583,6 +586,8 @@ func open(path: String) -> bool:
 			return fail("Project source revisions differ from the saved project.")
 		var saved_profile: Variant = saved.get("assetProfile", "")
 		var deps_block: Variant = saved.get("dependencies", null)
+		if deps_block != null and not deps_block is Dictionary:
+			return fail("Invalid project dependencies metadata.")
 		if deps_block is Dictionary and saved_profile is String and String(saved_profile).is_empty():
 			saved_profile = deps_block.get("assetProfile", "")
 		if not valid_asset_profile(saved_profile):
@@ -640,23 +645,23 @@ func open(path: String) -> bool:
 				return fail("Invalid sculpt layer deltas.")
 			if not sculpt_layers.is_empty():
 				active_sculpt_uid = int((sculpt_layers[0] as Dictionary)["uid"])
-				if saved.has("activeSculptUid"):
-					var saved_active: Variant = saved["activeSculptUid"]
-					if saved_active == null:
-						active_sculpt_uid = -1
-					elif not (saved_active is int or saved_active is float):
-						return fail("Invalid saved active sculpt selection.")
-					else:
-						var active_number := float(saved_active)
-						if not is_finite(active_number) or active_number != floorf(active_number) or absf(active_number) > 9007199254740992.0:
-							return fail("Invalid saved active sculpt selection.")
-						var saved_active_uid := int(active_number)
-						if saved_active_uid == -1:
-							active_sculpt_uid = -1
-						elif saved_active_uid <= 0 or sculpt_index_by_uid(saved_active_uid) < 0:
-							return fail("Invalid saved active sculpt selection.")
-						else:
-							active_sculpt_uid = saved_active_uid
+		if saved.has("activeSculptUid"):
+			var saved_active: Variant = saved["activeSculptUid"]
+			if saved_active == null:
+				active_sculpt_uid = -1
+			elif not (saved_active is int or saved_active is float):
+				return fail("Invalid saved active sculpt selection.")
+			else:
+				var active_number := float(saved_active)
+				if not is_finite(active_number) or active_number != floorf(active_number) or absf(active_number) > 9007199254740992.0:
+					return fail("Invalid saved active sculpt selection.")
+				var saved_active_uid := int(active_number)
+				if saved_active_uid == -1:
+					active_sculpt_uid = -1
+				elif saved_active_uid <= 0 or sculpt_index_by_uid(saved_active_uid) < 0:
+					return fail("Invalid saved active sculpt selection.")
+				else:
+					active_sculpt_uid = saved_active_uid
 		if saved.has("colorLayers"):
 			var raw_color: Variant = saved["colorLayers"]
 			if not raw_color is Array:
@@ -672,23 +677,23 @@ func open(path: String) -> bool:
 				return fail("Invalid color layer samples.")
 			if not color_layers.is_empty():
 				active_color_uid = int((color_layers[0] as Dictionary)["uid"])
-			if saved.has("activeColorUid"):
-				var saved_color_active: Variant = saved["activeColorUid"]
-				if saved_color_active == null:
+		if saved.has("activeColorUid"):
+			var saved_color_active: Variant = saved["activeColorUid"]
+			if saved_color_active == null:
+				active_color_uid = -1
+			elif not (saved_color_active is int or saved_color_active is float):
+				return fail("Invalid saved active color selection.")
+			else:
+				var color_number := float(saved_color_active)
+				if not is_finite(color_number) or color_number != floorf(color_number) or absf(color_number) > ColorLayers.MAX_UID:
+					return fail("Invalid saved active color selection.")
+				var saved_color_uid := int(color_number)
+				if saved_color_uid == -1:
 					active_color_uid = -1
-				elif not (saved_color_active is int or saved_color_active is float):
+				elif saved_color_uid <= 0 or color_index_by_uid(saved_color_uid) < 0:
 					return fail("Invalid saved active color selection.")
 				else:
-					var color_number := float(saved_color_active)
-					if not is_finite(color_number) or color_number != floorf(color_number) or absf(color_number) > ColorLayers.MAX_UID:
-						return fail("Invalid saved active color selection.")
-					var saved_color_uid := int(color_number)
-					if saved_color_uid == -1:
-						active_color_uid = -1
-					elif saved_color_uid <= 0 or color_index_by_uid(saved_color_uid) < 0:
-						return fail("Invalid saved active color selection.")
-					else:
-						active_color_uid = saved_color_uid
+					active_color_uid = saved_color_uid
 		for key: String in saved["edits"]:
 			var value: Variant = saved["edits"][key]
 			var index := key.to_int()
@@ -732,16 +737,19 @@ func open(path: String) -> bool:
 			environment_edits = (raw_env as Dictionary).duplicate(true)
 		if saved.has("tileTextureEdits"):
 			var raw_tt: Variant = saved["tileTextureEdits"]
-			if raw_tt is Dictionary:
-				for k_v in (raw_tt as Dictionary):
-					var ks := String(k_v).strip_edges()
-					if ks.is_valid_int():
-						var slot := ks.to_int()
-						if slot >= 0 and slot < 16:
-							var tile_value: Variant = (raw_tt as Dictionary)[k_v]
-							if not tile_value is String:
-								return fail("Invalid project tile texture override.")
-							tile_texture_edits[slot] = String(tile_value).strip_edges()
+			if not raw_tt is Dictionary:
+				return fail("Invalid project tile texture overrides.")
+			for k_v in (raw_tt as Dictionary):
+				var ks := String(k_v).strip_edges()
+				if not ks.is_valid_int():
+					return fail("Invalid project tile texture override slot.")
+				var slot := ks.to_int()
+				if str(slot) != ks or slot < 0 or slot >= 16:
+					return fail("Invalid project tile texture override slot.")
+				var tile_value: Variant = (raw_tt as Dictionary)[k_v]
+				if not tile_value is String:
+					return fail("Invalid project tile texture override.")
+				tile_texture_edits[slot] = String(tile_value).strip_edges()
 	if RecoveryState._as_bool(saved.get("recovery", false)):
 		if saved.has("recoveryClassification") and not saved["recoveryClassification"] is String:
 			return fail("Invalid recovery classification field.")

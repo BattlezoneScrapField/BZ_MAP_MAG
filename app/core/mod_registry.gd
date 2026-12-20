@@ -1404,31 +1404,43 @@ func resolve_content_environment(document: Object, game_dir: String = "", vrv_di
 		ap = String(document.asset_profile).strip_edges()
 	var linked_folders: Array[String] = []
 	var unavailable_linked: Array[String] = []
-	if not ap.is_empty() and FileAccess.file_exists(ap):
-		# The profile is user-selected: bound the file before parsing and never
-		# cast a non-textual entry, which would abort the whole validation.
-		var profile_text := ""
-		var profile_handle := FileAccess.open(ap, FileAccess.READ)
-		if profile_handle != null and profile_handle.get_length() <= 1024 * 1024:
-			profile_text = profile_handle.get_as_text()
-			profile_handle.close()
-		elif profile_handle != null:
-			profile_handle.close()
-		var parsed: Variant = JSON.parse_string(profile_text) if not profile_text.is_empty() else null
-		if parsed is Dictionary and parsed.get("folders", null) is Array:
-			var base_dir := ap.get_base_dir()
-			for entry_v in parsed["folders"]:
-				if not entry_v is String:
-					continue
-				var entry := String(entry_v).strip_edges()
-				if entry.is_empty():
-					continue
-				var full := entry if entry.is_absolute_path() else base_dir.path_join(entry).simplify_path()
-				if DirAccess.dir_exists_absolute(full):
-					if not (full in linked_folders):
-						linked_folders.append(full)
-				elif not (full in unavailable_linked):
-					unavailable_linked.append(full)
+	if not ap.is_empty():
+		if not FileAccess.file_exists(ap):
+			# An absolute path can be resolved here; preserve legacy relative
+			# miss behaviour when no base is available to the registry.
+			if ap.is_absolute_path():
+				unavailable_linked.append(ap)
+		else:
+			# The profile is user-selected: bound the file before parsing and never
+			# cast a non-textual entry, which would abort the whole validation.
+			var profile_text := ""
+			var profile_handle := FileAccess.open(ap, FileAccess.READ)
+			if profile_handle != null and profile_handle.get_length() <= 1024 * 1024:
+				profile_text = profile_handle.get_as_text()
+				profile_handle.close()
+			elif profile_handle != null:
+				profile_handle.close()
+			var parsed: Variant = null
+			if not profile_text.is_empty():
+				var parser := JSON.new()
+				if parser.parse(profile_text) == OK:
+					parsed = parser.data
+			if parsed is Dictionary and parsed.get("folders", null) is Array:
+				var base_dir := ap.get_base_dir()
+				for entry_v in parsed["folders"]:
+					if not entry_v is String:
+						continue
+					var entry := String(entry_v).strip_edges()
+					if entry.is_empty():
+						continue
+					var full := entry if entry.is_absolute_path() else base_dir.path_join(entry).simplify_path()
+					if DirAccess.dir_exists_absolute(full):
+						if not (full in linked_folders):
+							linked_folders.append(full)
+					elif not (full in unavailable_linked):
+						unavailable_linked.append(full)
+			else:
+				unavailable_linked.append(ap)
 	for er_v in extra_roots_override:
 		if not er_v is String:
 			continue

@@ -58,6 +58,36 @@ func create_flat_map(mission: String, template: String, target: String, helper: 
 	return true
 
 
+## Bounded, single-source inspection of an optional TER template. The wizard
+## summary and create_native_flat_map both use this so the pre-create report can
+## never claim dimensions or validity the writer will reject.
+static func inspect_ter_template(template_ter: String) -> Dictionary:
+	var path := template_ter.strip_edges()
+	if path.is_empty():
+		return {"ok": true, "provided": false, "error": "", "bytes": PackedByteArray()}
+	if not FileAccess.file_exists(path):
+		return {"ok": false, "provided": true, "error": "Selected TER template file was not found.", "bytes": PackedByteArray()}
+	# The template is user-selected: bound the FILE before loading it, or a
+	# stray multi-hundred-megabyte file is materialized just to be rejected.
+	var handle := FileAccess.open(path, FileAccess.READ)
+	if handle == null or handle.get_length() <= 0 \
+			or handle.get_length() > Package.MAX_MEMBER_BYTES:
+		if handle != null:
+			handle.close()
+		return {"ok": false, "provided": true,
+			"error": "Selected TER template is unreadable or larger than the package member bound.", "bytes": PackedByteArray()}
+	var bytes := handle.get_buffer(handle.get_length())
+	handle.close()
+	var decoded := Terrain.new()
+	if not decoded.decode(bytes):
+		return {"ok": false, "provided": true, "error": "Invalid TER template: " + decoded.error, "bytes": PackedByteArray()}
+	return {
+		"ok": true, "provided": true, "error": "", "bytes": bytes,
+		"origin": decoded.origin, "dimensions": decoded.dimensions,
+		"min_height": decoded.min_height, "max_height": decoded.max_height,
+	}
+
+
 ## Creates a verified flat map package directly without requiring VRV templates.
 ## Copies the source blank BZN + companions into a staged folder, updates TRN
 ## [Size] to the requested dimensions/height, synthesizes a verified native TER
@@ -96,26 +126,15 @@ func create_native_flat_map(source_bzn: String, target: String, size_m: int = 20
 	var origin := Vector2i(-half, -half)
 	var dims := Vector2i(samples, samples)
 	if not template_ter.strip_edges().is_empty():
-		if not FileAccess.file_exists(template_ter):
-			return fail("Selected TER template file was not found.")
-		# The template is user-selected: bound the FILE before loading it, or a
-		# stray multi-hundred-megabyte file is materialized just to be rejected.
-		var template_handle := FileAccess.open(template_ter, FileAccess.READ)
-		if template_handle == null or template_handle.get_length() <= 0 \
-				or template_handle.get_length() > Package.MAX_MEMBER_BYTES:
-			if template_handle != null:
-				template_handle.close()
-			return fail("Selected TER template is unreadable or larger than the package member bound.")
-		ter_bytes = template_handle.get_buffer(template_handle.get_length())
-		template_handle.close()
-		var check_ter := Terrain.new()
-		if not check_ter.decode(ter_bytes):
-			return fail("Invalid TER template: " + check_ter.error)
-		origin = check_ter.origin
-		dims = check_ter.dimensions
+		var template_info := inspect_ter_template(template_ter)
+		if not bool(template_info.get("ok", false)):
+			return fail(String(template_info.get("error", "Invalid TER template.")))
+		ter_bytes = template_info["bytes"]
+		origin = template_info["origin"]
+		dims = template_info["dimensions"]
 		samples = dims.x
 		size_m = samples * int(Terrain.SPACING)
-		height = check_ter.min_height
+		height = float(template_info["min_height"])
 	else:
 		ter_bytes = Terrain.create_flat(origin, dims, height, 0)
 		if ter_bytes.is_empty():

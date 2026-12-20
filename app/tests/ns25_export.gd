@@ -141,6 +141,28 @@ func run() -> void:
 	check(reopened.open(moved.path_join("ns25portable.bzmag")), "relocated .bzmag reopens: " + reopened.error)
 	check(reopened.package.source_path.replace("\\", "/").simplify_path() == moved.path_join(plgr.get_file()).replace("\\", "/").simplify_path(), "relocated source resolves to moved map")
 	check(reopened.asset_profile.replace("\\", "/").simplify_path() == moved.path_join("assets.json").replace("\\", "/").simplify_path(), "relocated asset profile resolves next to project")
+	# A missing or malformed linked asset profile must surface as an unavailable root, not disappear silently.
+	var saved_linked_profile := reopened.asset_profile
+	var missing_profile := scratch.path_join("missing-asset-profile.json")
+	reopened.asset_profile = missing_profile
+	var missing_env := registry.resolve_content_environment(reopened, game_dir, vrv_dir)
+	var missing_listed := false
+	for missing_root in missing_env.get("unavailableRoots", []):
+		if String(missing_root).replace("\\", "/").simplify_path() == missing_profile.replace("\\", "/").simplify_path():
+			missing_listed = true
+	check(missing_listed and not bool(missing_env.get("dependenciesComplete", true)),
+		"missing linked asset profile is reported as an unavailable root")
+	var malformed_profile := scratch.path_join("malformed-asset-profile.json")
+	check(_write_bytes(malformed_profile, "{not valid json".to_utf8_buffer()), "write malformed asset profile")
+	reopened.asset_profile = malformed_profile
+	var malformed_env := registry.resolve_content_environment(reopened, game_dir, vrv_dir)
+	var malformed_listed := false
+	for malformed_root in malformed_env.get("unavailableRoots", []):
+		if String(malformed_root).replace("\\", "/").simplify_path() == malformed_profile.replace("\\", "/").simplify_path():
+			malformed_listed = true
+	check(malformed_listed and not bool(malformed_env.get("dependenciesComplete", true)),
+		"malformed linked asset profile is reported as an unavailable root")
+	reopened.asset_profile = saved_linked_profile
 	var moved_export := scratch.path_join("ns25-moved-export")
 	var moved_writer := Snapshots.new()
 	check(moved_writer.export_native(reopened, moved_export, {

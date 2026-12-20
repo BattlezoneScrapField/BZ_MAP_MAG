@@ -7,6 +7,7 @@ const ModRegistry := preload("res://core/mod_registry.gd")
 const CompatibilityEngine := preload("res://core/compatibility_engine.gd")
 const MissionProfiles := preload("res://core/mission_profiles.gd")
 const Snapshots := preload("res://bridge/snapshots.gd")
+const Terrain := preload("res://formats/terrain_v5.gd")
 const ChoiceGroup := preload("res://themes/choice_group.gd")
 const SliderField := preload("res://themes/slider_field.gd")
 
@@ -41,6 +42,8 @@ var ter_picker := FileDialog.new()
 var output_picker := FileDialog.new()
 
 var _detected_source_info: Dictionary = {}
+var _creation_block_reason := ""
+var _ter_probe_cache: Dictionary = {}
 
 
 func _ready() -> void:
@@ -102,7 +105,9 @@ func _ready() -> void:
 	_add_browse_row(layout, "4c. Blank BZN", source_bzn_field, source_picker, FileDialog.FILE_MODE_OPEN_FILE, ["*.bzn ; Battlezone mission"])
 
 	template_ter_field.placeholder_text = "(Optional) External .ter template — blank generates native flat TER"
-	template_ter_field.text_changed.connect(func(_t): refresh_summary())
+	template_ter_field.text_changed.connect(func(_t):
+		_ter_probe_cache.clear()
+		refresh_summary())
 	_add_browse_row(layout, "4d. TER Template", template_ter_field, ter_picker, FileDialog.FILE_MODE_OPEN_FILE, ["*.ter ; Terrain v5"])
 
 	output_parent_field.placeholder_text = "Parent folder for the new map package"
@@ -160,6 +165,19 @@ func _add_row(parent: Control, caption: String, widget: Control) -> void:
 	row.add_child(widget)
 
 
+func _default_picker_dir() -> String:
+	if not game_dir.is_empty():
+		var maps := game_dir.path_join("maps")
+		if DirAccess.dir_exists_absolute(maps):
+			return maps
+		if DirAccess.dir_exists_absolute(game_dir):
+			return game_dir
+	var docs := OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS)
+	if not docs.is_empty() and DirAccess.dir_exists_absolute(docs):
+		return docs
+	return OS.get_user_data_dir()
+
+
 func _add_browse_row(parent: Control, caption: String, field: LineEdit, picker: FileDialog, mode: FileDialog.FileMode, filters: PackedStringArray) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
@@ -182,10 +200,13 @@ func _add_browse_row(parent: Control, caption: String, field: LineEdit, picker: 
 	btn.text = "Browse…"
 	btn.pressed.connect(func():
 		var current := field.text.strip_edges()
+		var candidate := ""
 		if not current.is_empty():
-			var candidate := current if mode == FileDialog.FILE_MODE_OPEN_DIR else current.get_base_dir()
-			if DirAccess.dir_exists_absolute(candidate):
-				picker.current_dir = candidate
+			candidate = current if mode == FileDialog.FILE_MODE_OPEN_DIR else current.get_base_dir()
+		if candidate.is_empty() or not DirAccess.dir_exists_absolute(candidate):
+			candidate = _default_picker_dir()
+		if not candidate.is_empty() and DirAccess.dir_exists_absolute(candidate):
+			picker.current_dir = candidate
 		picker.popup_centered_ratio(0.72))
 	row.add_child(btn)
 
@@ -195,6 +216,15 @@ func _set_status(msg: String) -> void:
 	status_label.visible = not msg.is_empty()
 
 
+func set_creation_blocked(reason: String) -> void:
+	_creation_block_reason = reason
+	create_button.disabled = not reason.is_empty()
+	if not reason.is_empty():
+		_set_status("[ERR] " + reason)
+	elif status_label.text.begins_with("[ERR] "):
+		_set_status("")
+
+
 func begin(mod_reg: ModRegistry, game_path: String, preferred_mod: String = "stock", parent_dir: String = "", fallback_bzn: String = "") -> void:
 	registry = mod_reg
 	game_dir = game_path
@@ -202,6 +232,9 @@ func begin(mod_reg: ModRegistry, game_path: String, preferred_mod: String = "sto
 	default_parent_dir = parent_dir
 	fallback_blank_bzn = fallback_bzn
 	sanitize_stock_check.set_pressed_no_signal(false)
+	_creation_block_reason = ""
+	_ter_probe_cache.clear()
+	create_button.disabled = false
 	_set_status("")
 
 	mod_select.clear()
@@ -218,6 +251,9 @@ func begin(mod_reg: ModRegistry, game_path: String, preferred_mod: String = "sto
 		mod_select.select(selected_idx)
 	if output_parent_field.text.strip_edges().is_empty() and not default_parent_dir.is_empty():
 		output_parent_field.text = default_parent_dir
+	# A template auto-selected for a previous game/registry must never survive
+	# into a session where the current game has no Stock template to offer.
+	source_bzn_field.text = ""
 	_on_mod_changed()
 
 
@@ -292,7 +328,42 @@ func _on_mod_changed() -> void:
 	if not auto_bzn.is_empty():
 		source_bzn_field.text = auto_bzn
 	template_ter_field.text = ""
+	_ter_probe_cache.clear()
 	refresh_summary()
+
+
+func _source_invalid_reason() -> String:
+	var err := String(_detected_source_info.get("error", "")).strip_edges()
+	if not err.is_empty():
+		return err
+	var refusals: Array = _detected_source_info.get("refusalReasons", [])
+	for entry in refusals:
+		var text := String(entry).strip_edges()
+		if not text.is_empty():
+			return text
+	return "Selected source BZN is not a valid supported BZN template."
+
+
+func _template_ter_info() -> Dictionary:
+	var path := template_ter_field.text.strip_edges()
+	if path.is_empty():
+		return {"provided": false, "ok": true, "error": ""}
+	var exists := FileAccess.file_exists(path)
+	var mtime: int = FileAccess.get_modified_time(path) if exists else 0
+	var length: int = -1
+	if exists:
+		var handle := FileAccess.open(path, FileAccess.READ)
+		if handle != null:
+			length = handle.get_length()
+			handle.close()
+	var key := "%s|%d|%d" % [path, length, mtime]
+	if String(_ter_probe_cache.get("key", "")) == key:
+		var cached: Dictionary = _ter_probe_cache.get("info", {})
+		return cached
+	var probed: Dictionary = Snapshots.inspect_ter_template(path)
+	probed.erase("bytes")
+	_ter_probe_cache = {"key": key, "info": probed}
+	return probed
 
 
 func refresh_summary() -> void:
@@ -304,6 +375,10 @@ func refresh_summary() -> void:
 	var installed := bool(prof.get("installed", mid == "stock"))
 	var req_paths: Array = contract.get("required", [])
 	_detected_source_info = inspect_source_bzn(source_bzn_field.text, mid)
+	var source_valid := bool(_detected_source_info.get("valid", false))
+	var ter_info := _template_ter_info()
+	var ter_provided := bool(ter_info.get("provided", false))
+	var ter_ok := not ter_provided or bool(ter_info.get("ok", false))
 	var bad_odfs: Array[String] = []
 	if mid == "stock":
 		for o: String in _detected_source_info.get("vrvOdfs", []):
@@ -349,39 +424,60 @@ func refresh_summary() -> void:
 	else:
 		incompat_box.hide()
 
+	var terrain_line := ""
+	if not ter_provided:
+		terrain_line = "Terrain: %d × %d m @ %.1f m (Native flat TER v5)" % [
+			selected_size_m(), selected_size_m(), height_spin.value]
+	elif not ter_ok:
+		terrain_line = "Terrain: [ERR] %s" % template_ter_field.text.get_file()
+	else:
+		var ter_dims: Vector2i = ter_info.get("dimensions", Vector2i.ZERO)
+		var ter_width: int = int(ter_dims.x * Terrain.SPACING)
+		var ter_depth: int = int(ter_dims.y * Terrain.SPACING)
+		var ter_height: float = float(ter_info.get("min_height", 0.0))
+		terrain_line = "Terrain: %d × %d m @ %.1f m (%s, verified TER template)" % [
+			ter_width, ter_depth, ter_height, template_ter_field.text.get_file()]
 	var lines: Array[String] = [
 		"Target: %s | Mod: %s | Mission: %s" % [eng, String(prof.get("displayName", mid)), String(contract.get("label", mis))],
-		"Terrain: %d × %d m @ %.1f m (%s)" % [
-			selected_size_m(), selected_size_m(), height_spin.value,
-			"Native flat TER v5" if template_ter_field.text.strip_edges().is_empty() else template_ter_field.text.get_file()],
-		"DLL: %s (src: %s) | Rules: %s | Paths: %s" % [
+		terrain_line,
+	]
+	if not source_valid:
+		lines.append("[ERR] Blocked: " + _source_invalid_reason())
+	else:
+		lines.append("DLL: %s (src: %s) | Rules: %s | Paths: %s" % [
 			String(contract.get("dll", "(none)")) if not String(contract.get("dll", "")).is_empty() else "(none)",
 			String(_detected_source_info.get("dll", "(none)")) if not String(_detected_source_info.get("dll", "")).is_empty() else "(none)",
 			String(contract.get("semantics", "UNKNOWN")),
-			", ".join(req_paths) if not req_paths.is_empty() else "(none)"],
-	]
-	if mid == "stock":
-		if not bad_odfs.is_empty():
-			if not conv_ok:
-				lines.append("[ERR] Blocked: unverified ODF(s) %s. Pick a Stock template or switch profile." % ", ".join(conv_plan.get("unverifiedOdfs", bad_odfs)))
-			elif not sanitize_stock_check.button_pressed:
-				lines.append("[WARN] Blocked: enable verified ODF conversion above, pick a Stock template, or switch profile.")
-			else:
-				lines.append("[OK] Verified semantic conversion active: %s" % "; ".join(conv_plan.get("summaryLines", [])))
+			", ".join(req_paths) if not req_paths.is_empty() else "(none)"])
+		if mid == "stock":
+			if not bad_odfs.is_empty():
+				if not conv_ok:
+					lines.append("[ERR] Blocked: unverified ODF(s) %s. Pick a Stock template or switch profile." % ", ".join(conv_plan.get("unverifiedOdfs", bad_odfs)))
+				elif not sanitize_stock_check.button_pressed:
+					lines.append("[WARN] Blocked: enable verified ODF conversion above, pick a Stock template, or switch profile.")
+				elif ter_ok:
+					lines.append("[OK] Verified semantic conversion active: %s" % "; ".join(conv_plan.get("summaryLines", [])))
+			elif ter_ok:
+				lines.append("[OK] Native Stock BZCC template verified (zero VRV/VSR dependency).")
+		elif mid == "vsr" and not bad_odfs.is_empty():
+			lines.append("[ERR] Incompatible source template for VSR: contains non-VSR ODF(s) %s." % ", ".join(bad_odfs))
+		elif not installed:
+			lines.append("[WARN] Mod '%s' is not installed locally; generic terrain tools remain available, but mod Playtest assets may be missing." % mid)
 		else:
-			lines.append("[OK] Native Stock BZCC template verified (zero VRV/VSR dependency).")
-	elif mid == "vsr" and not bad_odfs.is_empty():
-		lines.append("[ERR] Incompatible source template for VSR: contains non-VSR ODF(s) %s." % ", ".join(bad_odfs))
-	elif not installed:
-		lines.append("[WARN] Mod '%s' is not installed locally; generic terrain tools remain available, but mod Playtest assets may be missing." % mid)
-	else:
-		var missing_deps: Array = prof.get("missingDependencies", [])
-		if not missing_deps.is_empty():
-			lines.append("[WARN] Missing Workshop dependencies: " + ", ".join(missing_deps))
+			var missing_deps: Array = prof.get("missingDependencies", [])
+			if not missing_deps.is_empty():
+				lines.append("[WARN] Missing Workshop dependencies: " + ", ".join(missing_deps))
+	if not ter_ok:
+		lines.append("[ERR] Blocked: " + String(ter_info.get("error", "Invalid TER template.")))
 	summary_text.text = "\n".join(lines)
 
 
 func create_selected_map() -> void:
+	if not is_visible_in_tree():
+		return
+	if not _creation_block_reason.is_empty():
+		_set_status("[ERR] " + _creation_block_reason)
+		return
 	var src_bzn := source_bzn_field.text.strip_edges()
 	var parent := output_parent_field.text.strip_edges()
 	var tpl_ter := template_ter_field.text.strip_edges()
@@ -423,6 +519,11 @@ func create_selected_map() -> void:
 				return
 		elif mid == "vsr":
 			_set_status("[ERR] Cannot create VSR map from source template containing incompatible ODF(s): %s." % ", ".join(bad_odfs))
+			return
+	if not tpl_ter.is_empty():
+		var ter_check := Snapshots.inspect_ter_template(tpl_ter)
+		if not bool(ter_check.get("ok", false)):
+			_set_status("[ERR] " + String(ter_check.get("error", "Invalid TER template.")))
 			return
 	var writer := Snapshots.new()
 	var stem := src_bzn.get_file().get_basename()

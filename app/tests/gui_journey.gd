@@ -24,6 +24,8 @@ extends SceneTree
 
 const EditorScene := preload("res://editor.tscn")
 const Document := preload("res://core/map_document.gd")
+const ModRegistry := preload("res://core/mod_registry.gd")
+const Terrain := preload("res://formats/terrain_v5.gd")
 
 var failures := 0
 
@@ -188,6 +190,100 @@ func run() -> void:
 	# editor's object tool/panel is reachable without crashing and lists
 	# the document's objects.
 	check(editor.scene_tree != null, "gui: scene tree panel present for object browsing")
+
+	# 6b. Dirty document: New Map may open non-destructively, but Create must not
+	# write an orphan map folder behind a refusal.
+	var current_doc: Document = editor.document
+	current_doc.begin_stroke()
+	current_doc.dab(Vector2(512, 512), 24.0, 3.0)
+	current_doc.end_stroke()
+	editor.sync_actions()
+	check(editor.has_unsaved_changes(), "gui: dirty document before New Map block check")
+	editor.open_new_map_wizard()
+	await process_frame
+	check(wizard.create_button.disabled and wizard.status_label.visible
+		and String(wizard.status_label.text).contains("Save or discard unsaved edits"),
+		"gui: dirty document disables Create with a visible reason: " + String(wizard.status_label.text))
+	var dirs_before := DirAccess.get_directories_at(scratch).size()
+	wizard.create_button.pressed.emit()
+	await process_frame
+	check(DirAccess.get_directories_at(scratch).size() == dirs_before,
+		"gui: blocked Create writes no orphan map folder")
+
+	# 7. A template auto-selected for one game/registry must not survive into
+	# a later wizard session where the current game has no template.
+	editor.open_new_map_wizard()
+	await process_frame
+	check(not String(wizard.source_bzn_field.text).strip_edges().is_empty(),
+		"gui: Stock template auto-selected before the stale-template check")
+	wizard.begin(ModRegistry.new(), "", "stock", scratch, scratch.path_join("missing-template.bzn"))
+	await process_frame
+	check(String(wizard.source_bzn_field.text).strip_edges().is_empty(),
+		"gui: wizard begin clears a previously auto-selected template")
+	wizard.create_button.pressed.emit()
+	await process_frame
+	check(wizard.status_label.visible and String(wizard.status_label.text).contains("[ERR] Choose an existing blank BZN source file."),
+		"gui: missing template shows a visible error instead of reusing stale source")
+
+	# 8. A corrupt TER template must be reported in the summary before Create
+	# (never shown as verified/2048), and a valid template reports its real
+	# dimensions and minimum height.
+	var summary_bzn := blank_bzn
+	if not game_dir.is_empty():
+		var stock_plgr := game_dir.path_join("maps/Missions/Instant/PLGR/plgr.bzn")
+		if FileAccess.file_exists(stock_plgr):
+			summary_bzn = stock_plgr
+	var bad_ter := scratch.path_join("truncated.ter")
+	var bad_ter_file := FileAccess.open(bad_ter, FileAccess.WRITE)
+	bad_ter_file.store_buffer("TER2broken".to_utf8_buffer())
+	bad_ter_file.close()
+	var ter_out := scratch.path_join("ter-out")
+	DirAccess.make_dir_recursive_absolute(ter_out)
+	wizard.begin(editor.mod_registry, game_dir, "stock", scratch, summary_bzn)
+	await process_frame
+	wizard.source_bzn_field.text = summary_bzn
+	wizard.output_parent_field.text = ter_out
+	wizard.template_ter_field.text = bad_ter
+	wizard.refresh_summary()
+	var bad_summary := String(wizard.summary_text.text)
+	check(bad_summary.contains("Invalid TER template") and bad_summary.contains("[ERR] Blocked:")
+		and not bad_summary.contains("[OK] Native Stock BZCC template verified")
+		and not bad_summary.contains("× 2048 m"),
+		"gui: corrupt TER template is reported in summary before Create: " + bad_summary.replace("\n", " | "))
+	var ter_dirs_before := DirAccess.get_directories_at(ter_out).size()
+	wizard.create_button.pressed.emit()
+	await process_frame
+	check(wizard.status_label.visible and String(wizard.status_label.text).contains("Invalid TER template")
+		and DirAccess.get_directories_at(ter_out).size() == ter_dirs_before,
+		"gui: corrupt TER template Create refusal leaves no partial folder: " + String(wizard.status_label.text))
+	var good_ter := scratch.path_join("flat-template.ter")
+	var good_ter_file := FileAccess.open(good_ter, FileAccess.WRITE)
+	good_ter_file.store_buffer(Terrain.create_flat(Vector2i(-128, -128), Vector2i(256, 256), 42.0, 0))
+	good_ter_file.close()
+	wizard.template_ter_field.text = good_ter
+	wizard.refresh_summary()
+	var good_summary := String(wizard.summary_text.text)
+	check(good_summary.contains("512 × 512 m @ 42.0 m") and good_summary.contains("verified TER template"),
+		"gui: valid TER template summary reports actual dimensions and height: " + good_summary.replace("\n", " | "))
+
+	# 9. A second Create activation after the editor has already switched to the
+	# created map must not mint a duplicate map folder.
+	current_doc.undo()
+	editor.sync_actions()
+	check(not editor.has_unsaved_changes(), "gui: undo before duplicate-Create check restores clean state")
+	var create_out := scratch.path_join("double-create-out")
+	DirAccess.make_dir_recursive_absolute(create_out)
+	editor.open_new_map_wizard()
+	await process_frame
+	wizard.source_bzn_field.text = summary_bzn
+	wizard.output_parent_field.text = create_out
+	wizard.refresh_summary()
+	wizard.create_button.pressed.emit()
+	await process_frame
+	wizard.create_button.pressed.emit()
+	await process_frame
+	var created_dirs := DirAccess.get_directories_at(create_out).size()
+	check(created_dirs == 1, "gui: second Create activation does not mint a duplicate map (%d dirs)" % created_dirs)
 
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)

@@ -4345,6 +4345,11 @@ func open_new_map_wizard() -> void:
 	var fallback := tool_root().path_join("map_references/blank_map1/duel_map_27_autosave_01.bzn")
 	var parent_dir := _default_new_map_parent_dir()
 	new_map_wizard.begin(mod_registry, game, default_new_mod_profile, parent_dir, fallback)
+	if has_pending_edit_context():
+		# Refuse before any disk write: the wizard can be opened non-destructively
+		# while edits are pending, but Create must not mint an orphan map folder
+		# that the editor will then decline to open.
+		new_map_wizard.set_creation_blocked("Save or discard unsaved edits before creating a new map.")
 	set_center_mode(WorkspaceState.CenterMode.NEW_MAP)
 
 
