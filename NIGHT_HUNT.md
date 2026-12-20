@@ -308,3 +308,159 @@ was run against its owning check, then reverted byte-exact (LF verified):
    `df45479-df3e9f8911a4-clean-c8c203e8ff94`, pck `127e26c1…`, RELEASE
    READY PASS=42, master `F98004F2…`, identity EXACT_HEAD_CERTIFIED до
    докового коммита и IMPLEMENTATION_EQUIVALENT после.
+
+## Night Hunt 1/10 — Dusk: know the product (2026-12-20)
+
+Status key: SEEN RUNNING · PROVEN BY A TEST · NOT VERIFIED (why) · BLOCKED (by what).
+Work was done on clean `main`; commits `ee2583d`, `50d77ec`, `7298fb5`.
+Operator later asked in chat to avoid focus-stealing windowed tests while the
+desktop is in use; the interrupted RELEASE run was stopped (its own game and
+Godot children killed by PID/run token) and further verification stayed headless.
+
+### Promises → implementation → proof (current tree)
+
+| Promise (README) | Implements it | Proof today |
+|---|---|---|
+| Open native package, render TER 2D+3D, edit same heightfield, export validated native snapshot | `app/editor.gd`, `app/core/map_document.gd`, `app/formats/map_package.gd` | PROVEN BY A TEST: headless `terrain_workflow` FAILURES: 0 after clipboard fix; packaged `50d77ec` opened Brave with saved profile and map arg (pre-focus-stop) SEEN RUNNING |
+| Unified docked DCC shell, 11 tools, zero modal popups | `app/ui/`, `app/editor.gd` | PROVEN BY A TEST: windowed `interaction_audit` 19/19 shots FAILURES: 0 on repaired tree; headless `workspace_dock` FAILURES: 0 |
+| Terrain Brush/color/tile/coverage, mirror, undo | `app/tools/brush_panel.gd`, `app/core/map_document.gd` | PROVEN BY A TEST: `terrain_workflow` headless FAILURES: 0; packaged single click/drag observed sculpting status (pre-focus-stop) |
+| Paths/objects/water/sky/layers authoring | tool panels + format modules | PROVEN BY A TEST: full RELEASE stages passed through `game-playtest` before the run was interrupted (only `terrain-workflow` failed); standalone oracles below |
+| Save Project `.bzmag` with source SHA-256 revisions; rolling autosave; Recover | `app/bridge/snapshots.gd`, `app/core/autosave_store.gd` | PROVEN BY A TEST: headless main-road probe writes, closes, reopens cold and verifies exact heights/edits |
+| New Map Stock-first TER v5, Target Profile dry-run compatibility | `app/tools/new_map_wizard.gd`, `app/core/compatibility_engine.gd` | PROVEN BY A TEST: `gui_journey` + `main_road` PASS; default output now Documents/user folder, never install tree |
+| Export Native / Playtest compatibility validation | `app/editor.gd`, `app/bridge/snapshots.gd`, `tools/Start-Playtest.ps1` | Export Native path PROVEN BY A TEST in headless main-road probe (reopen + height); native GAME launch previously NATIVE_VERIFIED at `9bf6794`; current revision NOT VERIFIED (pending quiet desktop) |
+| Build/verify root artifact | `tools/Build-Desktop.ps1`, `tools/Test-Acceptance.ps1` | Clean root candidate `7298fb5-53417d0c369e-clean-f9178316702b` built and headless smoke passed; clean `d5d59e1-8ff4c872d436-clean-200a8fbce820` built after stage 2 |
+
+### Defects found and repaired (in user-impact order)
+
+1. **Release identity broken after late NS25 fix.** Pointer/root artifact had
+   moved to `bab512f` while the certificate/summary/checkpoint stayed at
+   `9bf6794`; `Test-ReleaseIdentity` failed 31 assertions and
+   `verify_final_state.mjs` failed. This is still being reconciled — see open
+   item below; no certificate was minted from an unrun tree.
+2. **Workflow strip clipped and centered over the map.** It lived in a
+   `CenterContainer` and its caption fixed a 564 px minimum width, so at
+   1120×690 the `Layers`/`Playtest` steps escaped the 3D view and nothing was
+   docked near the bottom. Fixed in `app/editor.gd` (host is `scene_view`,
+   bottom anchor with min-size margin, wrapping button flow, concise caption).
+   Regression: `workspace_dock.gd` `_workflow_strip_problems` added; RED 3
+   failures (1120, 1280, 1920 not bottom-docked) → GREEN FAILURES: 0.
+3. **Drag-and-drop/CLI map launch ignored the map.** `BZ_MAP_MAG.cmd` passed
+   `"<map>"` without Godot's `--` separator; packaged exe opened with
+   "No map loaded" (SEEN RUNNING: title stayed `BZ_MAP_MAG`; with `--` title
+   became `BZ_MAP_MAG — VSR: Brave Lil Toaster`). Fixed start and dry-run
+   paths; `Test-LaunchRoute.ps1` now asserts `--` forwarding and map launch
+   args: 2 RED failures → 58 assertions FAILURES: 0.
+4. **Closed Merge panel became a phantom tab under Attributes.** In a saved
+   layout with 2D under Attributes (`placement_2d=right_bottom`), hidden
+   `merge_dialog` was forced into a TabContainer with auto names
+   `@VBoxContainer@3409` / `_PanelContainer_4502`; the tab stack also clamped
+   the right dock and showed merge controls before any map open. Fixed via
+   panel availability (`DockLayout.register_panel(..., available=false)`),
+   human tab titles, tab-aware merge visibility/reconciliation, and preserving
+   the merge preview when switching tabs (`app/ui/dock_layout.gd`,
+   `app/ui/merge_dialog.gd`, `app/editor.gd`). Regression: `dock_layout.gd`
+   2 RED failures → 0; `merge_ui.gd` 4 RED failures → 0 (including tab title
+   and tab-switch preview checks).
+5. **SliderField Copy/Paste depended on a bankable Windows clipboard.** One
+   interrupted RELEASE stage failed with `ERROR: Unable to open clipboard` and
+   `context menu Copy & Paste round-trips ...` when another process held
+   `OpenClipboard`. The numeric readout copy/paste is now self-contained
+   (`_fallback_clipboard`), with direct typing unchanged; headless
+   `terrain_workflow` FAILURES: 0 after the fix.
+6. **Stale `MapDocument.error` survived a later successful open.** `open()`
+   now clears `error` on entry; `ns25_architecture.gd` RED (previous error
+   remained after valid open) → GREEN FAILURES: 0.
+
+### Open / blocked from stage 1
+
+- **BLOCKED (operator desktop focus):** strict canonical RELEASE
+  (`-Level RELEASE -WithGpu -IncludeGame -RequireGame -StageTimeoutMs 480000`)
+  was stopped mid-run at `tile-texture-playtest` when the operator asked not
+  to steal focus. Before interruption every stage through `game-playtest`
+  passed except `terrain-workflow` (clipboard, now fixed). The certificate,
+  `acceptance-summary.json`, checkpoint and `verify_final_state.mjs` still name
+  `9bf6794`, while `BZ_MAP_MAG.release.json` names the current candidate; they
+  are intentionally NOT updated without a clean full run.
+- **NOT VERIFIED:** current-revision native game launch (GAME stages) and
+  GPU-backed windowed suite on `d5d59e1`; VSR still unavailable (missing
+  Workshop dependency 3627212766); physical DPI 125/150/200% and multi-monitor
+  on this 96-DPI host; arbitrary new native classes remain gated.
+- **Next:** when the desktop is free, run the canonical RELEASE on a clean
+  commit, regenerate summary/certificate/checkpoint (`Update-ReleaseCheckpoint`),
+  `Test-ReleaseIdentity`, `verify_final_state.mjs`, then continue the next stage.
+
+## Night Hunt 2/10 — First watch: the main road (2026-12-20)
+
+Walked in the packaged root candidate with a clean private APPDATA profile
+(operator profile untouched), then continued headless after the operator asked
+to avoid focus-stealing windows.
+
+### SEEN RUNNING (packaged exe, clean profile, before focus-stop)
+
+- First start at 1120×690: first-run panel with Open Map / New Map / Recover
+  Autosave; no map loaded; primary actions disabled with reasons.
+- New Map wizard: Stock 2.0.185, Stock mod profile, Blank/Sandbox, 2048 m,
+  auto-selected Steam `PLGR/plgr.bzn`, summary `[OK] Native Stock BZCC template
+  verified`; Create produced `plgr-stock-*` and opened `plgr` (stock · blank,
+  BZN 1192, 2048×2048 m) with clean baseline, workflow strip and all tools.
+- Single click in 3D viewport painted 1222 samples; a small drag raised more
+  samples and marked title `plgr*`; Undo toolbar click restored the previous
+  state and left the single dab. Autosave fired to `user://autosaves`.
+- Found at first start: default New Map output was `<app>/build`, and Open /
+  Save / Export dialogs opened in `res://` app tree; boot splash showed the
+  default Godot logo. Screenshots/logs under `V:/_TEMP_/nh2/`.
+
+### Defects repaired this stage
+
+1. **Default New Map destination pointed into the install tree.** On a fresh
+   packaged app `tool_root()/build` does not exist in a release folder; the
+   wizard prefilled a non-existent folder and Create refused. Now uses the
+   user's Documents directory (or `user://` fallback), regardless of any open
+   game-install map. Regression: `gui_journey.gd` asserts the default exists
+   and lies outside the app tree: RED 1 failure → GREEN.
+2. **Open/Save/Export dialogs started in the app/install folder.** Headless
+   probe showed `current_dir = .../_BZ_MAP_MAG/app` for all three. Added
+   `_default_user_directory()` / `_ensure_dialog_dir()` and routed the first
+   run Open button, File menu, toolbar Open and command through
+   `_show_open_dialog()`; save/export use the same guard. Wizard Browse buttons
+   now start from the field's current folder. Regression: `gui_journey.gd` RED
+   3 failures → GREEN FAILURES: 0.
+3. **Default engine logo splash on first start.** Set
+   `application/boot_splash/show_image=false` and dark Wintage background in
+   `app/project.godot`; first launch no longer advertises Godot instead of the
+   product. Regression: `gui_journey.gd` RED → GREEN.
+
+### Main road re-walked (headless production editor, real controls/signals)
+
+Probe `V:/_TEMP_/nh2/main_road.gd` (headless, private scratch; no window) walked
+first start → first-run New Map button → wizard auto-detection → Create Map →
+sculpt dirty → Export Native (toolbar/FileDialog) → reopen exported TER →
+Save Project (toolbar/FileDialog) → close code 0 → reopen via request_open →
+dirty close guard Cancel → Save & Exit → cold start new editor → first-run
+Open picker → reopen saved project:
+
+- `MAIN_ROAD: PASS`, `FAILURES: 0`
+  (`V:/_TEMP_/nh2/road-final/stdout.log`, SHA-256
+  `6cdd030ca436919350e3e6563e47d114e58fb440054b54624933db258f0f81c9`).
+- `gui_journey.gd`: `FAILURES: 0`
+  (`V:/_TEMP_/nh2/gui-final/stdout.log`, SHA-256
+  `d49840538b58b101540b25f793b457482d451e17a3db51bf99cdae295ed8cb26`).
+- Clean headless build from `d5d59e1`: artifact
+  `d5d59e1-8ff4c872d436-clean-200a8fbce820`, PCK
+  `f753384a74edb6235cbe3e818294fb0b98ca0f788c08413fdf0145601a764a03`;
+  build smoke passed (no visible window).
+
+### Still open / first thing next stage
+
+- **BLOCKED (operator focus request):** full GPU + mandatory-GAME RELEASE and
+  the certificate reconciliation from stage 1 are still owed on a quiet
+  desktop. Root pointer currently names `d5d59e1` candidate, certificate
+  still `9bf6794`; `Test-ReleaseIdentity` / `verify_final_state` therefore
+  fail until the real release run is recorded.
+- Project save intentionally leaves a reclaimable `.name.bzmag.lock` folder
+  next to a new snapshot (documented safety trade-off); user-visible clutter
+  remains a known cost, no safe simplification was invented tonight.
+- **First thing next stage:** once the desktop is free, run the canonical
+  RELEASE on a clean commit, regenerate summary/certificate/checkpoint and
+  re-run the post-build artifact road; then continue with remaining user roads
+  (wizard validation errors, open-without-game, recovery and export/playtest).
