@@ -75,8 +75,8 @@ for (const c of ['954f7c4', 'eb14f45', '4954a00', '51b9a45']) {
   try { execFileSync('git', ['cat-file', '-e', c + '^{commit}'], { cwd: root, stdio: 'ignore' }); } catch { ok = false; }
   check(ok, 'commit exists: ' + c);
 }
-const status = execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim().split(/\r?\n/).filter(Boolean);
-check(status.length === 1 && status[0] === ' M NIGHT_HUNT.md', 'working tree has only uncommitted M NIGHT_HUNT.md: ' + JSON.stringify(status));
+const status = execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+check(status.length === 1 && status[0].trim() === 'M NIGHT_HUNT.md', 'working tree has only uncommitted M NIGHT_HUNT.md: ' + JSON.stringify(status));
 const night = readText('NIGHT_HUNT.md');
 check(night.includes('Night Hunt 7/10') && night.includes('narrow-single-fixed.log') && night.includes('### SEEN RUNNING / PROVEN BY A TEST / NOT VERIFIED / BLOCKED'), 'night log has Stage 7 section');
 check(night.includes('No windowed screenshot was taken this pass'), 'night log records deferred windowed verification');
