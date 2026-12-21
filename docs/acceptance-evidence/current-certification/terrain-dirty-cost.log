@@ -1,0 +1,29 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+TERRAIN_DIRTY_COST size=small dim=256 phase=brush_enqueue chunks=4 tiles=4 enqueue_ms=0.031
+TERRAIN_DIRTY_COST size=small dim=256 phase=brush_sync view_ms=13.320 top_ms=1.662
+TERRAIN_DIRTY_COST size=small dim=256 phase=brush_budget view_steps=2 view_total_ms=11.406 view_max_step_ms=5.822 top_steps=1 top_total_ms=1.563 top_max_step_ms=1.563
+TERRAIN_DIRTY_COST size=small dim=256 phase=large_region chunks=16 tiles=4 sync_view_ms=49.721 sync_top_ms=1.652
+TERRAIN_DIRTY_COST size=small dim=256 phase=large_budget view_steps=8 view_total_ms=46.252 view_max_step_ms=7.057 top_steps=1 top_total_ms=1.619 top_max_step_ms=1.619
+TERRAIN_DIRTY_COST size=small dim=256 phase=memory heights_bytes=262144 base_heights_bytes=262144 original_bytes=0 chunks=16 chunk_geometry_bytes=267304 chunk_geometry_est_bytes=4276864 tiles=16 tile_buffer_bytes=49152 undo_entries=20 state_json_bytes=198773 preview_accepted=true preview_delta_bytes=76988 full_views_static_delta_bytes=58464 process_static_delta_bytes=87040008
+TERRAIN_DIRTY_COST size=medium dim=1024 phase=brush_enqueue chunks=4 tiles=4 enqueue_ms=0.040
+TERRAIN_DIRTY_COST size=medium dim=1024 phase=brush_sync view_ms=14.540 top_ms=1.765
+TERRAIN_DIRTY_COST size=medium dim=1024 phase=brush_budget view_steps=2 view_total_ms=12.837 view_max_step_ms=6.609 top_steps=1 top_total_ms=1.742 top_max_step_ms=1.742
+TERRAIN_DIRTY_COST size=medium dim=1024 phase=large_region chunks=100 tiles=64 sync_view_ms=133.928 sync_top_ms=23.604
+TERRAIN_DIRTY_COST size=medium dim=1024 phase=large_budget view_steps=23 view_total_ms=114.938 view_max_step_ms=7.640 top_steps=10 top_total_ms=24.769 top_max_step_ms=2.891
+TERRAIN_DIRTY_COST size=medium dim=1024 phase=memory heights_bytes=4194304 base_heights_bytes=4194304 original_bytes=0 chunks=256 chunk_geometry_bytes=267304 chunk_geometry_est_bytes=68429824 tiles=256 tile_buffer_bytes=786432 undo_entries=20 state_json_bytes=208499 preview_accepted=true preview_delta_bytes=246220 full_views_static_delta_bytes=3884952 process_static_delta_bytes=91051464
+TERRAIN_DIRTY_COST size=large dim=2048 phase=brush_enqueue chunks=4 tiles=4 enqueue_ms=0.024
+TERRAIN_DIRTY_COST size=large dim=2048 phase=brush_sync view_ms=13.029 top_ms=1.550
+TERRAIN_DIRTY_COST size=large dim=2048 phase=brush_budget view_steps=3 view_total_ms=14.170 view_max_step_ms=5.678 top_steps=1 top_total_ms=1.714 top_max_step_ms=1.714
+TERRAIN_DIRTY_COST size=large dim=2048 phase=large_region chunks=324 tiles=256 sync_view_ms=195.273 sync_top_ms=94.699
+TERRAIN_DIRTY_COST size=large dim=2048 phase=large_budget view_steps=38 view_total_ms=172.299 view_max_step_ms=6.569 top_steps=37 top_total_ms=98.110 top_max_step_ms=2.930
+TERRAIN_DIRTY_COST size=large dim=2048 phase=memory heights_bytes=16777216 base_heights_bytes=16777216 original_bytes=0 chunks=1024 chunk_geometry_bytes=267304 chunk_geometry_est_bytes=273719296 tiles=1024 tile_buffer_bytes=3145728 undo_entries=20 state_json_bytes=214903 preview_accepted=true preview_delta_bytes=469964 full_views_static_delta_bytes=15432772 process_static_delta_bytes=133023532
+FAILURES: 0
+ERROR: 6 RID allocations of type 'PN18TextServerAdvanced22ShapedTextDataAdvancedE' were leaked at exit.
+ERROR: 1 RID allocations of type 'PN18TextServerAdvanced12FontAdvancedE' were leaked at exit.
+WARNING: 9 RIDs of type "CanvasItem" were leaked.
+   at: _free_rids (servers/rendering/renderer_canvas_cull.cpp:2735)
+WARNING: 36 ObjectDB instances were leaked at exit (run with `--verbose` for details).
+   at: cleanup (core/object/object.cpp:2536)
+ERROR: 1 resources still in use at exit (run with --verbose for details).
+   at: clear (core/io/resource.cpp:822)

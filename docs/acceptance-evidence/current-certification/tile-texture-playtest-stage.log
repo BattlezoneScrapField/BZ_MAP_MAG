@@ -1,0 +1,3 @@
+﻿T-82 TILETEXTURE VERDICT=FAIL one or more playtest runs did not reach RUN, exit normally, capture, or logged SAVEGAME CORRUPT
+REPORT=V:\_TEMP_\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\tile-texture-proof\tile-texture-proof.json
+FAIL: tile-texture one or more playtest runs did not reach RUN, exit normally, capture, or logged SAVEGAME CORRUPT

@@ -1,0 +1,137 @@
+{
+  "verdict": "FAIL",
+  "reason": "one or more playtest runs did not reach RUN, exit normally, capture, or logged SAVEGAME CORRUPT",
+  "pattern": "checkerboard-slots-0-8-lane-0",
+  "controlBzn": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\env-and-mission-scratch/w567-exported-stock/plgr.bzn",
+  "controlBznSha256": "ede0f3a308fdcd613c7aecd9ec57a8a5ef3dcf6f367f4847fc386c6b170e9fdf",
+  "paintedBzn": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\env-and-mission-scratch/tile-texture-painted/plgr.bzn",
+  "paintedBznSha256": "ede0f3a308fdcd613c7aecd9ec57a8a5ef3dcf6f367f4847fc386c6b170e9fdf",
+  "controlTer": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\env-and-mission-scratch\\w567-exported-stock\\plgr.ter",
+  "controlTerSha256": "b829a05d08c8c1574e5f48e015ccef8e8a44b73c619a68f27800c876c58a902b",
+  "paintedTer": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\env-and-mission-scratch\\tile-texture-painted\\plgr.ter",
+  "paintedTerSha256": "f3612cf0352579ce19a904dd59f37547bdc1efcea93317339de7486f41e3f704",
+  "controlTileSlots": 9,
+  "paintedTileSlots": 9,
+  "terDiffers": true,
+  "noiseChangedFraction": 1.0,
+  "paintedNoiseChangedFraction": 0.8122229346759128,
+  "paintedNoisePair": "tile-painted-f0.bmp vs tile-painted-b-f0.bmp",
+  "paintedNoiseDiffPng": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\tile-texture-proof\\tile-diff-painted-noise.png",
+  "paintedNoiseDiffPngSha256": "d67fd42dfce055f8a60fa80a7cabb7f36781b69d15f5569842dbadd66606918a",
+  "reproCeiling": 1.0,
+  "paintedChangedFraction": 0.5332141952439758,
+  "paintedBBox": "0,0,1912,1054",
+  "noisePair": "",
+  "signalPair": "tile-control-a-f1.bmp vs tile-painted-f2.bmp",
+  "noiseDiffPng": "",
+  "noiseDiffPngSha256": null,
+  "paintedDiffPng": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\tile-texture-proof\\tile-diff-painted.png",
+  "paintedDiffPngSha256": "201ce1441f509f40c40073e1e6fb7db57f10067cdcc786e766b2a7e71932086a",
+  "requiredFraction": 3.0,
+  "runs": [
+    {
+      "label": "control-a",
+      "mission": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\env-and-mission-scratch/w567-exported-stock/plgr.bzn",
+      "reachedRun": true,
+      "captured": true,
+      "png": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\tile-texture-proof\\tile-control-a-f0.bmp",
+      "pngSha256": "8b11512fa8e7452cd8bb5917ac90e36cdd51d2f50146de6aa22067a7a9404636",
+      "frames": [
+        {
+          "path": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\tile-texture-proof\\tile-control-a-f0.bmp",
+          "sha256": "8b11512fa8e7452cd8bb5917ac90e36cdd51d2f50146de6aa22067a7a9404636"
+        },
+        {
+          "path": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\tile-texture-proof\\tile-control-a-f1.bmp",
+          "sha256": "d28c57da4622e9f2612e01e826662656e430a930c55534fb900153e277fe682f"
+        }
+      ],
+      "logName": "Battlezone 2026-12-21 03.31.38.2343.log",
+      "logSha256": "b775f6bc66c9492bbc8df017c3aa10025c1f6cd1ce35d41ff08ad19a51a9d050",
+      "normalExit": true,
+      "savegameCorrupt": false,
+      "crashedLog": false
+    },
+    {
+      "label": "control-b",
+      "mission": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\env-and-mission-scratch/w567-exported-stock/plgr.bzn",
+      "reachedRun": true,
+      "captured": false,
+      "png": "",
+      "pngSha256": "",
+      "frames": [],
+      "logName": "Battlezone 2026-12-21 03.32.20.4203.log",
+      "logSha256": "324004ca21f2545f68c15ae631908039700ac4456673b61a9c7d2885cb51f391",
+      "normalExit": true,
+      "savegameCorrupt": false,
+      "crashedLog": false
+    },
+    {
+      "label": "painted",
+      "mission": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\env-and-mission-scratch/tile-texture-painted/plgr.bzn",
+      "reachedRun": true,
+      "captured": true,
+      "png": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\tile-texture-proof\\tile-painted.png",
+      "pngSha256": "249c33a4415c81b51b21870fcf476691af11d67708a10dc451cd45af1df3ef5c",
+      "frames": [
+        {
+          "path": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\tile-texture-proof\\tile-painted-f0.bmp",
+          "sha256": "0196f2fd5f00944bfd6e3458e32eca88caed8e9f2f3528cb0b5e4232a3f7514a"
+        },
+        {
+          "path": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\tile-texture-proof\\tile-painted-f1.bmp",
+          "sha256": "c3f8389a6a64f4e28c74e1c7fc4e1321df262d95b51e08b5c4d936c95f478340"
+        },
+        {
+          "path": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\tile-texture-proof\\tile-painted-f2.bmp",
+          "sha256": "c0a07f71a2ed7705722324266cd8f1c08172ca13caf5aef3c04e74cf807bdef7"
+        }
+      ],
+      "logName": "Battlezone 2026-12-21 03.32.58.2078.log",
+      "logSha256": "60b0342cf8381034f4c001b2a202c0ff99d6906c37c394f391b7e0330446c3f5",
+      "normalExit": true,
+      "savegameCorrupt": false,
+      "crashedLog": false
+    },
+    {
+      "label": "painted-b",
+      "mission": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\env-and-mission-scratch/tile-texture-painted/plgr.bzn",
+      "reachedRun": true,
+      "captured": true,
+      "png": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\tile-texture-proof\\tile-painted-b.png",
+      "pngSha256": "d40258776deec95cc64adccd8f558b0efd75eaf83f6247a4b0e30314bd2b8889",
+      "frames": [
+        {
+          "path": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\tile-texture-proof\\tile-painted-b-f0.bmp",
+          "sha256": "1e917621a260f9f495ceef65835f11b251b826495e1baff25fbfad819a8fce23"
+        },
+        {
+          "path": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\tile-texture-proof\\tile-painted-b-f1.bmp",
+          "sha256": "1b376e8a714109624f6d6199f1faab5275c164be3868e49a92cad20cce12477b"
+        },
+        {
+          "path": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\tile-texture-proof\\tile-painted-b-f2.bmp",
+          "sha256": "560e9145fb27c616c1b41c7017ea5ea03344c550b84e16cd9773692034650fc9"
+        },
+        {
+          "path": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\tile-texture-proof\\tile-painted-b-f3.bmp",
+          "sha256": "7c55d5b25d53021566043e7182b3030171ff3502ba49ea1bd31f34edbac5a614"
+        },
+        {
+          "path": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\tile-texture-proof\\tile-painted-b-f4.bmp",
+          "sha256": "1468ddedb5cc6386f8571c39c3dca3d9bf5e736ffc9db761b47d373d1f74a5d5"
+        },
+        {
+          "path": "V:\\_TEMP_\\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\\tile-texture-proof\\tile-painted-b-f5.bmp",
+          "sha256": "1cb5f9a755e85cbc40981625b9c7714b5aac89ba251534c84aaa367b340aa602"
+        }
+      ],
+      "logName": "Battlezone 2026-12-21 03.33.39.3781.log",
+      "logSha256": "24a9ff915790c900f839ea79c124cc70982a39ff1a635b43749dec7cf79a1b56",
+      "normalExit": true,
+      "savegameCorrupt": false,
+      "crashedLog": false
+    }
+  ],
+  "stamp": "2026-12-21T01:34:19.2598088Z"
+}

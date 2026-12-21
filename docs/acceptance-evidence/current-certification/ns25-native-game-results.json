@@ -1,0 +1,51 @@
+{
+  "schema": "bzmag.ns25-native-game/1",
+  "status": "FAIL",
+  "error": "Close your current Battlezone session before Playtest.",
+  "profiles": [
+    {
+      "name": "stock",
+      "modProfile": "stock",
+      "packageVariant": "canonical-stock-dll",
+      "validationStatus": "READY",
+      "playtestStatus": "READY",
+      "dllStatus": "VERIFIED_EXACT",
+      "dllMatchedMod": "stock",
+      "dllInPackage": true,
+      "luaInPackage": true,
+      "missingModDependencies": [],
+      "missingOdfs": [],
+      "status": "PASS",
+      "durationSec": 19.39,
+      "reachedMission": true,
+      "normalExit": true,
+      "crashedLog": false,
+      "savegameCorrupt": false,
+      "log": "Battlezone 2026-12-21 03.34.42.6796.log",
+      "logSha256": "1238433c9952ac2720db320685fe8ca5c908efdabc2879c79c568787ef48abd0",
+      "relocatedBzn": "V:\\_TEMP_\\bzmag-ns25-reloc-9fe284886a454af19226e6ceb335bf26\\map\\plgr.bzn"
+    },
+    {
+      "name": "vrv",
+      "modProfile": "vrv",
+      "packageVariant": "canonical-stock-dll",
+      "validationStatus": "READY",
+      "playtestStatus": "READY",
+      "dllStatus": "VERIFIED_EXPLICIT_INHERITANCE",
+      "dllMatchedMod": "stock",
+      "dllInPackage": true,
+      "luaInPackage": true,
+      "missingModDependencies": [],
+      "missingOdfs": [],
+      "status": "PASS",
+      "durationSec": 21.95,
+      "reachedMission": true,
+      "normalExit": true,
+      "crashedLog": false,
+      "savegameCorrupt": false,
+      "log": "Battlezone 2026-12-21 03.35.11.4906.log",
+      "logSha256": "52f06e8eeff46c56953c166e98934fa0ecf6cb8df120655c61d66155372cfb7c",
+      "relocatedBzn": "V:\\_TEMP_\\bzmag-ns25-reloc-9fe284886a454af19226e6ceb335bf26\\map\\plgr.bzn"
+    }
+  ]
+}

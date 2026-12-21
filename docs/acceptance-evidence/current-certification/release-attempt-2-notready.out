@@ -1,0 +1,55 @@
+BZ_MAP_MAG Canonical Acceptance Runner | Level=RELEASE | GPU=True | GPURequested=True | Head=43fde5f | Dirty=False | Run=V:\_TEMP_\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c
+[PASS               ] acceptance-verdict       (FAST       ) exit=0 dur=3,8s - PASS: acceptance verdict matrix (157 assertions: routine, native opt-in, required skip, missing stage, duplicate identity, dirty tree, GPU/artifact, fatal statuses, partial levels, incomplete non-RELEASE profiles, synthetic/native separation, strict inventory, runner outcome and receipt classification, runner tail wiring) | FAILURES: 0
+[PASS               ] acceptance-graphics      (FAST       ) exit=0 dur=1,1s - PASS: acceptance graphics contract (25 assertions) | FAILURES: 0
+[PASS               ] bzn-layouts              (FAST       ) exit=0 dur=1,5s - FAILURES: 0
+[PASS               ] autosave-store           (FAST       ) exit=0 dur=102,0s - FAILURES: 0 | PASS: portable autosave bundle slot-0000000025-20261221T010125Z-501bb9e6398345b1f1a5b73b9794bcbe.bzmag
+[PASS               ] autosave-cadence         (FAST       ) exit=0 dur=87,2s - FAILURES: 0
+[PASS               ] autosave-cross-process   (FAST       ) exit=0 dur=13,6s - PASS: a hard-killed owner process is reclaimed by the next publisher | FAILURES: 0
+[PASS               ] launch-route             (FAST       ) exit=0 dur=46,9s - FAILURES: 0
+[PASS               ] draft-safety             (FAST       ) exit=0 dur=120,2s - FAILURES: 0
+[PASS               ] shader-draft-safety      (FAST       ) exit=0 dur=68,3s - FAILURES: 0
+[PASS               ] ns25-architecture        (FAST       ) exit=0 dur=15,1s - FAILURES: 0
+[PASS               ] mask-continuity          (FAST       ) exit=0 dur=11,1s - FAILURES: 0
+[PASS               ] t80-texture-thumb-cache  (FAST       ) exit=0 dur=1,9s - FAILURES: 0
+[PASS               ] t80-close-guard          (FAST       ) exit=0 dur=12,6s - FAILURES: 0
+[PASS               ] t81-focus-loss           (FAST       ) exit=0 dur=11,1s - FAILURES: 0
+[PASS               ] t81-open-cancel          (FAST       ) exit=0 dur=29,9s - FAILURES: 0
+[PASS               ] t81-asset-truth          (FAST       ) exit=0 dur=2,3s - FAILURES: 0
+[PASS               ] external-change          (FAST       ) exit=0 dur=1,0s - FAILURES: 0
+[PASS               ] conflict-recovery        (FAST       ) exit=0 dur=25,8s - FAILURES: 0
+[PASS               ] semantic-merge           (FAST       ) exit=0 dur=126,8s - FAILURES: 0
+[PASS               ] merge-ui                 (FAST       ) exit=0 dur=110,9s - FAILURES: 0
+[PASS               ] object-merge             (FAST       ) exit=0 dur=63,9s - FAILURES: 0
+[PASS               ] decoder-fuzz             (FAST       ) exit=0 dur=52,7s - FAILURES: 0
+[PASS               ] playtest-assets          (FAST       ) exit=0 dur=269,4s - PASS: cache authority ordering and no cross-subject leakage | PASS: BZN admission, adapter requirements, linked DLL/Lua, constant BZMAG_Playtest profile, ownership-safe run cleanup, and prepared launch through the process boundary (V:\___VAC\__K\__CODE\_MISC\_BZ_MAP_MAG\build\asset-test-aa3f3f48240e4854a204a9c5722a4d12)
+[PASS               ] run-hygiene              (FAST       ) exit=0 dur=30,7s - PASS: build, profile, temp, concurrency lock, ownership-safe cleanup, 17 byte-bound handoff source(s), and no reserved root names (V:\___VAC\__K\__CODE\_MISC\_BZ_MAP_MAG\build\test-7e46052fe7fd446ba6ddbacfa61efcbf)
+[PASS               ] terrain-workflow         (GUI        ) exit=0 dur=122,8s - FAILURES: 0
+[PASS               ] node-graph-v2            (INTEGRATION) exit=0 dur=34,3s - FAILURES: 0
+[PASS               ] ns25-export              (INTEGRATION) exit=0 dur=26,3s - FAILURES: 0
+[PASS               ] camera-views             (GUI        ) exit=0 dur=11,9s - FAILURES: 0
+[PASS               ] compatibility-truth      (INTEGRATION) exit=0 dur=38,9s - FAILURES: 0
+[PASS               ] object-authoring         (INTEGRATION) exit=0 dur=15,7s - FAILURES: 0
+[PASS               ] env-and-mission          (INTEGRATION) exit=0 dur=12,7s - FAILURES: 0
+[PASS               ] t80-wire-static-geometry (INTEGRATION) exit=0 dur=31,0s - FAILURES: 0
+[PASS               ] t81-wire-progressive     (INTEGRATION) exit=0 dur=29,0s - FAILURES: 0
+[PASS               ] t82-view-mode-rebuild    (INTEGRATION) exit=0 dur=24,1s - FAILURES: 0
+[PASS               ] object-gestures          (INTEGRATION) exit=0 dur=5,5s - FAILURES: 0
+[PASS               ] t80-dock-persistence     (INTEGRATION) exit=0 dur=8,5s - FAILURES: 0
+[PASS               ] perf-and-ui-battery      (PERFORMANCE) exit=0 dur=29,5s - FAILURES: 0
+[PASS               ] gpu-merge-metrics        (PERFORMANCE) exit=0 dur=20,2s - FAILURES: 0
+[PASS               ] stall-calibration        (PERFORMANCE) exit=0 dur=3,7s - FAILURES: 0
+[PASS               ] ns25-edit-cost           (PERFORMANCE) exit=0 dur=44,7s - FAILURES: 0
+[PASS               ] workspace-dock           (GUI        ) exit=0 dur=57,1s - FAILURES: 0
+[PASS               ] beginner-journey         (GUI        ) exit=0 dur=9,5s - FAILURES: 0
+[PASS               ] gui-journey              (GUI        ) exit=0 dur=27,7s - FAILURES: 0
+[PASS               ] t80-ui-and-ux            (GUI        ) exit=0 dur=15,8s - FAILURES: 0
+[PASS               ] t82-dock-matrix          (GUI        ) exit=0 dur=9,2s - FAILURES: 0
+[PASS               ] ns25-desktop-ux          (GUI        ) exit=0 dur=23,1s - FAILURES: 0
+[PASS               ] interaction-audit        (GUI        ) exit=0 dur=27,3s - FAILURES: 0
+[PASS               ] stranger-eyes            (GUI        ) exit=0 dur=16,5s - FAILURES: 0
+[PASS               ] build-integrity          (INTEGRATION) exit=0 dur=12,8s - Packaged Start-Playtest.ps1 -ValidateOnly (no -Godot) admitted Stock 1192 native (V:\_TEMP_\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\env-and-mission-scratch/w567-exported-stock/plgr.bzn)
+Removed 102,00 MiB of generated files.
+[PASS               ] game-playtest            (GAME       ) exit=0 dur=18,0s - colorLayerRgb=FF8080 sample=102600 mission=V:\_TEMP_\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\env-and-mission-scratch/color-layer-playtest/plgr.bzn log=Battlezone 2026-12-21 03.31.19.3046.log sha256=a79f43a94bad3ac27d20909592470fcf272e3c76c5a3b53ae28e314815886132 reachedRun=True normalExit=True
+VERDICT=NOT_READY EXIT=1 PASS=50 FAIL=2 TIMEOUT=0 BLOCKED=0 SKIPPED=0
+REPORT=V:\_TEMP_\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\acceptance-report.json
+MASTER_LOG=V:\_TEMP_\bzmag-accept-83f831b914654abd918cb18a7bdf8e5c\godot.log SHA256=6FC70A84FD6736B6D426E60A6130BD57C721483E667490782174C25F38187286

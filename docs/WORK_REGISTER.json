@@ -8,7 +8,7 @@
     "docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-91.md",
     "docs/handoffs/SAIHANDOFF-BZ_MAP_MAG-92.md"
   ],
-  "updated": "2026-12-18",
+  "updated": "2026-12-21",
   "tasks": [
     {
       "id": "NS24-A",
@@ -334,6 +334,49 @@
       "verification": "Clean artifact 9bf6794-a86032f8bf5c-clean-8b7f31920181; canonical RELEASE -WithGpu -IncludeGame -RequireGame PASS=51 FAIL=0 TIMEOUT=0 BLOCKED=0 SKIPPED=0 (run bzmag-accept-ecd67ade94014f5c9fa8e7b04c7d90f0, master SHA 398F1290...97D2); quality evidence narrow repro base 5e26a83 FAILURES: 3 vs fixed 9bf6794 FAILURES: 0 committed under docs/acceptance-evidence/ns25-quality/; direct ns25-architecture/export/desktop-ux rerun logs hash-equal to canonical stage logs; verdict matrix 157 assertions PASS; run-hygiene PASS; independent final acceptance PASS (749 assertions; no blockers).",
       "remaining": "None; temporary test scratch cleaned after final verification.",
       "next_action": "Closed; no remote publication."
+    },
+    {
+      "id": "NS25-RECERT-P0",
+      "task": "Current release certification (P0): inspect all changes since 9bf6794, verify source/artifact/PCK/EXE/helpers identity, rebuild the fixed current tree, run canonical RELEASE with GPU and mandatory GAME on the exact current artifact, and bind the certificate only to that artifact.",
+      "status": "IN_PROGRESS",
+      "implementation_changes": [
+        "tools/Test-Ns25NativeGame.ps1",
+        "docs/EVIDENCE.md",
+        "docs/acceptance-evidence/current-certification/",
+        "docs/current_native_game_evidence.json",
+        "docs/current_performance_comparison.json"
+      ],
+      "verification": "Changes since 9bf6794 inspected (72 app/tools paths; Night Hunt 1-10 + 3f76981 + b8dc4f2). Test-SourceDigest.ps1 PASS (15 assertions), Test-BuildPublication.ps1 PASS on 43fde5f artifact 43fde5f-0a5803847490-clean-9618201ddc51. Release attempt 2 (bzmag-accept-83f831b914654abd918cb18a7bdf8e5c, clean 43fde5f, -Level RELEASE -WithGpu -IncludeGame -RequireGame -StageTimeoutMs 480000) = NOT_READY PASS=50 FAIL=2 SKIPPED=0; only tile-texture-playtest and ns25-native-game failed while the operator desktop was actively used (capture focus lost; external battlezone2 session present); all 49 synthetic stages and game-playtest passed; master SHA 6FC70A84FD6736B6D426E60A6130BD57C721483E667490782174C25F38187286. Standalone 4-profile native witness PASS.",
+      "remaining": "Commit the PowerShell 5.1-compatible Test-Ns25NativeGame.ps1 fix, rebuild clean artifact, and run final canonical RELEASE on a quiet desktop with GPU + mandatory GAME; only then write the certificate.",
+      "next_action": "Rebuild after the tool fix, wait for a quiet desktop/signal, run Test-Acceptance.ps1 -Level RELEASE -WithGpu -IncludeGame -RequireGame -StageTimeoutMs 480000 on the exact artifact, then bind EVIDENCE/summary/checkpoint."
+    },
+    {
+      "id": "NS25-RECERT-P1",
+      "task": "Cross-mod map portability and editor responsiveness (P1): VSR dependency 3627212766 resolution and real VSR/custom launch, relocated-package witness with byte-check, transitive asset/DLL/ODF integration, preview admission profiling and optimization preserving full-map Bake correctness.",
+      "status": "IN_PROGRESS",
+      "implementation_changes": [
+        "app/core/map_document.gd",
+        "app/tests/shader_eval_cost.gd",
+        "app/tests/compatibility_truth.gd",
+        "app/tests/ns25_export.gd",
+        "tools/Test-Ns25NativeGame.ps1"
+      ],
+      "verification": "Standalone tools/Test-Ns25NativeGame.ps1 PASS (log cb54f247..., JSON 14c9cd52...): exported 7-file package relocated byte-identically and launched in Stock, VRV, VSR (own verified LuaMission.dll) and custom:ws-2319244444, all MISSION/RUN + normal exit + zero SAVEGAME CORRUPT, original project/export intact; compatibility-truth checks VSR missing dependency 3627212766 resolution; DLL inheritance explicit for Stock/VRV/custom. shader_eval_cost 9-sample median/p95 logs committed: admission median/p95 256 m 607.68/769.01 -> 433.66/457.34 ms, 512 m 2257.18/2717.62 -> 1855.92/1901.09 ms; ns25-edit-cost GPU PASS (4096 m 20-edit med/p95 3.70/5.34 ms, full-map bake 1048576/1048576 in 6464.6 ms, shader/node bursts coalesced=11 cancelled=1 bounded=1); ns25_export preview edge cases PASS; dirty-region frame budget logs committed.",
+      "remaining": "Include all four relocated native profiles inside the final canonical RELEASE pass on the rebuilt artifact; final performance logs must reference that artifact.",
+      "next_action": "Carry into final RELEASE; update current_performance_comparison.json/current_native_game_evidence.json with final run identifiers."
+    },
+    {
+      "id": "NS25-RECERT-P2",
+      "task": "Regression protection (P2): verify weight-only edits/unsaved protection, full-map Shader Bake, WAT mixed-height validation, surgical TRN rewriting, project reopen/session reset, Undo/Redo/autosave/crash recovery, floating docks/tool switching, native export/reimport.",
+      "status": "IN_PROGRESS",
+      "implementation_changes": [
+        "docs/EVIDENCE.md",
+        "docs/current_performance_comparison.json",
+        "docs/current_native_game_evidence.json"
+      ],
+      "verification": "On clean 43fde5f attempt 2: all FAST/INTEGRATION/PERFORMANCE/GUI stages PASS including draft-safety, shader-draft-safety, autosave-store/cadence/cross-process, conflict-recovery, semantic-merge, merge-ui, object-merge, ns25-architecture, ns25-export, workspace-dock, t82-dock-matrix, t80-dock-persistence, ns25-desktop-ux, env-and-mission, build-integrity; standalone ns25-export.log 1f1162d3... PASS (preview shrink/restore/invalid/clear and full-map bake/reimport), ns25-architecture.log 1f243315... PASS (WAT mixed-height refusal, surgical TRN rewrite, weight-only dirty, history classifier, session reset).",
+      "remaining": "Repeat the regression set inside the final canonical RELEASE pass on the rebuilt artifact and record the fresh stage log hashes.",
+      "next_action": "Run final RELEASE; update WORK_REGISTER and EVIDENCE with the passing run."
     }
   ]
 }
