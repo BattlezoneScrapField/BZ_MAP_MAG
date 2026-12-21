@@ -147,6 +147,9 @@ Clean them as part of finishing any session, and opportunistically during long o
 - Unfulfilled reference features stay documented in `docs/EDITOR_PARITY.md` with the
   concrete blocker (and in `docs/ENGINE_LIMITATIONS.md`), not silently dropped.
 - Commit in increments (feat and docs separately) with the Mistral Vibe trailer.
+- Push policy (operator, 2026-12-21): always push committed work to both GitHub
+  and GitLab (`origin` and `gitlab` remotes), fast-forward only; never force-push
+  or rewrite history.
 - GDScript 4.7 gotchas: typed-inference failures on untyped accessors are parse
   errors — type the variable; `FileAccess.get_file_as_text` does not exist (use
   `get_file_as_string`); SpinBox assigns snap to `step`; heights snap to
