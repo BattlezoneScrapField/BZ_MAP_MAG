@@ -247,6 +247,41 @@ geometryName = ns25ghostmesh
 	editor.queue_free()
 	await _settle(2)
 
+	# 3b. Owned-preview in-place admission (optimized sparse diff path): partial
+	# regions must restore removed samples/materials and reject invalid input
+	# without mutating the document.
+	var pdoc := Document.new()
+	check(pdoc.open(moved_export.path_join(plgr.get_file())), "preview edge fixture opens")
+	if pdoc.package != null and pdoc.package.terrain != null:
+		var pterrain: Terrain = pdoc.package.terrain
+		var pbase := pterrain.heights.duplicate()
+		var i0 := 100
+		var i1 := 101
+		check(pdoc.show_preview({i0: pbase[i0] + 1.0, i1: pbase[i1] + 2.0}, {Terrain.Layer.COLOR: {i0: 0x112233, i1: 0x445566}}, "shader", true),
+			"owned preview initial admission")
+		check(is_equal_approx(pterrain.heights[i0], pbase[i0] + 1.0) and is_equal_approx(pterrain.heights[i1], pbase[i1] + 2.0),
+			"owned preview applies changed heights")
+		check(int((pterrain.material_previews[Terrain.Layer.COLOR] as Dictionary)[i0]) == 0x112233,
+			"owned preview applies color material")
+		check(pdoc.show_preview({i0: pbase[i0] + 3.0}, {Terrain.Layer.COLOR: {i0: 0x778899}}, "shader", true),
+			"owned preview shrinking admission")
+		check(is_equal_approx(pterrain.heights[i0], pbase[i0] + 3.0), "owned preview updates retained height")
+		check(is_equal_approx(pterrain.heights[i1], pbase[i1]), "owned preview restores removed height")
+		check((pterrain.material_previews[Terrain.Layer.COLOR] as Dictionary).size() == 1
+			and int((pterrain.material_previews[Terrain.Layer.COLOR] as Dictionary)[i0]) == 0x778899,
+			"owned preview restores removed material and keeps retained color")
+		check(pdoc.preview_after.size() == 1 and pdoc.preview_after.has(i0), "owned preview sparse state matches retained region")
+		check(not pdoc.show_preview({i0: pbase[i0] + 4.0, 99999999: 1.0}, {}, "shader", true),
+			"owned preview rejects invalid index atomically")
+		check(is_equal_approx(pterrain.heights[i0], pbase[i0] + 3.0), "owned preview rejection leaves heights unchanged")
+		check(pdoc.show_preview({}, {}, "shader", true), "owned preview empty admission")
+		check(is_equal_approx(pterrain.heights[i0], pbase[i0]) and is_equal_approx(pterrain.heights[i1], pbase[i1]),
+			"owned preview empty admission restores committed heights")
+		check((pterrain.material_previews.get(Terrain.Layer.COLOR, {}) as Dictionary).is_empty(),
+			"owned preview empty admission restores committed materials")
+		pdoc.clear_preview()
+		check(pterrain.heights == pbase, "preview clear restores exact baseline heights")
+
 	if failures == 0:
 		print("NS25_EXPORT: PASS")
 	print("FAILURES: %d" % failures)

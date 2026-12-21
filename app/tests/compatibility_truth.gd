@@ -359,8 +359,19 @@ func run() -> void:
 		print("Real VRV stack: installed=%s roots=%d missing=%s complete=%s" % [
 			str(vrv_stack["installed"]), (vrv_stack["modAssetRoots"] as Array).size(), str(vrv_stack["missingDependencies"]), str(vrv_stack["complete"])])
 		# If VSR has missing seasonal dependency 3627212766 on disk, verify it is NOT falsely marked READY!
-		if not (vsr_stack["missingDependencies"] as Array).is_empty():
+		# Once installed, require the complete stack and the resolved Workshop dependency pin.
+		var vsr_missing := vsr_stack["missingDependencies"] as Array
+		if not vsr_missing.is_empty():
 			check(not bool(vsr_stack["complete"]), "real VSR with missing Workshop dependency is NOT falsely marked complete")
+		else:
+			var vsr_dep_present := false
+			for dep_item_v in (vsr_stack["dependencyStack"] as Array):
+				if dep_item_v is Dictionary:
+					var dep_item := dep_item_v as Dictionary
+					if String(dep_item.get("id", "")) == "3627212766" or String(dep_item.get("source", "")) == "workshop-3627212766":
+						vsr_dep_present = true
+			check(bool(vsr_stack["complete"]) and vsr_dep_present,
+				"real VSR stack complete with Workshop dependency 3627212766 resolved")
 		# Check at least 2 real installed custom Workshop mods!
 		var custom_ws_checked := 0
 		for cid in ["custom:ws-3493433992", "custom:ws-3728347411", "custom:ws-2319244444"]:
