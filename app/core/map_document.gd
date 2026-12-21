@@ -7634,11 +7634,15 @@ func show_preview(values: Dictionary, materials := {}, owner := "", strict_owner
 func _show_owned_preview_in_place(values: Dictionary, materials: Dictionary, owner: String) -> bool:
 	var terrain := package.terrain
 	var size := terrain.heights.size()
+	var dimensions := terrain.dimensions
 	var old_after: Dictionary = preview_after
 	var old_before: Dictionary = preview_before
 	var new_before := {}
 	var new_after := {}
 	var height_diff := {}
+	var height_low := dimensions
+	var height_high := Vector2i.ZERO
+	var old_hits := 0
 	# Validate and build the new sparse maps in one pass before mutating anything.
 	for index_v in values:
 		if not index_v is int:
@@ -7648,22 +7652,35 @@ func _show_owned_preview_in_place(values: Dictionary, materials: Dictionary, own
 		if index < 0 or index >= size or not (value_v is float or value_v is int) or not is_finite(float(value_v)) or absf(float(value_v)) > MAX_EDITOR_ABS_HEIGHT:
 			return fail("Invalid terrain preview.")
 		var new_val := float(value_v)
-		var committed: float = float(old_before[index]) if old_after.has(index) else float(terrain.heights[index])
-		var old_val: float = float(old_after[index]) if old_after.has(index) else committed
+		var had_old := old_after.has(index)
+		if had_old:
+			old_hits += 1
+		var committed: float = float(old_before[index]) if had_old else float(terrain.heights[index])
+		var old_val: float = float(old_after[index]) if had_old else committed
 		if new_val != committed:
 			new_before[index] = committed
 			new_after[index] = new_val
 		if new_val != old_val:
 			height_diff[index] = new_val
-	for index_v in old_after:
-		var index: int = index_v
-		if values.has(index):
-			continue
-		var committed: float = float(old_before[index]) if old_before.has(index) else float(terrain.heights[index])
-		if float(old_after[index]) != committed:
-			height_diff[index] = committed
+			var point := Vector2i(index % dimensions.x, index / dimensions.x)
+			height_low = height_low.min(point)
+			height_high = height_high.max(point)
+	# Only touched-region previews commonly carry the same key set; skip the
+	# removal scan when every previous key was visited above.
+	if old_hits < old_after.size():
+		for index_v in old_after:
+			var index: int = index_v
+			if values.has(index):
+				continue
+			var committed: float = float(old_before[index]) if old_before.has(index) else float(terrain.heights[index])
+			if float(old_after[index]) != committed:
+				height_diff[index] = committed
+				var point := Vector2i(index % dimensions.x, index / dimensions.x)
+				height_low = height_low.min(point)
+				height_high = height_high.max(point)
 	var new_material_previews := {}
 	var material_diff := {}
+	var material_regions := {}
 	for layer_v in materials:
 		if not layer_v is int or not (layer_v in [Terrain.Layer.COLOR, Terrain.Layer.TILES]) or not materials[layer_v] is Dictionary:
 			return fail("Invalid terrain preview.")
@@ -7675,8 +7692,12 @@ func _show_owned_preview_in_place(values: Dictionary, materials: Dictionary, own
 			continue
 		var limit := terrain.block_offsets.size() - 1 if layer == Terrain.Layer.TILES else size
 		var max_word := 0xffff if layer == Terrain.Layer.TILES else 0xffffff
+		var extent := Vector2i.ONE * (Terrain.BLOCK if layer == Terrain.Layer.TILES else 1)
 		var new_map := {}
 		var diff := {}
+		var map_low := dimensions
+		var map_high := Vector2i.ZERO
+		var old_map_hits := 0
 		for index_v in incoming:
 			if not index_v is int:
 				return fail("Invalid terrain preview.")
@@ -7690,20 +7711,31 @@ func _show_owned_preview_in_place(values: Dictionary, materials: Dictionary, own
 			var new_word := int(value_v)
 			if new_word != committed_word:
 				new_map[index] = new_word
-			var old_word: int = int(old_map[index]) if old_map.has(index) else committed_word
+			var had_old := old_map.has(index)
+			if had_old:
+				old_map_hits += 1
+			var old_word: int = int(old_map[index]) if had_old else committed_word
 			if new_word != old_word:
 				diff[index] = new_word
-		for index_v in old_map:
-			var index: int = index_v
-			if incoming.has(index):
-				continue
-			var committed_word: int = terrain.committed_material_value(layer, index)
-			if int(old_map[index_v]) != committed_word:
-				diff[index] = committed_word
+				var point := terrain.block_origin(index) if layer == Terrain.Layer.TILES else terrain.sample_at(index)
+				map_low = map_low.min(point)
+				map_high = map_high.max(point + extent)
+		if old_map_hits < old_map.size():
+			for index_v in old_map:
+				var index: int = index_v
+				if incoming.has(index):
+					continue
+				var committed_word: int = terrain.committed_material_value(layer, index)
+				if int(old_map[index_v]) != committed_word:
+					diff[index] = committed_word
+					var point := terrain.block_origin(index) if layer == Terrain.Layer.TILES else terrain.sample_at(index)
+					map_low = map_low.min(point)
+					map_high = map_high.max(point + extent)
 		if not new_map.is_empty():
 			new_material_previews[layer] = new_map
 		if not diff.is_empty():
 			material_diff[layer] = diff
+			material_regions[layer] = Rect2i(map_low, map_high - map_low)
 	error = ""
 	preview_owner = owner
 	preview_source_revision = document_id_source_revision()
@@ -7717,9 +7749,11 @@ func _show_owned_preview_in_place(values: Dictionary, materials: Dictionary, own
 	preview_after = new_after
 	terrain.material_previews = new_material_previews
 	if not height_diff.is_empty():
-		apply(height_diff, false)
+		for index_v in height_diff:
+			terrain.heights[int(index_v)] = float(height_diff[index_v])
+		terrain_changed.emit(Rect2i(height_low, height_high - height_low + Vector2i.ONE))
 	for layer_v in material_diff:
-		refresh_materials(int(layer_v), material_diff[layer_v])
+		materials_changed.emit(material_regions[int(layer_v)], int(layer_v))
 	return true
 
 func clear_preview() -> void:
