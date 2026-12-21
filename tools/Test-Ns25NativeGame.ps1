@@ -117,6 +117,24 @@ function Get-LogText([string] $path) {
     } catch { return '' }
 }
 
+function ConvertTo-QuotedArgument([string] $Value) {
+    if ($Value -notmatch '[\s"]') { return $Value }
+    $out = ''
+    $backslashes = 0
+    foreach ($ch in $Value.ToCharArray()) {
+        if ($ch -eq '\') { $backslashes++; continue }
+        if ($ch -eq '"') {
+            $out += ('\' * ($backslashes * 2 + 1)) + '"'
+            $backslashes = 0
+            continue
+        }
+        if ($backslashes -gt 0) { $out += ('\' * $backslashes); $backslashes = 0 }
+        $out += $ch
+    }
+    if ($backslashes -gt 0) { $out += ('\' * ($backslashes * 2)) }
+    return '"' + $out + '"'
+}
+
 if (-not ('BzNs25Win32' -as [type])) {
     Add-Type -TypeDefinition @"
 using System;
@@ -160,7 +178,7 @@ try {
     $fixturePsi.FileName = $Godot
     $fixturePsi.UseShellExecute = $false
     $fixturePsi.CreateNoWindow = $true
-    foreach ($fixtureArg in $psArgs) { $fixturePsi.ArgumentList.Add([string]$fixtureArg) }
+    $fixturePsi.Arguments = (@($psArgs | ForEach-Object { ConvertTo-QuotedArgument ([string]$_) }) -join ' ')
     $fixtureProc = [Diagnostics.Process]::Start($fixturePsi)
     $null = $fixtureProc.WaitForExit(300000)
     $fixtureProc.Dispose()
@@ -259,6 +277,10 @@ try {
         $runDir = ''
         $runToken = ''
         if ($validationOk) {
+            $slotDeadline = [DateTime]::UtcNow.AddSeconds(15)
+            while ([DateTime]::UtcNow -lt $slotDeadline -and (Get-Process battlezone2 -ErrorAction SilentlyContinue)) {
+                Start-Sleep -Milliseconds 500
+            }
             $launch = & $startPlaytest @startArgs
             $bzPid = [int]$launch.ProcessId
             $runDir = [string]$launch.Run
