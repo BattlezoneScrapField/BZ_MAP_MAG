@@ -38,7 +38,7 @@ func _make_doc() -> Document:
 
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
-	var scratch := String(args[0]) if args.size() > 0 else "V:/_TEMP_/bzmag-palettes"
+	var scratch := String(args[0]) if args.size() > 0 else OS.get_temp_dir().path_join("bzmag-palettes")
 	DirAccess.make_dir_recursive_absolute(scratch)
 	var cfg_path := scratch.path_join("palettes-editor.cfg")
 	var pal_path := scratch.path_join("palettes.json")

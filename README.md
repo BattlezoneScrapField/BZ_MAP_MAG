@@ -1,73 +1,85 @@
 <div align="center">
-  <img src="assets/favicon.png" width="96" alt="BZ_MAP_MAG logo">
-  <h1>BZ_MAP_MAG</h1>
-  <p><strong>2D / 3D Map & Terrain Editor for Battlezone: Combat Commander</strong></p>
-  <p>Sculpt terrain. Build missions. Export native maps. Playtest.</p>
 
-  <img src="https://img.shields.io/badge/Status-Early%20development-b69a58?style=flat-square" alt="Early development">
-  <img src="https://img.shields.io/badge/Windows-x64-3e6e93?style=flat-square" alt="Windows x64">
-  <img src="https://img.shields.io/badge/Godot-4.7.2-478cbf?style=flat-square&logo=godotengine&logoColor=white" alt="Godot 4.7.2">
-  <img src="https://img.shields.io/badge/Wintage-Golden%20Default-9b8049?style=flat-square" alt="Golden Default">
+<img src="app/assets/icon.png" width="96" height="96" alt="">
 
-  <p><a href="#quick-start">Quick start</a> · <a href="#workspace">Workspace</a> · <a href="#compatibility">Compatibility</a> · <a href="docs/PROJECT_DETAILS.md">Technical guide</a></p>
+# BZ Map Mag
+
+**A map editor for Battlezone: Combat Commander. Shape the land, place things, press Playtest.**
+
+[![Build](https://github.com/vacterro/BZ_MAP_MAG/actions/workflows/release.yml/badge.svg)](https://github.com/vacterro/BZ_MAP_MAG/actions/workflows/release.yml)
+
+### [Download BZ_MAP_MAG.exe](https://github.com/vacterro/BZ_MAP_MAG/releases/latest/download/BZ_MAP_MAG.exe)
+
+Windows 10 and 11, 64-bit. One file, nothing to install.
+
+![The window: the land in 3D with its textures and objects, the same map from above, the brush on the right](docs/screenshots/main.png)
+
 </div>
 
-## Overview
+## A map in four clicks
 
-A standalone map editor for Battlezone: Combat Commander with synchronized 2D and 3D views, a docked creative workspace and native map import/export. Edit maps using the installed game and mod assets, then validate and playtest the result.
+1. Press **New Map**, type a name, choose the mod, the mission and the size, press **Create the map**.
+   Or press **Open** and take the `.bzn` of any map, or drop it on the window.
+2. Paint the land with the left mouse button, in 3D or from above. The brush is on the right:
+   height, colour, texture.
+3. Press **Place** and choose something from the list on the left, then click where it goes.
+4. Press **Playtest** (F5). The game starts with your map as it is now.
 
-## Workspace
+**Export** writes the finished map into a folder of its own, ready for the game or the Workshop.
 
-| Module | Purpose |
-|---|---|
-| **Terrain Sculpting** | Heightfield brushes, slope tools, shape operations, vertex color and tile painting. |
-| **Mission & Paths** | Path creation, point editing, mission references and scene navigation. |
-| **Object Browser** | Mod-scoped ODF and asset discovery, placement and transform editing. |
-| **Water & Environment** | Native water layers and verified sky/fog editing, with approximate previews identified separately. |
-| **Node Studio** | Procedural height/slope masks, color blending, tile selection and layer baking. |
-| **New Map & Profiles** | Stock-first terrain creation, configurable engine/mod/mission profiles and compatibility analysis. |
-| **Export & Playtest** | Validated native export, launch preflight and supported in-game testing. |
+Windows may warn about an unknown publisher the first time, because the file has no paid
+certificate: **More info → Run anyway**.
 
-The docked interface brings scene, layers, assets, viewport and attributes into one workspace, with undo/redo, persistent layouts and recoverable autosaves.
+## What it can do
 
-## Quick start
+| | |
+| --- | --- |
+| **Land** | raise, lower, smooth, spray, exact slopes, terraces, mirrored halves, layers that can be switched off again |
+| **Surface** | colour, the 16 textures of the map and how they blend |
+| **Node graph** | noise, slopes and masks that make a landscape by rule |
+| **Objects** | move, turn, copy, group, remove; new ones from the list of the game or of a mod |
+| **Paths** | every path of the mission: points, name, kind |
+| **Water, sky, fog, sun** | height and shape of the water, colours and distances of the sky |
+| **Playtest** | starts the real game with the map, also with VSR, VRV and other mods of the Workshop |
+| **Safety** | 64 steps of undo, a backup every three minutes, the opened map is never written over |
 
-From the repository root, run `BZ_MAP_MAG.cmd` (or the built `BZ_MAP_MAG.exe` when available).
+More about every page, and all the keys: **[Guide](docs/GUIDE.md)**.
 
-To open the source project with Godot 4.7.2:
+## Which maps it opens
 
-```powershell
-& "path/to/Godot_v4.7.2-stable_win64.exe" --path app
+Maps of the versions 1180 to 1203 of the format, that is nearly everything there is for Combat
+Commander and its mods, also old ones saved as text. Not the oldest ones of version 1100.
+
+The game **2.0.185** itself reads maps up to version 1192. Playtest turns newer ones into what it
+reads by itself, with the [map converter](https://github.com/vacterro/bz-map-converter) that is
+inside the program.
+
+## What it cannot do yet
+
+- About twenty kinds of objects can be placed anew: spawn points, pools, scrap, rocks, trees and the
+  usual buildings of the ISDF. Anything else can be copied once it stands on the map.
+- A new map has no water. Maps that have it can be changed.
+- The window speaks English only.
+
+## Is it safe
+
+The program never changes the files of the game or the map that you opened. It writes only where you
+tell it to, and keeps its settings and backups in `%APPDATA%\Godot\app_userdata\BZ_MAP_MAG`.
+
+## Building it
+
+Needs [Godot 4.7.2](https://godotengine.org/download/archive/) with its export templates. Put
+`godot.exe` on the `PATH` or set `GODOT` to its path.
+
+```
+run.cmd           starts it out of the sources
+tools\test.cmd    runs the tests (needs PowerShell 7)
+tools\build.cmd   makes build\BZ_MAP_MAG.exe
 ```
 
-Configure the installed BZCC path and the optional VRV converter in **Settings**. Open a supported native map or create a new Stock-first map.
+A push to `main` runs the tests on GitHub. With a new version in `app/project.godot` and a paragraph
+about it in [CHANGELOG.md](CHANGELOG.md) it also makes the release.
 
-## Compatibility
+How the files of a map are built: [docs/FORMATS.md](docs/FORMATS.md).
 
-| Target | Current intent / boundary |
-|---|---|
-| **Stock BZCC** | Compatibility baseline: 2.0.185; supported native 1192 maps can launch without VRV. |
-| **VSR / VRV / Workshop** | Mod profiles and dependency analysis; support depends on the specific map and assets. |
-| **1196 maps** | Supported verified routes require the configured VRV converter. |
-| **Native export** | Re-import validation; structural, engine-load and gameplay verification are distinct. |
-
-**v0.0.1 — early development.** Unsupported object classes and unknown native layouts remain restricted or preview-only. See the [compatibility matrix](docs/COMPATIBILITY_MATRIX.md) and [engine limitations](docs/ENGINE_LIMITATIONS.md) before assuming a map or feature is fully supported.
-
-## Documentation
-
-| Guide | Contents |
-|---|---|
-| [Technical guide](docs/PROJECT_DETAILS.md) | Detailed controls, launch routes and build/test commands. |
-| [Architecture](docs/ARCHITECTURE.md) | Editor and project snapshot rules. |
-| [Format research](docs/FORMAT_RESEARCH.md) | Native formats and dependencies. |
-| [Editor parity](docs/EDITOR_PARITY.md) | Editor capability coverage. |
-| [Compatibility matrix](docs/COMPATIBILITY_MATRIX.md) | Verified and restricted workflows. |
-| [Evidence](docs/EVIDENCE.md) · [Reference inventory](docs/REFERENCE_INVENTORY.md) | Reproduction, measurements and references. |
-
-See [CHANGELOG.md](CHANGELOG.md) for changes. Original game meshes and textures remain in the local game or mod installation.
-
-## Battlezone toolkit
-
-[ODF laboratory — BZ_ODF_SHAMAN](https://github.com/vacterro/BZ_ODF_SHAMAN) · [Model converter — bzconv](https://github.com/vacterro/BZ_XSI_MSH_FBX_CONVERTER) · [Project index](https://github.com/vacterro)
-
-<div align="center"><sub>Native maps. Creative control. Verified export.</sub></div>
+More tools for Battlezone: **[bz.shatai.ee](https://bz.shatai.ee)**

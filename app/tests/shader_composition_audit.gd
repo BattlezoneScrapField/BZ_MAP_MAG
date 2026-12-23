@@ -56,19 +56,19 @@ func _stage_plgr(raw: String, scratch: String) -> String:
 	var dir := DirAccess.open(source_dir)
 	if dir != null:
 		for file_name: String in dir.get_files():
-			if file_name.to_lower().begins_with("plgr."):
+			if file_name.to_lower().begins_with(raw.get_file().get_basename().to_lower() + "."):
 				var bytes := FileAccess.get_file_as_bytes(source_dir.path_join(file_name))
 				var out := FileAccess.open(stage.path_join(file_name), FileAccess.WRITE)
 				if out != null:
 					out.store_buffer(bytes)
 					out.close()
-	var inf_path := stage.path_join("plgr.inf")
+	var inf_path := stage.path_join(raw.get_file().get_basename() + ".inf")
 	if not FileAccess.file_exists(inf_path):
 		var inf := FileAccess.open(inf_path, FileAccess.WRITE)
 		if inf != null:
 			inf.store_string("[DESCRIPTION]\nmissionName = \"plgr\"\n")
 			inf.close()
-	return stage.path_join("plgr.bzn")
+	return stage.path_join(raw.get_file())
 
 
 func _height_delta_graph(scale_m: float, val: float = 1.0) -> Dictionary:
@@ -555,7 +555,7 @@ func run() -> void:
 	# =========================================================================
 	# GROUPS E & F: Real plgr.bzn BZMAG Roundtrip, Native TER Export, Reimport, terrain_oracle.exe & Source Preservation
 	# =========================================================================
-	var plgr_ter_src := plgr.get_base_dir().path_join("plgr.ter")
+	var plgr_ter_src := plgr.get_basename() + ".ter"
 	var src_ter_sha_before := _sha256_file(plgr_ter_src)
 	check(editor.open_map(plgr), "GroupEF: open real staged Stock plgr.bzn")
 	for _i in 2:
@@ -608,7 +608,7 @@ func run() -> void:
 	var exp_dir := scratch.path_join("audit-native-export")
 	check(snap.export_native(reopened, exp_dir), "GroupEF: export native TER/BZN/WAT/SKY: " + snap.error)
 	var reimp := Package.new()
-	check(reimp.open(exp_dir.path_join("plgr.bzn")), "GroupEF: independent Package.open reimports exported native map")
+	check(reimp.open(exp_dir.path_join(reopened.package.bzn_name)), "GroupEF: independent Package.open reimports exported native map")
 	check(is_equal_approx(reimp.terrain.heights[ef_idx], expected_ef_h),
 		"GroupEF: reimported TER height matches exact quantized %.2f (got %.2f)" % [expected_ef_h, reimp.terrain.heights[ef_idx]])
 	var reimp_rgb := reimp.terrain.source_material_value(Terrain.Layer.COLOR, ef_idx)

@@ -48,7 +48,7 @@ func _write_bytes(path: String, bytes: PackedByteArray) -> void:
 
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
-	var scratch := String(args[0]) if args.size() > 0 else "V:/_TEMP_/bzmag-t81-assets"
+	var scratch := String(args[0]) if args.size() > 0 else OS.get_temp_dir().path_join("bzmag-t81-assets")
 	DirAccess.make_dir_recursive_absolute(scratch)
 	var root := scratch.path_join("base-root")
 	DirAccess.make_dir_recursive_absolute(root)

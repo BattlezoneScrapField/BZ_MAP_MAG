@@ -1,0 +1,97 @@
+# The tests in app/tests, one a line: group, name, arguments.
+#   any     needs nothing but this repository; GitHub runs these
+#   game    needs the installed game
+#   maps    needs maps of other authors, which are not in this repository: the folder map_references
+#   speed   measures time: only on a computer that has nothing else to do
+#   window  needs a real window with a picture: run it with -AtOnce 1 and leave the mouse alone
+# Maps: {brave} version 1196, {hard} version 1192, {blank} without a terrain.
+# {out} is an empty folder, {game} the folder of the game, {stock} a map of the game, version 1192.
+any    autosave_store            {brave} {out}
+any    beginner_journey          {blank} {out}
+any    bzcc_fg_bg_paint          {out}
+any    camera_views              {out}
+any    conflict_recovery         {brave} {out}
+any    decoder_fuzz              {brave-folder}
+any    dock_layout               {out}
+any    draft_safety              {brave} {out}
+any    external_change           {out}
+any    favorites                 {out}
+any    fog_preview               {out}
+any    game_start
+any    gui_journey               {blank} {out}
+any    layer_history             {hard} {out}
+any    layer_reversal            {out}
+any    locks_and_doors           {out} {brave}
+any    mask_continuity           {brave} {out}
+any    merge_memory              {brave} {out}
+any    merge_native_preview      {brave} {out}
+any    merge_preview_pixels      {brave} {out}
+any    merge_recovery            {brave} {out}
+any    merge_scaling             {brave} {out}
+any    merge_ui                  {brave} {out}
+any    new_map
+any    node_onboarding           {hard} {out}
+any    node_studio_ux            {out}
+any    ns24_node_graph_v2        {brave} {out}
+any    ns24_shader_draft_safety  {brave} {out}
+any    ns25_architecture         {brave} {out}
+any    ns25_desktop_ux           {brave} {out}
+any    object_floor              {out}
+any    object_gestures           {out}
+any    object_groups             {hard} {out}
+any    object_merge              {brave} {out}
+any    old_formats
+any    palette_manager           {out}
+any    recovery_concurrency      {brave} {out}
+any    recovery_lock_race        {out}
+any    recovery_validation       {brave} {out}
+any    semantic_merge            {brave} {out}
+any    shader_composition_audit  {hard} {out}
+any    shader_graph              {hard} {out}
+any    shape_blend               {hard} {out}
+any    shape_layers              {hard} {out}
+any    shape_live                {out}
+any    shape_solo_groups         {hard} {out}
+any    slider_ladder
+any    t80_close_guard           {brave} {out}
+any    t80_dock_persistence
+any    t80_texture_thumb_cache
+any    t80_wire_static_geometry
+any    t81_asset_truth           {out}
+any    t81_focus_loss            {brave} {out}
+any    t81_open_cancel           {brave} {out}
+any    t81_wire_progressive
+any    t82_dock_matrix           {out}
+any    t82_view_mode_rebuild     {brave} {out}
+any    terrain_workflow          {brave} {blank} {out}
+any    tool_shelf                {out}
+any    unified_layers            {hard} {out}
+any    water_preview             {out}
+game   compatibility_truth       {brave} {blank} {out} {game}
+game   env_and_mission           {stock} {brave} {game} {out}
+game   interaction_audit         {hard} {game} {out}
+game   ns25_export               {stock} {game} {out}
+game   object_authoring          {stock} {game} {out}
+game   object_preview            {brave} {game} {out}
+game   object_tiles              {stock} {game} {out}
+game   stranger_eyes             {brave} {game} {out}
+game   t80_ui_and_ux             {brave} {stock} {game} {out}
+game   t82_tile_thumbnails       {brave} {game} {out}
+game   workspace_dock            {stock} {brave} {game} {out}
+maps   bzn_layout_profiles       {brave} {blank} {terrace} {volcano} {bolt} {out}
+speed  autosave_cadence          {brave} {out}
+speed  autosave_cost             {brave} {out}
+speed  gpu_merge_metrics         {brave} {out}
+speed  node_graph_v2_cost        {brave}
+speed  ns25_edit_cost            {brave} {hard} {out}
+speed  perf_and_ui_battery       {brave} {hard} {game} {out}
+speed  runtime_responsiveness    {brave} {out}
+speed  shader_eval_cost          {brave} {out}
+speed  stall_calibration
+speed  terrain_dirty_cost
+speed  terrain_frame_budget
+speed  top_view_perf
+window merge_c3_matrix           {brave} {out}
+window merge_rendered_witness    {brave} {out}
+window t82_focus_desktop         {brave} {out}
+window wire_render_probe         {out}

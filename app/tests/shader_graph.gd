@@ -52,19 +52,19 @@ func _stage_plgr(raw: String, scratch: String) -> String:
 	var dir := DirAccess.open(source_dir)
 	if dir != null:
 		for file_name: String in dir.get_files():
-			if file_name.to_lower().begins_with("plgr."):
+			if file_name.to_lower().begins_with(raw.get_file().get_basename().to_lower() + "."):
 				var bytes := FileAccess.get_file_as_bytes(source_dir.path_join(file_name))
 				var out := FileAccess.open(stage.path_join(file_name), FileAccess.WRITE)
 				if out != null:
 					out.store_buffer(bytes)
 					out.close()
-	var inf_path := stage.path_join("plgr.inf")
+	var inf_path := stage.path_join(raw.get_file().get_basename() + ".inf")
 	if not FileAccess.file_exists(inf_path):
 		var inf := FileAccess.open(inf_path, FileAccess.WRITE)
 		if inf != null:
 			inf.store_string("[DESCRIPTION]\nmissionName = \"plgr\"\n")
 			inf.close()
-	return stage.path_join("plgr.bzn")
+	return stage.path_join(raw.get_file())
 
 
 func run() -> void:
@@ -353,8 +353,8 @@ func run() -> void:
 	var exp_dir := scratch.path_join("shader-native-export")
 	check(snap.export_native(reopened, exp_dir), "export native TER with Tier-B shader layer: " + snap.error)
 	var reimp := Package.new()
-	check(reimp.open(exp_dir.path_join("plgr.bzn")), "independent Package.open reimports shader-baked TER")
-	check(is_equal_approx(reimp.terrain.heights[0], reopened.base_heights[0] + 2.5),
+	check(reimp.open(exp_dir.path_join(reopened.package.bzn_name)), "independent Package.open reimports shader-baked TER")
+	check(is_equal_approx(reimp.terrain.heights[0], snappedf(reopened.base_heights[0] + 2.5, reopened.package.granularity)),
 		"reimported TER height[0] includes +2.5m OutputHeightDelta (got %.2f vs %.2f)" % [reimp.terrain.heights[0], reopened.base_heights[0] + 2.5])
 	var tile0 := reimp.terrain.source_material_value(Terrain.Layer.TILES, 0) & 15
 	check(tile0 == 1 or tile0 == 3, "reimported TER tile[0] carries OutputTile slot (got %d)" % tile0)

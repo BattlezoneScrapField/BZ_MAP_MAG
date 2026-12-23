@@ -1,0 +1,86 @@
+name: Build
+
+# Every push is tested. A push to main with a new version in project.godot is released.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      GODOT_VERSION: 4.7.2
+      # The console program waits for the end and prints. It finds the other one by its name.
+      GODOT: ${{ github.workspace }}\godot\Godot_v4.7.2-stable_win64_console.exe
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        id: godot
+        with:
+          path: godot
+          key: godot-${{ env.GODOT_VERSION }}
+      - name: Get Godot and its template for Windows
+        if: steps.godot.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          from=https://github.com/godotengine/godot/releases/download/$GODOT_VERSION-stable
+          templates=godot/editor_data/export_templates/$GODOT_VERSION.stable
+          mkdir -p "$templates" get
+          curl -fsSL --retry 3 -o get/godot.zip "$from/Godot_v$GODOT_VERSION-stable_win64.exe.zip"
+          curl -fsSL --retry 3 -o get/templates.zip "$from/Godot_v$GODOT_VERSION-stable_export_templates.tpz"
+          7z x -bso0 -oget get/godot.zip
+          7z e -bso0 "-o$templates" get/templates.zip templates/windows_release_x86_64.exe templates/version.txt
+          mv get/Godot_v*.exe godot/
+          # Keeps settings and templates beside the program.
+          touch godot/_sc_
+          rm -r get
+      - name: Test
+        shell: cmd
+        run: tools\test.cmd
+      - name: Build
+        shell: cmd
+        run: tools\build.cmd
+      - name: Start it once
+        shell: pwsh
+        run: |
+          $p = Start-Process build\BZ_MAP_MAG.exe '--headless --quit-after 30' -PassThru
+          if (!$p.WaitForExit(60000)) { $p.Kill(); throw 'It does not end' }
+          if ($p.ExitCode) { throw "It ended with $($p.ExitCode)" }
+      - uses: actions/upload-artifact@v5
+        with:
+          name: windows
+          path: build/BZ_MAP_MAG.exe
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: windows
+          path: files
+      - name: Release a new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^config\/version="\(.*\)"$/\1/p' app/project.godot)
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "v$version is already released"
+            exit
+          fi
+          awk -v v="## $version" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "CHANGELOG.md says nothing about $version"; exit 1; }
+          gh release create "v$version" --target "$GITHUB_SHA" --title "BZ Map Mag $version" \
+            --notes-file notes.md files/BZ_MAP_MAG.exe

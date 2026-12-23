@@ -51,7 +51,7 @@ func _make_doc() -> Document:
 
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
-	var scratch := String(args[0]) if args.size() > 0 else "V:/_TEMP_/bzmag-water-preview"
+	var scratch := String(args[0]) if args.size() > 0 else OS.get_temp_dir().path_join("bzmag-water-preview")
 	DirAccess.make_dir_recursive_absolute(scratch)
 	var cfg_path := scratch.path_join("water-test.cfg")
 	if FileAccess.file_exists(cfg_path):

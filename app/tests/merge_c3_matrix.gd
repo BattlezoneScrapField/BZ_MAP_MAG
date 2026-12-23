@@ -94,7 +94,7 @@ func make_top(viewport: SubViewport, size: Vector2i, palette: Dictionary):
 func sample_point(image: Image, view, sample: Vector2) -> Color:
 	var dims: Vector2i = view.document.package.terrain.dimensions
 	var rect: Rect2 = view.view_rect()
-	var pixel := rect.position + sample * rect.size / Vector2(dims)
+	var pixel: Vector2 = view.turned() * (rect.position + sample * rect.size / Vector2(dims))
 	var x := clampi(int(round(pixel.x)), 0, image.get_width() - 1)
 	var y := clampi(int(round(pixel.y)), 0, image.get_height() - 1)
 	return image.get_pixel(x, y)

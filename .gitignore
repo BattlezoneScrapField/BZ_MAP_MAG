@@ -1,39 +1,32 @@
 /app/.godot/
 /build/
-/BZ_MAP_MAG.exe
-/BZ_MAP_MAG.pck
-/BZ_MAP_MAG.manifest.json
-/BZ_MAP_MAG.release.json
-/BZNTools/
-/map_references/
-/editor_orig/
-/Editor_vrv/
-/_TerrainEditor/
-/_TerrainEditor2/
-/screenshots/
-/mapping1.txt
-/_BZ_MAP_MAG_*.zip
-/desktop.ini
 **/bin/
-**/obj/
-/__pycache__/
-*.pyc
+*.exe
+*.pck
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
 
-# SAIPEN runtime namespace (machine-local; never release source) -- T-1435.
-# Durable protocol/evidence history (.saipen/evidence, archive, intake,
-# recovery/log-detail, recovery/board-compaction, recovery/conformance,
-# recovery/log-normalize, recovery/log-foreign-tail, extensions) stays
-# versioned; only the mechanics below are excluded.
+# Work of the owner that stays on their computer
+/BZNTools/
+/Editor_vrv/
+/_TerrainEditor*/
+/editor_orig/
+/map_references/
+/screenshots/
+/audit/
+/mapping1.txt
+/BZ_MAP_MAG.*
+/tools/godot.local.cmd
+/_BZ_MAP_MAG_*.zip
+/.recovery/
+/.freebuff/
+/.zaicode/
+__pycache__/
+
+# SAIPEN, only on this computer
 .saipen/locks/
 .saipen/cache/
-.saipen/recovery/ops/
-.saipen/recovery/settled-index/
-.saipen/recovery/board-terminal.json
-.saipen/recovery/legacy-staged-swept
+.saipen/recovery/
 .saipen/snapshots/
-
-# ZAICODE session scratch (quality challenges, never product source).
-/.zaicode/
-
-# External audit inbox (operator intake; not product source).
-/audit/

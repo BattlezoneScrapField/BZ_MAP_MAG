@@ -109,7 +109,7 @@ func _ready() -> void:
 	orientation_readonly_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	orientation_readonly_label.text = "Pitch / Yaw / Roll are written to the native 3x3 basis. Scale stays read-only. In-game visual direction is not independently verified."
 	xform_sec.add_content(orientation_readonly_label)
-	grid_snap_check.text = "Snap X/Z to 2 m Terrain Grid on Apply"
+	grid_snap_check.text = "Snap to the 2 m grid"
 	grid_snap_check.tooltip_text = "Snaps applied X/Z coordinates to exact 2 m native terrain sample increments."
 	xform_sec.add_content(grid_snap_check)
 	_add_coord_row(xform_sec.body, "Floor +m", floor_offset, -50.0, 50.0, 0.1, "m")

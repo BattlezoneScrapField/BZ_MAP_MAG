@@ -45,7 +45,7 @@ func _ready() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	add_theme_constant_override("separation", 4)
 	var caption := Label.new()
-	caption.text = "Water Layer (8 native WAT layers)"
+	caption.text = "Layer of the water"
 	add_child(caption)
 	add_child(layer_button)
 	layer_button.item_selected.connect(func(_index: int): choose_layer())
@@ -69,7 +69,7 @@ func _ready() -> void:
 	radius.value = 32.0
 	add_field(self, "Radius (m)", radius)
 
-	paint_toggle.text = "Paint coverage (LMB paint · Shift erase)"
+	paint_toggle.text = "Paint (Shift takes away)"
 	paint_toggle.toggled.connect(func(_pressed: bool): painting_changed.emit())
 	add_child(paint_toggle)
 
@@ -131,7 +131,7 @@ func _ready() -> void:
 	wave_speed_field.value_changed.connect(func(_v: float): _emit_appearance())
 	add_field(self, "Wave Speed", wave_speed_field)
 
-	show_outline_check.text = "Show 3D Coverage Outline (visible even under terrain)"
+	show_outline_check.text = "Outline in 3D"
 	show_outline_check.button_pressed = true
 	show_outline_check.toggled.connect(func(_on: bool): _emit_appearance())
 	add_child(show_outline_check)

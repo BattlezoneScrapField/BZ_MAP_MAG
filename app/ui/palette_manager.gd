@@ -45,7 +45,7 @@ func _ready() -> void:
 	add_theme_constant_override("separation", 4)
 
 	var hdr := Label.new()
-	hdr.text = "Palette Manager (Custom Toolbars)"
+	hdr.text = "Own toolbars"
 	add_child(hdr)
 
 	var top_row := HBoxContainer.new()
@@ -110,7 +110,7 @@ func _ready() -> void:
 	order_row.add_child(remove_cmd_btn)
 
 	var cat_lbl := Label.new()
-	cat_lbl.text = "Command Catalog (Double-click or Add)"
+	cat_lbl.text = "All commands (double-click)"
 	add_child(cat_lbl)
 	var filter_row := HBoxContainer.new()
 	filter_row.add_theme_constant_override("separation", 4)
@@ -132,7 +132,7 @@ func _ready() -> void:
 	add_child(add_cmd_btn)
 
 	var io_lbl := Label.new()
-	io_lbl.text = "Safe JSON Import / Export (Data Only)"
+	io_lbl.text = "Import and export (JSON)"
 	add_child(io_lbl)
 	json_edit.custom_minimum_size.y = 64
 	json_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL

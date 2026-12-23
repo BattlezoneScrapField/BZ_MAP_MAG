@@ -77,7 +77,7 @@ func _entry_id_for(doc: Document, uid: int, predicate: Callable) -> int:
 
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
-	var scratch := String(args[0]) if args.size() > 0 else "V:/_TEMP_/bzmag-layer-reversal"
+	var scratch := String(args[0]) if args.size() > 0 else OS.get_temp_dir().path_join("bzmag-layer-reversal")
 	DirAccess.make_dir_recursive_absolute(scratch)
 
 	root.size = Vector2i(1120, 690)

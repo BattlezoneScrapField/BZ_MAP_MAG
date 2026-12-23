@@ -39,7 +39,7 @@ func _make_doc() -> Document:
 
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
-	var scratch := String(args[0]) if args.size() > 0 else "V:/_TEMP_/bzmag-node-ux"
+	var scratch := String(args[0]) if args.size() > 0 else OS.get_temp_dir().path_join("bzmag-node-ux")
 	DirAccess.make_dir_recursive_absolute(scratch)
 
 	root.size = Vector2i(1280, 720)

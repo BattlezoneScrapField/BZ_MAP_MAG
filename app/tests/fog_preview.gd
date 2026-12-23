@@ -55,7 +55,7 @@ func _fields(start: float, end: float) -> Dictionary:
 
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
-	var scratch := String(args[0]) if args.size() > 0 else "V:/_TEMP_/bzmag-fog-preview"
+	var scratch := String(args[0]) if args.size() > 0 else OS.get_temp_dir().path_join("bzmag-fog-preview")
 	DirAccess.make_dir_recursive_absolute(scratch)
 	var cfg_path := scratch.path_join("fog-test.cfg")
 	if FileAccess.file_exists(cfg_path):

@@ -105,7 +105,7 @@ func _ready() -> void:
 
 	_height_box.add_theme_constant_override("separation", 2)
 	layout.add_child(_height_box)
-	target_label.text = "Foreground height (m) [LMB]"
+	target_label.text = "Height, left button (m)"
 	_height_box.add_child(target_label)
 	target.min_value = -3000
 	target.max_value = 3000
@@ -116,7 +116,7 @@ func _ready() -> void:
 	target.value = 100
 	target.tooltip_text = "Use Pick (LMB) to sample Foreground height."
 	_height_box.add_child(target)
-	bg_target_label.text = "Background height (m) [RMB]"
+	bg_target_label.text = "Height, right button (m)"
 	_height_box.add_child(bg_target_label)
 	bg_target.min_value = -3000
 	bg_target.max_value = 3000

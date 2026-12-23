@@ -1,2 +1,0 @@
-PASS: build provenance contract (10 assertions: import-failure abort + pointer preserved, missing-dependency explicit failure, mid-build mutation detection)
-FAILURES: 0

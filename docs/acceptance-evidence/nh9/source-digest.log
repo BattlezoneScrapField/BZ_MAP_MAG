@@ -1,2 +1,0 @@
-PASS: source digest contract (15 assertions: V1 historical recompute on live tree, V2 png/ico/uid/new-type mutation sensitivity, tests/.godot non-inputs)
-FAILURES: 0
