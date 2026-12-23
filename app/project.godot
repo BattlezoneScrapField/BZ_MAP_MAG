@@ -2,6 +2,7 @@ config_version=5
 
 [application]
 config/name="BZ_MAP_MAG"
+config/version="1.0.0"
 run/main_scene="res://startup.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
 config/icon="res://assets/icon.png"
@@ -12,6 +13,7 @@ boot_splash/bg_color=Color(0.101961, 0.0941176, 0.0627451, 1)
 [display]
 window/size/viewport_width=1120
 window/size/viewport_height=690
+window/size/mode=2
 window/size/window_width_override=1120
 window/size/window_height_override=690
 

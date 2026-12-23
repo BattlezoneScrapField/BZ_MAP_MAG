@@ -79,11 +79,13 @@ func run() -> void:
 		await process_frame
 
 	# --- R01: uniform wireframe world pitch across LOD 1, 2 and 4 --------------
+	editor.scene_view.wire_grid_step = 0
 	editor.show_wire(true)
 	await _await_wire(editor.scene_view)
 	editor.scene_view.distance = 800.0
 	editor.scene_view.pitch = 1.0
 	editor.scene_view.update_camera()
+	await _await_wire(editor.scene_view)
 	var s1: int = editor.scene_view.wire_decimation(1)
 	var s2: int = editor.scene_view.wire_decimation(2)
 	var s4: int = editor.scene_view.wire_decimation(4)

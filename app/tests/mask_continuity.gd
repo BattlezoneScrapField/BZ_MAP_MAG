@@ -35,18 +35,14 @@ func copy_package(source: String, target: String) -> String:
 	return target.path_join(source.get_file())
 
 
-func top_pixel(editor: Node, terrain: Terrain, sample: Vector2) -> Vector2:
+func top_sample(editor: Node, _terrain: Terrain, sample: Vector2) -> Vector2:
+	# The 2D view turns the land as the game does; aim until the view itself
+	# reads the wanted sample under the pixel.
 	var rect: Rect2 = editor.top.view_rect()
-	var dimensions := Vector2(terrain.dimensions)
-	return rect.position + (sample / dimensions) * rect.size
-
-
-func top_sample(editor: Node, terrain: Terrain, sample: Vector2) -> Vector2:
-	# The 2D view quantises pixels back to samples; snap the stroke target onto
-	# the exact sample centre the assertion reads afterwards.
-	var pixel := top_pixel(editor, terrain, sample)
-	var back: Vector2 = editor.top.sample_at(pixel)
-	return pixel + (sample - back)
+	var pixel := rect.get_center()
+	var right: Vector2 = editor.top.sample_at(pixel + Vector2(1, 0)) - editor.top.sample_at(pixel)
+	var down: Vector2 = editor.top.sample_at(pixel + Vector2(0, 1)) - editor.top.sample_at(pixel)
+	return pixel + Transform2D(right, down, Vector2.ZERO).affine_inverse() * (sample - Vector2(editor.top.sample_at(pixel)))
 
 
 func mouse_press(editor: Node, at: Vector2) -> void:

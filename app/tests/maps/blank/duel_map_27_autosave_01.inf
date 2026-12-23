@@ -1,0 +1,8 @@
+[DESCRIPTION]
+missionName = "duel_map_27_autosave_01"
+mapLoadTga = "intro.dds"
+// VRV Map Creator: Desert, 2048 m
+
+[VRV]
+sandbox = 1
+ride = "ivtank"

@@ -82,7 +82,7 @@ func run() -> void:
 		check(document.package.objects[0]["odf"] == "ivscout_vsr", "first native object ODF")
 	check(terrain.heights[0] == 174.90199951171875 or is_equal_approx(terrain.heights[0], 174.90201), "first native height sample")
 	var blank := Document.new()
-	check(not blank.open(args[1]) and blank.package.bzn_version == 1192 and blank.error.begins_with("No TER"), "blank map missing TER diagnostic")
+	check(not blank.open(args[1]) and blank.package.bzn_version == 1192 and blank.error.contains("no .ter"), "blank map missing TER diagnostic")
 	check(blank.package.paths.size() == 23 and blank.package.paths[0]["points"].size() == 2, "blank BZN path table available independently of terrain")
 	check(blank.package.objects.size() == 1, "blank BZN contains one native craft")
 	var bad := Terrain.new()
@@ -1390,20 +1390,21 @@ func test_slope_studio(editor: Control, source: String, scratch: String) -> void
 	check(reopened_ok, "the ramp project reopens with the same edit count")
 	if reopened_ok:
 		check(reopened.package.terrain.heights == terrain.heights, "the reopened heights equal the applied ramp")
-	# Native export plus independent VRV decoder agreement.
+	# The native export changes the edited heights and not one byte more.
 	var export_target := scratch.path_join("slope-ramp")
 	check(writer.export_native(doc, export_target), "export the ramp natively: " + writer.error)
 	var exported_ter := export_target.path_join(doc.package.terrain_name)
 	var original_ter := doc.package.source_path.get_base_dir().path_join(doc.package.terrain_name)
-	var oracle := ProjectSettings.globalize_path("res://").path_join("../build/terrain_oracle.exe")
-	var output: Array = []
-	var code := OS.execute(oracle, [original_ter, exported_ter, "--heights-only"], output, true)
-	var report := str(output[0]).strip_edges() if not output.is_empty() else ""
-	check(code == 0 and report.contains("non-height layers identical"),
-		"the independent VRV decoder sees only height changes: " + report)
-	var changed_count := doc.edits.size()
-	check(report.contains("changed %d" % changed_count),
-		"the independent decoder counts the same changed samples (%d): %s" % [changed_count, report])
+	var before := Terrain.new()
+	var after := Terrain.new()
+	check(before.decode(FileAccess.get_file_as_bytes(original_ter)) and after.decode(FileAccess.get_file_as_bytes(exported_ter)),
+		"both lands are read again")
+	var put_back := {}
+	for sample in before.heights.size():
+		if before.heights[sample] != after.heights[sample]:
+			put_back[sample] = before.heights[sample]
+	check(put_back.size() == doc.edits.size(), "the export changes %d heights, %d were edited" % [put_back.size(), doc.edits.size()])
+	check(after.encode(put_back) == before.original, "with the old heights put back the land is the old file")
 	studio.batch_mode.select(0)
 	studio.batch_count.value = 1.0
 
@@ -2296,10 +2297,10 @@ func test_mission_studio(editor: Control, source: String, scratch: String) -> vo
 		check(absf(pt.x - snappedf(pt.x, 2.0)) < 0.001 and absf(pt.y - snappedf(pt.y, 2.0)) < 0.001,
 			"2 m grid snap aligns path coordinates")
 		break
-	# Validation catches missing spawns & team mismatch on VSR Duel profile
-	var duel_val: Dictionary = MissionProfiles.validate(doc, "duel", "vsr")
-	check(not duel_val["ok"] and not (duel_val["missing_required"] as Array).is_empty(),
-		"VSR Duel profile reports missing Player_2 spawn on Strategy map")
+	# Validation catches missing spawns
+	var instant: Dictionary = MissionProfiles.validate(doc, "instant", "stock")
+	check(not instant["ok"] and "Recycler" in (instant["missing_required"] as Array),
+		"Instant Action misses the place of the recycler on a Strategy map")
 	# BZMAG save/reopen + native export + independent reimport
 	var proj := scratch.path_join("mission-studio.bzmag")
 	check(writer.save_project(doc, proj), "save Mission Studio project")
@@ -3479,7 +3480,7 @@ func test_hold_ui_font_playtest(editor: Control, brave_source: String, blank_sou
 		many_reg.register_custom_mod("ws_mod_%02d" % i, "Workshop Mod %02d" % i, scratch, ["stock"])
 	var wiz = editor.new_map_wizard
 	editor.open_new_map_wizard()
-	wiz.begin(many_reg, editor.game_path.text.strip_edges(), "stock", scratch, blank_source)
+	wiz.begin(many_reg, editor.game_path.text.strip_edges(), "stock", scratch)
 	check(wiz.mod_select.item_count >= 23 and wiz.mod_select._header_row.visible and wiz.mod_select._scroll.custom_minimum_size.y <= 60,
 		"New Map workspace activates compact searchable overflow for 23+ mod profiles")
 	wiz.mod_select.filter_options("Mod 15")

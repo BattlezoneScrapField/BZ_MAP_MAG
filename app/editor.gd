@@ -691,9 +691,26 @@ func _ready() -> void:
 	terrain_tools.set_live_state(ConfigValues.cfg_bool(settings, "ui", "terrain_shape_live", true))
 	brush_panel.set_rmb_background_paint(ConfigValues.cfg_bool(settings, "ui", "rmb_background_paint", false), false)
 	sync_actions()
-	var args := OS.get_cmdline_user_args()
-	if args.size() == 1 and FileAccess.file_exists(args[0]):
-		call_deferred("open_command_line", args[0])
+	# Out of the sources the arguments after "--" count, and the tests have their own.
+	var arguments := OS.get_cmdline_args() if OS.has_feature("template") else OS.get_cmdline_user_args()
+	var given := map_among(arguments)
+	if not given.is_empty() and (OS.has_feature("template") or arguments.size() == 1):
+		call_deferred("open_command_line", given)
+	get_window().files_dropped.connect(func(files: PackedStringArray):
+		var dropped := map_among(files)
+		if dropped.is_empty():
+			report("Drop a map (.bzn) or a project (.bzmag) here.")
+		else:
+			request_open(dropped))
+
+
+## The last map or project among files: from the command line, from a file dropped on
+## the program in the Explorer, or from files dropped on its window.
+static func map_among(files: PackedStringArray) -> String:
+	for i in range(files.size() - 1, -1, -1):
+		if files[i].get_extension().to_lower() in ["bzn", "bzmag"] and FileAccess.file_exists(files[i]):
+			return files[i].replace("\\", "/")
+	return ""
 
 
 func _build_top_bar(parent: Control) -> void:

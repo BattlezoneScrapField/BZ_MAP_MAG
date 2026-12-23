@@ -4,6 +4,9 @@ const Document := preload("res://core/map_document.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
 const NativeModels := preload("res://render/native_models.gd")
 const CHUNK := 64
+## Points along a side of the land that have to be in view, and the room around them.
+const FIT_STEPS := 16
+const FIT_MARGIN := 1.12
 const STEP := 4
 const MIN_STEP := 1
 const MAX_STEP := 4
@@ -934,6 +937,7 @@ func bind(value: Document) -> void:
 	var size := terrain.dimensions - Vector2i.ONE
 	center = point_world(Vector2(size) * 0.5)
 	distance = maxf(size.x, size.y) * terrain.SPACING * 1.10
+	_fit_land(size)
 	for z in range(0, size.y, CHUNK):
 		for x in range(0, size.x, CHUNK):
 			var start := Vector2i(x, z)
@@ -1324,6 +1328,38 @@ func refresh(region: Rect2i) -> void:
 		if _region_affects_path_overlay(affected):
 			show_path(path_overlay, true)
 	_refresh_process()
+
+
+## Moves the camera so that the whole land fills the view, as seen from its present side.
+func _fit_land(cells: Vector2i) -> void:
+	if camera.projection != Camera3D.PROJECTION_PERSPECTIVE or size.x < 1.0 or size.y < 1.0:
+		return
+	var land := PackedVector3Array()
+	for z in FIT_STEPS + 1:
+		for x in FIT_STEPS + 1:
+			land.append(point_world(Vector2(cells) * Vector2(x, z) / FIT_STEPS))
+	var ground := center.y
+	var back := Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
+	var right := Vector3.UP.cross(back).normalized()
+	var up := back.cross(right)
+	var half := Vector2(size.x / size.y, 1.0) * tan(deg_to_rad(camera.fov) * 0.5)
+	for round in 12:
+		var eye := center + back * distance
+		var low := Vector2(INF, INF)
+		var high := Vector2(-INF, -INF)
+		for point in land:
+			var from_eye := point - eye
+			var depth := maxf(from_eye.dot(-back), 1.0)
+			var seen := Vector2(from_eye.dot(right), from_eye.dot(up)) / depth / half
+			low = low.min(seen)
+			high = high.max(seen)
+		var middle := (low + high) * 0.5 * half * distance
+		center += right * middle.x + up * middle.y
+		distance *= maxf(high.x - low.x, high.y - low.y) * 0.5 * FIT_MARGIN
+	# The camera turns about a point on the ground.
+	var to_ground := (center.y - ground) / back.y
+	center -= back * to_ground
+	distance = clampf(distance + to_ground, 20, 14000)
 
 
 func update_camera() -> void:
