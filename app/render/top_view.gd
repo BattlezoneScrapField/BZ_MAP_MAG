@@ -575,7 +575,14 @@ func view_rect() -> Rect2:
 	return Rect2((size - extent) * 0.5, extent)
 
 
+## North is up, as on the map in the game: rows of the terrain go from the south to
+## the north, so the picture is drawn upside down.
+func turned() -> Transform2D:
+	return Transform2D(Vector2.RIGHT, Vector2.UP, Vector2(0, size.y))
+
+
 func sample_at(pixel: Vector2) -> Vector2:
+	pixel = turned() * pixel
 	var rect := view_rect()
 	if not rect.has_point(pixel):
 		return Vector2(-1, -1)
@@ -583,6 +590,10 @@ func sample_at(pixel: Vector2) -> Vector2:
 
 
 func path_point_pixel(point: Vector2) -> Vector2:
+	return turned() * _drawn_at(point)
+
+
+func _drawn_at(point: Vector2) -> Vector2:
 	var terrain := document.package.terrain
 	var rect := view_rect()
 	return rect.position + (point / terrain.SPACING - Vector2(terrain.origin)) * rect.size / Vector2(terrain.dimensions)
@@ -592,6 +603,7 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), palette.get("compareBack", Color.BLACK))
 	if document == null:
 		return
+	draw_set_transform_matrix(turned())
 	var rect := view_rect()
 	var dimensions := Vector2(document.package.terrain.dimensions)
 	var pixel_scale := rect.size / dimensions
@@ -636,7 +648,7 @@ func _draw() -> void:
 			var world := (_marker_world[index] + group_delta) if (selected and object_preview.is_finite()) else _marker_world[index]
 			if not world.is_finite():
 				continue
-			var pixel := path_point_pixel(Vector2(world.x, world.z))
+			var pixel := _drawn_at(Vector2(world.x, world.z))
 			if rect.has_point(pixel):
 				var pool := pools.has(_marker_pool_ref[index]) or _marker_pool_hint[index] == 1
 				if selected:
@@ -654,7 +666,7 @@ func _draw() -> void:
 	for secondary: Dictionary in extra_paths:
 		var spts := PackedVector2Array()
 		for pt: Vector2 in secondary["points"]:
-			var px := path_point_pixel(pt)
+			var px := _drawn_at(pt)
 			spts.append(px)
 			draw_circle(px, 2.5, palette["accentTeal"])
 		if spts.size() > 1:
@@ -665,7 +677,7 @@ func _draw() -> void:
 		var terrain := document.package.terrain
 		var points := PackedVector2Array()
 		for point: Vector2 in path_overlay["points"]:
-			var pixel := path_point_pixel(point)
+			var pixel := _drawn_at(point)
 			var selected := points.size() == selected_path_point
 			points.append(pixel)
 			draw_circle(pixel, 5.0 if selected else 3.0, palette["accentTeal"] if selected else palette["borderHighlight"])
@@ -678,7 +690,7 @@ func _draw() -> void:
 		if preview_objects is Dictionary:
 			for raw_pid in (preview_objects as Dictionary).keys():
 				var transform := (preview_objects as Dictionary)[raw_pid] as Transform3D
-				var marker := path_point_pixel(Vector2(transform.origin.x, transform.origin.z))
+				var marker := _drawn_at(Vector2(transform.origin.x, transform.origin.z))
 				if rect.has_point(marker):
 					draw_circle(marker, 5.0, palette["accentTeal"], false, 2.0)
 					draw_circle(marker, 2.0, palette["accentTeal"])
@@ -687,7 +699,7 @@ func _draw() -> void:
 			for raw_id in (preview_paths as Dictionary).keys():
 				var points := PackedVector2Array()
 				for point: Vector2 in (preview_paths as Dictionary)[raw_id]:
-					points.append(path_point_pixel(point))
+					points.append(_drawn_at(point))
 				if points.size() > 1:
 					draw_polyline(points, palette["accentTeal"], 2.0)
 	# The brush footprint lives in the cursor overlay (see top_cursor.gd) so pointer

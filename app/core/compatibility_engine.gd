@@ -28,6 +28,7 @@ const ModRegistry := preload("res://core/mod_registry.gd")
 const MissionProfiles := preload("res://core/mission_profiles.gd")
 const Layouts := preload("res://formats/bzn_layouts.gd")
 const BznPaths := preload("res://formats/bzn_paths.gd")
+const BznText := preload("res://formats/bzn_text.gd")
 const BznObjects := preload("res://formats/bzn_objects.gd")
 const MapPackage := preload("res://formats/map_package.gd")
 
@@ -748,6 +749,7 @@ static func evaluate_bzn_path(bzn_path: String, registry: ModRegistry, target_mo
 			"dll": "",
 			"conversionPlan": {"ok": false, "unsupported": [refusal]},
 		}
+	bytes = BznText.binary(bytes)
 	var layout := Layouts.recognize(bytes)
 	var ver := int(layout.get("version", 0))
 	if ver <= 0:

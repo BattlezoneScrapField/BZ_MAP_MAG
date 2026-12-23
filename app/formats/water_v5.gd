@@ -4,6 +4,9 @@ const Terrain := preload("res://formats/terrain_v5.gd")
 const MASK_START := 2416
 const LAYER_START := 16
 const LAYER_SIZE := 160
+## Version 2: as many layers, but shorter ones.
+const OLD_LAYER_SIZE := 92
+const FILE_LAYERS := 15
 const LAYERS := 8
 const MAX_HEIGHT := 100000.0
 
@@ -15,6 +18,37 @@ var other_flags := 0
 var layers: Array[Dictionary] = []
 var invalid_layer_flags := 0
 var error := ""
+
+
+## Water of version 2 in the form of version 5, everything else as it is. What version 2
+## does not have gets the values that the game takes for it.
+static func modern(bytes: PackedByteArray) -> PackedByteArray:
+	var old_mask := LAYER_START + FILE_LAYERS * OLD_LAYER_SIZE
+	if bytes.size() < old_mask or bytes.slice(0, 4).get_string_from_ascii() != "WATR" or bytes.decode_u32(4) != 2:
+		return bytes
+	var result := bytes.slice(0, LAYER_START)
+	result.resize(MASK_START)
+	result.encode_u32(4, 5)
+	for side in 4:
+		result.encode_s16(8 + side * 2, clampi(bytes.decode_s16(8 + side * 2) * 4, -32768, 32767))
+	for layer in FILE_LAYERS:
+		var from := LAYER_START + layer * OLD_LAYER_SIZE
+		var to := LAYER_START + layer * LAYER_SIZE
+		var copied := {0: 0, 4: 4, 8: 76, 12: 80, 48: 116, 52: 120}
+		for at in range(16, 48, 4):
+			copied[at] = 84 + at - 16
+			copied[at + 40] = 124 + at - 16
+		for at: int in copied:
+			result.encode_u32(to + int(copied[at]), bytes.decode_u32(from + at))
+		for at in range(8, 72, 4):
+			result.encode_float(to + at, 1.0)
+		for at in [24, 28, 32, 72]:
+			result.encode_float(to + at, 0.3)
+		result.encode_float(to + 40, 100.0)
+		# Of the layers only the first one is seen.
+		result.encode_u32(to + 156, bytes.decode_u32(from + 88) & 0x7f7f | (0x80 if layer == 0 else 0))
+	result.append_array(bytes.slice(old_mask))
+	return result
 
 
 func decode(bytes: PackedByteArray, terrain: Terrain) -> bool:

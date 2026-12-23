@@ -61,7 +61,6 @@ var document: Document
 var registry: ModRegistry
 var game_dir := ""
 var vrv_dir := ""
-var adapter_path := ""
 var view_mode := "list"
 var thumb_cache := ThumbCache.new()
 var view_mode_group := ChoiceGroup.new(2, true)
@@ -298,9 +297,7 @@ func _set_tip_state(button: BaseButton, enabled: bool, reason: String) -> void:
 	button.tooltip_text = String(button.get_meta("base_tooltip")) if enabled else reason
 
 
-func begin(doc: Document, reg: ModRegistry, game: String, vrv: String, adapter: String = "") -> void:
-	if not adapter.is_empty():
-		adapter_path = adapter
+func begin(doc: Document, reg: ModRegistry, game: String, vrv: String) -> void:
 	var same_env := (document == doc and registry == reg and game_dir == game and vrv_dir == vrv
 		and doc != null and catalog_mod_profile == doc.mod_profile and not catalog_entries.is_empty())
 	document = doc
@@ -718,7 +715,6 @@ func rebuild_list() -> void:
 				"cache_key": ckey,
 				"odf": odf,
 				"category": String(e.get("category", "Prop")),
-				"adapter": adapter_path,
 				"game_dir": game_dir,
 				"map_folder": map_folder,
 				"extra_roots": extra_roots,

@@ -174,8 +174,8 @@ var tile_worker: TerrainTextures
 var asset_kind := ""
 ## A scan request made while the single worker thread is still running is re-armed
 ## when that scan finishes; Thread.start() must never be called twice.
-var pending_asset_kind := ""
-var pending_asset_button: Button
+## Scans that wait for the running one: [kind, button].
+var pending_scans: Array[Array] = []
 var active_object_scan: Document
 var loaded_objects: Document
 var solid_button: Button
@@ -508,7 +508,6 @@ func _ready() -> void:
 	ui_font_size = clampi(ConfigValues.cfg_int(settings, "ui", "font_size", default_font_size), 10, 24)
 	object_browser.place_on_select = ConfigValues.cfg_bool(settings, "ui", "place_on_select", true)
 	object_browser.view_mode = ConfigValues.cfg_string(settings, "ui", "browser_view_mode", "list")
-	object_browser.adapter_path = asset_adapter()
 	var colors := Wintage.palette(theme_slug)
 	theme = Wintage.make(colors, ui_font_size, ui_compact)
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -575,6 +574,7 @@ func _ready() -> void:
 	left_split.add_child(right_split)
 
 	var center_col := VBoxContainer.new()
+	center_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_split.add_child(center_col)
 	_build_center_workspace(center_col, colors)
 
@@ -1817,6 +1817,7 @@ func _build_allowed_dialogs() -> void:
 			recovered_draft = draft
 			recovered_draft_slot = draft_slot
 			return
+		show_native_assets()
 		recovered_draft = {}
 		recovered_draft_slot = ""
 	)
@@ -2450,7 +2451,7 @@ func _on_left_tab_changed(tab_idx: int) -> void:
 		_ensure_game_dir_discovered()
 		var game := game_path.text.strip_edges()
 		var vrv := vrv_path.text.strip_edges()
-		object_browser.begin(document, mod_registry, game, vrv, asset_adapter())
+		object_browser.begin(document, mod_registry, game, vrv)
 		workspace_state.set_inspector_context(WorkspaceState.InspectorContext.OBJECT_BROWSER)
 	elif cur == layers_scroll and document != null:
 		layers_panel.refresh()
@@ -2494,7 +2495,7 @@ func _on_textures_panel_slot_picked(slot: int, background: bool) -> void:
 	brush_panel.update_buttons()
 	activate_terrain_brush()
 	textures_panel.sync_brush_state(int(brush_panel.texture_slot.value), int(brush_panel.bg_texture_slot.value), int(brush_panel.texture_lane.value))
-	if not texture_button.button_pressed and FileAccess.file_exists(asset_adapter()) and valid_game(game_path.text.strip_edges()):
+	if not texture_button.button_pressed and valid_game(game_path.text.strip_edges()):
 		if not (object_thread != null and object_thread.is_started()):
 			texture_button.set_pressed_no_signal(true)
 			toggle_textures()
@@ -3070,11 +3071,12 @@ func _apply_workspace_layout() -> void:
 	if left_vsplit.visible:
 		left_vsplit.custom_minimum_size.x = 180
 		left_dock.custom_minimum_size.x = 180
-		left_split.split_offset = maxi(0, workspace_state.left_dock_width - 180)
+		# Godot counts the offset from the edge of the window, since 4.6.
+		left_split.split_offset = workspace_state.left_dock_width
 	if right_vsplit.visible:
 		right_vsplit.custom_minimum_size.x = 228
 		attributes_inspector.custom_minimum_size.x = 228
-		right_split.split_offset = -maxi(0, workspace_state.right_dock_width - 228)
+		right_split.split_offset = -workspace_state.right_dock_width
 		right_split.dragger_visibility = SplitContainer.DRAGGER_VISIBLE
 	var est_center_w := vp_sz.x - (float(workspace_state.left_dock_width) if left_vsplit.visible else 0.0) - (float(workspace_state.right_dock_width) if right_vsplit.visible else 0.0) - 24.0
 	views.vertical = (dock_layout.placement_2d == DockLayout.PLACEMENT_2D_CENTER_BELOW) or workspace_state.stack_2d_below or est_center_w < 360.0
@@ -3871,8 +3873,20 @@ func request_open(path: String) -> void:
 			confirmation.dialog_text = "Open another map and discard unsaved edits?"
 		Wintage.popup_fit(confirmation, 500, 190)
 		confirmation.popup_centered()
-	else:
-		open_map(path)
+	elif open_map(path):
+		show_native_assets()
+
+
+## A map that the user opened shows its real textures and models at once, when the
+## game is there. Both load in the background, one after the other.
+func show_native_assets() -> void:
+	if document == null or not find_steam_game():
+		return
+	texture_button.set_pressed_no_signal(true)
+	toggle_textures()
+	if document.object_count() > 0:
+		objects_button.set_pressed_no_signal(true)
+		toggle_objects()
 
 
 func choose_blank_mission(mission: String) -> void:
@@ -3908,6 +3922,7 @@ func open_command_line(path: String) -> void:
 	if document != null:
 		return
 	if open_map(path):
+		show_native_assets()
 		print(title.text)
 	else:
 		printerr(status.text)
@@ -4134,7 +4149,7 @@ func open_map(path: String, draft_payload: Dictionary = {}) -> bool:
 	if String(open_compat["validationStatus"]) != CompatibilityEngine.PLAYTEST_READY:
 		var reasons: Array = open_compat.get("refusalReasons", [])
 		if not reasons.is_empty():
-			open_note = " [%s: %s]" % [String(open_compat["validationStatus"]), String(reasons[0])]
+			open_note = " · Playtest is not ready: %s" % String(reasons[0])
 	if not document.recovery_classification.is_empty():
 		report("Recovery state: %s (%s)" % [document.recovery_classification, document.recovery_reason])
 	report("Opened %s [%s / %s]%s" % [document.package.source_path.get_file(), document.mod_profile, document.mission_profile, open_note])
@@ -4856,18 +4871,17 @@ func save_project(path: String) -> void:
 		# Auto-capture a recovery snapshot before refusing: local edits survive
 		# even if the user cannot save through the ordinary source-guarded path.
 		var writer_recovery := Snapshots.new()
-		var source_folder := document.package.source_path.get_base_dir()
 		var recovery_name := "recovery-%s-%s.bzmag" % [str(Time.get_unix_time_from_system()).replace(".", ""), writer_recovery.nonce().left(8)]
 		var recovery_path := path.get_base_dir().path_join(recovery_name)
 		# The recovery record validates against the members that exist now; a
 		# removed member is absent from both sides, never a placeholder hash.
 		var observed := {}
 		for name: String in map_watch.baseline:
-			var member_path := source_folder.path_join(name)
+			var member_path := document.package.member_path(name)
 			if FileAccess.file_exists(member_path):
 				observed[name] = FileAccess.get_sha256(member_path)
 		for name: String in map_watch.unresolved:
-			var member_path := source_folder.path_join(name)
+			var member_path := document.package.member_path(name)
 			if FileAccess.file_exists(member_path):
 				observed[name] = FileAccess.get_sha256(member_path)
 		# Uncommitted Node Graph and Shader Graph drafts are user state too:
@@ -4996,14 +5010,6 @@ func tool_root() -> String:
 	return ProjectSettings.globalize_path("res://").path_join("..").simplify_path() if OS.has_feature("editor") else OS.get_executable_path().get_base_dir()
 
 
-func asset_adapter() -> String:
-	var built := tool_root().path_join("build/object-preview/mesh-preview.exe")
-	var bundled := tool_root().path_join("tools/mesh-preview.exe")
-	if OS.has_feature("editor"):
-		return built
-	return bundled if FileAccess.file_exists(bundled) else built
-
-
 func toggle_objects() -> void:
 	workspace_state.set_editor_visibility("objects", objects_button.button_pressed)
 	scene_tree.sync_visibility_buttons(objects_button.button_pressed, bool(workspace_state.editor_visibility.get("paths", true)), water_button.button_pressed)
@@ -5038,9 +5044,6 @@ func start_tile_thumbnails() -> void:
 		return
 	if object_thread != null and object_thread.is_started():
 		return
-	var adapter := asset_adapter()
-	if not FileAccess.file_exists(adapter):
-		return
 	if not find_steam_game():
 		return
 	var game := game_path.text.strip_edges()
@@ -5051,7 +5054,7 @@ func start_tile_thumbnails() -> void:
 	tile_worker = TerrainTextures.new()
 	asset_kind = "tile_thumbs"
 	active_object_scan = document
-	var task := tile_worker.load_slot_images.bind(game, String(env["mapFolder"]), adapter,
+	var task := tile_worker.load_slot_images.bind(game, String(env["mapFolder"]),
 		document.effective_tile_textures_dict(), env["linkedFolders"] + env["modAssetRoots"], String(env["modProfile"]))
 	if object_thread.start(task) != OK:
 		tile_worker = null
@@ -5061,13 +5064,8 @@ func start_tile_thumbnails() -> void:
 
 func start_asset_scan(kind: String, button: Button) -> void:
 	if object_thread != null and object_thread.is_started():
-		pending_asset_kind = kind
-		pending_asset_button = button
-		return
-	var adapter := asset_adapter()
-	if not FileAccess.file_exists(adapter):
-		report("Native asset preview needs the local VRV adapter. Run Build-ObjectPreview.ps1.")
-		button.set_pressed_no_signal(false)
+		if not pending_scans.any(func(waiting: Array) -> bool: return waiting[0] == kind):
+			pending_scans.append([kind, button])
 		return
 	if not find_steam_game():
 		report("Choose the game folder in Settings to preview native assets.")
@@ -5092,10 +5090,10 @@ func start_asset_scan(kind: String, button: Button) -> void:
 				"odf": document.object_odf(v),
 				"transform": document.object_transform(v),
 			})
-		task = asset_worker.load_objects.bind(game, folder, adapter, scan_objects, extra_roots, active_mod)
+		task = asset_worker.load_objects.bind(game, folder, scan_objects, extra_roots, active_mod)
 	else:
 		tile_worker = TerrainTextures.new()
-		task = tile_worker.load_native.bind(game, folder, adapter, document.package.terrain, document.effective_tile_textures_dict(), extra_roots, active_mod)
+		task = tile_worker.load_native.bind(game, folder, document.package.terrain, document.effective_tile_textures_dict(), extra_roots, active_mod)
 	if object_thread.start(task) == OK:
 		report("Loading native meshes and materials…" if kind == "objects" else "Loading native terrain textures…")
 	else:
@@ -5475,11 +5473,12 @@ func poll_objects() -> void:
 			report("No supported native terrain textures were found.")
 	tile_worker = null
 	active_object_scan = null
-	var next_kind := pending_asset_kind
-	var next_button := pending_asset_button
-	pending_asset_kind = ""
-	pending_asset_button = null
-	if not next_kind.is_empty() and next_button != null and is_instance_valid(next_button) and next_button.button_pressed:
+	while not pending_scans.is_empty() and not (object_thread != null and object_thread.is_started()):
+		var waiting: Array = pending_scans.pop_front()
+		var next_kind := String(waiting[0])
+		var next_button: Button = waiting[1]
+		if next_button == null or not next_button.button_pressed:
+			continue
 		# Skip the deferred request when the completed scan already produced what
 		# the second click asked for.
 		var still_needed := next_kind == "tile_thumbs" \
@@ -5735,7 +5734,7 @@ func open_object_browser() -> void:
 	var vrv := vrv_path.text.strip_edges()
 	if mod_registry.last_game_dir != game:
 		mod_registry.discover_installed(game, vrv)
-	object_browser.begin(document, mod_registry, game, vrv, asset_adapter())
+	object_browser.begin(document, mod_registry, game, vrv)
 	if not dock_layout.is_panel_floating("assets"):
 		var a_idx := left_tabs.get_tab_idx_from_control(object_browser)
 		if a_idx >= 0:
@@ -8033,7 +8032,7 @@ func _water_begin() -> void:
 	if not game.is_empty():
 		var env := mod_registry.resolve_content_environment(document, game, vrv)
 		extra_roots = env.get("linkedFolders", []) + env.get("modAssetRoots", [])
-	water_tools.begin(document, game, asset_adapter(), extra_roots)
+	water_tools.begin(document, game, extra_roots)
 	scene_view.apply_water_appearance(water_tools.current_appearance())
 
 

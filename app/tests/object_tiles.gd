@@ -94,15 +94,15 @@ func run() -> void:
 			"R05: Switching pages cancels old queue and queues only page 2 (%d)" % browser.thumb_cache.pending_count())
 		browser._go_page(0)
 
-	# 5. Missing adapter still produces clean fallback icons (never blocks placement)
-	var saved_adapter := browser.adapter_path
-	browser.adapter_path = ""
+	# 5. A missing game folder still gives clean fallback icons (never blocks placement)
+	var saved_game := browser.game_dir
+	browser.game_dir = ""
 	browser.thumb_cache.clear_memory_cache()
 	browser.rebuild_list()
 	browser.thumb_cache.process_one_sync()
 	check(browser.thumb_cache.stats_fallbacks >= 1 and browser.item_list.get_item_icon(0) != null,
-		"R05: Missing adapter falls back gracefully to explicit category card")
-	browser.adapter_path = saved_adapter
+		"R05: Missing game assets fall back gracefully to explicit category card")
+	browser.game_dir = saved_game
 
 	# 6. Direct placement still works from Tiles mode
 	browser.place_on_select = true

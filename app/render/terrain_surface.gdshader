@@ -5,6 +5,8 @@ uniform sampler2DArray tiles : source_color, repeat_enable, filter_linear_mipmap
 uniform sampler2D tile_slots : filter_nearest, repeat_disable;
 uniform sampler2D weights : filter_linear, repeat_disable;
 uniform sampler2D tints : source_color, filter_linear, repeat_disable;
+// Where pools and buildings go down into the ground.
+uniform sampler2D holes : filter_nearest, repeat_disable, hint_default_black;
 uniform vec2 world_minimum;
 uniform vec2 world_size;
 varying vec2 position_xz;
@@ -16,6 +18,9 @@ void vertex() {
 void fragment() {
 	vec2 relative = position_xz - world_minimum;
 	vec2 terrain_uv = clamp(relative / world_size, vec2(0.0), vec2(0.99999));
+	if (texture(holes, terrain_uv).r > 0.5) {
+		discard;
+	}
 	vec4 id = round(texture(tile_slots, terrain_uv) * 255.0);
 	vec3 strength = texture(weights, terrain_uv).rgb;
 	vec2 tile_uv = relative / 32.0;

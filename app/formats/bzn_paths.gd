@@ -1,9 +1,12 @@
 extends RefCounted
 
 const Layouts := preload("res://formats/bzn_layouts.gd")
+const BznText := preload("res://formats/bzn_text.gd")
 const MARKER := [2, 1, 0, 6, 2, 6, 0, 65, 105, 80, 97, 116, 104]
 const TRAILER_PREFIX := [1, 1, 0]
 const MAP_TRAILER_BYTES := 8031
+## `turnOff`, which maps of version 1198 and later have before the last two blocks.
+const TURN_OFF_BYTES := 4
 const BINARY_MAP_HEADER := "saveType [1] =\n0\nbinarySave [1] =\ntrue\n"
 const MAX_PATHS := 2048
 const MAX_POINTS := 8191
@@ -21,6 +24,8 @@ func read(data: PackedByteArray, version: int) -> bool:
 	table_end = 0
 	table_start = 0
 	can_resize = false
+	# All places that this reader finds are places in the binary form.
+	data = BznText.binary(data)
 	if not Layouts.supports_path_table(version) or data.size() > 16 * 1024 * 1024:
 		return false
 	var header := data.slice(0, 128).get_string_from_ascii().replace("\r", "").split("\n", true, 2)
@@ -46,16 +51,19 @@ func read(data: PackedByteArray, version: int) -> bool:
 				candidate = bytes.find(2, table_end)
 				continue
 		candidate = bytes.find(2, candidate + 1)
-	var tail := bytes.size() - MAP_TRAILER_BYTES
-	if not found and resize_trailer(tail) and token(tail - 7, 4, 4) and bytes.decode_s32(tail - 4) == 0:
-		found = read_table(tail, 0)
+	for tail: int in [bytes.size() - MAP_TRAILER_BYTES, bytes.size() - MAP_TRAILER_BYTES - TURN_OFF_BYTES]:
+		if not found and resize_trailer(tail) and token(tail - 7, 4, 4) and bytes.decode_s32(tail - 4) == 0:
+			found = read_table(tail, 0)
 	can_resize = found and resize_trailer(table_end)
 	bytes = PackedByteArray()
 	return found
 
 
 func resize_trailer(start: int) -> bool:
-	return start >= 64 and start + MAP_TRAILER_BYTES == bytes.size() and token(start + 25, 0, 5824) and token(start + 5852, 0, 2176)
+	var blocks := start + 25
+	if start + MAP_TRAILER_BYTES + TURN_OFF_BYTES == bytes.size() and token(blocks, 1, 1):
+		blocks += TURN_OFF_BYTES
+	return start >= 64 and blocks + 8006 == bytes.size() and token(blocks, 0, 5824) and token(blocks + 5827, 0, 2176)
 
 
 func read_table(start: int, count: int) -> bool:
@@ -77,7 +85,8 @@ func read_table(start: int, count: int) -> bool:
 			return false
 		var name_start := next - 7
 		var name_length := bytes.decode_s32(next - 4)
-		if name_length < 1 or name_length > 255 or not consume(2, name_length):
+		# A path without a name has only the length of it, a zero.
+		if name_length < 0 or name_length > 255 or name_length > 0 and not consume(2, name_length):
 			return false
 		var label := bytes.slice(next - name_length, next).get_string_from_ascii()
 		if not consume(4, 4):

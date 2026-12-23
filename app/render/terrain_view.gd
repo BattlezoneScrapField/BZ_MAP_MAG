@@ -156,6 +156,7 @@ var extra_paths: Array[Dictionary] = []
 var selected_path_point := -1
 var terrain_material := StandardMaterial3D.new()
 var tile_material: ShaderMaterial
+var _ground_cut_queued := false
 var tile_maps := {}
 var textures_visible := false
 var meshes := {}
@@ -196,7 +197,20 @@ var _last_cursor_point := Vector2(-999999.0, -999999.0)
 var _last_cursor_radius := -1.0
 var _last_cursor_square := false
 var center := Vector3.ZERO
-var yaw := 0.55
+## The world of the game is left-handed: x to the east, z to the north. Godot is
+## right-handed, so its picture of the map, the models and the signs is mirrored: it is
+## shown turned over from left to right. (A camera with its x axis turned over would do
+## too, but Godot then lights surfaces with two sides from behind.) Ask `ray_origin`,
+## `ray_normal` and `pixel_of` for pixels of the shown picture, not the camera. At
+## `NORTH` the camera looks north.
+const MIRROR := """
+shader_type canvas_item;
+void fragment() {
+	COLOR = texture(TEXTURE, vec2(1.0 - UV.x, UV.y));
+}
+"""
+const NORTH := PI
+var yaw := NORTH + 0.55
 var pitch := 0.78
 var distance := 1000.0
 var radius_m := 32.0
@@ -216,6 +230,10 @@ func _ready() -> void:
 	viewport.add_child(world)
 	world.add_child(camera)
 	camera.current = true
+	var mirror := ShaderMaterial.new()
+	mirror.shader = Shader.new()
+	mirror.shader.code = MIRROR
+	material = mirror
 	camera.far = 30000
 	world_env.environment = Environment.new()
 	world_env.environment.background_mode = Environment.BG_COLOR
@@ -244,6 +262,8 @@ func _ready() -> void:
 	world.add_child(merge_path_mesh)
 	merge_path_mesh.hide()
 	world.add_child(object_models)
+	object_models.moved.connect(_ground_changed)
+	object_models.visibility_changed.connect(_ground_changed)
 	world.add_child(object_cursor)
 	_selection_outline_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_selection_outline_material.albedo_color = palette.get("borderHighlight", Color("#F0D060"))
@@ -1328,8 +1348,29 @@ func update_camera() -> void:
 			_request_wire_build()
 
 
+func _mirrored(pixel: Vector2) -> Vector2:
+	return Vector2(size.x - pixel.x, pixel.y)
+
+
+func ray_origin(pixel: Vector2) -> Vector3:
+	return camera.project_ray_origin(_mirrored(pixel))
+
+
+func ray_normal(pixel: Vector2) -> Vector3:
+	return camera.project_ray_normal(_mirrored(pixel))
+
+
+func pixel_of(point: Vector3) -> Vector2:
+	return _mirrored(camera.unproject_position(point))
+
+
+## Along the ground to the right of the picture.
+func view_right() -> Vector3:
+	return Vector3(-cos(yaw), 0.0, sin(yaw))
+
+
 func orbit(relative: Vector2) -> void:
-	yaw -= relative.x * 0.01
+	yaw += relative.x * 0.01
 	pitch = clampf(pitch + relative.y * 0.01, 0.13, 1.54)
 	update_camera()
 
@@ -1346,12 +1387,12 @@ func set_view(overhead: bool) -> void:
 		camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 		camera.size = maxf(document.package.terrain.dimensions.x, document.package.terrain.dimensions.y) * 2.2
 		pitch = 1.54
-		yaw = 0.0
+		yaw = NORTH
 		fly = false
 	else:
 		camera.projection = Camera3D.PROJECTION_PERSPECTIVE
 		pitch = 0.78
-		yaw = 0.55
+		yaw = NORTH + 0.55
 	update_camera()
 
 
@@ -1367,7 +1408,7 @@ func fly_step(forward: float, side: float, rise: float, delta: float) -> void:
 	var terrain := document.package.terrain
 	var speed := distance * 0.6 * delta
 	var heading := Vector3(-sin(yaw), 0, -cos(yaw))
-	var right := Vector3(cos(yaw), 0, -sin(yaw))
+	var right := view_right()
 	center += heading * (forward * speed) + right * (side * speed) + Vector3.UP * (rise * speed * 0.5)
 	clamp_center_to_map()
 	center.y = clampf(center.y, terrain.min_height - 500.0, terrain.max_height + 3000.0)
@@ -1382,7 +1423,7 @@ func rts_step(forward: float, side: float, delta: float, speed_scale: float = 1.
 		return
 	var speed := maxf(1.0, distance) * 0.6 * delta * maxf(0.05, speed_scale)
 	var heading := Vector3(-sin(yaw), 0.0, -cos(yaw))
-	var right := Vector3(cos(yaw), 0.0, -sin(yaw))
+	var right := view_right()
 	var move := heading * forward + right * side
 	if move.length_squared() > 1.0:
 		move = move.normalized()
@@ -1441,7 +1482,7 @@ func reset_top_view() -> void:
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = maxf(terrain.dimensions.x, terrain.dimensions.y) * 2.2
 	pitch = 1.54
-	yaw = 0.0
+	yaw = NORTH
 	fly = false
 	update_camera()
 
@@ -1654,12 +1695,52 @@ func show_graph_channel(layer: int) -> void:
 	_request_surface_rebuild()
 
 
+func _ground_changed() -> void:
+	if not _ground_cut_queued:
+		_ground_cut_queued = true
+		_cut_ground.call_deferred()
+
+
+## Takes the land away where models go down into it, or it would cover the pools.
+func _cut_ground() -> void:
+	_ground_cut_queued = false
+	if tile_material == null or document == null:
+		return
+	var pits := object_models.pits() if object_models.visible else ([] as Array[PackedVector2Array])
+	if pits.is_empty():
+		tile_material.set_shader_parameter("holes", null)
+		return
+	var terrain := document.package.terrain
+	var first := Vector2(terrain.origin) * terrain.SPACING
+	var pixels := Vector2(terrain.dimensions) * terrain.SPACING
+	var mask := Image.create_empty(int(pixels.x), int(pixels.y), false, Image.FORMAT_R8)
+	for corners in pits:
+		var low := corners[0]
+		var high := corners[0]
+		for corner in corners:
+			low = low.min(corner)
+			high = high.max(corner)
+		for z in range(floori(low.y), ceili(high.y)):
+			var from := INF
+			var to := -INF
+			for i in 4:
+				var hit: Variant = Geometry2D.segment_intersects_segment(corners[i], corners[(i + 1) % 4],
+					Vector2(low.x - 1.0, z + 0.5), Vector2(high.x + 1.0, z + 0.5))
+				if hit is Vector2:
+					from = minf(from, hit.x)
+					to = maxf(to, hit.x)
+			if from < to:
+				mask.fill_rect(Rect2i(roundi(from - first.x), z - int(first.y), roundi(to - from), 1), Color.WHITE)
+	tile_material.set_shader_parameter("holes", ImageTexture.create_from_image(mask))
+
+
 func active_terrain_material() -> Material:
 	return tile_material if textures_visible and graph_preview_layer < 0 else terrain_material
 
 
 func show_textures(enabled: bool) -> void:
 	textures_visible = enabled and tile_material != null
+	_ground_changed()
 	for instance: MeshInstance3D in meshes.values():
 		instance.mesh.surface_set_material(0, active_terrain_material())
 
@@ -2172,7 +2253,7 @@ func _ensure_water_material() -> ShaderMaterial:
 
 func pan(relative: Vector2) -> void:
 	var scale_factor := distance / maxf(size.y, 1.0)
-	var right := Vector3(cos(yaw), 0, -sin(yaw))
+	var right := view_right()
 	var backwards := Vector3(sin(yaw), 0, cos(yaw))
 	center += (-right * relative.x - backwards * relative.y) * scale_factor
 	update_camera()
@@ -2184,8 +2265,8 @@ func sample_at(pixel: Vector2) -> Vector2:
 	var terrain := document.package.terrain
 	var first := Vector2(terrain.origin) * terrain.SPACING
 	var last := Vector2(terrain.origin + terrain.dimensions - Vector2i.ONE) * terrain.SPACING
-	var from := camera.project_ray_origin(pixel)
-	var ray := camera.project_ray_normal(pixel)
+	var from := ray_origin(pixel)
+	var ray := ray_normal(pixel)
 	var near := 0.0
 	var far := camera.far
 	for axis in [0, 2]:
@@ -2450,4 +2531,4 @@ func path_point_world(point: Vector2) -> Vector3:
 
 func path_point_pixel(point: Vector2) -> Vector2:
 	var world_point := path_point_world(point)
-	return Vector2(-INF, -INF) if camera.is_position_behind(world_point) else camera.unproject_position(world_point)
+	return Vector2(-INF, -INF) if camera.is_position_behind(world_point) else pixel_of(world_point)

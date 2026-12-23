@@ -20,6 +20,7 @@ func _draw() -> void:
 	var cursor: Vector2 = host.cursor
 	if cursor.x < 0:
 		return
+	draw_set_transform_matrix(host.turned())
 	var rect: Rect2 = host.view_rect()
 	var scale: Vector2 = rect.size / Vector2(host.document.package.terrain.dimensions)
 	var center: Vector2 = rect.position + cursor * scale

@@ -20,7 +20,7 @@ static func validate(mission: String, options: Dictionary = {}) -> Dictionary:
 	var package := Package.new()
 	if not package.open(mission):
 		return {"error": package.error}
-	if package.layout_id != layout["profile"] or not package.path_codec.can_resize or package.object_count_offset < 0:
+	if package.bzn_version != version or not package.path_codec.can_resize or package.object_count_offset < 0:
 		return {"error": "The BZN path table, trailer or object records do not match the verified layout."}
 	var sequences := {}
 	var odfs: Array[String] = []

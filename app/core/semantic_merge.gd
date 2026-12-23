@@ -26,6 +26,7 @@ const Package := preload("res://formats/map_package.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
 const Document := preload("res://core/map_document.gd")
 const PathCodec := preload("res://formats/bzn_paths.gd")
+const BznText := preload("res://formats/bzn_text.gd")
 const BznObjects := preload("res://formats/bzn_objects.gd")
 
 const STATE_UNSUPPORTED := "UNSUPPORTED"
@@ -1408,7 +1409,7 @@ static func _weight_plan_equal(a: Dictionary, b: Dictionary) -> bool:
 ## exactly the path ids and object pointer ids the plan will install. This is a
 ## read-only check: the live document codec is untouched until the state passes.
 static func _deleted_reference_problem(captured: Dictionary, bzn_name: String, deleted: Dictionary, final_table: Array) -> String:
-	var bytes: PackedByteArray = captured.get(bzn_name, PackedByteArray())
+	var bytes: PackedByteArray = BznText.binary(captured.get(bzn_name, PackedByteArray()))
 	if bytes.is_empty() or deleted.is_empty():
 		return ""
 	var present := {}

@@ -6,12 +6,20 @@ const BznObjects := preload("res://formats/bzn_objects.gd")
 const Water := preload("res://formats/water_v5.gd")
 const SkyEnv := preload("res://formats/sky_env.gd")
 const Layouts := preload("res://formats/bzn_layouts.gd")
+const BznText := preload("res://formats/bzn_text.gd")
+const TerrainFolders := preload("res://formats/terrain_folders.gd")
 const RecoveryState := preload("res://formats/recovery_state.gd")
 const MAX_MEMBER_BYTES := 128 * 1024 * 1024
 const MAP_EXTENSIONS := ["bzn", "ter", "trn", "inf", "wat", "sky", "des", "dds", "tga", "png", "lua", "dll", "odf", "aip"]
 
+## Files that belong to the terrain. The map names its terrain, and maps for one player
+## often use the terrain of a map for several, which lies in another folder.
+const TERRAIN_EXTENSIONS := ["ter", "trn", "wat", "sky"]
+
 var error := ""
 var source_path := ""
+## Folder of every member that does not lie beside the map.
+var _folders: Dictionary = {}
 var files: Dictionary = {}
 var terrain_name := ""
 var trn_name := ""
@@ -53,9 +61,10 @@ var original_members: Dictionary = {}
 var original_members_reason := ""
 
 
-## Authoritative package membership for a given map file. A member belongs to
-## the package when it shares the map stem, is one of the supported extensions,
-## or is named by an INF companion reference. This is the single resolver used by
+## Authoritative package membership for a given map file: member name -> its folder.
+## A member belongs to the package when it shares the map stem, is one of the supported
+## extensions, belongs to the terrain that the map names, or is named by an INF companion
+## reference. This is the single resolver used by
 ## ExternalChange so watcher additions mean the same thing the loader means.
 ## A damaged package that lost a required member still reports the members it can
 ## resolve; only an ambiguous (case-colliding) set refuses to resolve at all.
@@ -76,7 +85,8 @@ static func package_members_for(path: String) -> Dictionary:
 			if roles.has(lower.get_extension()):
 				return {}
 			roles[lower.get_extension()] = name
-		members[name] = true
+		members[name] = folder
+	members.merge(TerrainFolders.members(path, TerrainFolders.name_in(_head_of(path)), TERRAIN_EXTENSIONS))
 	var inf_path := folder.path_join(String(roles["inf"])) if roles.has("inf") else ""
 	var settings_static: Dictionary = {}
 	# Companion resolution needs the INF; a damaged package that lost it still
@@ -96,8 +106,14 @@ static func package_members_for(path: String) -> Dictionary:
 			continue
 		for name in DirAccess.get_files_at(folder):
 			if name.nocasecmp_to(asset) == 0:
-				members[name] = true
+				members[name] = folder
 	return members
+
+
+## The beginning of a map file, enough for the name of its terrain.
+static func _head_of(path: String) -> PackedByteArray:
+	var handle := FileAccess.open(path, FileAccess.READ)
+	return handle.get_buffer(mini(handle.get_length(), TerrainFolders.HEAD)) if handle != null else PackedByteArray()
 
 
 static func read_settings_static(content: String) -> Dictionary:
@@ -119,6 +135,7 @@ func open(path: String) -> bool:
 	_baseline_members = {}
 	_baseline_mode = false
 	_observed_members = {}
+	_folders = {}
 	files = {}
 	var folder := path.get_base_dir()
 	if not DirAccess.dir_exists_absolute(folder):
@@ -136,23 +153,47 @@ func open(path: String) -> bool:
 			if roles.has(extension):
 				return fail("Case-colliding package members.")
 			roles[extension] = name
-		var member := folder.path_join(name)
-		var read := FileAccess.open(member, FileAccess.READ)
-		if read == null or read.get_length() > MAX_MEMBER_BYTES:
-			return fail("Could not read bounded package member " + name)
-		var member_bytes := read.get_buffer(read.get_length())
-		read.close()
-		var digest := RecoveryState.sha256_bytes(member_bytes)
-		if digest.is_empty():
-			return fail("Could not hash " + name)
-		files[name] = digest
-		# Only members the parser or the recovery baseline needs are retained.
-		# Image and code companions contribute an identity hash, not a second
-		# full copy of the asset in memory.
-		if RecoveryState.EDIT_MEMBER_EXTENSIONS.has(extension):
-			_observed_members[name] = member_bytes
-		_maybe_test_inter_read_mutation(name)
+		if not _observe(name):
+			return false
+	if roles.has("bzn"):
+		var wanted := TerrainFolders.name_in(_observed_members[roles["bzn"]])
+		var terrain_members := TerrainFolders.members(path, wanted, TERRAIN_EXTENSIONS)
+		if not terrain_members.is_empty():
+			for extension: String in TERRAIN_EXTENSIONS:
+				roles.erase(extension)
+			for name: String in terrain_members:
+				if String(terrain_members[name]) != folder:
+					_folders[name] = terrain_members[name]
+				if not files.has(name) and not _observe(name):
+					return false
+				roles[name.get_extension().to_lower()] = name
+		elif not roles.has("ter") and not wanted.is_empty():
+			return fail("The terrain of this map, %s.trn with %s.ter, was not found beside it, in its mod or in the game." % [wanted, wanted])
 	return _open_parsed(path, roles, true)
+
+
+## Reads one member once: its digest, and its bytes when the parser needs them.
+func _observe(name: String) -> bool:
+	var read := FileAccess.open(member_path(name), FileAccess.READ)
+	if read == null or read.get_length() > MAX_MEMBER_BYTES:
+		return fail("Could not read bounded package member " + name)
+	var observed := read.get_buffer(read.get_length())
+	read.close()
+	var digest := RecoveryState.sha256_bytes(observed)
+	if digest.is_empty():
+		return fail("Could not hash " + name)
+	files[name] = digest
+	# Only members the parser or the recovery baseline needs are retained.
+	# Image and code companions contribute an identity hash, not a second
+	# full copy of the asset in memory.
+	if RecoveryState.EDIT_MEMBER_EXTENSIONS.has(name.get_extension().to_lower()):
+		_observed_members[name] = observed
+	_maybe_test_inter_read_mutation(name)
+	return true
+
+
+func member_path(name: String) -> String:
+	return String(_folders.get(name, source_path.get_base_dir())).path_join(name)
 
 
 ## Deterministic test hook; production never sets this variable. When it names a
@@ -168,7 +209,7 @@ func _maybe_test_inter_read_mutation(name: String) -> void:
 	var victim := OS.get_environment("BZMAG_PACKAGE_TEST_MUTATE_AFTER_READ")
 	if victim.is_empty() or victim != name:
 		return
-	var path := source_path.get_base_dir().path_join(name)
+	var path := member_path(name)
 	var bytes := FileAccess.get_file_as_bytes(path)
 	if bytes.is_empty():
 		return
@@ -190,6 +231,7 @@ func open_members(path: String, members: Dictionary) -> bool:
 	_baseline_members = {}
 	_baseline_mode = true
 	_observed_members = {}
+	_folders = {}
 	files = {}
 	var stem := path.get_file().get_basename().to_lower()
 	var roles := {}
@@ -215,9 +257,15 @@ func open_members(path: String, members: Dictionary) -> bool:
 			if roles.has(extension):
 				return fail("Case-colliding recovery baseline members.")
 			roles[extension] = name
-	for role in ["bzn", "trn", "inf", "ter"]:
+	if roles.has("bzn"):
+		var wanted := TerrainFolders.name_in(members[roles["bzn"]]).to_lower()
+		for name: String in members:
+			var lower := name.to_lower()
+			if lower.get_basename() == wanted and lower.get_extension() in TERRAIN_EXTENSIONS:
+				roles[lower.get_extension()] = name
+	for role in ["bzn", "trn", "ter"]:
 		if not roles.has(role):
-			return fail("Recovery baseline is missing the same-stem ." + role + " member.")
+			return fail("Recovery baseline is missing the ." + role + " member.")
 	return _open_parsed(path, roles, false)
 
 
@@ -256,7 +304,7 @@ func _member_bytes(name: String) -> PackedByteArray:
 		return _baseline_members.get(name, PackedByteArray())
 	if _observed_members.has(name):
 		return _observed_members[name]
-	var path := source_path.get_base_dir().path_join(name)
+	var path := member_path(name)
 	if not FileAccess.file_exists(path):
 		return PackedByteArray()
 	return _read_bounded_live(path)
@@ -268,7 +316,7 @@ func _member_text(name: String) -> String:
 		return bytes.get_string_from_utf8()
 	if _observed_members.has(name):
 		return (_observed_members[name] as PackedByteArray).get_string_from_utf8()
-	var path := source_path.get_base_dir().path_join(name)
+	var path := member_path(name)
 	if not FileAccess.file_exists(path):
 		return ""
 	return _read_bounded_live(path).get_string_from_utf8()
@@ -285,7 +333,7 @@ func member_reference_text(name: String) -> String:
 		return (_baseline_members[name] as PackedByteArray).get_string_from_utf8()
 	if _observed_members.has(name):
 		return (_observed_members[name] as PackedByteArray).get_string_from_utf8()
-	var path := source_path.get_base_dir().path_join(name)
+	var path := member_path(name)
 	var handle := FileAccess.open(path, FileAccess.READ)
 	if handle == null or handle.get_length() > MAX_MEMBER_BYTES:
 		# A guard must not materialize a file that the package contract could
@@ -308,9 +356,9 @@ func member_reference_text(name: String) -> String:
 func _open_parsed(path: String, roles: Dictionary, disk_mode: bool) -> bool:
 	var folder := path.get_base_dir()
 	var stem := path.get_file().get_basename().to_lower()
-	for role in ["bzn", "trn", "inf"]:
+	for role in ["bzn", "trn"]:
 		if not roles.has(role):
-			return fail("Missing same-stem ." + role)
+			return fail("The .%s of this map is missing." % role)
 	bzn_name = roles["bzn"]
 	trn_name = roles["trn"]
 	var bzn_bytes := _member_bytes(bzn_name)
@@ -321,8 +369,12 @@ func _open_parsed(path: String, roles: Dictionary, disk_mode: bool) -> bool:
 	var layout := Layouts.recognize(bzn_bytes)
 	layout_id = layout["profile"]
 	layout_reason = layout["reason"]
-	if layout_id.is_empty() or int(layout["version"]) != bzn_version or not Layouts.has_capability(layout_id, Layouts.INSPECT_PATHS):
-		return fail(layout_reason + " This editor decodes only the verified binary path layouts.")
+	if layout_id.is_empty() or int(layout["version"]) != bzn_version:
+		return fail(layout_reason)
+	# Everything below works on the binary form; a text map is turned into it.
+	bzn_bytes = BznText.binary(bzn_bytes)
+	if BznText.is_text(bzn_bytes):
+		return fail("This text map could not be read. " + BznText.last_error)
 	if path_codec.read(bzn_bytes, bzn_version):
 		paths = path_codec.paths
 		var object_reader := BznObjects.new()
@@ -334,7 +386,7 @@ func _open_parsed(path: String, roles: Dictionary, disk_mode: bool) -> bool:
 			object_insert_offset = object_reader.insert_offset
 			mission_dll = object_reader.mission_dll
 	for role in ["trn", "inf"]:
-		metadata[role] = read_settings(_member_text(roles[role]))
+		metadata[role] = read_settings(_member_text(roles[role])) if roles.has(role) else {}
 	var info: Dictionary = metadata["inf"].get("description", {})
 	var folder_files := DirAccess.get_files_at(folder) if disk_mode and DirAccess.dir_exists_absolute(folder) else PackedStringArray()
 	if disk_mode:
@@ -362,18 +414,21 @@ func _open_parsed(path: String, roles: Dictionary, disk_mode: bool) -> bool:
 	if not value.is_valid_float() or not is_finite(value.to_float()) or value.to_float() < 0.00001:
 		return fail("Invalid TRN HeightGranularity.")
 	granularity = value.to_float()
+	var grid: String = metadata["trn"].get("size", {}).get("meterspergrid", "8.0")
+	if grid.is_valid_float() and not is_equal_approx(grid.to_float(), Terrain.SPACING * 4.0):
+		return fail("The points of this terrain are not 2 m apart (MetersPerGrid = %s). The editor does not know such terrains." % grid)
 	if not roles.has("ter"):
-		return fail("No TER companion. Use New Map with a matching flat TER.")
+		return fail("This map has no .ter with the heights of its terrain.")
 	terrain_name = roles["ter"]
 	terrain = Terrain.new()
 	var bytes := _member_bytes(terrain_name)
-	if not terrain.decode(bytes):
+	if not terrain.decode(bytes, granularity):
 		return fail(terrain.error)
 	if roles.has("wat"):
 		var preview := Water.new()
-		water_bytes = _member_bytes(roles["wat"])
+		water_bytes = Water.modern(_member_bytes(roles["wat"]))
 		if not preview.decode(water_bytes, terrain):
-			return fail("Invalid WATR companion: " + preview.error)
+			return fail("The .wat of this map could not be read. " + preview.error)
 		water = preview
 		water_name = roles["wat"]
 	if roles.has("sky"):
@@ -470,7 +525,7 @@ func check_sources() -> bool:
 		# pretend the deleted original folder is present.
 		if _baseline_mode and _baseline_members.has(name):
 			continue
-		if files[name] != FileAccess.get_sha256(source_path.get_base_dir().path_join(name)):
+		if files[name] != FileAccess.get_sha256(member_path(name)):
 			return fail("Source changed or disappeared: " + name)
 	return true
 
@@ -499,7 +554,7 @@ func missing_external_dependencies() -> PackedStringArray:
 	for name: String in files:
 		if _baseline_members.has(name):
 			continue
-		if files[name] != FileAccess.get_sha256(source_path.get_base_dir().path_join(name)):
+		if files[name] != FileAccess.get_sha256(member_path(name)):
 			missing.append(name)
 	return missing
 

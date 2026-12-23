@@ -37,7 +37,6 @@ var message := Label.new()
 var preview_note := Label.new()
 var _surface_entries: Array[Dictionary] = []
 var _texture_cache: Dictionary = {}
-var _adapter_path := ""
 var _scanned_game_dir := ""
 var _rebuilding_appearance := false
 
@@ -145,7 +144,7 @@ func _ready() -> void:
 	preview_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	preview_note.text = "3D preview: Approximate procedural/textured water surface (editor-only). Export writes WAT coverage and height only."
 	add_child(preview_note)
-	_populate_surface_options("", "", [])
+	_populate_surface_options("", [])
 
 
 func add_field(parent: Control, caption: String, field: SliderField) -> void:
@@ -160,12 +159,10 @@ func add_field(parent: Control, caption: String, field: SliderField) -> void:
 	row.add_child(field)
 
 
-func begin(value: Document, game_dir: String = "", adapter: String = "", extra_roots: Array = []) -> void:
+func begin(value: Document, game_dir: String = "", extra_roots: Array = []) -> void:
 	document = value
-	if not adapter.is_empty():
-		_adapter_path = adapter
 	if not game_dir.is_empty() and game_dir != _scanned_game_dir:
-		_populate_surface_options(game_dir, _adapter_path, extra_roots)
+		_populate_surface_options(game_dir, extra_roots)
 	if document == null or document.package == null or document.package.water == null:
 		apply_button.disabled = true
 		match_terrain_button.disabled = true
@@ -186,7 +183,7 @@ func begin(value: Document, game_dir: String = "", adapter: String = "", extra_r
 	painting_changed.emit()
 
 
-func _populate_surface_options(game_dir: String, adapter: String, extra_roots: Array) -> void:
+func _populate_surface_options(game_dir: String, extra_roots: Array) -> void:
 	_rebuilding_appearance = true
 	_scanned_game_dir = game_dir
 	var prev_id := ""
@@ -250,7 +247,6 @@ func _populate_surface_options(game_dir: String, adapter: String, extra_roots: A
 				"wave_speed": 0.28,
 				"uv_scale": 0.03125,
 				"texture_path": full_path,
-				"adapter": adapter,
 			}
 			_surface_entries.append(entry)
 			surface_option.add_item(String(entry["label"]))
@@ -291,16 +287,12 @@ func current_appearance() -> Dictionary:
 		if _texture_cache.has(tex_path):
 			tex_obj = _texture_cache[tex_path]
 		else:
-			var adapter := String(entry.get("adapter", _adapter_path))
-			if tex_path.get_extension().to_lower() == "dds" and (adapter.is_empty() or not FileAccess.file_exists(adapter)):
-				tex_warning = "DDS preview adapter missing; falling back to tinted procedural water."
+			var img := NativeAssets.read_image(tex_path)
+			if img != null and not img.is_empty():
+				tex_obj = ImageTexture.create_from_image(img)
+				_texture_cache[tex_path] = tex_obj
 			else:
-				var img := NativeAssets.read_image(adapter, tex_path)
-				if img != null and not img.is_empty():
-					tex_obj = ImageTexture.create_from_image(img)
-					_texture_cache[tex_path] = tex_obj
-				else:
-					tex_warning = "Could not decode %s; using procedural water fallback." % tex_path.get_file()
+				tex_warning = "Could not decode %s; using procedural water fallback." % tex_path.get_file()
 	return {
 		"id": String(entry.get("id", "clear")),
 		"label": String(entry.get("label", "Procedural · Clear Water")),

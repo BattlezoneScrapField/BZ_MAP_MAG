@@ -94,7 +94,8 @@ func _ready() -> void:
 	var symmetry := grid(layout, 2)
 	mirror_x_button = choice(symmetry, "Mirror X", "Mirror every brush dab across the X axis", func(): set_mirror_x(not mirror_x))
 	mirror_z_button = choice(symmetry, "Mirror Z", "Mirror every brush dab across the Z axis", func(): set_mirror_z(not mirror_z))
-	rmb_bg_check.text = "RMB = Background (Alt+RMB orbits)"
+	rmb_bg_check.text = "RMB paints background"
+	rmb_bg_check.clip_text = true
 	rmb_bg_check.tooltip_text = "BZCC Foreground/Background mode: LMB paints Foreground, RMB paints Background height/color/tile (or lowers in Raise mode). Hold Alt+RMB to orbit with zero collision."
 	rmb_bg_check.toggled.connect(func(on: bool):
 		rmb_background_paint = on

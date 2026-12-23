@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Layouts := preload("res://formats/bzn_layouts.gd")
+const BznText := preload("res://formats/bzn_text.gd")
 const MAX_RECORDS := 150_000
 const MAX_OBJECTS := 8192
 const MAX_LABEL_LENGTH := 64
@@ -37,6 +38,7 @@ func read(data: PackedByteArray, version: int, stop: int) -> bool:
 	object_count = 0
 	insert_offset = -1
 	mission_dll = ""
+	data = BznText.binary(data)
 	if not Layouts.supports_object_table(version) or stop <= 0 or stop > data.size():
 		return false
 	var header := RegEx.new()
@@ -55,16 +57,24 @@ func read(data: PackedByteArray, version: int, stop: int) -> bool:
 		records.clear()
 		return false
 	# The GameObject stream ends immediately before the Mission section:
-	# [0, 640] groupTargets -> string(dllName) -> [4, 4] post-DLL int -> [4, 4] pathCount.
+	# [0, 640] groupTargets -> string(dllName) -> [4, 4] number of areas -> the areas -> [4, 4] pathCount.
 	var mission_at := -1
 	var dll_name := ""
-	for candidate in [records.size() - 5, records.size() - 4]:
-		if candidate > count_at and is_record(candidate, 0, 640) and is_record(records.size() - 2, 4, 4):
-			var dll := read_string(candidate + 1)
-			if dll.x >= 0 and dll.y == records.size() - 2:
-				mission_at = candidate
-				dll_name = string_value(dll.x) if dll.x != candidate + 1 else ""
-				break
+	# Most maps have no areas; each one has six values.
+	var areas_at := records.size() - 2
+	var areas := 0
+	while mission_at < 0 and areas_at > count_at and is_record(areas_at, 4, 4):
+		if bytes.decode_u32(records[areas_at].z) == areas:
+			for candidate: int in [areas_at - 3, areas_at - 2]:
+				if candidate <= count_at or not is_record(candidate, 0, 640):
+					continue
+				var dll := read_string(candidate + 1)
+				if dll.x >= 0 and dll.y == areas_at:
+					mission_at = candidate
+					dll_name = string_value(dll.x) if dll.x != candidate + 1 else ""
+					break
+		areas += 1
+		areas_at -= 6
 	if mission_at < 0:
 		bytes = PackedByteArray()
 		records.clear()
@@ -911,15 +921,22 @@ static func _build_turret_block(spec: Dictionary, canonical_odf: String, sequenc
 
 
 static func patch_mission_dll(source: PackedByteArray, insert_offset: int, table_start: int, new_dll: String) -> PackedByteArray:
-	# Framing between insert_offset and table_start:
-	# [0, 640] groupTargets (643 bytes) -> string(dllName) -> [4, 4] post-DLL int (7 bytes) -> [4, 4] pathCount (7 bytes).
+	# Between insert_offset and table_start: [0, 640] groupTargets (643 bytes) -> string(dllName)
+	# -> [4, 4] number of areas -> the areas -> [4, 4] pathCount.
 	var dll_start := insert_offset + 643
-	var dll_end := table_start - 14
-	if insert_offset < 0 or dll_start > dll_end or dll_end < 0 or table_start > source.size():
+	if insert_offset < 0 or table_start > source.size() or dll_start + 4 + 14 > table_start:
 		return PackedByteArray()
 	if source[insert_offset] != 0 or source.decode_u16(insert_offset + 1) != 640:
 		return PackedByteArray()
-	if source[dll_end] != 4 or source.decode_u16(dll_end + 1) != 4:
+	if source[dll_start] != 2 or source.decode_u16(dll_start + 1) != 1:
+		return PackedByteArray()
+	var length := source[dll_start + 3]
+	var dll_end := dll_start + 4
+	if source[dll_end] == 2 and source.decode_u16(dll_end + 1) == length:
+		dll_end += 3 + length
+	elif length > 0:
+		return PackedByteArray()
+	if dll_end + 14 > table_start or source[dll_end] != 4 or source.decode_u16(dll_end + 1) != 4:
 		return PackedByteArray()
 	var clean_dll := new_dll.strip_edges()
 	if not valid_mission_dll_name(clean_dll):

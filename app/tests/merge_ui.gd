@@ -905,10 +905,10 @@ func run() -> void:
 	var recheck_press := InputEventMouseButton.new()
 	recheck_press.button_index = MOUSE_BUTTON_LEFT
 	recheck_press.pressed = true
-	recheck_press.position = view_rect.position + Vector2(0.5, 0.5) * scale9
+	recheck_press.position = top_view.turned() * (view_rect.position + Vector2(0.5, 0.5) * scale9)
 	editor.view_input(recheck_press, top_view)
 	var recheck_motion := InputEventMouseMotion.new()
-	recheck_motion.position = view_rect.position + Vector2(20.0, 20.0) * scale9
+	recheck_motion.position = top_view.turned() * (view_rect.position + Vector2(20.0, 20.0) * scale9)
 	editor.view_input(recheck_motion, top_view)
 	check(editor.merge_region_selecting, "selection: a drag is active before Recheck")
 	dialog.refresh()
@@ -933,12 +933,12 @@ func run() -> void:
 	var probe_press := InputEventMouseButton.new()
 	probe_press.button_index = MOUSE_BUTTON_LEFT
 	probe_press.pressed = true
-	probe_press.position = view_rect.position + Vector2(0.5, 0.5) * scale9
+	probe_press.position = top_view.turned() * (view_rect.position + Vector2(0.5, 0.5) * scale9)
 	editor.view_input(probe_press, top_view)
 	check(editor.merge_region_selecting, "selection: the press binds the drag to the Top View")
 	var anchor9: Vector2 = editor.merge_region_anchor
 	var foreign_motion := InputEventMouseMotion.new()
-	foreign_motion.position = view_rect.position + Vector2(20.0, 20.0) * scale9
+	foreign_motion.position = top_view.turned() * (view_rect.position + Vector2(20.0, 20.0) * scale9)
 	editor.view_input(foreign_motion, editor.scene_view)
 	check(editor.merge_region_end == anchor9, "selection: motion in the 3D viewport cannot change the Top View rectangle")
 	var foreign_release := InputEventMouseButton.new()
@@ -952,10 +952,10 @@ func run() -> void:
 	var press := InputEventMouseButton.new()
 	press.button_index = MOUSE_BUTTON_LEFT
 	press.pressed = true
-	press.position = view_rect.position + Vector2(0.5, 0.5) * scale9
+	press.position = top_view.turned() * (view_rect.position + Vector2(0.5, 0.5) * scale9)
 	editor.view_input(press, top_view)
 	var motion := InputEventMouseMotion.new()
-	motion.position = view_rect.position + Vector2(63.5, 63.5) * scale9
+	motion.position = top_view.turned() * (view_rect.position + Vector2(63.5, 63.5) * scale9)
 	editor.view_input(motion, top_view)
 	var release := InputEventMouseButton.new()
 	release.button_index = MOUSE_BUTTON_LEFT

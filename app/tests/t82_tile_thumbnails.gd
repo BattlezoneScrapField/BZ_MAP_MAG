@@ -97,15 +97,14 @@ func run() -> void:
 	var tt := TerrainTextures.new()
 	var thumb_settings: Dictionary = editor.document.effective_tile_textures_dict()
 	var thumb_folder: String = editor.document.package.source_path.get_base_dir()
-	var adapter := String(editor.asset_adapter())
 	var modal_profile := String(editor.document.mod_profile)
 	TerrainTextures.clear_slot_image_cache()
 	var first_start := Time.get_ticks_msec()
-	var first_imgs := tt.load_slot_images(game, thumb_folder, adapter, thumb_settings, [], modal_profile)
+	var first_imgs := tt.load_slot_images(game, thumb_folder, thumb_settings, [], modal_profile)
 	var first_ms := Time.get_ticks_msec() - first_start
 	var first_stats := TerrainTextures.slot_image_cache_stats()
 	var second_start := Time.get_ticks_msec()
-	var second_imgs := tt.load_slot_images(game, thumb_folder, adapter, thumb_settings, [], modal_profile)
+	var second_imgs := tt.load_slot_images(game, thumb_folder, thumb_settings, [], modal_profile)
 	var second_ms := Time.get_ticks_msec() - second_start
 	var second_stats := TerrainTextures.slot_image_cache_stats()
 	check(first_imgs.size() == 16 and second_imgs.size() == 16,

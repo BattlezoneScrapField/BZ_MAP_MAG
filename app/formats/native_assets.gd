@@ -1,5 +1,6 @@
 extends RefCounted
 
+const MshModel := preload("res://formats/msh_model.gd")
 const VSR_STREAMS := ["VSR", "3532748119", "1329659846", "2785557433", "2785542655", "2814914461", "2049956570", "3493379153", "2467249743"]
 const ASSET_EXTENSIONS := ["odf", "msh", "material", "dds", "png", "tga"]
 const MAX_INDEXED_FILES := 250_000
@@ -11,6 +12,12 @@ const MAX_IMAGE_FILE_BYTES := 128 * 1024 * 1024
 ## mod asset above it would be rejected after a tiny compressed header had
 ## already expanded into gigabytes of RGBA memory.
 const MAX_IMAGE_DIMENSION := 4096
+const MAX_PREVIEW_DIMENSION := 512
+## Pixel layouts of a DDS that Godot knows only without the mark for sRGB.
+const DXGI_BGRA := 87
+const DXGI_BGRA_SRGB := 91
+const DXGI_BGRX_SRGB := 93
+const MAX_MODEL_FILE_BYTES := 64 * 1024 * 1024
 
 var index := {}
 var indexed_roots: Array[String] = []
@@ -42,7 +49,7 @@ func index_game(game: String, map_folder: String, extra_roots: Array = [], mod_p
 		add_root(root)
 
 
-func load_objects(game: String, map_folder: String, adapter: String, objects: Array, extra_roots: Array = [], mod_profile: String = "stock") -> Dictionary:
+func load_objects(game: String, map_folder: String, objects: Array, extra_roots: Array = [], mod_profile: String = "stock") -> Dictionary:
 	index_game(game, map_folder, extra_roots, mod_profile)
 	var geometry := {}
 	var definitions := {}
@@ -60,12 +67,12 @@ func load_objects(game: String, map_folder: String, adapter: String, objects: Ar
 		if pool:
 			pools += 1
 		if mesh_path != "" and not geometry.has(mesh_path):
-			geometry[mesh_path] = convert_mesh(adapter, mesh_path)
+			geometry[mesh_path] = read_model(mesh_path)
 		if mesh_path.is_empty() or geometry[mesh_path].is_empty():
 			missing[odf] = true
 		else:
 			instances.append({"index": index_in_map, "odf": String(record.get("odf", "")), "mesh": mesh_path, "transform": record["transform"], "scale": entry["scale"], "pool": pool})
-	return {"geometry": geometry, "instances": instances, "missing": missing, "pools": pools, "textures": index, "adapter": adapter}
+	return {"geometry": geometry, "instances": instances, "missing": missing, "pools": pools, "textures": index}
 
 
 func add_root(root: String) -> void:
@@ -124,11 +131,14 @@ func find_definition(odf: String, depth := 0) -> Dictionary:
 	return {"mesh": mesh, "scale": scale, "pool": "pool" in label or inherited.get("pool", false)}
 
 
-func convert_mesh(adapter: String, source: String) -> PackedByteArray:
-	return bridge_output(adapter, PackedStringArray([source]), 32 * 1024 * 1024)
+static func read_model(source: String) -> Array[Dictionary]:
+	var file := FileAccess.open(source, FileAccess.READ)
+	if file == null or file.get_length() > MAX_MODEL_FILE_BYTES:
+		return []
+	return MshModel.read(file.get_buffer(file.get_length()))
 
 
-static func read_image(adapter: String, source: String) -> Image:
+static func read_image(source: String) -> Image:
 	var extension := source.get_extension().to_lower()
 	if extension not in ["dds", "tga", "png"]:
 		return null
@@ -144,14 +154,48 @@ static func read_image(adapter: String, source: String) -> Image:
 			return null
 		var png_image := Image.new()
 		return png_image if png_image.load_png_from_buffer(png_buffer) == OK else null
-	var pixels := bridge_output(adapter, PackedStringArray(["--dds", source]), 12 + 512 * 512 * 4)
-	if pixels.size() < 12 or pixels.slice(0, 4).get_string_from_ascii() != "BZT1":
+	var dds := _read_bounded_image_file(source)
+	return _dds_image(dds) if _dds_dimensions_bounded(dds) else null
+
+
+## The first level of a DDS that is small enough for a preview, as plain pixels.
+static func _dds_image(buffer: PackedByteArray) -> Image:
+	var kind := buffer.decode_u32(128) if buffer.size() > 148 and buffer.slice(84, 88).get_string_from_ascii() == "DX10" else 0
+	if kind in [DXGI_BGRA_SRGB, DXGI_BGRX_SRGB]:
+		buffer.encode_u32(128, DXGI_BGRA)
+	elif buffer.slice(84, 87).get_string_from_ascii() == "BC5":
+		return null # A normal map: nothing to see, and Godot would complain in the log.
+	var image := Image.new()
+	if image.load_dds_from_buffer(buffer) != OK or image.is_empty():
 		return null
-	var width := pixels.decode_u32(4)
-	var height := pixels.decode_u32(8)
-	if width == 0 or height == 0 or width > 512 or height > 512 or pixels.size() != 12 + width * height * 4:
+	if kind == DXGI_BGRX_SRGB:
+		image.convert(Image.FORMAT_RGB8)
+	var level := 0
+	var levels := image.get_mipmap_count() + 1
+	while maxi(image.get_width() >> level, image.get_height() >> level) > MAX_PREVIEW_DIMENSION and level + 1 < levels:
+		level += 1
+	if levels > 1:
+		var from := image.get_mipmap_offset(level)
+		var data := image.get_data()
+		var end := image.get_mipmap_offset(level + 1) if level + 1 < levels else data.size()
+		image = Image.create_from_data(maxi(image.get_width() >> level, 1), maxi(image.get_height() >> level, 1),
+			false, image.get_format(), data.slice(from, end))
+	if image == null or image.is_empty() or (image.is_compressed() and image.decompress() != OK):
 		return null
-	return Image.create_from_data(width, height, false, Image.FORMAT_RGBA8, pixels.slice(12))
+	image.convert(Image.FORMAT_RGBA8)
+	var largest := maxi(image.get_width(), image.get_height())
+	if largest > MAX_PREVIEW_DIMENSION:
+		image.resize(maxi(image.get_width() * MAX_PREVIEW_DIMENSION / largest, 1),
+			maxi(image.get_height() * MAX_PREVIEW_DIMENSION / largest, 1), Image.INTERPOLATE_BILINEAR)
+	return image
+
+
+static func _dds_dimensions_bounded(buffer: PackedByteArray) -> bool:
+	if buffer.size() < 128 or buffer.slice(0, 4).get_string_from_ascii() != "DDS " or buffer.decode_u32(4) != 124:
+		return false
+	var height := buffer.decode_u32(12)
+	var width := buffer.decode_u32(16)
+	return width > 0 and height > 0 and width <= MAX_IMAGE_DIMENSION and height <= MAX_IMAGE_DIMENSION
 
 
 static func _tga_dimensions_bounded(buffer: PackedByteArray) -> bool:
@@ -189,23 +233,3 @@ static func _read_bounded_image_file(source: String) -> PackedByteArray:
 	var bytes := handle.get_buffer(length)
 	handle.close()
 	return bytes if bytes.size() == length else PackedByteArray()
-
-
-static func bridge_output(adapter: String, arguments: PackedStringArray, limit: int) -> PackedByteArray:
-	var temp_root := OS.get_environment("TEMP").strip_edges()
-	if temp_root.is_empty():
-		temp_root = OS.get_temp_dir()
-	if temp_root.is_empty():
-		return PackedByteArray()
-	var path := temp_root.path_join("bzmesh-" + Crypto.new().generate_random_bytes(16).hex_encode() + ".bzm")
-	arguments.append(path)
-	var code := OS.execute(adapter, arguments)
-	var bytes := PackedByteArray()
-	if code == 0:
-		var file := FileAccess.open(path, FileAccess.READ)
-		if file != null and file.get_length() <= limit:
-			bytes = file.get_buffer(file.get_length())
-		if file:
-			file.close()
-	DirAccess.remove_absolute(path)
-	return bytes

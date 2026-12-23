@@ -1,8 +1,11 @@
 extends RefCounted
 
+const Old := preload("res://formats/terrain_old.gd")
+
 const BLOCK := 16
 const SPACING := 2.0
-const MAX_POINTS := 4_194_304
+## The game holds at most 4096 x 4096 samples; the largest installed map has 2560 x 2560.
+const MAX_POINTS := 4096 * 4096
 const SIZES := [4, 3, 1, 1, 1, 1, 2, 2]
 enum Layer { HEIGHT = 0, COLOR = 1, TILES = 6 }
 
@@ -26,7 +29,8 @@ var max_height: float
 var error := ""
 
 
-func decode(bytes: PackedByteArray) -> bool:
+## `granularity` is the height of one step; only terrains of version 3 count in steps.
+func decode(bytes: PackedByteArray, granularity := 0.1) -> bool:
 	color_edits.clear()
 	tile_edits.clear()
 	for layer: int in weight_edits:
@@ -34,8 +38,15 @@ func decode(bytes: PackedByteArray) -> bool:
 	material_previews.clear()
 	clear_grayscale_overlay()
 
-	if bytes.size() < 16 or bytes.slice(0, 4).get_string_from_ascii() != "TERR" or bytes.decode_u32(4) != 5:
-		return fail("Expected a TERR version 5 header.")
+	if bytes.size() < 16 or bytes.slice(0, 4).get_string_from_ascii() != "TERR":
+		return fail("The .ter of this map is not a terrain of Battlezone Combat Commander.")
+	if bytes.decode_u32(4) in [3, 4]:
+		var old := Old.new()
+		bytes = old.convert(bytes, granularity)
+		if bytes.is_empty():
+			return fail(old.error)
+	if bytes.decode_u32(4) != 5:
+		return fail("Terrains of version %d are not known to this editor, only 3 to 5." % bytes.decode_u32(4))
 	origin = Vector2i(bytes.decode_s16(8), bytes.decode_s16(10))
 	dimensions = Vector2i(bytes.decode_s16(12), bytes.decode_s16(14)) - origin
 	var count := dimensions.x * dimensions.y

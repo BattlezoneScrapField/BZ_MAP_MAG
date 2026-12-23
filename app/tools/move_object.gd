@@ -96,8 +96,8 @@ func pick_object_at(panel: Control, pixel: Vector2) -> int:
 		return -1
 	var ui_scale := maxf(1.0, DisplayServer.screen_get_scale())
 	if panel == scene:
-		var ray_origin := scene.camera.project_ray_origin(pixel)
-		var ray_dir := scene.camera.project_ray_normal(pixel)
+		var ray_origin := scene.ray_origin(pixel)
+		var ray_dir := scene.ray_normal(pixel)
 		var best_t := INF
 		var ray_hit := -1
 		for i in document.object_count():
@@ -128,7 +128,7 @@ func pick_object_at(panel: Control, pixel: Vector2) -> int:
 			position = pick_anchor(i)
 			if scene.camera.is_position_behind(position):
 				continue
-			anchor = scene.camera.unproject_position(position)
+			anchor = scene.pixel_of(position)
 		var current := pixel.distance_to(anchor)
 		if current < distance:
 			distance = current

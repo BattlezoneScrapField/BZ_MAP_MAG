@@ -35,6 +35,8 @@ const CONTENT_AUDIT_POLLS := 60
 
 var folder := ""
 var source_path := ""
+## member name -> its folder; the terrain of a map may lie in another one.
+var _folders: Dictionary = {}
 ## member name -> SHA-256 captured at open or after the last self-write.
 var baseline: Dictionary = {}
 ## The bytes the document was opened from. Never overwritten by a confirmed
@@ -61,6 +63,8 @@ var _last_state := STATE_UNCHANGED
 func watch(dir: String, files: Dictionary, map_path: String = "") -> void:
 	folder = dir.simplify_path()
 	source_path = map_path
+	_folders.clear()
+	_membership()
 	baseline = files.duplicate()
 	original_baseline = files.duplicate()
 	unresolved.clear()
@@ -72,7 +76,7 @@ func watch(dir: String, files: Dictionary, map_path: String = "") -> void:
 	_audit_pending.clear()
 	_meta.clear()
 	for name: String in baseline:
-		_meta[name] = _observe(folder.path_join(name))
+		_meta[name] = _observe(_path(name))
 	_last_poll_ms = -100000000
 	_last_state = STATE_UNCHANGED
 
@@ -90,7 +94,7 @@ func note_self_write(name: String, sha256: String) -> void:
 ## identity advances with it: the saved bytes are ours, not an external change.
 func adopt_current_state() -> void:
 	for name: String in baseline.keys():
-		var path := folder.path_join(name)
+		var path := _path(name)
 		var observation := _observe(path)
 		var sha := String(observation.get("sha", "")) if bool(observation.get("exists", false)) else ""
 		baseline[name] = sha
@@ -139,7 +143,7 @@ func poll(now_ms: int) -> Dictionary:
 	var membership := _membership()
 
 	for name: String in baseline.keys():
-		var path := folder.path_join(name)
+		var path := _path(name)
 		var stat := _stat(path)
 		var exists := bool(stat.get("exists", false))
 		if not exists:
@@ -209,7 +213,7 @@ func poll(now_ms: int) -> Dictionary:
 	for name: String in _scan_additions(membership):
 		if baseline.has(name):
 			continue
-		var observation := _observe(folder.path_join(name))
+		var observation := _observe(_path(name))
 		if _confirm_candidate(name, String(observation.get("sha", "")), false, now_ms):
 			report["added"].append(name)
 			unresolved[name] = String(observation.get("sha", ""))
@@ -273,7 +277,7 @@ func _confirm_candidate(name: String, sha: String, deleted: bool, now_ms: int) -
 		# The caller observed this sha on an earlier poll. Re-read the file now:
 		# a second write inside the debounce window must restart the window
 		# rather than confirm bytes that are already stale.
-		var path := folder.path_join(name)
+		var path := _path(name)
 		if not FileAccess.file_exists(path):
 			_candidates[name] = {"sha": "", "deleted": true, "first_seen_ms": now_ms}
 			return false
@@ -292,7 +296,7 @@ func _confirm_candidate(name: String, sha: String, deleted: bool, now_ms: int) -
 			return false
 	# The change is stable. Remember the observation and drop the candidate so a
 	# second poll reports the same settled state rather than re-announcing it.
-	_meta[name] = _observe(folder.path_join(name))
+	_meta[name] = _observe(_path(name))
 	_candidates.erase(name)
 	return true
 
@@ -305,13 +309,20 @@ func _membership() -> Dictionary:
 		for name: String in baseline:
 			fallback[name] = true
 		return fallback
-	return Package.package_members_for(source_path)
+	var members := Package.package_members_for(source_path)
+	# A member that has just disappeared keeps the folder in which it was.
+	_folders.merge(members, true)
+	return members
+
+
+func _path(name: String) -> String:
+	return String(_folders.get(name, folder)).path_join(name)
 
 
 func _scan_additions(membership: Dictionary) -> PackedStringArray:
 	var found := PackedStringArray()
 	for name: String in membership:
-		if not baseline.has(name) and FileAccess.file_exists(folder.path_join(name)):
+		if not baseline.has(name) and FileAccess.file_exists(_path(name)):
 			found.append(name)
 	return found
 
@@ -321,7 +332,7 @@ func _scan_additions(membership: Dictionary) -> PackedStringArray:
 ## Candidates still pass through the debounce window before being reported.
 func _audit_content(report: Dictionary, now_ms: int) -> void:
 	for name: String in baseline.keys():
-		var path := folder.path_join(name)
+		var path := _path(name)
 		if not FileAccess.file_exists(path):
 			continue
 		var sha := FileAccess.get_sha256(path)
@@ -361,7 +372,7 @@ func verify_now() -> Dictionary:
 		names[name] = true
 	for name in names:
 		var member := String(name)
-		var path := folder.path_join(member)
+		var path := _path(member)
 		if FileAccess.file_exists(path):
 			var sha := FileAccess.get_sha256(path)
 			if not original_baseline.has(member):
@@ -387,9 +398,9 @@ func verify_now() -> Dictionary:
 	# Members that appeared after the watch started are additions even before the
 	# periodic poll would have noticed them.
 	for name: String in _scan_additions(_membership()):
-		if baseline.has(name) or names.has(name) or not FileAccess.file_exists(folder.path_join(name)):
+		if baseline.has(name) or names.has(name) or not FileAccess.file_exists(_path(name)):
 			continue
-		var observation := _observe(folder.path_join(name))
+		var observation := _observe(_path(name))
 		var sha := String(observation.get("sha", ""))
 		report["added"].append(name)
 		report["unresolved_added"].append(name)

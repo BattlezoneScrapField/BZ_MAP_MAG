@@ -6,8 +6,8 @@ const TILE_PIXELS := 128
 const SHADER := preload("res://render/terrain_surface.gdshader")
 ## Bounded decoded-thumbnail cache: reopening maps or editing one tile slot
 ## must not re-decode/resize the other 15 identical 128px slot images (TGA
-## decode + Lanczos resize measured ~1 s per map open; DDS also spawns the
-## preview adapter once per slot). Key = path + mtime + size + adapter.
+## decode + Lanczos resize measured ~1 s per map open).
+## Key = path + mtime + size.
 const IMAGE_CACHE_MAX := 64
 static var _slot_image_cache: Dictionary = {}
 static var _slot_image_cache_order: Array[String] = []
@@ -26,7 +26,7 @@ static func slot_image_cache_stats() -> Dictionary:
 	return {"size": _slot_image_cache.size(), "hits": slot_image_cache_hits, "misses": slot_image_cache_misses}
 
 
-static func _slot_image_cache_key(path: String, adapter: String) -> String:
+static func _slot_image_cache_key(path: String) -> String:
 	if path.is_empty():
 		return ""
 	var modified := FileAccess.get_modified_time(path)
@@ -36,30 +36,30 @@ static func _slot_image_cache_key(path: String, adapter: String) -> String:
 		if handle != null:
 			length = handle.get_length()
 			handle.close()
-	return "%s|%d|%d|%s" % [path.to_lower(), modified, length, adapter.to_lower()]
+	return "%s|%d|%d" % [path.to_lower(), modified, length]
 
 
-func load_native(game: String, map_folder: String, adapter: String, terrain: Terrain, settings: Dictionary, extra_roots: Array = [], mod_profile: String = "stock") -> Dictionary:
+func load_native(game: String, map_folder: String, terrain: Terrain, settings: Dictionary, extra_roots: Array = [], mod_profile: String = "stock") -> Dictionary:
 	var assets := Assets.new()
 	assets.index_game(game, map_folder, extra_roots, mod_profile)
-	return layers(terrain, settings, assets.index, adapter)
+	return layers(terrain, settings, assets.index)
 
 
 ## Decodes only the 16 slot images, without the per-map material images. The
 ## texture panel uses this so real tile thumbnails appear on document open at a
 ## fraction of the cost of building the full terrain material.
-func load_slot_images(game: String, map_folder: String, adapter: String, settings: Dictionary, extra_roots: Array = [], mod_profile: String = "stock") -> Array[Image]:
+func load_slot_images(game: String, map_folder: String, settings: Dictionary, extra_roots: Array = [], mod_profile: String = "stock") -> Array[Image]:
 	var assets := Assets.new()
 	assets.index_game(game, map_folder, extra_roots, mod_profile)
-	return slot_images(settings, assets.index, adapter)
+	return slot_images(settings, assets.index)
 
 
-func slot_images(settings: Dictionary, index: Dictionary, adapter: String) -> Array[Image]:
+func slot_images(settings: Dictionary, index: Dictionary) -> Array[Image]:
 	var textures: Array[Image] = []
 	for slot in 16:
 		var name: String = settings.get("tiletexture%d" % slot, "").strip_edges().trim_prefix('"').trim_suffix('"').get_file().to_lower()
 		var path: String = index.get(name.get_basename() + ".dds", index.get(name, ""))
-		var cache_key := _slot_image_cache_key(path, adapter)
+		var cache_key := _slot_image_cache_key(path)
 		if not cache_key.is_empty() and _slot_image_cache.has(cache_key):
 			slot_image_cache_hits += 1
 			var cached: Image = _slot_image_cache[cache_key]
@@ -67,7 +67,7 @@ func slot_images(settings: Dictionary, index: Dictionary, adapter: String) -> Ar
 			copy.copy_from(cached)
 			textures.append(copy)
 			continue
-		var image := Assets.read_image(adapter, path) if path != "" else null
+		var image := Assets.read_image(path) if path != "" else null
 		if image:
 			image.convert(Image.FORMAT_RGBA8)
 			image.resize(TILE_PIXELS, TILE_PIXELS, Image.INTERPOLATE_LANCZOS)
@@ -90,8 +90,8 @@ func slot_images(settings: Dictionary, index: Dictionary, adapter: String) -> Ar
 	return textures
 
 
-func layers(terrain: Terrain, settings: Dictionary, index: Dictionary, adapter: String) -> Dictionary:
-	var textures: Array[Image] = slot_images(settings, index, adapter)
+func layers(terrain: Terrain, settings: Dictionary, index: Dictionary) -> Dictionary:
+	var textures: Array[Image] = slot_images(settings, index)
 	var loaded := 0
 	for image in textures:
 		if image.get_pixel(0, 0).a > 0.01:

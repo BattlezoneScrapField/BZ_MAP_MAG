@@ -4,6 +4,7 @@ const Package := preload("res://formats/map_package.gd")
 const RecoveryState := preload("res://formats/recovery_state.gd")
 const Graph := preload("res://nodes/height_graph.gd")
 const PathCodec := preload("res://formats/bzn_paths.gd")
+const BznText := preload("res://formats/bzn_text.gd")
 const BznObjects := preload("res://formats/bzn_objects.gd")
 const Layouts := preload("res://formats/bzn_layouts.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
@@ -5295,7 +5296,7 @@ func path_pointer_counts() -> Dictionary:
 ## edits never touched (an original folder that is gone made every removal
 ## appear referenced by nothing and every reference invisible).
 func path_source_bytes() -> PackedByteArray:
-	return package.member_bytes(package.bzn_name)
+	return BznText.binary(package.member_bytes(package.bzn_name))
 
 
 func _member_reference_text(member: String) -> String:

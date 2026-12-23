@@ -99,8 +99,8 @@ const TOOL_LABELS := {
 	Tool.WATER_PAINT: "Water Paint",
 }
 
-const DEFAULT_LEFT_WIDTH := 228
-const DEFAULT_RIGHT_WIDTH := 296
+const DEFAULT_LEFT_WIDTH := 260
+const DEFAULT_RIGHT_WIDTH := 312
 const DEFAULT_SPLIT_RATIO := 0.68
 
 signal tool_changed(tool_id: int)

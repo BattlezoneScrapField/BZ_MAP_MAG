@@ -14,6 +14,8 @@ const AssetIndex := preload("res://core/asset_index.gd")
 const ObjectBrowser := preload("res://tools/object_browser.gd")
 const NativeModels := preload("res://render/native_models.gd")
 const NativeAssets := preload("res://formats/native_assets.gd")
+const MshModel := preload("res://formats/msh_model.gd")
+const MshFixture := preload("res://tests/msh_fixture.gd")
 const ThumbCache := preload("res://render/object_thumbnail_cache.gd")
 
 var failures := 0
@@ -64,7 +66,7 @@ func run() -> void:
 	_write(root.path_join("t81empty.odf"), "")
 	_write(root.path_join("t81brokenparent.odf"),
 		"[GameObjectClass]\nclassLabel = \"t81absentparent\"\nunitName = \"NO PARENT\"\n")
-	_write_bytes(root.path_join("t81good.msh"), _valid_bzm1())
+	_write_bytes(root.path_join("t81good.msh"), MshFixture.triangle())
 	_write_bytes(root.path_join("t81tex.dds"), _valid_dds())
 	_write(root.path_join("t81optional.odf"),
 		"[GameObjectClass]\nclassLabel = \"t81base\"\nunitName = \"OPTIONAL\"\ngeometryName = \"t81good.fbx\"\nmapTexture = \"t81tex.dds\"\nfireSound = \"t81absent.wav\"\n")
@@ -91,7 +93,7 @@ func run() -> void:
 	_write(root.path_join("t81bad.material"), "[Texture]\ndiffuse = \"t81missing-material.dds\"\n")
 	_write(root.path_join("t81cyclea.odf"), "[GameObjectClass]\nclassLabel = \"t81cycleb\"\n")
 	_write(root.path_join("t81cycleb.odf"), "[GameObjectClass]\nclassLabel = \"t81cyclea\"\n")
-	_write_bytes(root.path_join("t81truncated.msh"), _valid_bzm1().slice(0, 20))
+	_write_bytes(root.path_join("t81truncated.msh"), MshFixture.triangle().slice(0, 20))
 	_write_bytes(root.path_join("t81unsupported.msh"), "NOT-A-MESH".to_ascii_buffer())
 	_write_bytes(root.path_join("t81truncated.dds"), _valid_dds().slice(0, 64))
 	_write(root.path_join("t81truncated.odf"),
@@ -129,7 +131,7 @@ func run() -> void:
 	check(not String(good["meshPath"]).is_empty() and not bool(good["meshMissing"]),
 		"B: the resolved ODF names its existing mesh")
 	check(String(good.get("meshReadStatus", "")) == AssetIndex.INSPECT_CONTENT_PARSED,
-		"B: a valid BZM1 fixture reaches the decoded-mesh stage")
+		"B: a valid MSH fixture reaches the decoded-mesh stage")
 	check((good["missingTextures"] as Array).is_empty() and (good["missingSounds"] as Array).is_empty(),
 		"B: a complete ODF reports no missing textures or sounds")
 
@@ -164,7 +166,7 @@ func run() -> void:
 
 	var truncated := AssetIndex.inspect_odf_dependencies("t81truncated.odf", layered)
 	check(String(truncated.get("meshReadStatus", "")) == AssetIndex.INSPECT_ENTRY_CORRUPT,
-		"D: a truncated BZM1 mesh is classified as corrupt, not decoded")
+		"D: a truncated MSH is classified as corrupt, not decoded")
 	check(String(truncated["inspectionStatus"]) == AssetIndex.INSPECT_DEPENDENCIES_UNVERIFIED,
 		"D: a truncated mesh blocks runtime admission")
 	var unsupported := AssetIndex.inspect_odf_dependencies("t81unsupported.odf", layered)
@@ -267,16 +269,15 @@ func run() -> void:
 
 	# The same valid bytes must decode through the production mesh reader.
 	var decoder := NativeModels.new()
-	var fixture := _valid_bzm1()
-	var decoded := decoder.read_mesh(fixture, {})
+	var decoded := decoder.build_mesh(MshModel.read(MshFixture.triangle()), {})
 	check(decoded != null and decoded.get_surface_count() == 1,
-		"F: the valid mesh fixture decodes through NativeModels")
+		"F: the valid mesh fixture is read and built by NativeModels")
 	if decoded != null:
 		check(decoded.surface_get_array_len(0) == 3, "F: the decoded fixture has three real vertices")
-	check(decoder.read_mesh(_valid_bzm1().slice(0, 20), {}) == null,
-		"F: the truncated mesh fixture is rejected by the production decoder")
-	check(decoder.read_mesh("NOT-A-MESH".to_ascii_buffer(), {}) == null,
-		"F: the unsupported mesh fixture is rejected by the production decoder")
+	check(MshModel.read(MshFixture.triangle().slice(0, 200)).is_empty(),
+		"F: the truncated mesh fixture is rejected by the production reader")
+	check(MshModel.read("NOT-A-MESH".to_ascii_buffer()).is_empty(),
+		"F: the unsupported mesh fixture is rejected by the production reader")
 	check(ThumbCache.STATE_DECODE_FAILED != ThumbCache.STATE_NO_MESH
 		and ThumbCache.STATE_PREVIEW_FAILED != ThumbCache.STATE_RENDERED,
 		"F: decode failure, preview failure and successful rendering are distinct states")
@@ -292,7 +293,7 @@ func run() -> void:
 		huge_out.store_8(0)
 		huge_out.close()
 		var peak_before := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
-		var image := NativeAssets.read_image("", huge_path)
+		var image := NativeAssets.read_image(huge_path)
 		var peak_after := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
 		var grew := (peak_after - peak_before) / 1048576.0
 		check(image == null, "T-188: an oversized .%s candidate is rejected" % extension)
@@ -302,46 +303,6 @@ func run() -> void:
 	print("T-81 asset availability truth verification complete.")
 	print("FAILURES: %d" % failures)
 	quit(0 if failures == 0 else 1)
-
-
-func _valid_bzm1() -> PackedByteArray:
-	var bytes := PackedByteArray()
-	bytes.resize(124)
-	bytes[0] = 66
-	bytes[1] = 90
-	bytes[2] = 77
-	bytes[3] = 49
-	bytes.encode_u32(4, 1)
-	bytes.encode_u32(8, 4)
-	bytes[12] = 110
-	bytes[13] = 111
-	bytes[14] = 110
-	bytes[15] = 101
-	bytes[16] = 3
-	bytes[17] = 0
-	bytes[18] = 0
-	bytes[19] = 0
-	bytes[20] = 0
-	bytes[21] = 0
-	bytes[22] = 0
-	bytes[23] = 0
-	bytes.encode_float(20, 1.0)
-	bytes.encode_float(24, 1.0)
-	bytes.encode_float(28, 1.0)
-	var vertices := [Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0)]
-	for i in vertices.size():
-		var vertex: Vector3 = vertices[i]
-		var offset := 32 + i * 32
-		bytes.resize(offset + 32)
-		bytes.encode_float(offset, vertex.x)
-		bytes.encode_float(offset + 4, vertex.y)
-		bytes.encode_float(offset + 8, vertex.z)
-		bytes.encode_float(offset + 12, 0.0)
-		bytes.encode_float(offset + 16, 1.0)
-		bytes.encode_float(offset + 20, 0.0)
-		bytes.encode_float(offset + 24, vertex.x)
-		bytes.encode_float(offset + 28, vertex.y)
-	return bytes
 
 
 func _valid_dds() -> PackedByteArray:

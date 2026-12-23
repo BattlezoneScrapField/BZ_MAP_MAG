@@ -220,8 +220,8 @@ func run() -> void:
 	check(view.camera.projection == Camera3D.PROJECTION_ORTHOGONAL,
 		"Insert resets to the canonical orthographic top view")
 	check(view.center.is_equal_approx(centre), "Insert centres the view on the map")
-	check(is_equal_approx(view.yaw, 0.0) and is_equal_approx(view.pitch, 1.54),
-		"Insert restores the documented top yaw/pitch")
+	check(is_equal_approx(view.yaw, view.NORTH) and is_equal_approx(view.pitch, 1.54),
+		"Insert restores the documented top yaw/pitch, north up")
 	check(not view.fly and not editor.fly_button.button_pressed,
 		"Insert leaves Fly off and never edits the document")
 

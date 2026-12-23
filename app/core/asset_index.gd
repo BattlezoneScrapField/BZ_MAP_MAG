@@ -4,6 +4,7 @@ extends RefCounted
 ## ODF & material parsing, explicit inspection capability states, and exact
 ## mission DLL identity verification (SHA-256 + canonical name + BZN ref + mission contract + mod).
 
+const MshModel := preload("res://formats/msh_model.gd")
 const ASSET_EXTENSIONS := [
 	"odf", "msh", "fbx", "xsi", "material", "dds", "tga", "png",
 	"wav", "ogg", "dll", "lua", "aip",
@@ -1008,15 +1009,13 @@ static func inspect_mesh_content(mesh_path: String) -> Dictionary:
 	if not bool(read.get("ok", false)):
 		return {"status": String(read.get("status", INSPECT_ENTRY_INDEXED)), "decoderSupported": false, "error": String(read.get("error", ""))}
 	var bytes: PackedByteArray = read["bytes"]
-	if bytes.size() < 8 or bytes.slice(0, 4).get_string_from_ascii() != "BZM1":
+	if bytes.size() < 8 or bytes.slice(0, 4).get_string_from_ascii() != "DOCB":
 		return {"status": INSPECT_CONTENT_READABLE, "decoderSupported": false, "error": ""}
-	var decoder: Variant = load("res://render/native_models.gd").new()
-	var mesh: Variant = decoder.read_mesh(bytes, {})
-	var decoded: bool = mesh != null and mesh.get_surface_count() > 0
+	var decoded := MshModel.is_whole(bytes)
 	return {
 		"status": INSPECT_CONTENT_PARSED if decoded else INSPECT_ENTRY_CORRUPT,
 		"decoderSupported": true,
-		"error": "" if decoded else "Mesh decoder rejected the indexed BZM1 payload.",
+		"error": "" if decoded else "The model file is damaged or cut off.",
 	}
 
 

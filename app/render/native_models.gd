@@ -1,7 +1,15 @@
 extends Node3D
 
+## A model came, went or moved.
+signal moved
+
 const Assets := preload("res://formats/native_assets.gd")
 
+## The game cuts the ground away under pools and buildings. Here their ground plates
+## lie this much above it, or both would flicker.
+const LIFT := 0.06
+## The land is cut a little smaller than the plate that covers the cut.
+const PIT_EDGE := 1.0
 const ALPHA_IGNORE := 0
 const ALPHA_CUTOUT := 1
 const ALPHA_BLENDED := 2
@@ -13,7 +21,6 @@ var models := {}
 var instances := {}
 var specs := {}
 var specs_by_odf := {}
-var adapter := ""
 var _selected_indices := {}
 var _outline_material: StandardMaterial3D
 
@@ -49,13 +56,10 @@ func set_selected_indices(views: Array[int], color: Color = Color("#F0D060")) ->
 
 func display(assets: Dictionary) -> int:
 	clear_models()
-	adapter = assets["adapter"]
 	for key: String in assets["geometry"]:
-		var input: PackedByteArray = assets["geometry"][key]
-		if not input.is_empty():
-			var mesh := read_mesh(input, assets["textures"])
-			if mesh:
-				models[key] = mesh
+		var mesh := build_mesh(assets["geometry"][key], assets["textures"])
+		if mesh:
+			models[key] = mesh
 	var count := 0
 	for item: Dictionary in assets["instances"]:
 		var key: String = item["mesh"]
@@ -78,6 +82,7 @@ func display(assets: Dictionary) -> int:
 		if _selected_indices.has(item["index"]):
 			model.material_overlay = _ensure_outline_material()
 		count += 1
+	moved.emit()
 	return count
 
 
@@ -90,18 +95,21 @@ func clear_models() -> void:
 	materials.clear()
 	specs.clear()
 	specs_by_odf.clear()
+	moved.emit()
 
 
 func move_instance(index: int, position: Vector3) -> void:
 	var instance: MeshInstance3D = instances.get(index)
 	if instance:
 		instance.position = position
+		moved.emit()
 
 
 func set_instance_transform(index: int, transform: Transform3D) -> void:
 	var instance: MeshInstance3D = instances.get(index)
 	if instance:
 		instance.transform = transform.scaled_local(Vector3.ONE * float(instance.get_meta("native_scale", 1.0)))
+		moved.emit()
 
 
 func rebuild(document) -> void:
@@ -141,6 +149,7 @@ func rebuild(document) -> void:
 	for key in pool:
 		for node: MeshInstance3D in pool[key]:
 			node.queue_free()
+	moved.emit()
 	var prev_sel: Array[int] = []
 	for k: int in _selected_indices:
 		prev_sel.append(k)
@@ -148,49 +157,37 @@ func rebuild(document) -> void:
 		set_selected_indices(prev_sel)
 
 
-func read_mesh(bytes: PackedByteArray, textures: Dictionary) -> ArrayMesh:
-	if bytes.size() < 8 or bytes.slice(0, 4).get_string_from_ascii() != "BZM1":
-		return null
-	var layers := bytes.decode_u32(4)
-	if layers == 0 or layers > 4096:
+## A mesh of the surfaces that `formats/msh_model.gd` read.
+func build_mesh(surfaces: Array, textures: Dictionary) -> ArrayMesh:
+	if surfaces.is_empty():
 		return null
 	var mesh := ArrayMesh.new()
-	var offset := 8
-	for surface in layers:
-		if offset + 4 > bytes.size():
-			return null
-		var length := bytes.decode_u32(offset)
-		offset += 4
-		if length > 512 or offset + length + 16 > bytes.size():
-			return null
-		var texture := bytes.slice(offset, offset + length).get_string_from_ascii().get_file().to_lower()
-		offset += length
-		var count := bytes.decode_u32(offset)
-		var diffuse := Color(bytes.decode_float(offset + 4), bytes.decode_float(offset + 8), bytes.decode_float(offset + 12))
-		offset += 16
-		if count < 3 or count > 600_000 or count % 3 != 0 or offset + count * 32 > bytes.size() or not Vector3(diffuse.r, diffuse.g, diffuse.b).is_finite():
-			return null
-		var vertices := PackedVector3Array()
-		var normals := PackedVector3Array()
-		var uv := PackedVector2Array()
-		vertices.resize(count)
-		normals.resize(count)
-		uv.resize(count)
-		for i in count:
-			vertices[i] = Vector3(bytes.decode_float(offset), bytes.decode_float(offset + 4), bytes.decode_float(offset + 8))
-			normals[i] = Vector3(bytes.decode_float(offset + 12), bytes.decode_float(offset + 16), bytes.decode_float(offset + 20)).normalized()
-			uv[i] = Vector2(bytes.decode_float(offset + 24), bytes.decode_float(offset + 28))
-			if not vertices[i].is_finite() or not normals[i].is_finite() or not uv[i].is_finite():
-				return null
-			offset += 32
+	for surface: Dictionary in surfaces:
 		var arrays := []
 		arrays.resize(Mesh.ARRAY_MAX)
-		arrays[Mesh.ARRAY_VERTEX] = vertices
-		arrays[Mesh.ARRAY_NORMAL] = normals
-		arrays[Mesh.ARRAY_TEX_UV] = uv
+		arrays[Mesh.ARRAY_VERTEX] = Transform3D(Basis.IDENTITY, Vector3.UP * LIFT) * (surface["vertices"] as PackedVector3Array)
+		arrays[Mesh.ARRAY_NORMAL] = surface["normals"]
+		arrays[Mesh.ARRAY_TEX_UV] = surface["uv"]
+		arrays[Mesh.ARRAY_INDEX] = surface["indices"]
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		mesh.surface_set_material(surface, material_for(texture, diffuse, textures))
-	return mesh if offset == bytes.size() else null
+		mesh.surface_set_material(mesh.get_surface_count() - 1, material_for(surface["texture"], surface["diffuse"], textures))
+	if surfaces[0].has("pit"):
+		mesh.set_meta("pit", surfaces[0]["pit"])
+	return mesh
+
+
+## The corners (x, z) of every place where a visible model goes down into the ground.
+func pits() -> Array[PackedVector2Array]:
+	var out: Array[PackedVector2Array] = []
+	for instance: MeshInstance3D in instances.values():
+		if instance.visible and instance.mesh.has_meta("pit"):
+			var pit: Rect2 = instance.mesh.get_meta("pit").grow(-PIT_EDGE)
+			var corners := PackedVector2Array()
+			for corner: Vector2 in [pit.position, Vector2(pit.end.x, pit.position.y), pit.end, Vector2(pit.position.x, pit.end.y)]:
+				var point := instance.transform * Vector3(corner.x, 0.0, corner.y)
+				corners.append(Vector2(point.x, point.z))
+			out.append(corners)
+	return out
 
 
 func material_for(name: String, diffuse: Color, textures: Dictionary) -> StandardMaterial3D:
@@ -205,7 +202,7 @@ func material_for(name: String, diffuse: Color, textures: Dictionary) -> Standar
 	if path == "" and binding != "":
 		path = textures.get(binding.get_basename() + ".dds", "")
 	if path != "":
-		var texture := Assets.read_image(adapter, path)
+		var texture := Assets.read_image(path)
 		if texture != null and not texture.is_empty():
 			result.albedo_texture = ImageTexture.create_from_image(texture)
 			result.albedo_color = Color.WHITE

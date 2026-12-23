@@ -4,6 +4,7 @@ const Package := preload("res://formats/map_package.gd")
 const Document := preload("res://core/map_document.gd")
 const BznObjects := preload("res://formats/bzn_objects.gd")
 const BznPaths := preload("res://formats/bzn_paths.gd")
+const BznText := preload("res://formats/bzn_text.gd")
 const Layouts := preload("res://formats/bzn_layouts.gd")
 const MissionProfiles := preload("res://core/mission_profiles.gd")
 const ModRegistry := preload("res://core/mod_registry.gd")
@@ -339,6 +340,7 @@ func _configure_mission_bzn(source_bytes: PackedByteArray, terrain: Terrain, hei
 	var sanitize_stock := bool(options.get("sanitize_stock_objects", false))
 	var allow_drop_vrv := bool(options.get("allow_drop_vrv_objects", false))
 	var manual_odf_map: Dictionary = options.get("manual_odf_map", {})
+	source_bytes = BznText.binary(source_bytes)
 	var layout := Layouts.recognize(source_bytes)
 	var ver := int(layout.get("version", 0))
 	if ver <= 0:
@@ -1124,6 +1126,7 @@ func export_native(document: Document, target: String, options: Dictionary = {})
 		digest.start(HashingContext.HASH_SHA256)
 		if source_bzn.is_empty() or digest.update(source_bzn) != OK or digest.finish().hex_encode() != package.files[package.bzn_name]:
 			return fail("BZN changed while preparing mission edits.")
+		source_bzn = BznText.binary(source_bzn)
 		suffix = source_bzn.slice(package.path_codec.table_end)
 		if document.has_object_file_edits():
 			if package.object_count_offset < 0 or package.object_insert_offset <= package.object_count_offset or package.object_insert_offset >= package.path_codec.table_start - 7:
@@ -1249,7 +1252,7 @@ func export_native(document: Document, target: String, options: Dictionary = {})
 				return rollback(stage, names, "Could not write and verify recovered member " + name)
 			expected = FileAccess.get_sha256(output)
 		else:
-			var source := package.source_path.get_base_dir().path_join(name)
+			var source := package.member_path(name)
 			if not FileAccess.file_exists(source):
 				return rollback(stage, names, "Recovery is missing external package member " + name + ". Restore the original folder or load an independent recovery.")
 			if DirAccess.copy_absolute(source, output) != OK:

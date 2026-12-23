@@ -11,6 +11,8 @@ extends PanelContainer
 
 const CommandRegistry := preload("res://ui/command_registry.gd")
 
+const MAX_ROW_WIDTH := 640.0
+
 signal edit_mode_toggled(enabled: bool)
 signal palette_moved_to_dock(palette_id: String, dock_zone: String)
 signal palette_layout_changed(palette_id: String, layout_mode: String)
@@ -102,6 +104,8 @@ func build(reg: CommandRegistry, pal: Dictionary, in_edit_mode: bool, builtin: b
 		row.add_theme_constant_override("v_separation", sep)
 		_content_host = row
 	root_box.add_child(_content_host)
+	if layout_mode == "row":
+		_keep_in_one_row.call_deferred(_content_host)
 
 	var min_h := 20 if size_mode == "compact" else (30 if size_mode == "large" else 24)
 	var cmds: Array = pal.get("commands", [])
@@ -187,6 +191,18 @@ func _make_cmd_button(cid: String, cmd: Dictionary, slot_idx: int, min_h: int) -
 				palette_group_reordered.emit(String(d["palette_id"]), palette_id)
 	)
 	return btn
+
+
+## A flow asks for the width of one button only, so every strip stood upright. It
+## asks for one row now, unless that is too wide for the side of a window.
+func _keep_in_one_row(row: Control) -> void:
+	if not is_instance_valid(row) or String(palette_data.get("dock", "top")) in ["left", "right"]:
+		return
+	var width := 0.0
+	for child in row.get_children():
+		if child is Control:
+			width += (child as Control).get_combined_minimum_size().x + row.get_theme_constant("h_separation")
+	row.custom_minimum_size.x = minf(width, MAX_ROW_WIDTH)
 
 
 func _apply_edit_frame() -> void:

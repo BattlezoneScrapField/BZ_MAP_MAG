@@ -1211,7 +1211,7 @@ func test_fly_autosave_symmetry(editor: Control, source: String, scratch: String
 	var heading := Vector3(-sin(view.yaw), 0, -cos(view.yaw))
 	check(view.center.distance_to(center_before + heading * (view.distance * 0.6 * 0.25)) < 0.01, "W moves the camera forward along the look heading")
 	view.fly_step(0.0, 1.0, 1.0, 0.5)
-	var right := Vector3(cos(view.yaw), 0, -sin(view.yaw))
+	var right := Vector3(-cos(view.yaw), 0, sin(view.yaw))
 	var expected := center_before + heading * (view.distance * 0.6 * 0.25) + right * (view.distance * 0.6 * 0.5) + Vector3.UP * (view.distance * 0.6 * 0.5 * 0.5)
 	check(view.center.distance_to(expected) < 0.01, "strafe and rise move the camera sideways and up")
 	editor.fly_button.set_pressed_no_signal(false)

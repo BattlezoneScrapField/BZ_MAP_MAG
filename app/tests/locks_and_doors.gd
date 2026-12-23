@@ -163,12 +163,12 @@ func run() -> void:
 	var ok_img := Image.create(128, 128, false, Image.FORMAT_RGBA8)
 	ok_img.fill(Color(0.2, 0.4, 0.6, 1.0))
 	check(ok_img.save_png(ok_png) == OK, "image fixture: normal PNG saved")
-	check(NativeAssets.read_image("", ok_png) != null, "normal 128px PNG still decodes")
+	check(NativeAssets.read_image(ok_png) != null, "normal 128px PNG still decodes")
 	var big_png := scratch.path_join("big.png")
 	var big_img := Image.create(4097, 2, false, Image.FORMAT_RGBA8)
 	big_img.fill(Color(0.2, 0.4, 0.6, 1.0))
 	check(big_img.save_png(big_png) == OK, "image fixture: oversized PNG saved")
-	check(NativeAssets.read_image("", big_png) == null,
+	check(NativeAssets.read_image(big_png) == null,
 		"PNG wider than the 4096px decode bound is refused by header before decode")
 
 	# 3. Untrusted project files: tile texture overrides and base object labels
