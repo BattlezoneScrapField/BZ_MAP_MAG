@@ -18,7 +18,7 @@ const Snapshots := preload("res://bridge/snapshots.gd")
 const BznPaths := preload("res://formats/bzn_paths.gd")
 const BznObjects := preload("res://formats/bzn_objects.gd")
 const Package := preload("res://formats/map_package.gd")
-const PlaytestValidation := preload("res://bridge/playtest_validation.gd")
+const Game := preload("res://bridge/game.gd")
 
 var failures := 0
 
@@ -310,43 +310,29 @@ func run() -> void:
 		# Case 1: Stock 1192, VRV field empty -> READY
 		editor.vrv_path.text = ""
 		editor.vrv_configured = true
-		var plan_empty: Dictionary = editor.playtest_route_plan()
-		check(bool(plan_empty["ok"]) and String(plan_empty["route"]) == "native"
-			and not bool(plan_empty["needsConverter"]) and String(plan_empty["converterArg"]).is_empty()
-			and String(plan_empty["compatibility"]["validationStatus"]) == CompatibilityEngine.PLAYTEST_READY
-			and String(plan_empty["compatibility"]["dllIdentity"]["status"]) == AssetIndex.DLL_STATUS_VERIFIED_EXACT,
+		var plain: Dictionary = editor.validate_playtest_profile()
+		check(bool(plain["ok"]) and String(plain["playtestRoute"]["route"]) == "native"
+			and not bool(plain["playtestRoute"]["converterRequired"])
+			and String(plain["dllIdentity"]["status"]) == AssetIndex.DLL_STATUS_VERIFIED_EXACT,
 			"Stock 1192 with empty VRV path is READY with VERIFIED_EXACT Stock Strategy02.dll hash")
 
-		# Case 2: Stock 1192, VRV path STALE/INVALID -> STILL READY with non-blocking warning!
+		# Case 2: Stock 1192, VRV path STALE/INVALID -> STILL READY
 		editor.vrv_path.text = "Z:/nonexistent_stale_vrv_checkout"
-		var plan_stale: Dictionary = editor.playtest_route_plan()
-		check(bool(plan_stale["ok"]) and String(plan_stale["converterArg"]).is_empty()
-			and not String(plan_stale["unusedVrvWarning"]).is_empty(),
-			"Stock 1192 with stale invalid VRV path is NOT blocked and emits unused-converter warning")
+		check(bool(editor.validate_playtest_profile()["ok"]), "Stock 1192 with stale invalid VRV path is NOT blocked")
 
-		# Case 3: PlaytestValidation (-ValidateOnly backend) emits identical bzmag.compatibility-result/1 contract
-		var pv := PlaytestValidation.validate(stock_strat_bzn, {
-			"game": real_game, "mod": "stock", "mission": "strategy", "vrv": "Z:/nonexistent_stale_vrv_checkout"
-		})
-		check(pv.has("compatibility") and String(pv["compatibility"]["schema"]) == CompatibilityEngine.SCHEMA
-			and String(pv["compatibility"]["validationStatus"]) == CompatibilityEngine.PLAYTEST_READY,
-			"PlaytestValidation emits unified bzmag.compatibility-result/1 READY matching editor")
-
-		# Case 4 & 5: 1196 Brave with converter absent vs converter present
+		# Case 4: a newer map has to be converted for 2.0.185
 		check(editor.open_map(brave_bzn), "open Brave 1196 for converter gating checks")
 		editor.document.mod_profile = "vrv"
 		editor.document.mission_profile = "strategy"
 		editor.vrv_path.text = ""
 		editor.vrv_configured = true
-		var plan_1196_no_conv: Dictionary = editor.playtest_route_plan()
-		check(not bool(plan_1196_no_conv["ok"]) and String(plan_1196_no_conv["compatibility"]["validationStatus"]) == CompatibilityEngine.PLAYTEST_FORMAT_UNSUPPORTED,
-			"1196 map refuses Playtest as FORMAT_UNSUPPORTED when converter is absent")
-		if not real_vrv.is_empty() and CompatibilityEngine.valid_converter_path(real_vrv):
-			editor.vrv_path.text = real_vrv
-			var plan_1196_conv: Dictionary = editor.playtest_route_plan()
-			check(bool(plan_1196_conv["needsConverter"]) and String(plan_1196_conv["converterArg"]) == real_vrv
-				and bool(plan_1196_conv["compatibility"]["playtestRoute"]["converterAvailable"]),
-				"1196 map detects available converter adapter cleanly")
+		var newer: Dictionary = editor.validate_playtest_profile()
+		check(bool(newer["playtestRoute"]["converterRequired"]) == Game.needs_conversion(real_game, 1196)
+			and bool(newer["playtestRoute"]["converterAvailable"]) == Game.converter_ready(),
+			"1196 map asks for the converter where the game needs it")
+		check(Game.converter_ready() or not bool(newer["playtestRoute"]["converterRequired"])
+			or String(newer["validationStatus"]) == CompatibilityEngine.PLAYTEST_FORMAT_UNSUPPORTED,
+			"1196 map is FORMAT_UNSUPPORTED when the converter is absent")
 
 		# Case 6: Real installed VSR, VRV, and Custom Workshop mods (Section 7 Acceptance!)
 		var real_reg := ModRegistry.new()
@@ -389,8 +375,8 @@ func run() -> void:
 
 		# Case 7: Unknown mod refuses unsupported Playtest cleanly
 		editor.open_map(synth_map_path)
-		var plan_unk: Dictionary = editor.playtest_route_plan()
-		check(not bool(plan_unk["ok"]) and String(plan_unk["compatibility"]["validationStatus"]) == CompatibilityEngine.PLAYTEST_UNKNOWN,
+		var plan_unk: Dictionary = editor.validate_playtest_profile()
+		check(not bool(plan_unk["ok"]) and String(plan_unk["validationStatus"]) == CompatibilityEngine.PLAYTEST_UNKNOWN,
 			"unknown Workshop mod (custom:unknown) refuses unverified Playtest with status UNKNOWN")
 
 		# =====================================================================

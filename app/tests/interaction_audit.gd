@@ -37,10 +37,10 @@ func check(condition: bool, label: String) -> void:
 
 
 # Mirrors editor.valid_vrv() without booting the editor just to validate an
-# argument: absolute path containing tools/bzn_compat.py.
+# argument: absolute path with the sources of VRV (mod/Data).
 func editor_valid_vrv_dir(folder: String) -> bool:
 	var f := folder.strip_edges()
-	return f.is_absolute_path() and FileAccess.file_exists(f.path_join("tools/bzn_compat.py"))
+	return f.is_absolute_path() and DirAccess.dir_exists_absolute(f.path_join("mod/Data"))
 
 
 func frames(n: int) -> void:
@@ -119,7 +119,7 @@ func run() -> void:
 	var vrv_dir := args[3] if args.size() >= 4 else ""
 	var vrv_supplied := not vrv_dir.strip_edges().is_empty()
 	# An explicitly supplied VRV directory is validated with the editor's own
-	# rule (tools/bzn_compat.py present). A bad path is reported and fails the
+	# rule (mod/Data present). A bad path is reported and fails the
 	# audit -- never silently replaced by an empty/discovered fallback.
 	var vrv_valid := editor_valid_vrv_dir(vrv_dir) if vrv_supplied else true
 	DirAccess.make_dir_recursive_absolute(out_dir)
@@ -186,7 +186,7 @@ func run() -> void:
 		"supplied VRV directory reaches editor vrv_path: " + vrv_dir)
 	check(editor.mod_registry.last_vrv_dir.strip_edges() == vrv_dir.strip_edges(),
 		"supplied VRV directory reaches installed-mod discovery: " + vrv_dir)
-	check(vrv_valid, "supplied VRV directory is valid (tools/bzn_compat.py present): " + vrv_dir)
+	check(vrv_valid, "supplied VRV directory is valid (mod/Data present): " + vrv_dir)
 	check(editor.open_map(staged_bzn), "open existing Stock map")
 	await frames(8)
 	check(editor.scene_view.is_visible_in_tree() and editor.top.is_visible_in_tree(),

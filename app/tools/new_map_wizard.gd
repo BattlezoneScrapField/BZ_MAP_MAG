@@ -1,7 +1,5 @@
 extends VBoxContainer
-## Embedded Workspace New Map page (no modal ConfirmationDialog).
-## Step 1: Engine -> Step 2: Mod Profile (Stock default) -> Step 3: Mission ->
-## Step 4: Terrain & Template -> Step 5: Summary -> Create Map.
+## The New Map page: a name, a mod, a kind of mission, a size. All else is under "More".
 
 const ModRegistry := preload("res://core/mod_registry.gd")
 const CompatibilityEngine := preload("res://core/compatibility_engine.gd")
@@ -10,6 +8,7 @@ const Snapshots := preload("res://bridge/snapshots.gd")
 const Terrain := preload("res://formats/terrain_v5.gd")
 const ChoiceGroup := preload("res://themes/choice_group.gd")
 const SliderField := preload("res://themes/slider_field.gd")
+const CollapsibleSection := preload("res://ui/collapsible_section.gd")
 
 signal map_created(bzn_path: String, engine_id: String, mod_id: String, mission_id: String)
 signal cancel_requested
@@ -18,8 +17,8 @@ var registry: ModRegistry
 var game_dir := ""
 var default_mod_id := "stock"
 var default_parent_dir := ""
-var fallback_blank_bzn := ""
 
+var name_field := LineEdit.new()
 var engine_select := ChoiceGroup.new(0)
 var mod_select := ChoiceGroup.new(0)
 var mission_select := ChoiceGroup.new(0)
@@ -68,20 +67,27 @@ func _ready() -> void:
 	pad.add_child(layout)
 
 	var hdr := Label.new()
-	hdr.text = "New Map Workspace (Stock-First · Universal BZCC Mod Support)"
+	hdr.text = "New map"
 	layout.add_child(hdr)
 
-	_add_row(layout, "1. Engine", engine_select)
+	var more := CollapsibleSection.new("More", "new_map_more", true)
+	name_field.text = "my_map"
+	name_field.max_length = 40
+	name_field.tooltip_text = "Name of the files and of the folder: English letters, digits, _ and -"
+	name_field.text_changed.connect(func(_t): refresh_summary())
+	_add_row(layout, "Name", name_field)
+
 	for eid: String in ["bzcc-2.0.185", "bzcc-auto-detected", "bzcc-unknown-readonly"]:
 		engine_select.add_item(String(ModRegistry.ENGINE_PROFILES[eid]["displayName"]))
 		engine_select.set_item_metadata(engine_select.item_count - 1, eid)
 	engine_select.item_selected.connect(func(_i): refresh_summary())
+	_add_row(more.body, "Game", engine_select)
 
 	mod_select.set_overflow_limit(6, 48)
-	_add_row(layout, "2. Mod Profile", mod_select)
+	_add_row(layout, "Mod", mod_select)
 	mod_select.item_selected.connect(func(_i): _on_mod_changed())
 
-	_add_row(layout, "3. Mission Mode", mission_select)
+	_add_row(layout, "Mission", mission_select)
 	mission_select.item_selected.connect(func(_i): refresh_summary())
 
 	for sz in [1024, 2048, 4096]:
@@ -89,7 +95,7 @@ func _ready() -> void:
 		size_select.set_item_metadata(size_select.item_count - 1, sz)
 	size_select.select(1)
 	size_select.item_selected.connect(func(_i): refresh_summary())
-	_add_row(layout, "4a. Terrain Size", size_select)
+	_add_row(layout, "Size", size_select)
 
 	height_spin.min_value = -1000.0
 	height_spin.max_value = 5000.0
@@ -98,21 +104,22 @@ func _ready() -> void:
 	height_spin.set_unit_suffix("m")
 	height_spin.value = 100.0
 	height_spin.value_changed.connect(func(_v): refresh_summary())
-	_add_row(layout, "4b. Initial Height", height_spin)
+	_add_row(layout, "Height of the land", height_spin)
 
-	source_bzn_field.placeholder_text = "Blank BZN source (auto-selected for Stock if BZCC installed)"
+	source_bzn_field.placeholder_text = "The map to begin with"
 	source_bzn_field.text_changed.connect(func(_t): refresh_summary())
-	_add_browse_row(layout, "4c. Blank BZN", source_bzn_field, source_picker, FileDialog.FILE_MODE_OPEN_FILE, ["*.bzn ; Battlezone mission"])
+	_add_browse_row(more.body, "Begin with", source_bzn_field, source_picker, FileDialog.FILE_MODE_OPEN_FILE, ["*.bzn ; Battlezone mission"])
 
-	template_ter_field.placeholder_text = "(Optional) External .ter template — blank generates native flat TER"
+	template_ter_field.placeholder_text = "Empty: flat land"
 	template_ter_field.text_changed.connect(func(_t):
 		_ter_probe_cache.clear()
 		refresh_summary())
-	_add_browse_row(layout, "4d. TER Template", template_ter_field, ter_picker, FileDialog.FILE_MODE_OPEN_FILE, ["*.ter ; Terrain v5"])
+	_add_browse_row(more.body, "Land from .ter", template_ter_field, ter_picker, FileDialog.FILE_MODE_OPEN_FILE, ["*.ter ; Terrain v5"])
 
-	output_parent_field.placeholder_text = "Parent folder for the new map package"
+	output_parent_field.placeholder_text = "The folder of the new map is made in this one"
 	output_parent_field.text_changed.connect(func(_t): refresh_summary())
-	_add_browse_row(layout, "4e. Output Folder", output_parent_field, output_picker, FileDialog.FILE_MODE_OPEN_DIR, [])
+	_add_browse_row(layout, "Folder", output_parent_field, output_picker, FileDialog.FILE_MODE_OPEN_DIR, [])
+	layout.add_child(more)
 
 	incompat_box.add_theme_constant_override("separation", 3)
 	incompat_box.hide()
@@ -136,16 +143,16 @@ func _ready() -> void:
 	summary_text.fit_content = true
 	summary_text.scroll_active = false
 	summary_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_add_row(layout, "5. Summary", summary_text)
+	_add_row(layout, "", summary_text)
 
 	var footer := HFlowContainer.new()
 	footer.add_theme_constant_override("h_separation", 6)
 	layout.add_child(footer)
-	create_button.text = "Create Map & Open in Editor"
+	create_button.text = "Create the map"
 	create_button.tooltip_text = "Create the map package and open it in the editor."
 	create_button.pressed.connect(create_selected_map)
 	footer.add_child(create_button)
-	cancel_button.text = "Back to Viewport"
+	cancel_button.text = "Back"
 	cancel_button.pressed.connect(func(): cancel_requested.emit())
 	footer.add_child(cancel_button)
 
@@ -227,12 +234,11 @@ func set_creation_blocked(reason: String) -> void:
 		_set_status("")
 
 
-func begin(mod_reg: ModRegistry, game_path: String, preferred_mod: String = "stock", parent_dir: String = "", fallback_bzn: String = "") -> void:
+func begin(mod_reg: ModRegistry, game_path: String, preferred_mod: String = "stock", parent_dir: String = "") -> void:
 	registry = mod_reg
 	game_dir = game_path
 	default_mod_id = preferred_mod if mod_reg.has_profile(preferred_mod) else "stock"
 	default_parent_dir = parent_dir
-	fallback_blank_bzn = fallback_bzn
 	sanitize_stock_check.set_pressed_no_signal(false)
 	_creation_block_reason = ""
 	_ter_probe_cache.clear()
@@ -254,10 +260,19 @@ func begin(mod_reg: ModRegistry, game_path: String, preferred_mod: String = "sto
 		mod_select.select(selected_idx)
 	if output_parent_field.text.strip_edges().is_empty() and not default_parent_dir.is_empty():
 		output_parent_field.text = default_parent_dir
-	# A template auto-selected for a previous game/registry must never survive
-	# into a session where the current game has no Stock template to offer.
-	source_bzn_field.text = ""
+	name_field.text = _free_name("my_map")
 	_on_mod_changed()
+
+
+## The name with a number where the folder already has a map of that name.
+func _free_name(wanted: String) -> String:
+	var parent := output_parent_field.text.strip_edges()
+	var name := wanted
+	var number := 2
+	while not parent.is_empty() and DirAccess.dir_exists_absolute(parent.path_join(name)):
+		name = "%s_%d" % [wanted, number]
+		number += 1
+	return name
 
 
 func selected_engine_id() -> String:
@@ -283,11 +298,9 @@ func inspect_source_bzn(bzn_path: String, target_mod: String = "stock") -> Dicti
 
 
 func _use_discovered_stock_template() -> void:
-	var stock_tpls := ModRegistry.discover_stock_templates(game_dir)
-	if not stock_tpls.is_empty():
-		source_bzn_field.text = stock_tpls[0]
-		sanitize_stock_check.set_pressed_no_signal(false)
-		refresh_summary()
+	source_bzn_field.text = ModRegistry.BLANK_MAP
+	sanitize_stock_check.set_pressed_no_signal(false)
+	refresh_summary()
 
 
 func _apply_suggested_profile_from_source() -> void:
@@ -316,20 +329,12 @@ func _on_mod_changed() -> void:
 	if mission_select.item_count > 0:
 		mission_select.select(restore_idx)
 	var templates: Array = prof.get("templates", [])
-	var auto_bzn := ""
+	source_bzn_field.text = ModRegistry.BLANK_MAP
 	for t_v in templates:
 		var t := String(t_v)
 		if t.get_extension().to_lower() == "bzn" and FileAccess.file_exists(t):
-			auto_bzn = t
+			source_bzn_field.text = t
 			break
-	if auto_bzn.is_empty() and mid == "stock":
-		var stock_tpls := ModRegistry.discover_stock_templates(game_dir)
-		if not stock_tpls.is_empty():
-			auto_bzn = stock_tpls[0]
-	if auto_bzn.is_empty() and not fallback_blank_bzn.is_empty() and FileAccess.file_exists(fallback_blank_bzn):
-		auto_bzn = fallback_blank_bzn
-	if not auto_bzn.is_empty():
-		source_bzn_field.text = auto_bzn
 	template_ter_field.text = ""
 	_ter_probe_cache.clear()
 	refresh_summary()
@@ -398,7 +403,6 @@ func refresh_summary() -> void:
 
 	var conv_plan: Dictionary = _detected_source_info.get("conversionPlan", {})
 	var conv_ok := bool(conv_plan.get("ok", false))
-	var stock_tpls := ModRegistry.discover_stock_templates(game_dir)
 
 	if not bad_odfs.is_empty():
 		var suggested := String(_detected_source_info.get("recommendedMod", "vsr"))
@@ -422,14 +426,14 @@ func refresh_summary() -> void:
 			incompat_label.tooltip_text = "\n".join(unsupported_list)
 		switch_profile_btn.text = "Switch to '%s'" % suggested.to_upper()
 		sanitize_stock_check.visible = (mid == "stock" and conv_ok)
-		use_stock_tpl_btn.visible = (mid == "stock" and not stock_tpls.is_empty() and source_bzn_field.text.simplify_path() != stock_tpls[0].simplify_path())
+		use_stock_tpl_btn.visible = mid == "stock" and source_bzn_field.text != ModRegistry.BLANK_MAP
 		incompat_box.show()
 	else:
 		incompat_box.hide()
 
 	var terrain_line := ""
 	if not ter_provided:
-		terrain_line = "Terrain: %d × %d m @ %.1f m (Native flat TER v5)" % [
+		terrain_line = "%d × %d m, flat at %.0f m" % [
 			selected_size_m(), selected_size_m(), height_spin.value]
 	elif not ter_ok:
 		terrain_line = "Terrain: [ERR] %s" % template_ter_field.text.get_file()
@@ -438,20 +442,22 @@ func refresh_summary() -> void:
 		var ter_width: int = int(ter_dims.x * Terrain.SPACING)
 		var ter_depth: int = int(ter_dims.y * Terrain.SPACING)
 		var ter_height: float = float(ter_info.get("min_height", 0.0))
-		terrain_line = "Terrain: %d × %d m @ %.1f m (%s, verified TER template)" % [
+		terrain_line = "%d × %d m from %.0f m up, land of %s" % [
 			ter_width, ter_depth, ter_height, template_ter_field.text.get_file()]
-	var lines: Array[String] = [
-		"Target: %s | Mod: %s | Mission: %s" % [eng, String(prof.get("displayName", mid)), String(contract.get("label", mis))],
-		terrain_line,
-	]
+	var lines: Array[String] = [terrain_line]
+	var name := name_field.text.strip_edges()
+	if not Snapshots.valid_map_name(name):
+		lines.append("[ERR] The name may have up to 40 English letters, digits, _ and -.")
+	elif not output_parent_field.text.strip_edges().is_empty():
+		lines.append("Folder: " + output_parent_field.text.strip_edges().path_join(name))
 	if not source_valid:
 		lines.append("[ERR] Blocked: " + _source_invalid_reason())
 	else:
-		lines.append("DLL: %s (src: %s) | Rules: %s | Paths: %s" % [
+		summary_text.tooltip_text = ("%s\nDLL: %s (src: %s) | Rules: %s | Paths: %s" % [eng,
 			String(contract.get("dll", "(none)")) if not String(contract.get("dll", "")).is_empty() else "(none)",
 			String(_detected_source_info.get("dll", "(none)")) if not String(_detected_source_info.get("dll", "")).is_empty() else "(none)",
 			String(contract.get("semantics", "UNKNOWN")),
-			", ".join(req_paths) if not req_paths.is_empty() else "(none)"])
+			", ".join(req_paths) if not req_paths.is_empty() else "(none)"]).strip_edges()
 		if mid == "stock":
 			if not bad_odfs.is_empty():
 				if not conv_ok:
@@ -460,8 +466,6 @@ func refresh_summary() -> void:
 					lines.append("[WARN] Blocked: enable verified ODF conversion above, pick a Stock template, or switch profile.")
 				elif ter_ok:
 					lines.append("[OK] Verified semantic conversion active: %s" % "; ".join(conv_plan.get("summaryLines", [])))
-			elif ter_ok:
-				lines.append("[OK] Native Stock BZCC template verified (zero VRV/VSR dependency).")
 		elif mid == "vsr" and not bad_odfs.is_empty():
 			lines.append("[ERR] Incompatible source template for VSR: contains non-VSR ODF(s) %s." % ", ".join(bad_odfs))
 		elif not installed:
@@ -529,10 +533,16 @@ func create_selected_map() -> void:
 			_set_status("[ERR] " + String(ter_check.get("error", "Invalid TER template.")))
 			return
 	var writer := Snapshots.new()
-	var stem := src_bzn.get_file().get_basename()
-	var mod_tag := mid.replace(":", "_")
-	var target := parent.path_join("%s-%s-%s" % [stem, mod_tag, writer.nonce().left(8)])
+	var map_name := name_field.text.strip_edges()
+	if not Snapshots.valid_map_name(map_name):
+		_set_status("[ERR] The name may have up to 40 English letters, digits, _ and -.")
+		return
+	var target := parent.path_join(map_name)
+	if DirAccess.dir_exists_absolute(target):
+		_set_status("[ERR] There is already a folder " + target + ". Choose another name.")
+		return
 	var options := {
+		"name": map_name,
 		"mod_profile": mid,
 		"mission_profile": mis,
 		"configure_mission": mis != "blank",
@@ -543,5 +553,5 @@ func create_selected_map() -> void:
 	if not writer.create_native_flat_map(src_bzn, target, selected_size_m(), height_spin.value, tpl_ter, options):
 		_set_status("[ERR] " + writer.error)
 		return
-	var created_bzn := target.path_join(src_bzn.get_file())
+	var created_bzn := target.path_join(map_name + ".bzn")
 	map_created.emit(created_bzn, selected_engine_id(), mid, mis)

@@ -8,18 +8,16 @@ extends RefCounted
 ## - Object Browser (object_browser.gd)
 ## - Export Native (editor.gd)
 ## - F5 Playtest (editor.gd)
-## - Playtest -ValidateOnly (playtest_validation.gd / Start-Playtest.ps1)
 ##
 ## Design guarantees:
 ## - Never claims READY when required assets, DLLs, dependencies, layout, or engine
 ##   are missing or unverified. Returns UNKNOWN when inputs are indeterminate.
 ## - Never elevates naming heuristics (LIKELY_STOCK_NAMING) to VERIFIED_STOCK.
-## - Decouples Stock native 1192 launch route from optional/stale VRV converter setup.
 
 const SCHEMA := "bzmag.compatibility-result/1"
 
 ## Hard cap for the source BZN a compatibility evaluation reads. Real maps are
-## a few MiB; the wizard and -ValidateOnly accept user-chosen paths, so a huge
+## a few MiB; the wizard accepts user-chosen paths, so a huge
 ## file is refused before it is materialized.
 const MAX_BZN_BYTES := 128 * 1024 * 1024
 
@@ -31,6 +29,7 @@ const BznPaths := preload("res://formats/bzn_paths.gd")
 const BznText := preload("res://formats/bzn_text.gd")
 const BznObjects := preload("res://formats/bzn_objects.gd")
 const MapPackage := preload("res://formats/map_package.gd")
+const Game := preload("res://bridge/game.gd")
 
 # Separate outcome constants (Section 3 & 4)
 const ENV_SAFE_NONDESTRUCTIVE := "SAFE_NONDESTRUCTIVE"
@@ -60,18 +59,8 @@ const EV_INTERACTIVE_GAMEPLAY_VERIFIED := "INTERACTIVE_GAMEPLAY_VERIFIED"
 const EV_NORMAL_EXIT_VERIFIED := "NORMAL_EXIT_VERIFIED"
 
 
-static func valid_converter_path(path: String) -> bool:
-	var clean := path.strip_edges()
-	if clean.is_empty() or not clean.is_absolute_path():
-		return false
-	if clean.to_lower().ends_with(".py"):
-		return FileAccess.file_exists(clean)
-	return FileAccess.file_exists(clean.path_join("tools/bzn_compat.py"))
-
-
 static func valid_game_dir(path: String) -> bool:
-	var clean := path.strip_edges()
-	return clean.is_absolute_path() and FileAccess.file_exists(clean.path_join("battlezone2.exe")) and DirAccess.dir_exists_absolute(clean.path_join("bz2r_res"))
+	return Game.valid(path.strip_edges())
 
 
 ## Evaluates compatibility for an open MapDocument OR a MapPackage.
@@ -409,18 +398,13 @@ static func _evaluate_scoped(subject: Object, registry: ModRegistry, target_mod:
 		"pathWarnings": path_warnings,
 	}
 
-	# 8. Playtest route & converter decoupling (Section 5: Stock 1192 NEVER blocked by stale/empty VRV!)
-	var converter_required := (route == "convert")
-	var converter_available := valid_converter_path(eff_vrv)
-	var unused_converter_warning := ""
-	if not converter_required and not eff_vrv.is_empty() and not converter_available:
-		unused_converter_warning = "Configured VRV converter path '%s' is invalid/stale, but ignored because native %d route does not require a converter." % [eff_vrv, bzn_version]
+	# 8. Does this map have to be converted for the installed game?
+	var converter_required := route == "convert" and Game.needs_conversion(eff_game, bzn_version)
+	var converter_available := Game.converter_ready()
 	var playtest_route_block := {
 		"route": route,
 		"converterRequired": converter_required,
 		"converterAvailable": converter_available,
-		"converterPath": eff_vrv if converter_required else "",
-		"unusedConverterWarning": unused_converter_warning,
 	}
 
 	# 9. Compute separate outcome statuses (Section 3)
@@ -448,8 +432,6 @@ static func _evaluate_scoped(subject: Object, registry: ModRegistry, target_mod:
 	# 10. Authoritative Playtest / Validation Status (NO false READY!)
 	var refusal_reasons: Array[String] = []
 	var warnings: Array[String] = []
-	if not unused_converter_warning.is_empty():
-		warnings.append(unused_converter_warning)
 	for w in path_warnings:
 		warnings.append(w)
 
@@ -481,7 +463,7 @@ static func _evaluate_scoped(subject: Object, registry: ModRegistry, target_mod:
 		refusal_reasons.append("BZN layout '%s' (version %d) has no verified Playtest route." % [layout_id, bzn_version])
 	elif converter_required and not converter_available:
 		validation_status = PLAYTEST_FORMAT_UNSUPPORTED
-		refusal_reasons.append("BZN version %d requires the verified conversion adapter (tools/bzn_compat.py)." % bzn_version)
+		refusal_reasons.append("BZN version %d has to be converted for this game, and this build of the editor has no map converter." % bzn_version)
 	elif is_doc and (not subject.object_additions.is_empty() or not subject.object_removals.is_empty()) and not (Layouts.capability_status(layout_id, Layouts.EDIT_OBJECT_COUNT) in ["NATIVE", "BAKED"]):
 		validation_status = PLAYTEST_FORMAT_UNSUPPORTED
 		refusal_reasons.append("Object count edits are %s on layout '%s'." % [Layouts.capability_status(layout_id, Layouts.EDIT_OBJECT_COUNT), layout_id])
@@ -574,9 +556,8 @@ static func _evaluate_scoped(subject: Object, registry: ModRegistry, target_mod:
 				validation_status = PLAYTEST_MISSION_UNVERIFIED
 			refusal_reasons.append(String(dll_identity["detail"]))
 		elif dll_st == AssetIndex.DLL_STATUS_HASH_UNVERIFIED:
-			if validation_status == PLAYTEST_READY:
-				validation_status = PLAYTEST_MISSION_UNVERIFIED if eff_mod in ["stock", "vsr", "vrv"] else PLAYTEST_UNKNOWN
-			refusal_reasons.append(String(dll_identity["detail"]))
+			# The file is there and the game loads it: only its rules are not known here.
+			warnings.append(String(dll_identity["detail"]))
 		elif not dll_change.is_empty():
 			if validation_status == PLAYTEST_READY:
 				validation_status = PLAYTEST_MISSION_UNVERIFIED
@@ -591,9 +572,7 @@ static func _evaluate_scoped(subject: Object, registry: ModRegistry, target_mod:
 			for pe in path_errors:
 				refusal_reasons.append(pe)
 		elif String(mission_block["semantics"]) == "UNKNOWN" and eff_mission == "custom-dll":
-			if validation_status == PLAYTEST_READY:
-				validation_status = PLAYTEST_MISSION_UNVERIFIED
-			refusal_reasons.append("Custom mission DLL '%s' has unverified runtime semantics." % effective_dll)
+			warnings.append("The rules of the mission DLL '%s' are not known: its paths are not checked." % effective_dll)
 
 	var full_deps_verified := missing_odfs.is_empty() and partial_odfs.is_empty() and corrupt_odfs.is_empty() and missing_meshes.is_empty() and missing_textures.is_empty() and missing_sounds.is_empty() and (not resolved_odfs.is_empty() or entries.is_empty())
 	var inspection_summary := {

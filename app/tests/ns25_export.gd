@@ -187,7 +187,7 @@ func run() -> void:
 	check(_write_bytes(legacy_path, legacy.to_utf8_buffer()), "write legacy project")
 	check(Document.new().open(legacy_path), "legacy absolute-source project still opens")
 
-	# 2b. Closure refuses a user ODF with a missing parent/mesh instead of silently omitting it.
+	# 2b. A user ODF with a missing parent/mesh is told, and the map still gets out.
 	var broken_dir := scratch.path_join("ns25-broken")
 	check(writer.create_native_flat_map(plgr, broken_dir, 512, 100.0, "", {
 		"mod_profile": "stock", "mission_profile": "blank", "configure_mission": true,
@@ -201,7 +201,7 @@ classLabel = ns25ghostparent
 geometryName = ns25ghostmesh
 ".to_utf8_buffer()), "write broken user ODF")
 	var broken_plan := ExportAssets.plan(broken_doc, registry, game_dir, vrv_dir)
-	check(not bool(broken_plan.get("ok", true)) and not String(broken_plan.get("error", "")).is_empty(), "closure refuses missing parent/mesh user ODF: " + String(broken_plan.get("error", "")))
+	check(bool(broken_plan.get("ok", false)) and "ns25ghost" in "\n".join(broken_plan["warnings"]), "closure tells of a missing parent/mesh of a user ODF: " + "; ".join((broken_plan["warnings"] as Array).slice(0, 3)))
 
 	# 3. Shader Graph Bake evaluates the full map, not only the preview region.
 	root.size = Vector2i(1280, 720)

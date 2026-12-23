@@ -23,6 +23,9 @@ const MODE_LABELS := {
 }
 
 ## Evidence-backed rules contracts keyed by "<mission>.<mod>".
+## "required" holds only what (nearly) every published map of the kind has, counted over
+## 1033 installed maps; even maps of the game itself have no edge_path. The rest is
+## "recommended": a new map gets it, an old one is not blamed for its absence.
 ## Every non-stock or mod-specific path rule is scoped strictly to the mod whose
 ## DLL was actually inspected — never copied from VRV to Stock.
 const RULE_CONTRACTS := {
@@ -42,8 +45,8 @@ const RULE_CONTRACTS := {
 		"dll_note": "Stock Strategy02.dll (27 KB, SHA-256 415ad6ca…): uses map spawn points & Recyclers; real Stock st_dunes.bzn carries only edge_path (no AI patrol paths required).",
 		"evidence": "BZ2R/Missions/Strategy02.dll + BZ2R/maps/Missions/Multiplayer/ST/STDunes/st_dunes.bzn.",
 		"semantics": "VERIFIED_STATIC",
-		"required": ["edge_path"],
-		"recommended": [],
+		"required": [],
+		"recommended": ["edge_path"],
 		"default_team": 1,
 	},
 	"instant.stock": {
@@ -52,8 +55,8 @@ const RULE_CONTRACTS := {
 		"dll_note": "Stock Instant.dll (29 KB, SHA-256 c3dc76d3…): spawns player Recycler at 'Recycler' and CPU base at 'RecyclerEnemy' with gtow2–gtow5 and AIP staging/hold points.",
 		"evidence": "BZ2R/Missions/Instant.dll + BZ2R/maps/Missions/Instant/DUNESI/dunesi.bzn.",
 		"semantics": "VERIFIED_STATIC",
-		"required": ["Recycler", "RecyclerEnemy", "edge_path", "hold1", "hold2"],
-		"recommended": ["gtow1", "gtow2", "gtow3", "gtow4", "gtow5", "stage1", "turretEnemy1", "turretEnemy2"],
+		"required": ["Recycler", "RecyclerEnemy", "hold1", "hold2"],
+		"recommended": ["edge_path", "gtow1", "gtow2", "gtow3", "gtow4", "gtow5", "stage1", "turretEnemy1", "turretEnemy2"],
 		"default_team": 1,
 	},
 	"mpi.stock": {
@@ -62,8 +65,8 @@ const RULE_CONTRACTS := {
 		"dll_note": "Stock mpinstant.dll (34 KB, SHA-256 62f29605…): Multiplayer Instant Action with Recycler/RecyclerEnemy, gtow2–gtow5, turretEnemy1–2 and AIP hold/stage paths.",
 		"evidence": "BZ2R/Missions/mpinstant.dll + BZ2R/maps/Missions/Multiplayer/MPI/MPIDunes/mpidunes.bzn.",
 		"semantics": "VERIFIED_STATIC",
-		"required": ["Recycler", "RecyclerEnemy", "edge_path"],
-		"recommended": ["gtow1", "gtow2", "gtow3", "gtow4", "gtow5", "turretEnemy1", "turretEnemy2", "hold1", "stage1"],
+		"required": ["Recycler", "RecyclerEnemy"],
+		"recommended": ["edge_path", "gtow1", "gtow2", "gtow3", "gtow4", "gtow5", "turretEnemy1", "turretEnemy2", "hold1", "stage1"],
 		"default_team": 1,
 	},
 	"duel.stock": {
@@ -72,8 +75,8 @@ const RULE_CONTRACTS := {
 		"dll_note": "Stock deathmatch01.dll (37 KB, SHA-256 20344ce7…): requires edge_path; player spawns may use spawn buoys or Player_1/Player_2 paths depending on map layout.",
 		"evidence": "BZ2R/Missions/deathmatch01.dll + BZ2R/maps/Missions/Multiplayer/DM/DMRing/dmring.bzn.",
 		"semantics": "VERIFIED_STATIC",
-		"required": ["edge_path"],
-		"recommended": ["Player_1", "Player_2"],
+		"required": [],
+		"recommended": ["edge_path", "Player_1", "Player_2"],
 		"default_team": 1,
 	},
 	"lua.stock": {
@@ -92,8 +95,8 @@ const RULE_CONTRACTS := {
 		"dll_note": "VSR 1325933293 Strategy02.dll (465 KB, SHA-256 a4b3ce22…): supports Player_%d / Enemy_%d spawn paths, edge_path, %dgtow%d and optional AIP attack/stage/hold paths.",
 		"evidence": "Workshop 1325933293 VSR/Missions/Strategy02.dll static inspection.",
 		"semantics": "VERIFIED_STATIC",
-		"required": ["Player_1", "edge_path"],
-		"recommended": ["Player_2", "Enemy_11", "attack1", "hold1", "Stage1", "Capturegoal1"],
+		"required": ["Player_1"],
+		"recommended": ["edge_path", "Player_2", "Enemy_11", "attack1", "hold1", "Stage1", "Capturegoal1"],
 		"default_team": 11,
 	},
 	"instant.vsr": {
@@ -102,8 +105,8 @@ const RULE_CONTRACTS := {
 		"dll_note": "VSR 1325933293 Instant.dll (445 KB, SHA-256 c17c7d1c…): uses Recycler / RecyclerEnemy / Player_1 / Enemy_%d, edge_path and gtow2–gtow5.",
 		"evidence": "Workshop 1325933293 VSR/Missions/Instant.dll static inspection.",
 		"semantics": "VERIFIED_STATIC",
-		"required": ["Recycler", "RecyclerEnemy", "edge_path"],
-		"recommended": ["Player_1", "Enemy_11", "gtow2", "gtow3", "gtow4", "gtow5", "hold1", "Stage1"],
+		"required": [],
+		"recommended": ["Recycler", "RecyclerEnemy", "edge_path", "Player_1", "Enemy_11", "gtow2", "gtow3", "gtow4", "gtow5", "hold1", "Stage1"],
 		"default_team": 11,
 	},
 	"duel.vsr": {
@@ -112,8 +115,8 @@ const RULE_CONTRACTS := {
 		"dll_note": "VSR 1325933293 deathmatch01.dll (449 KB, SHA-256 b982c416…): edge_path + multiplayer spawns (Player_1/Player_2).",
 		"evidence": "Workshop 1325933293 VSR/Missions/deathmatch01.dll.",
 		"semantics": "VERIFIED_STATIC",
-		"required": ["Player_1", "Player_2", "edge_path"],
-		"recommended": [],
+		"required": [],
+		"recommended": ["edge_path", "Player_1", "Player_2"],
 		"default_team": 2,
 	},
 	"strategy.vrv": {
@@ -122,8 +125,8 @@ const RULE_CONTRACTS := {
 		"dll_note": "VRV 3820486276 Strategy02.dll (5.3 MB, SHA-256 3c1c1c94…): Player_1, Enemy_11, edge_path, 11Patrol1..8, 11MLay1..8, attack1, hold1; requires VRV+VSR dependencies.",
 		"evidence": "Workshop 3820486276 VRV/Missions/Strategy02.dll + Brave 1196 fixture.",
 		"semantics": "VERIFIED_STATIC",
-		"required": ["Player_1", "Enemy_11", "edge_path", "11Patrol1", "attack1", "hold1", "11MLay1"],
-		"recommended": ["Stage1", "Capturegoal1", "11Patrol2"],
+		"required": ["Player_1", "Enemy_11"],
+		"recommended": ["edge_path", "11Patrol1", "attack1", "hold1", "11MLay1", "Stage1", "Capturegoal1", "11Patrol2"],
 		"default_team": 11,
 	},
 	"instant.vrv": {
@@ -132,8 +135,8 @@ const RULE_CONTRACTS := {
 		"dll_note": "VRV 3820486276 Instant.dll (5.2 MB): supports Recycler/RecyclerEnemy/Player_1 + VRV patrol/minelay paths.",
 		"evidence": "Workshop 3820486276 VRV/Missions/Instant.dll static inspection.",
 		"semantics": "VERIFIED_STATIC",
-		"required": ["Recycler", "RecyclerEnemy", "edge_path"],
-		"recommended": ["Player_1", "11Patrol1", "11MLay1", "attack1", "hold1", "gtow2", "gtow3", "gtow4", "gtow5"],
+		"required": ["Player_1"],
+		"recommended": ["edge_path", "Recycler", "RecyclerEnemy", "11Patrol1", "11MLay1", "attack1", "hold1", "gtow2", "gtow3", "gtow4", "gtow5"],
 		"default_team": 11,
 	},
 	"custom-dll.generic": {
@@ -459,7 +462,7 @@ static func validate(document: Object, mission_id: String, mod_id: String = "") 
 				break
 
 	for dup_key: String in duplicates:
-		errors.append("Duplicate path name: %s" % duplicates[dup_key])
+		warnings.append("Duplicate path name: %s" % duplicates[dup_key])
 
 	var req_list: Array = contract.get("required", [])
 	for req: String in req_list:

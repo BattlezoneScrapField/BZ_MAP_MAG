@@ -495,23 +495,6 @@ func run() -> void:
 	check(huge_verdict is Dictionary and huge_verdict.get("ok", false) == false,
 		"M: an oversized guard artifact is refused")
 	check(guard_grew < 256.0, "M: an oversized guard artifact is refused without being read (peak grew %.1f MiB)" % guard_grew)
-	var huge_result := probe_dir.path_join("playtest-result-huge.json")
-	var huge_result_out := FileAccess.open(huge_result, FileAccess.WRITE)
-	huge_result_out.seek(300 * 1024 * 1024)
-	huge_result_out.store_8(0)
-	huge_result_out.close()
-	var result_peak_before := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
-	editor.launcher_pid = OS.get_process_id()
-	editor.game_pid = 0
-	editor.playtest_result = huge_result
-	editor.poll_playtest()
-	var result_peak_after := Performance.get_monitor(Performance.MEMORY_STATIC_MAX)
-	var result_grew := (result_peak_after - result_peak_before) / 1048576.0
-	check(editor.game_pid == 0, "M: an oversized playtest result records no game process")
-	check(result_grew < 128.0, "M: an oversized playtest result is refused without being read (peak grew %.1f MiB)" % result_grew)
-	editor.playtest_result = ""
-	editor.launcher_pid = -1
-
 	# ---------------------------------------------------------------------
 	# N. A dock state loaded from user-editable settings is untrusted JSON:
 	#    null or container fields must fall back to typed defaults instead of

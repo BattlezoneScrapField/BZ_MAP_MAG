@@ -1150,10 +1150,8 @@ func run() -> void:
 	check(editor.undo_button.disabled and editor.redo_button.disabled and editor.save_button.disabled
 		and editor.export_button.disabled and editor.playtest_button.disabled,
 		"T-64 GUI: staged gesture disables Undo/Redo/Save/Export/Playtest")
-	var launcher_before: int = editor.launcher_pid
-	var game_before: int = editor.game_pid
 	editor.playtest()
-	check(editor.launcher_pid == launcher_before and editor.game_pid == game_before,
+	check(editor.playtest_pid == -1,
 		"T-64 GUI: Playtest service refuses before process launch")
 	editor.layers_panel._on_color_opacity_gesture_ended(false)
 	editor.sync_actions()

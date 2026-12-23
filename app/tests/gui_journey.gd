@@ -212,16 +212,16 @@ func run() -> void:
 	check(DirAccess.get_directories_at(scratch).size() == dirs_before,
 		"gui: blocked Create writes no orphan map folder")
 
-	# 7. A template auto-selected for one game/registry must not survive into
-	# a later wizard session where the current game has no template.
+	# 7. The page always begins with the blank map of the program, and a file
+	# that is not there is told.
 	editor.open_new_map_wizard()
 	await process_frame
-	check(not String(wizard.source_bzn_field.text).strip_edges().is_empty(),
-		"gui: Stock template auto-selected before the stale-template check")
-	wizard.begin(ModRegistry.new(), "", "stock", scratch, scratch.path_join("missing-template.bzn"))
+	wizard.source_bzn_field.text = scratch.path_join("other.bzn")
+	wizard.begin(ModRegistry.new(), "", "stock", scratch)
 	await process_frame
-	check(String(wizard.source_bzn_field.text).strip_edges().is_empty(),
-		"gui: wizard begin clears a previously auto-selected template")
+	check(wizard.source_bzn_field.text == ModRegistry.BLANK_MAP,
+		"gui: the page begins with the blank map of the program")
+	wizard.source_bzn_field.text = scratch.path_join("missing-template.bzn")
 	wizard.create_button.pressed.emit()
 	await process_frame
 	check(wizard.status_label.visible and String(wizard.status_label.text).contains("[ERR] Choose an existing blank BZN source file."),
@@ -230,18 +230,14 @@ func run() -> void:
 	# 8. A corrupt TER template must be reported in the summary before Create
 	# (never shown as verified/2048), and a valid template reports its real
 	# dimensions and minimum height.
-	var summary_bzn := blank_bzn
-	if not game_dir.is_empty():
-		var stock_plgr := game_dir.path_join("maps/Missions/Instant/PLGR/plgr.bzn")
-		if FileAccess.file_exists(stock_plgr):
-			summary_bzn = stock_plgr
+	var summary_bzn := ModRegistry.BLANK_MAP
 	var bad_ter := scratch.path_join("truncated.ter")
 	var bad_ter_file := FileAccess.open(bad_ter, FileAccess.WRITE)
 	bad_ter_file.store_buffer("TER2broken".to_utf8_buffer())
 	bad_ter_file.close()
 	var ter_out := scratch.path_join("ter-out")
 	DirAccess.make_dir_recursive_absolute(ter_out)
-	wizard.begin(editor.mod_registry, game_dir, "stock", scratch, summary_bzn)
+	wizard.begin(editor.mod_registry, game_dir, "stock", scratch)
 	await process_frame
 	wizard.source_bzn_field.text = summary_bzn
 	wizard.output_parent_field.text = ter_out
@@ -249,7 +245,6 @@ func run() -> void:
 	wizard.refresh_summary()
 	var bad_summary := String(wizard.summary_text.text)
 	check(bad_summary.contains("Invalid TER template") and bad_summary.contains("[ERR] Blocked:")
-		and not bad_summary.contains("[OK] Native Stock BZCC template verified")
 		and not bad_summary.contains("× 2048 m"),
 		"gui: corrupt TER template is reported in summary before Create: " + bad_summary.replace("\n", " | "))
 	var ter_dirs_before := DirAccess.get_directories_at(ter_out).size()
@@ -265,7 +260,7 @@ func run() -> void:
 	wizard.template_ter_field.text = good_ter
 	wizard.refresh_summary()
 	var good_summary := String(wizard.summary_text.text)
-	check(good_summary.contains("512 × 512 m @ 42.0 m") and good_summary.contains("verified TER template"),
+	check(good_summary.contains("512 × 512 m from 42 m up, land of flat-template.ter"),
 		"gui: valid TER template summary reports actual dimensions and height: " + good_summary.replace("\n", " | "))
 
 	# 9. A second Create activation after the editor has already switched to the

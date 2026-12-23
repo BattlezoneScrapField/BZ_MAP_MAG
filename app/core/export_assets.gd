@@ -3,17 +3,16 @@ extends RefCounted
 ## export folder is self-contained and portable between mods without the
 ## editor or its asset profile.
 ##
-## Stock game assets are intentionally not copied: every supported target
-## runtime (Stock, VSR, VRV) already provides them. Non-stock roots (map
-## folder, linked folders, Workshop/custom mods) are resolved through the same
-## layered index the CompatibilityEngine uses, so the export closure matches
-## what the editor proved present.
+## Only files of the author travel with the map: those beside it and those of linked
+## folders. The game and the mods bring their own. What is missing or broken is told in
+## "warnings" and never stops an export: published maps and mods are full of such gaps,
+## and the game lives with them.
 
 const AssetIndex := preload("res://core/asset_index.gd")
 const ModRegistry := preload("res://core/mod_registry.gd")
 const ProjectPaths := preload("res://core/project_paths.gd")
 
-const STOCK_SOURCES := ["stock", "stock-pak"]
+const OWN_SOURCES := ["map", "linked", "mission-dll", "mission-lua"]
 const MAX_ASSET_FILES := 8192
 
 
@@ -129,7 +128,7 @@ static func plan(document: Object, registry: ModRegistry, game_dir: String = "",
 				errors.append("Mission DLL '%s' was not found in the map/asset roots or Stock Missions folder." % dll_name)
 			else:
 				warnings.append("Mission DLL '%s' was not resolved without a configured game directory." % dll_name)
-		elif _is_user_asset_path(dll_path, env, game_dir):
+		elif _is_user_asset_path(dll_path, env):
 			_add_resolved_file(files, document, package_lower, dll_path, "mission-dll", warnings, errors)
 		if dll_name.to_lower() == "luamission.dll":
 			var lua_name := String(document.package.source_path).get_file().get_basename() + ".lua"
@@ -145,13 +144,11 @@ static func plan(document: Object, registry: ModRegistry, game_dir: String = "",
 	if not (result["missingFiles"] as Array).is_empty():
 		errors.append("Missing required asset dependencies: %s." % ", ".join((result["missingFiles"] as Array)))
 	if files.size() > MAX_ASSET_FILES:
-		errors.append("Export asset closure exceeds the %d-file bound." % MAX_ASSET_FILES)
-	result["files"] = files
-	result["warnings"] = warnings
-	result["userAssetCount"] = files.size()
-	if not errors.is_empty():
-		result["error"] = errors[0]
+		result["error"] = "More than %d files would travel with the map." % MAX_ASSET_FILES
 		return result
+	result["files"] = files
+	result["warnings"] = errors + warnings
+	result["userAssetCount"] = files.size()
 	result["ok"] = true
 	return result
 
@@ -260,25 +257,21 @@ static func _add_resolved_file(files: Dictionary, document: Object, package_lowe
 
 
 static func _is_user_source(source_id: String) -> bool:
-	return not (source_id in STOCK_SOURCES) and not source_id.begins_with("stock")
+	return source_id in OWN_SOURCES
 
 
-static func _is_user_asset_path(path: String, env: Dictionary, game_dir: String) -> bool:
+static func _is_user_asset_path(path: String, env: Dictionary) -> bool:
 	var clean := Paths.norm(path)
-	var effective_game := String(env.get("gameRoot", game_dir))
 	var user_roots: Array[String] = []
 	var map_folder := String(env.get("mapFolder", ""))
 	if not map_folder.is_empty():
 		user_roots.append(map_folder)
-	for key in ["linkedFolders", "modAssetRoots"]:
-		for r_v in env.get(key, []):
-			user_roots.append(String(r_v))
+	for r_v in env.get("linkedFolders", []):
+		user_roots.append(String(r_v))
 	for root in user_roots:
 		if Paths.under(clean, root):
 			return true
-	if not effective_game.strip_edges().is_empty() and Paths.under(clean, effective_game):
-		return false
-	return true
+	return false
 
 
 static func _find_mission_dll(dll_name: String, env: Dictionary, game_dir: String) -> String:

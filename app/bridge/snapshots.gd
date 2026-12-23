@@ -14,8 +14,11 @@ const SkyEnv := preload("res://formats/sky_env.gd")
 const RecoveryState := preload("res://formats/recovery_state.gd")
 const ProjectPaths := preload("res://core/project_paths.gd")
 const ExportAssets := preload("res://core/export_assets.gd")
+const TerrainFolders := preload("res://formats/terrain_folders.gd")
 
 var error := ""
+## Files that an exported map refers to and that were not found.
+var export_warnings: Array[String] = []
 ## Result of the last recovery write. The artifact may be PARTIAL while the
 ## write itself succeeded; callers must not treat that as a complete recovery.
 var recovery_classification := ""
@@ -169,27 +172,6 @@ func sweep_abandoned_stages(parent: String) -> void:
 			DirAccess.remove_absolute(lock_path)
 
 
-func create_flat_map(mission: String, template: String, target: String, helper: String) -> bool:
-	if OS.get_name() != "Windows" or not FileAccess.file_exists(helper):
-		return fail("The Windows flat-map helper is unavailable.")
-	if not mission.is_absolute_path() or not template.is_absolute_path() or not target.is_absolute_path() or exists(target):
-		return fail("Choose a blank BZN, a TER template and a new map folder.")
-	sweep_abandoned_stages(target.get_base_dir())
-	var stage := target.get_base_dir().path_join(".bzmag-new-" + nonce())
-	var arguments := PackedStringArray(["-NoProfile", "-NonInteractive", "-File", helper, "-Mission", mission,
-		"-VrvTemplate", template, "-Destination", stage])
-	var output := []
-	if OS.execute("powershell.exe", arguments, output, true) != 0:
-		return fail(str(output[0]).strip_edges() if not output.is_empty() else "Could not create the flat map.")
-	var names := DirAccess.get_files_at(stage)
-	var package := Package.new()
-	if not package.open(stage.path_join(mission.get_file())):
-		return rollback(stage, names, "The new map failed verification. " + package.error)
-	if exists(target) or DirAccess.rename_absolute(stage, target) != OK:
-		return rollback(stage, names, "Could not publish the new map to the chosen folder.")
-	return true
-
-
 ## Bounded, single-source inspection of an optional TER template. The wizard
 ## summary and create_native_flat_map both use this so the pre-create report can
 ## never claim dimensions or validity the writer will reject.
@@ -225,6 +207,11 @@ static func inspect_ter_template(template_ter: String) -> Dictionary:
 ## [Size] to the requested dimensions/height, synthesizes a verified native TER
 ## v5 file via Terrain.create_flat (or copies an explicit template TER), and
 ## validates by full Package.open() before atomic publish.
+## The name stands in the map file as well: the game knows a map by it.
+static func valid_map_name(name: String) -> bool:
+	return RegEx.create_from_string("^[A-Za-z0-9_][A-Za-z0-9_-]{0,39}$").search(name) != null
+
+
 func create_native_flat_map(source_bzn: String, target: String, size_m: int = 2048, height: float = 100.0, template_ter: String = "", options: Dictionary = {}) -> bool:
 	if not source_bzn.is_absolute_path() or not FileAccess.file_exists(source_bzn) or source_bzn.get_extension().to_lower() != "bzn":
 		return fail("Choose an existing blank BZN source file.")
@@ -235,6 +222,9 @@ func create_native_flat_map(source_bzn: String, target: String, size_m: int = 20
 		return fail("Map size must be between 128 m and 4096 m in 32 m steps, with a finite initial height.")
 	var src_dir := source_bzn.get_base_dir()
 	var stem := source_bzn.get_file().get_basename()
+	var name := String(options.get("name", stem))
+	if not valid_map_name(name):
+		return fail("A map name has up to 40 English letters, digits, _ and -.")
 	var trn_name := ""
 	var inf_name := ""
 	var extra_files: Array[String] = []
@@ -277,10 +267,11 @@ func create_native_flat_map(source_bzn: String, target: String, size_m: int = 20
 		return fail("Could not reserve staging folder for the new map.")
 	var written: PackedStringArray = []
 	for fname in extra_files:
-		if DirAccess.copy_absolute(src_dir.path_join(fname), stage.path_join(fname)) != OK:
+		var own := name + "." + fname.get_extension()
+		if not write_bytes(stage.path_join(own), FileAccess.get_file_as_bytes(src_dir.path_join(fname))):
 			return rollback(stage, written, "Could not copy " + fname)
-		written.append(fname)
-	var bzn_file := source_bzn.get_file()
+		written.append(own)
+	var bzn_file := name + "." + source_bzn.get_extension()
 	if not options.is_empty():
 		var flat_ter := Terrain.new()
 		if not flat_ter.decode(ter_bytes):
@@ -288,25 +279,30 @@ func create_native_flat_map(source_bzn: String, target: String, size_m: int = 20
 		var configured_bzn := _configure_mission_bzn(FileAccess.get_file_as_bytes(stage.path_join(bzn_file)), flat_ter, height, options)
 		if configured_bzn.is_empty():
 			return rollback(stage, written, error if not error.is_empty() else "Could not configure native mission BZN.")
+		if name != stem:
+			configured_bzn = TerrainFolders.renamed(configured_bzn, name)
+			if configured_bzn.is_empty():
+				return rollback(stage, written, "This source map cannot be given another name.")
 		if not write_bytes(stage.path_join(bzn_file), configured_bzn):
 			return rollback(stage, written, "Could not write configured " + bzn_file)
 		if String(options.get("mission_profile", "")) == "lua":
-			var lua_name := stem + ".lua"
+			var lua_name := name + ".lua"
 			if not FileAccess.file_exists(stage.path_join(lua_name)):
 				var lua_stub := "-- Auto-generated BZCC LuaMission companion\r\nfunction Start()\r\nend\r\nfunction Update(timestep)\r\nend\r\n"
 				if not write_bytes(stage.path_join(lua_name), lua_stub.to_utf8_buffer()):
 					return rollback(stage, written, "Could not write " + lua_name)
 				written.append(lua_name)
 	if inf_name.is_empty():
-		var synth_inf := stem + ".inf"
-		var synth_text := "[DESCRIPTION]\r\nmissionName = \"%s\"\r\n" % stem
+		var synth_inf := name + ".inf"
+		var synth_text := "[DESCRIPTION]\r\nmissionName = \"%s\"\r\n" % name
 		if not write_bytes(stage.path_join(synth_inf), synth_text.to_utf8_buffer()):
 			return rollback(stage, written, "Could not write " + synth_inf)
 		written.append(synth_inf)
 	else:
-		if DirAccess.copy_absolute(src_dir.path_join(inf_name), stage.path_join(inf_name)) != OK:
+		var own_inf := name + "." + inf_name.get_extension()
+		if not write_bytes(stage.path_join(own_inf), FileAccess.get_file_as_bytes(src_dir.path_join(inf_name))):
 			return rollback(stage, written, "Could not copy " + inf_name)
-		written.append(inf_name)
+		written.append(own_inf)
 	var trn_handle := FileAccess.open(src_dir.path_join(trn_name), FileAccess.READ)
 	if trn_handle == null or trn_handle.get_length() <= 0 \
 			or trn_handle.get_length() > Package.MAX_MEMBER_BYTES:
@@ -317,15 +313,16 @@ func create_native_flat_map(source_bzn: String, target: String, size_m: int = 20
 	trn_handle.close()
 	var trn_text := _rewrite_trn_size(trn_source_text, origin, dims, height)
 	var trn_bytes := trn_text.to_utf8_buffer()
-	if not write_bytes(stage.path_join(trn_name), trn_bytes):
-		return rollback(stage, written, "Could not write " + trn_name)
-	written.append(trn_name)
-	var ter_name := stem + ".ter"
+	var own_trn := name + "." + trn_name.get_extension()
+	if not write_bytes(stage.path_join(own_trn), trn_bytes):
+		return rollback(stage, written, "Could not write " + own_trn)
+	written.append(own_trn)
+	var ter_name := name + ".ter"
 	if not write_bytes(stage.path_join(ter_name), ter_bytes):
 		return rollback(stage, written, "Could not write " + ter_name)
 	written.append(ter_name)
 	var verify := Package.new()
-	if not verify.open(stage.path_join(source_bzn.get_file())):
+	if not verify.open(stage.path_join(bzn_file)):
 		return rollback(stage, written, "New map failed native package verification: " + verify.error)
 	if exists(target) or DirAccess.rename_absolute(stage, target) != OK:
 		return rollback(stage, written, "Could not publish new map folder.")
@@ -471,7 +468,7 @@ func _configure_mission_bzn(source_bytes: PackedByteArray, terrain: Terrain, hei
 		if mis_id in ["strategy", "instant", "mpi", "duel"]:
 			for r_v in rec_paths:
 				var r := String(r_v)
-				if r in ["Player_1", "Player_2", "Recycler", "RecyclerEnemy", "gtow1", "gtow2", "gtow3", "gtow4", "gtow5", "turretEnemy1", "turretEnemy2", "hold1", "hold2", "stage1", "Stage1"] and not (r in wanted):
+				if r in ["edge_path", "Player_1", "Player_2", "Enemy_11", "11Patrol1", "11MLay1", "attack1", "Recycler", "RecyclerEnemy", "gtow1", "gtow2", "gtow3", "gtow4", "gtow5", "turretEnemy1", "turretEnemy2", "hold1", "hold2", "stage1", "Stage1"] and not (r in wanted):
 					wanted.append(r)
 		var existing_by_lower := {}
 		for idx in path_codec.paths.size():
@@ -1080,6 +1077,7 @@ func _save_project_record_body(document: Document, target: String, recovery: boo
 
 
 func export_native(document: Document, target: String, options: Dictionary = {}) -> bool:
+	export_warnings.clear()
 	if document.has_active_edit_gesture():
 		return fail("Finish the active edit gesture before exporting.")
 	if document.has_preview():
@@ -1104,7 +1102,8 @@ func export_native(document: Document, target: String, options: Dictionary = {})
 		var extra_roots: Array = options.get("extra_roots", [])
 		asset_plan = ExportAssets.plan(document, registry, game_dir, vrv_dir, extra_roots, bool(options.get("require_stock_resolution", true)))
 		if not bool(asset_plan.get("ok", false)):
-			return fail("Could not export required user assets: " + String(asset_plan.get("error", "unknown asset resolution failure")))
+			return fail(String(asset_plan.get("error", "")))
+		export_warnings.assign(asset_plan["warnings"])
 	var bzn := PackedByteArray()
 	var suffix := PackedByteArray()
 	var object_shift := 0

@@ -37,6 +37,30 @@ static func name_in(bzn: PackedByteArray) -> String:
 	return ""
 
 
+## The same map file under a new name: its own and that of its terrain. Only binary files;
+## empty when the beginning is not as expected.
+static func renamed(bzn: PackedByteArray, name: String) -> PackedByteArray:
+	var own := (name + ".bzn").to_ascii_buffer()
+	var terrain := name.to_ascii_buffer()
+	var at := bzn.slice(0, HEAD).get_string_from_ascii().find("true\r\n") + 6
+	# length of the name, name, sequence count, save type, name of the terrain in 100 bytes
+	if at < 6 or own.size() > 255 or terrain.size() > 99 or bzn.decode_u32(at) & 0xFFFFFF != 0x000102 \
+			or bzn[at + 4] != 2 or bzn.decode_u16(at + 5) != bzn[at + 3]:
+		return PackedByteArray()
+	var rest := at + 7 + bzn[at + 3]
+	if bzn[rest] != 4 or bzn[rest + 7] != 4 or bzn[rest + 14] != 2 or bzn.decode_u16(rest + 15) != 100:
+		return PackedByteArray()
+	var out := bzn.slice(0, at + 3)
+	out.append(own.size())
+	out.append_array(PackedByteArray([2, own.size(), 0]))
+	out.append_array(own)
+	out.append_array(bzn.slice(rest, rest + 17))
+	terrain.resize(100)
+	out.append_array(terrain)
+	out.append_array(bzn.slice(rest + 117))
+	return out
+
+
 ## Member name -> folder of the terrain's files with these extensions; empty when there is none.
 static func members(map_path: String, terrain: String, extensions: Array) -> Dictionary:
 	var result := {}

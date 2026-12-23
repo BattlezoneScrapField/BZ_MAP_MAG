@@ -6,6 +6,7 @@ const Document := preload("res://core/map_document.gd")
 const DocumentCheckpoint := preload("res://core/document_checkpoint.gd")
 const ProjectPaths := preload("res://core/project_paths.gd")
 const Snapshots := preload("res://bridge/snapshots.gd")
+const Game := preload("res://bridge/game.gd")
 const Layouts := preload("res://formats/bzn_layouts.gd")
 const Wintage := preload("res://themes/wintage.gd")
 const ChoiceGroup := preload("res://themes/choice_group.gd")
@@ -55,6 +56,7 @@ const ObjectAttributesPanel := preload("res://ui/object_attributes_panel.gd")
 const CollapsibleSection := preload("res://ui/collapsible_section.gd")
 
 const SETTINGS := "user://editor.cfg"
+const PLAYTEST_REASONS_SHOWN := 6
 
 var document: Document
 var workspace_state := WorkspaceState.new()
@@ -295,9 +297,6 @@ var autosave_root_field := LineEdit.new()
 var recover_dialog := ConfirmationDialog.new()
 var recover_list := ItemList.new()
 var open_dialog := FileDialog.new()
-var blank_dialog := FileDialog.new()
-var flat_template_dialog := FileDialog.new()
-var flat_output_dialog := FileDialog.new()
 var blank_mission := ""
 var flat_template := ""
 var save_dialog := FileDialog.new()
@@ -356,12 +355,10 @@ var vrv_picker := FileDialog.new()
 var setup_status := Label.new()
 var engine_editor_mode := CheckBox.new()
 var vrv_configured := false
-var launcher_pid := -1
-var game_pid := -1
-var playtest_result := ""
-var playtest_run_dir := ""
+## Lives as long as the game that Playtest started, -1 without one.
+var playtest_pid := -1
+var playtest_question := ConfirmationDialog.new()
 var settings_path := SETTINGS
-var playtest_root := ""
 var pending_path := ""
 var pending_discard_reload := false
 ## Document the discard confirmation was armed for. The confirmation dialog is
@@ -1598,7 +1595,7 @@ func _build_settings_workspace_page() -> void:
 	add_label(paths, "Workspace, Paths & Playtest")
 	add_label(paths, "Battlezone installation folder")
 	add_folder_field(paths, game_path, game_picker, "Select the Battlezone installation folder")
-	add_label(paths, "VRV source folder (optional 1196 converter and VSR assets)")
+	add_label(paths, "Folder with the sources of VRV (only for those who build VRV)")
 	add_folder_field(paths, vrv_path, vrv_picker, "Select the VRV source folder")
 	add_label(paths, "Autosave folder (empty keeps default user folder; never the map folder)")
 	add_folder_field(paths, autosave_root_field, autosave_picker, "Select the autosave store folder")
@@ -1743,15 +1740,6 @@ func _build_allowed_dialogs() -> void:
 	open_dialog.file_selected.connect(request_open)
 	_build_favorites_row(open_dialog.get_vbox())
 	_enhance_file_dialog_favorites(open_dialog)
-	setup_dialog(blank_dialog, FileDialog.FILE_MODE_OPEN_FILE, ["*.bzn ; Blank Battlezone mission"])
-	blank_dialog.title = "Choose a blank BZN without terrain"
-	blank_dialog.file_selected.connect(choose_blank_mission)
-	setup_dialog(flat_template_dialog, FileDialog.FILE_MODE_OPEN_FILE, ["*.ter ; Flat terrain template"])
-	flat_template_dialog.title = "Choose a flat TER matching the blank map"
-	flat_template_dialog.file_selected.connect(choose_flat_template)
-	setup_dialog(flat_output_dialog, FileDialog.FILE_MODE_OPEN_DIR, [])
-	flat_output_dialog.title = "Choose a parent folder for the new map"
-	flat_output_dialog.dir_selected.connect(create_flat_map)
 	setup_dialog(save_dialog, FileDialog.FILE_MODE_SAVE_FILE, ["*.bzmag ; BZMAG project"])
 	save_dialog.file_selected.connect(save_project)
 	save_dialog.canceled.connect(func(): _quit_after_save = false)
@@ -1780,6 +1768,12 @@ func _build_allowed_dialogs() -> void:
 	merge_dialog.composed_preview.connect(_on_merge_composed_preview)
 	merge_dialog.dismissed.connect(_on_merge_dismissed)
 	merge_dialog.visibility_changed.connect(func() -> void: dock_layout.refresh_zone_visibility())
+
+	playtest_question.title = "Start in the game"
+	playtest_question.ok_button_text = "Start anyway"
+	playtest_question.dialog_autowrap = true
+	playtest_question.confirmed.connect(start_playtest)
+	add_child(playtest_question)
 
 	confirmation.title = "Open another map"
 	confirmation.dialog_text = "Open another map and discard unsaved edits?"
@@ -3647,7 +3641,7 @@ func sync_actions() -> void:
 	if merge_button != null:
 		merge_button.disabled = locked
 	export_button.disabled = locked
-	playtest_button.disabled = locked or launcher_pid > 0 or game_pid > 0 or OS.get_name() != "Windows"
+	playtest_button.disabled = locked or playtest_pid > 0 or OS.get_name() != "Windows"
 	_disabled_reason(save_button, locked)
 	_disabled_reason(merge_button, locked)
 	_disabled_reason(export_button, locked)
@@ -3667,7 +3661,7 @@ func sync_actions() -> void:
 		pop.set_item_disabled(menu_index, not doc_available)
 		pop.set_item_tooltip(menu_index, "" if doc_available else "Open a map first (File > Open Map or New Map) to use this item.")
 	var playtest_reason := ""
-	if launcher_pid > 0 or game_pid > 0:
+	if playtest_pid > 0:
 		playtest_reason = "Playtest is already running; close Battlezone first."
 	elif OS.get_name() != "Windows":
 		playtest_reason = "Playtest needs Windows."
@@ -3887,35 +3881,6 @@ func show_native_assets() -> void:
 	if document.object_count() > 0:
 		objects_button.set_pressed_no_signal(true)
 		toggle_objects()
-
-
-func choose_blank_mission(mission: String) -> void:
-	blank_dialog.hide()
-	blank_mission = mission
-	var templates := vrv_path.text.strip_edges().path_join("mod/Data/Templates")
-	if DirAccess.dir_exists_absolute(templates):
-		flat_template_dialog.current_dir = templates
-	flat_template_dialog.popup_centered_ratio(0.72)
-
-
-func choose_flat_template(template: String) -> void:
-	flat_template_dialog.hide()
-	flat_template = template
-	flat_output_dialog.current_dir = blank_mission.get_base_dir()
-	flat_output_dialog.popup_centered_ratio(0.72)
-
-
-func create_flat_map(parent: String) -> void:
-	flat_output_dialog.hide()
-	var writer := Snapshots.new()
-	var stem := blank_mission.get_file().get_basename()
-	var target := parent.path_join(stem + "-flat-" + writer.nonce().left(8))
-	var helper := tool_root().path_join("tools/New-FlatTerrainSnapshot.ps1")
-	if not writer.create_flat_map(blank_mission, flat_template, target, helper):
-		report(writer.error)
-		return
-	request_open(target.path_join(blank_mission.get_file()))
-	report("Created and verified flat map at " + target)
 
 
 func open_command_line(path: String) -> void:
@@ -4421,9 +4386,8 @@ func open_new_map_wizard() -> void:
 	var vrv := vrv_path.text.strip_edges()
 	if mod_registry.last_game_dir != game:
 		mod_registry.discover_installed(game, vrv)
-	var fallback := tool_root().path_join("map_references/blank_map1/duel_map_27_autosave_01.bzn")
 	var parent_dir := _default_new_map_parent_dir()
-	new_map_wizard.begin(mod_registry, game, default_new_mod_profile, parent_dir, fallback)
+	new_map_wizard.begin(mod_registry, game, default_new_mod_profile, parent_dir)
 	if has_pending_edit_context():
 		# Refuse before any disk write: the wizard can be opened non-destructively
 		# while edits are pending, but Create must not mint an orphan map folder
@@ -4979,8 +4943,12 @@ func export_package(folder: String) -> void:
 		add_favorite(folder)
 		var compat := validate_playtest_profile()
 		var status_tag := String(compat.get("validationStatus", "UNKNOWN"))
-		report("Exported and re-imported %s | Compatibility: %s%s" % [
-			target, status_tag, object_count_notice("Format verified")])
+		for warning in writer.export_warnings:
+			diagnostics_lines.append(warning)
+		var missing := writer.export_warnings.size()
+		report("Exported and re-imported %s | Compatibility: %s%s%s" % [
+			target, status_tag, object_count_notice("Format verified"),
+			"" if missing == 0 else " | %d file(s) not found, see Diagnostics" % missing])
 	else:
 		report(writer.error)
 
@@ -5490,11 +5458,11 @@ func poll_objects() -> void:
 
 
 func valid_game(folder: String) -> bool:
-	return folder.is_absolute_path() and FileAccess.file_exists(folder.path_join("battlezone2.exe")) and DirAccess.dir_exists_absolute(folder.path_join("bz2r_res"))
+	return Game.valid(folder)
 
 
 func valid_vrv(folder: String) -> bool:
-	return folder.is_absolute_path() and FileAccess.file_exists(folder.path_join("tools/bzn_compat.py"))
+	return folder.is_absolute_path() and DirAccess.dir_exists_absolute(folder.path_join("mod/Data"))
 
 
 func find_steam_game(force := false) -> bool:
@@ -5504,21 +5472,8 @@ func find_steam_game(force := false) -> bool:
 		# One failed/lookup-settled Steam autodetect per session: map opens,
 		# thumbnail starts and asset buttons must not launch PowerShell again.
 		return false
-	var script := tool_root().path_join("tools/Find-Bzcc.ps1")
-	if OS.get_name() != "Windows" or not FileAccess.file_exists(script):
-		return false
 	_steam_autodetect_tried = true
-	var answer := ProjectSettings.globalize_path("user://").path_join("steam-" + Snapshots.new().nonce() + ".txt")
-	var arguments := PackedStringArray(["-NoProfile", "-NonInteractive", "-File", script, "-ResultFile", answer])
-	OS.execute("powershell.exe", arguments)
-	var folder := ""
-	if FileAccess.file_exists(answer):
-		var answer_file := FileAccess.open(answer, FileAccess.READ)
-		if answer_file != null:
-			if answer_file.get_length() <= 4096:
-				folder = answer_file.get_as_text().trim_prefix("\uFEFF").strip_edges()
-			answer_file.close()
-		DirAccess.remove_absolute(answer)
+	var folder := Game.find()
 	if valid_game(folder):
 		game_path.text = folder
 		setup_status.text = "Found Battlezone in Steam."
@@ -5564,7 +5519,7 @@ func save_playtest_setup() -> void:
 		setup_status.text = "Choose the folder containing battlezone2.exe."
 		return
 	if vrv_path.text.strip_edges() != "" and not valid_vrv(vrv_path.text.strip_edges()):
-		setup_status.text = "The VRV folder must contain tools/bzn_compat.py."
+		setup_status.text = "This is not the folder with the sources of VRV: mod/Data is missing."
 		return
 	if document != null:
 		var profile := asset_profile_path.text.strip_edges()
@@ -5602,8 +5557,8 @@ func store_playtest_settings() -> void:
 
 func all_dialogs() -> Array[Window]:
 	var wins: Array[Window] = [
-		open_dialog, blank_dialog, flat_template_dialog, flat_output_dialog, save_dialog, export_dialog,
-		confirmation, close_confirm_dialog, palette_add_dialog, draft_save_dialog, keys_dialog, recover_dialog,
+		open_dialog, save_dialog, export_dialog,
+		confirmation, playtest_question, close_confirm_dialog, palette_add_dialog, draft_save_dialog, keys_dialog, recover_dialog,
 		game_picker, vrv_picker, autosave_picker, asset_profile_picker, new_map_wizard.source_picker,
 		new_map_wizard.ter_picker, new_map_wizard.output_picker, target_profile_dialog.custom_dir_picker,
 	]
@@ -5858,38 +5813,19 @@ func _effective_playtest_mod() -> String:
 	return document.mod_profile if document != null else "stock"
 
 
-func playtest_route_plan() -> Dictionary:
-	if document == null:
-		return {"ok": false, "route": "refuse", "error": "No map loaded."}
-	var effective_mod := _effective_playtest_mod()
-	var route := Layouts.playtest_route(document.package.bzn_version, "binary")
-	var game := game_path.text.strip_edges()
-	var vrv := vrv_path.text.strip_edges()
-	var needs_converter := (route == "convert")
-	if needs_converter and vrv.is_empty():
-		suggest_vrv()
-		vrv = vrv_path.text.strip_edges()
-	var unused_vrv_warning := ""
-	if not needs_converter and not vrv.is_empty() and not valid_vrv(vrv):
-		unused_vrv_warning = "Ignoring stale VRV converter path '%s' (not needed for %s native %d route)." % [vrv, effective_mod, document.package.bzn_version]
-	var compat := validate_playtest_profile()
-	var pass_converter := needs_converter and valid_vrv(vrv)
-	var pass_vrv_source := (effective_mod == "vrv" or (effective_mod == "vsr" and bool(compat.get("modProfile", {}).get("localFallbackUsed", false)))) and valid_vrv(vrv)
-	return {
-		"ok": bool(compat["ok"]),
-		"route": route,
-		"effectiveMod": effective_mod,
-		"needsConverter": needs_converter,
-		"converterArg": vrv if pass_converter else "",
-		"vrvSourceArg": vrv if pass_vrv_source else "",
-		"unusedVrvWarning": unused_vrv_warning,
-		"compatibility": compat,
-		"error": String(compat.get("error", "")),
-	}
+## JSON.parse_string logs an engine ERROR on malformed input; recovery guards must
+## fail as data instead of polluting the log.
+static func _parse_json_text(text: String) -> Variant:
+	if text.is_empty():
+		return null
+	var parser := JSON.new()
+	return parser.data if parser.parse(text) == OK else null
 
 
+## Starts the map as it is now. What may go wrong is asked, not refused: the game itself
+## opens far more than can be checked here.
 func playtest() -> void:
-	if launcher_pid > 0 or game_pid > 0 or document == null:
+	if playtest_pid > 0 or document == null:
 		return
 	if document.has_active_edit_gesture():
 		report("Finish the active edit gesture before Playtest.")
@@ -5897,282 +5833,66 @@ func playtest() -> void:
 	if not find_steam_game():
 		show_playtest_setup()
 		return
-	var plan := playtest_route_plan()
-	var compat: Dictionary = plan["compatibility"]
-	if not bool(plan["ok"]):
-		var status_code := String(compat.get("validationStatus", "UNKNOWN"))
-		report("[ERR] [%s] %s" % [status_code, String(plan["error"])])
-		if bool(plan["needsConverter"]) and not valid_vrv(vrv_path.text.strip_edges()):
-			setup_status.text = "BZN %d requires a valid conversion adapter folder containing tools/bzn_compat.py." % document.package.bzn_version
-			show_playtest_setup()
-		elif not bool(compat.get("profileCompatible", true)) or status_code in [CompatibilityEngine.PLAYTEST_MISSING_ASSETS, CompatibilityEngine.PLAYTEST_UNKNOWN]:
-			open_target_profile(0)
+	if not Game.steam_runs():
+		report("Start Steam first: Battlezone does not run without it.")
 		return
+	var compat := validate_playtest_profile()
+	if bool(compat["ok"]):
+		start_playtest()
+		return
+	var reasons := PackedStringArray()
+	for reason: String in compat["refusalReasons"]:
+		if reasons.size() == PLAYTEST_REASONS_SHOWN:
+			reasons.append("…")
+			break
+		reasons.append("• " + (reason if reason.length() <= 240 else reason.left(239) + "…"))
+	playtest_question.dialog_text = "This map may not work in the game:\n\n%s\n\nStart it anyway?" % "\n".join(reasons)
+	playtest_question.popup_centered(Vector2i(560, 0))
+
+
+func start_playtest() -> void:
 	var game := game_path.text.strip_edges()
-	var effective_mod := String(plan["effectiveMod"])
-	var script := tool_root().path_join("tools/Start-Playtest.ps1")
-	if not FileAccess.file_exists(script):
-		report("Playtest helper missing at " + script)
-		return
+	var profile := Game.profile_folder()
+	var folder := profile.path_join("map")
 	var writer := Snapshots.new()
-	var temp_root := OS.get_environment("TEMP").strip_edges()
-	if temp_root.is_empty():
-		temp_root = OS.get_temp_dir()
-	var scratch := playtest_root if playtest_root != "" else temp_root.path_join("bzm")
-	_sweep_stale_playtest_runs(scratch)
-	var run := scratch.path_join("BZMAG-" + writer.nonce())
-	var game_folder := run.path_join("game")
-	if DirAccess.make_dir_recursive_absolute(game_folder) != OK:
-		report("Could not reserve a temporary Playtest session.")
+	writer.remove_tree(folder, profile)
+	if DirAccess.make_dir_recursive_absolute(folder) != OK:
+		report("Could not make the folder " + folder)
 		return
-	var target := game_folder.path_join("snapshot")
-	if not writer.export_native(document, target, {
-		"export_dependencies": true,
-		"game_dir": game,
-		"vrv_dir": vrv_path.text.strip_edges(),
-		"registry": mod_registry,
-	}):
-		DirAccess.remove_absolute(game_folder)
-		DirAccess.remove_absolute(run)
+	var mission := document.package.source_path.get_file()
+	var target := folder.path_join("map")
+	if not writer.export_native(document, target):
 		report(writer.error)
 		return
-	var mission := target.path_join(document.package.source_path.get_file())
-	playtest_run_dir = run
-	playtest_result = run.path_join("playtest.json")
-	var args := PackedStringArray(["-NoProfile", "-NonInteractive", "-File", script, "-Game", game, "-Mission", mission, "-ResultFile", playtest_result, "-PreparedRun", run, "-WaitForGame", "-ModProfile", effective_mod, "-MissionProfile", document.mission_profile])
-	if OS.has_feature("editor"):
-		args.append_array(PackedStringArray(["-Godot", OS.get_executable_path()]))
-	var conv_arg := String(plan["converterArg"])
-	if not conv_arg.is_empty():
-		args.append_array(PackedStringArray(["-Converter", conv_arg]))
-	var vrv_src_arg := String(plan["vrvSourceArg"])
-	if not vrv_src_arg.is_empty():
-		args.append_array(PackedStringArray(["-VrvSource", vrv_src_arg]))
-	if engine_editor_mode.button_pressed:
-		args.append_array(PackedStringArray(["-StartInEditor", "-WithoutMissionScript"]))
-	if not document.asset_profile.is_empty():
-		args.append_array(PackedStringArray(["-AssetProfile", document.asset_profile]))
-	var env := mod_registry.resolve_content_environment(document, game, conv_arg)
-	var mod_roots: Array = env.get("modAssetRoots", [])
-	if effective_mod != "stock" and not mod_roots.is_empty():
-		var joined := PackedStringArray()
-		for r_v in mod_roots:
-			if DirAccess.dir_exists_absolute(String(r_v)):
-				joined.append(String(r_v))
-		if not joined.is_empty():
-			args.append("-AssetRoots")
-			args.append(";".join(joined))
-	launcher_pid = OS.create_process("powershell.exe", args, false)
-	if launcher_pid <= 0:
-		report("Could not start the Playtest helper. Export retained at " + target)
+	if Game.needs_conversion(game, document.package.bzn_version):
+		var why := Game.convert(target.path_join(mission), folder.path_join("converted"))
+		writer.remove_tree(target, folder)
+		if not why.is_empty():
+			report(why)
+			return
+	var mods: Array[String] = []
+	var env := mod_registry.resolve_content_environment(document, game, vrv_path.text.strip_edges())
+	for found: Array in [env["linkedFolders"], env["modAssetRoots"]]:
+		for root: String in found:
+			if DirAccess.dir_exists_absolute(root) and not root in mods:
+				mods.append(root)
+	playtest_pid = Game.start(game, mission, mods, engine_editor_mode.button_pressed)
+	if playtest_pid <= 0:
+		report("Could not start Battlezone in " + game)
 		return
 	store_playtest_settings()
 	sync_actions()
-	var warn_note := (" [" + String(plan["unusedVrvWarning"]) + "]") if not String(plan["unusedVrvWarning"]).is_empty() else ""
-	report("Starting Battlezone with the current edits…" + warn_note)
-
-
-## JSON.parse_string logs an engine ERROR on malformed input; untrusted run
-## files and recovery guards must fail as data instead of polluting the log.
-static func _parse_json_text(text: String) -> Variant:
-	if text.is_empty():
-		return null
-	var parser := JSON.new()
-	if parser.parse(text) != OK:
-		return null
-	return parser.data
-
-
-## The result file is written by the prepared-run helper into a temporary run
-## folder, but a stale or replaced file is untrusted data: it is read only after
-## its FILE length passes the same 64 KiB bound the cleanup path uses, so polling
-## can never materialize an oversized file.
-func _read_playtest_result() -> Variant:
-	var handle := FileAccess.open(playtest_result, FileAccess.READ)
-	if handle == null:
-		return null
-	var length := handle.get_length()
-	if length <= 0 or length > 64 * 1024:
-		handle.close()
-		return null
-	var text := handle.get_as_text()
-	handle.close()
-	return _parse_json_text(text.trim_prefix("\uFEFF"))
+	report("Starting Battlezone with the current edits…")
 
 
 func poll_playtest() -> void:
-	if launcher_pid <= 0:
+	if playtest_pid <= 0 or OS.is_process_running(playtest_pid):
 		return
-	var active := OS.is_process_running(launcher_pid)
-	if game_pid <= 0 and playtest_result != "" and FileAccess.file_exists(playtest_result):
-		var data: Variant = _read_playtest_result()
-		if data is Dictionary and data.has("ProcessId"):
-			var pid_value: Variant = data["ProcessId"]
-			if (pid_value is int or pid_value is float) and is_finite(float(pid_value)) and int(pid_value) > 0:
-				game_pid = int(pid_value)
-				report("Battlezone launched. Session files in " + str(data["Run"]))
-		elif data is Dictionary and data.has("error"):
-			report("Playtest: " + str(data["error"]))
-			playtest_result = ""
-	if not active:
-		launcher_pid = -1
-		if game_pid > 0:
-			var outcome: Variant = _read_playtest_result()
-			var exit_code := 0
-			var has_exit := false
-			if outcome is Dictionary and outcome.has("ExitCode"):
-				var code_value: Variant = outcome["ExitCode"]
-				if (code_value is int or code_value is float) and is_finite(float(code_value)):
-					exit_code = int(code_value)
-					has_exit = true
-			if has_exit and exit_code != 0:
-				report("Battlezone stopped with exit code %s. See the game log." % exit_code)
-			else:
-				report("Battlezone closed. Terrain editing is ready.")
-		elif playtest_result != "":
-			report("Playtest helper returned without a launch result.")
-		game_pid = -1
-		playtest_result = ""
-		_cleanup_playtest_run_dir(playtest_run_dir)
-		playtest_run_dir = ""
-		sync_actions()
-
-
-const PLAYTEST_DISPOSABLE_FILES := ["playtest.json", ".bzmag-run.json"]
-
-
-func _normalize_abs_path(path_str: String) -> String:
-	var norm := path_str.strip_edges().replace("\\", "/")
-	while norm.ends_with("/") and norm.length() > 3:
-		norm = norm.substr(0, norm.length() - 1)
-	return norm.to_lower()
-
-
-func _is_bzmag_run_name(name_str: String) -> bool:
-	if not name_str.begins_with("BZMAG-") or name_str.length() != 38:
-		return false
-	for i in range(6, 38):
-		var c := name_str.unicode_at(i)
-		var is_hex := (c >= 48 and c <= 57) or (c >= 97 and c <= 102)
-		if not is_hex:
-			return false
-	return true
-
-
-func _read_verified_playtest_marker(dir_path: String) -> Dictionary:
-	var marker_path := dir_path.path_join(".bzmag-run.json")
-	var handle := FileAccess.open(marker_path, FileAccess.READ)
-	if handle == null:
-		return {}
-	var length := handle.get_length()
-	if length <= 0 or length > 8192:
-		# The bound is on the FILE: a stray huge marker must not be materialized
-		# just because cleanup probes a run folder.
-		handle.close()
-		return {}
-	var raw := handle.get_as_text()
-	handle.close()
-	var jp := JSON.new()
-	if jp.parse(raw.trim_prefix("\uFEFF")) != OK or not (jp.data is Dictionary):
-		return {}
-	var rec: Dictionary = jp.data
-	# JSON numbers arrive as floats; the schema is a whole number either way.
-	var schema_value: Variant = rec.get("schema", 0)
-	if not (schema_value is int or schema_value is float) or not is_finite(float(schema_value)) or float(schema_value) != 1.0:
-		return {}
-	var token_value: Variant = rec.get("token", "")
-	if not token_value is String or String(token_value) != dir_path.get_file():
-		return {}
-	var workspace_value: Variant = rec.get("workspace", "")
-	if not workspace_value is String:
-		return {}
-	var run_value: Variant = rec.get("run", "")
-	if not run_value is String:
-		return {}
-	# Optional fields are accepted only in their written types; a null or an
-	# object here would otherwise become int()/String() casts downstream.
-	if rec.has("process_id"):
-		var pid_raw: Variant = rec["process_id"]
-		if not (pid_raw is int or pid_raw is float) or not is_finite(float(pid_raw)):
-			return {}
-	if rec.has("verdict") and not rec["verdict"] is String:
-		return {}
-	var expected_ws := _normalize_abs_path(tool_root())
-	var rec_ws := _normalize_abs_path(String(workspace_value))
-	if expected_ws.is_empty() or rec_ws != expected_ws:
-		return {}
-	var expected_run := _normalize_abs_path(dir_path)
-	var rec_run := _normalize_abs_path(String(run_value))
-	if rec_run != expected_run:
-		return {}
-	return rec
-
-
-func _cleanup_playtest_run_dir(dir_path: String) -> void:
-	if dir_path.is_empty() or not DirAccess.dir_exists_absolute(dir_path):
-		return
-	if not _is_bzmag_run_name(dir_path.get_file()):
-		return
-	# Never remove while staged game/ runtime (which may contain junctions) is still present.
-	if DirAccess.dir_exists_absolute(dir_path.path_join("game")):
-		return
-	# Require a valid, repository-bound .bzmag-run.json ownership marker before removing any file.
-	var marker := _read_verified_playtest_marker(dir_path)
-	if marker.is_empty():
-		return
-	# Never touch runs whose recorded owned process is still alive or whose completion is unproven.
-	var marker_pid := 0
-	var marker_pid_value: Variant = marker.get("process_id", 0)
-	if (marker_pid_value is int or marker_pid_value is float) and is_finite(float(marker_pid_value)):
-		marker_pid = int(marker_pid_value)
-	if marker_pid > 0 and OS.is_process_running(marker_pid):
-		return
-	var verdict := ""
-	var verdict_value: Variant = marker.get("verdict", "")
-	if verdict_value is String:
-		verdict = String(verdict_value).to_upper()
-	if verdict != "PASS" and verdict != "FAIL":
-		# Only allow cleanup of an unmarked verdict if a previously recorded owned PID has exited.
-		if marker_pid <= 0:
-			return
-	var pj_path := dir_path.path_join("playtest.json")
-	var pj_handle := FileAccess.open(pj_path, FileAccess.READ)
-	if pj_handle != null and pj_handle.get_length() <= 64 * 1024:
-		var pj: Variant = _parse_json_text(pj_handle.get_as_text().trim_prefix("\uFEFF"))
-		pj_handle.close()
-		if pj is Dictionary:
-			var pid_value: Variant = (pj as Dictionary).get("ProcessId", 0)
-			if (pid_value is int or pid_value is float) and is_finite(float(pid_value)):
-				var game_process := int(pid_value)
-				if game_process > 0 and OS.is_process_running(game_process):
-					return
-	elif pj_handle != null:
-		pj_handle.close()
-	var d := DirAccess.open(dir_path)
-	if d == null:
-		return
-	var unknown_files: Array[String] = []
-	for f: String in d.get_files():
-		if f.to_lower() in PLAYTEST_DISPOSABLE_FILES:
-			DirAccess.remove_absolute(dir_path.path_join(f))
-		else:
-			unknown_files.append(f)
-	var remaining_dirs := d.get_directories()
-	if unknown_files.is_empty() and remaining_dirs.is_empty():
-		DirAccess.remove_absolute(dir_path)
-	elif not unknown_files.is_empty():
-		report("Playtest cleanup preserved %s (%d non-disposable file(s) kept)." % [dir_path.get_file(), unknown_files.size()])
-
-
-func _sweep_stale_playtest_runs(scratch: String) -> void:
-	if scratch.is_empty() or not DirAccess.dir_exists_absolute(scratch):
-		return
-	var d := DirAccess.open(scratch)
-	if d == null:
-		return
-	for sub: String in d.get_directories():
-		if _is_bzmag_run_name(sub):
-			_cleanup_playtest_run_dir(scratch.path_join(sub))
+	var code := OS.get_process_exit_code(playtest_pid)
+	playtest_pid = -1
+	Game.finished(game_path.text.strip_edges())
+	report("Battlezone closed. Terrain editing is ready." if code == 0 else "Battlezone stopped with exit code %d. See the game log." % code)
+	sync_actions()
 
 
 func mark_refresh(region: Rect2i) -> void:

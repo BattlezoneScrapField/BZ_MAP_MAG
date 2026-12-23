@@ -20,6 +20,8 @@ const VRV_WORKSHOP_ID := "3820486276"
 
 const ODF_VERIFIED_STOCK := "VERIFIED_STOCK_ODF"
 const ODF_VERIFIED_MOD := "VERIFIED_MOD_ODF"
+## Lies beside the map and travels with it.
+const ODF_VERIFIED_MAP := "VERIFIED_MAP_ODF"
 const ODF_LIKELY_STOCK_NAMING := "LIKELY_STOCK_NAMING"
 const ODF_UNKNOWN := "UNKNOWN_ODF"
 
@@ -54,6 +56,8 @@ var disabled_mods: Dictionary = {}
 var custom_mods: Dictionary = {}
 var last_game_dir := ""
 var last_vrv_dir := ""
+## Empty land and a player, nothing of any mod.
+const BLANK_MAP := "res://templates/new_map.bzn"
 var last_workshop_root := ""
 ## Editor UI instances enable the fast root-index validation path; headless
 ## compatibility/validation callers keep exact fresh root stamps.
@@ -339,16 +343,6 @@ static func _scan_shallow_dlls(folder: String) -> Array[String]:
 	return dlls
 
 
-static func discover_stock_templates(game_dir: String) -> Array[String]:
-	var found: Array[String] = []
-	if game_dir.is_empty():
-		return found
-	var plgr := game_dir.path_join("maps/Missions/Instant/PLGR/plgr.bzn").simplify_path()
-	if FileAccess.file_exists(plgr):
-		found.append(plgr)
-	return found
-
-
 func _collect_workshop_deps_recursive(start_id: String, include_self: bool = true) -> Dictionary:
 	var roots: Array[String] = []
 	var missing: Array[String] = []
@@ -400,7 +394,7 @@ func discover_installed(game_dir: String, vrv_dir: String = "", workshop_overrid
 
 	# 1. Stock profile bound purely to game_dir (never requires VRV/VSR)
 	var stock := builtin_stock(last_game_dir)
-	stock["templates"] = discover_stock_templates(last_game_dir)
+	stock["templates"] = [BLANK_MAP]
 	var stock_missions := last_game_dir.path_join("Missions")
 	if not last_game_dir.is_empty() and DirAccess.dir_exists_absolute(stock_missions):
 		var found_dlls := _scan_shallow_dlls(stock_missions)
@@ -1543,6 +1537,48 @@ func resolve_content_environment(document: Object, game_dir: String = "", vrv_di
 	}
 
 
+## The mod that a map belongs to by the folder it lies in: the folder of the mod itself,
+## or a map pack of the Workshop that names the mod as what it needs. Empty: not known.
+func mod_of_folder(map_path: String) -> String:
+	var path := map_path.simplify_path().to_lower()
+	var home := ""
+	var home_length := 0
+	for id: String in all_profile_ids():
+		if id == "stock":
+			continue
+		var root := String(get_profile(id).get("gameRoot", "")).simplify_path().to_lower()
+		if root.length() > home_length and path.begins_with(root + "/"):
+			home = id
+			home_length = root.length()
+	if not home.is_empty():
+		return home
+	var game := last_game_dir.simplify_path().to_lower()
+	var workshop_id := ""
+	if not game.is_empty() and path.begins_with(game + "/"):
+		if path.begins_with(game + "/bz2r_res/"):
+			return "stock"
+		if path.begins_with(game + "/vrv/deps/vsr/"):
+			return "vsr"
+		if path.begins_with(game + "/vrv/deps/"):
+			workshop_id = path.trim_prefix(game + "/vrv/deps/").get_slice("/", 0)
+		elif path.begins_with(game + "/vrv/"):
+			return "vrv"
+	for id: String in workshop_items:
+		if path.begins_with(String(workshop_items[id]["path"]).simplify_path().to_lower() + "/"):
+			workshop_id = id
+	if has_profile("custom:ws-" + workshop_id):
+		return "custom:ws-" + workshop_id
+	var needs: Array = workshop_items.get(workshop_id, {}).get("assetDependencies", [])
+	if VRV_WORKSHOP_ID in needs:
+		return "vrv"
+	if VSR_WORKSHOP_ID in needs:
+		return "vsr"
+	for id: String in needs:
+		if has_profile("custom:ws-" + id):
+			return "custom:ws-" + id
+	return ""
+
+
 ## Inspects real map package data (BZN DLL, ODF names, path names, Lua files)
 ## and produces evidence-based candidate ModProfile + MissionProfile rankings.
 ## NEVER selects VRV merely because a converter or VRV tools exist locally.
@@ -1560,6 +1596,9 @@ static func detect_map_profiles(package: Object, registry: Object = null) -> Dic
 	var stock_odf_index := {}
 	if registry != null and registry.has_method("get_stock_odf_index"):
 		stock_odf_index = registry.get_stock_odf_index()
+	var beside_map := {}
+	if package != null and not String(package.source_path).is_empty():
+		beside_map = AssetIndex.get_root_index(String(package.source_path).get_base_dir(), true, false).get("odfs", {})
 
 	var vsr_odfs: Array[String] = []
 	var vrv_odfs: Array[String] = []
@@ -1580,6 +1619,9 @@ static func detect_map_profiles(package: Object, registry: Object = null) -> Dic
 			if odf.is_empty() or seen_odf.has(odf):
 				continue
 			seen_odf[odf] = true
+			if beside_map.has(odf + ".odf"):
+				odf_classifications[odf] = ODF_VERIFIED_MAP
+				continue
 			var origin := classify_odf_origin(odf, stock_odf_index)
 			var cls := String(origin["classification"])
 			odf_classifications[odf] = cls
@@ -1644,6 +1686,16 @@ static func detect_map_profiles(package: Object, registry: Object = null) -> Dic
 
 	# Score candidate ModProfiles purely from verified map evidence
 	var candidates: Array[Dictionary] = []
+	var home := ""
+	if registry != null and package != null and registry.has_method("mod_of_folder"):
+		home = registry.mod_of_folder(String(package.source_path))
+	if not home.is_empty():
+		candidates.append({
+			"modProfile": home,
+			"missionProfile": mission_mode,
+			"confidence": "high",
+			"evidence": ["The map lies in the folder of this mod"] + mission_evidence,
+		})
 	if not vrv_odfs.is_empty():
 		candidates.append({
 			"modProfile": "vrv",
@@ -1668,11 +1720,10 @@ static func detect_map_profiles(package: Object, registry: Object = null) -> Dic
 			})
 	var ambiguous_collision := false
 	var colliding_mods: Array[String] = []
-	if vrv_odfs.is_empty() and vsr_odfs.is_empty():
+	if home.is_empty() and vrv_odfs.is_empty() and vsr_odfs.is_empty():
 		var matched_custom_mod := ""
 		var matched_custom_reason := ""
 		var matched_confidence := "high"
-		var map_path_norm := String(package.source_path).simplify_path().to_lower() if package != null else ""
 		var map_folder := String(package.source_path).get_base_dir() if package != null else ""
 		var local_dll_sha := ""
 		if not dll.is_empty() and not map_folder.is_empty():
@@ -1681,25 +1732,10 @@ static func detect_map_profiles(package: Object, registry: Object = null) -> Dic
 				local_dll_sha = FileAccess.get_sha256(local_dll_path).to_lower()
 
 		if registry != null and registry.has_method("all_profile_ids"):
-			# 1. Check package ancestry (map physically inside a registered custom mod's root folder)
-			var ancestry_matches: Array[String] = []
-			if not map_path_norm.is_empty():
-				for mid: String in registry.all_profile_ids():
-					if mid in ["stock", "vsr", "vrv"]:
-						continue
-					var prof: Dictionary = registry.get_profile(mid)
-					var groot := String(prof.get("gameRoot", "")).simplify_path().to_lower()
-					if not groot.is_empty() and map_path_norm.begins_with(groot + "/"):
-						ancestry_matches.append(mid)
-			if ancestry_matches.size() == 1:
-				matched_custom_mod = ancestry_matches[0]
-				matched_custom_reason = "Map resides inside installed mod root %s (verified Workshop/folder ancestry)" % matched_custom_mod
-				matched_confidence = "high"
-
-			# 2. Check custom DLL matches across ALL custom mods (never stop at first basename match!)
+			# 1. Check custom DLL matches across ALL custom mods (never stop at first basename match!)
 			var dll_matches: Array[String] = []
 			var dll_hash_matches: Array[String] = []
-			if matched_custom_mod.is_empty() and not dll.is_empty():
+			if not dll.is_empty():
 				for mid: String in registry.all_profile_ids():
 					if mid in ["stock", "vsr", "vrv"]:
 						continue
@@ -1721,12 +1757,13 @@ static func detect_map_profiles(package: Object, registry: Object = null) -> Dic
 									dll_hash_matches.append(mid)
 									break
 
-			# 3. Check positive ODF origin across ALL installed custom mods
+			# 2. Check positive ODF origin across ALL installed mods. A mod that builds on
+			# another one has its objects as well: of two such equals the first one counts.
 			var odf_best_hits := 0
 			var odf_winners: Array[String] = []
-			if matched_custom_mod.is_empty() and not unverified_all.is_empty():
+			if not unverified_all.is_empty():
 				for mid: String in registry.all_profile_ids():
-					if mid in ["stock", "vsr", "vrv"]:
+					if mid == "stock":
 						continue
 					var prof: Dictionary = registry.get_profile(mid)
 					if not bool(prof.get("installed", false)):
@@ -1744,28 +1781,28 @@ static func detect_map_profiles(package: Object, registry: Object = null) -> Dic
 						odf_winners = [mid]
 					elif hits > 0 and hits == odf_best_hits:
 						odf_winners.append(mid)
+				odf_winners = _without_dependents(odf_winners, registry)
 
 			# Combine DLL hash, ODF origin, and DLL basename collision rules honestly
-			if matched_custom_mod.is_empty():
-				if dll_hash_matches.size() == 1:
-					matched_custom_mod = dll_hash_matches[0]
-					matched_custom_reason = "Matched exact local mission DLL '%s' SHA-256 (%s) in profile %s" % [package.mission_dll, local_dll_sha.left(12), matched_custom_mod]
-					matched_confidence = "high"
-				elif odf_winners.size() == 1 and odf_best_hits > 0 and (not is_custom_dll or dll_matches.size() <= 1 or (odf_winners[0] in dll_matches)):
-					matched_custom_mod = odf_winners[0]
-					matched_custom_reason = "Resolved %d/%d mod ODF(s) uniquely in installed profile %s" % [odf_best_hits, unverified_all.size(), matched_custom_mod]
-					matched_confidence = "high" if odf_best_hits == unverified_all.size() else "medium"
-				elif is_custom_dll and dll_matches.size() > 1:
-					# Multiple mods share the exact same custom DLL basename -> AMBIGUOUS, never pick first as HIGH!
-					ambiguous_collision = true
-					colliding_mods = dll_matches.duplicate()
-				elif odf_winners.size() > 1:
-					ambiguous_collision = true
-					colliding_mods = odf_winners.duplicate()
-				elif is_custom_dll and dll_matches.size() == 1:
-					matched_custom_mod = dll_matches[0]
-					matched_custom_reason = "Unique custom DLL basename '%s' in profile %s (no hash/ODF proof)" % [package.mission_dll, matched_custom_mod]
-					matched_confidence = "medium"
+			if dll_hash_matches.size() == 1:
+				matched_custom_mod = dll_hash_matches[0]
+				matched_custom_reason = "Matched exact local mission DLL '%s' SHA-256 (%s) in profile %s" % [package.mission_dll, local_dll_sha.left(12), matched_custom_mod]
+				matched_confidence = "high"
+			elif odf_winners.size() == 1 and odf_best_hits > 0 and (not is_custom_dll or dll_matches.size() <= 1 or (odf_winners[0] in dll_matches)):
+				matched_custom_mod = odf_winners[0]
+				matched_custom_reason = "Resolved %d/%d mod ODF(s) uniquely in installed profile %s" % [odf_best_hits, unverified_all.size(), matched_custom_mod]
+				matched_confidence = "high" if odf_best_hits == unverified_all.size() else "medium"
+			elif is_custom_dll and dll_matches.size() > 1:
+				# Multiple mods share the exact same custom DLL basename -> AMBIGUOUS, never pick first as HIGH!
+				ambiguous_collision = true
+				colliding_mods = dll_matches.duplicate()
+			elif odf_winners.size() > 1:
+				ambiguous_collision = true
+				colliding_mods = odf_winners.duplicate()
+			elif is_custom_dll and dll_matches.size() == 1:
+				matched_custom_mod = dll_matches[0]
+				matched_custom_reason = "Unique custom DLL basename '%s' in profile %s (no hash/ODF proof)" % [package.mission_dll, matched_custom_mod]
+				matched_confidence = "medium"
 
 		if ambiguous_collision:
 			var col_reason := "AMBIGUOUS: multiple installed mods match DLL '%s' / assets (%s); choose target profile explicitly." % [
@@ -1842,6 +1879,17 @@ static func detect_map_profiles(package: Object, registry: Object = null) -> Dic
 		"strictUnknownOdfs": unknown_odfs,
 		"odfClassifications": odf_classifications,
 	}
+
+
+static func _without_dependents(mods: Array[String], registry: Object) -> Array[String]:
+	var own: Array[String] = []
+	for id in mods:
+		var roots: Array = registry.get_profile(id).get("assetRoots", [])
+		var builds_on_another := mods.any(func(other: String) -> bool:
+			return other != id and String(registry.get_profile(other).get("gameRoot", "")) in roots)
+		if not builds_on_another:
+			own.append(id)
+	return own
 
 
 ## Read-only dependency-aware dry-run conversion & compatibility report.
